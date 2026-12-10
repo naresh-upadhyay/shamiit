@@ -305,19 +305,23 @@ jobs:
           mkdir -p ~/.ssh
           ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts
 
-          echo ">>> Streaming master-web-dist straight into staging web_next (no zip kept on VPS)..."
+          echo ">>> Streaming master-web-dist into web_next & syncing into mounted volumes/web..."
           cat master-web-dist.tar.gz | ssh "root@$VPS_HOST" '
             set -e
             cd /root/shamiit-master/volumes
             rm -rf web_next
-            mkdir -p web_next web
+            mkdir -p web_next web web_previous
             tar -xzf - -C web_next
             test -s web_next/index.html
             test -s web_next/main.dart.js
             test -s web_next/flutter_bootstrap.js
-            rm -rf web_previous
-            mv web web_previous
-            mv web_next web
+            if [ -f web/index.html ]; then
+              rm -rf web_previous/*
+              cp -a web/. web_previous/
+            fi
+            rm -rf web/*
+            cp -a web_next/. web/
+            rm -rf web_next
             cd /root/shamiit-master
             docker compose up -d --no-deps master-nginx
             docker compose exec -T master-nginx nginx -s reload
@@ -327,13 +331,15 @@ jobs:
           echo ">>> Verifying UI HTML, JS bundle, API proxy & Supabase Edge routes..."
           ssh "root@$VPS_HOST" '
             set -e
+            cd /root/shamiit-master
+            ANON=$(grep "^ANON_KEY=" .env | head -n1 | cut -d= -f2-)
             curl -fsS --max-time 5 http://127.0.0.1:9080/ | grep -q "SHAMIIT"
             curl -fsSI --max-time 5 http://127.0.0.1:9080/main.dart.js | grep -q "200"
             curl -fsSI --max-time 5 http://127.0.0.1:9080/flutter_bootstrap.js | grep -q "200"
             curl -fsS --max-time 5 http://127.0.0.1:9080/health | grep -q "healthy"
             curl -fsS --max-time 5 http://127.0.0.1:9080/api/public/overview | grep -q "growth_partner"
-            curl -fsSI --max-time 5 http://127.0.0.1:9080/auth/v1/health | grep -q "200"
-            curl -fsSI --max-time 5 http://127.0.0.1:9080/storage/v1/status | grep -q "200"
+            test "$(curl -s -o /dev/null -w "%{http_code}" --max-time 5 -H "apikey: $ANON" http://127.0.0.1:9080/auth/v1/health)" = "200"
+            curl -fsS --max-time 5 http://127.0.0.1:9080/storage/v1/status >/dev/null
             echo "UI_AND_GATEWAY_E2E_VERIFIED"
           '
 
@@ -367,13 +373,11 @@ jobs:
             set -e
             cd /root/shamiit-master/volumes
             if [ ! -f web_previous/index.html ]; then
-              echo "No web_previous snapshot found on VPS to restore!"
-              exit 1
+              echo "No prior web_previous release exists (initial deploy)."
+              exit 0
             fi
-            rm -rf web_failed
-            mv web web_failed || true
-            mv web_previous web
-            rm -rf web_failed
+            rm -rf web/*
+            cp -a web_previous/. web/
             cd /root/shamiit-master
             docker compose exec -T master-nginx nginx -s reload
             sleep 2
