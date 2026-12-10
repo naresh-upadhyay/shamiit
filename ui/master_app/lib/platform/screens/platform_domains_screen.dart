@@ -6,6 +6,8 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:shamiit_core/shamiit_core.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../platform_providers.dart';
+
 
 /// Centralized Multi-School Custom Domain & Dynamic DNS Control Plane (`/platform/domains`).
 class PlatformDomainsScreen extends ConsumerStatefulWidget {
@@ -189,6 +191,40 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
     }
   }
 
+  Future<void> _bulkDomainsAction(
+    List<Map<String, dynamic>> selected,
+    String action,
+  ) async {
+    if (selected.isEmpty) return;
+    if (action == 'delete') {
+      final ok = await showPlatformConfirmDialog(
+        context,
+        title: 'Remove ${selected.length} Partner Domain(s)?',
+        message:
+            'Unbind selected domains from their partner organizations and sync reverse proxy routes?',
+        confirmLabel: 'Remove Selected',
+        confirmColor: const Color(0xFFEF4444),
+      );
+      if (!ok) return;
+    }
+    setState(() => _verifyingId = true);
+    try {
+      await ApiService().post('/platform/domains/bulk-action', {
+        'domain_ids': selected.map((d) => d['id']).toList(),
+        'action': action,
+      });
+      if (mounted) {
+        showPlatformToast(
+            context, 'Applied "${action.replaceAll('_', ' ')}" to ${selected.length} domain(s).');
+      }
+      await _load();
+    } catch (e) {
+      if (mounted) showPlatformToast(context, e.toString(), isError: true);
+    } finally {
+      if (mounted) setState(() => _verifyingId = false);
+    }
+  }
+
   Future<void> _showBindDialog({Map<String, dynamic>? existing}) async {
     if (_schools.isEmpty) {
       showPlatformToast(context, 'No active partners available.', isError: true);
@@ -251,21 +287,38 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
                       ),
                     ),
                     const SizedBox(height: 14),
-                    AppSearchableDropdownFormField<String>.fromMenuItems(
-                      value: ['partner', 'admin'].contains(portalType) ? portalType : 'partner',
-                      labelText: 'Portal Routing Mode',
-                      items: const [
-                        DropdownMenuItem(
-                            value: 'partner',
-                            child: Text('White-Label Partner Portal (Manages Multiple Schools)')),
-                        DropdownMenuItem(
-                            value: 'admin',
-                            child: Text('Direct Enterprise Console Alias')),
-                      ],
-                      onChanged: (v) {
-                        if (v != null) setS(() => portalType = v);
-                      },
-                    ),
+                    Builder(builder: (bCtx) {
+                      final portalLookup = ref
+                          .read(platformLookupsProvider)
+                          .optionsFor('DOMAIN_PORTAL_TYPE');
+                      final portalItems = portalLookup.isNotEmpty
+                          ? portalLookup
+                              .map((e) => DropdownMenuItem<String>(
+                                    value: e.code,
+                                    child: Text(e.label),
+                                  ))
+                              .toList()
+                          : const [
+                              DropdownMenuItem(
+                                  value: 'partner',
+                                  child: Text(
+                                      'White-Label Partner Portal (Manages Multiple Schools)')),
+                              DropdownMenuItem(
+                                  value: 'admin',
+                                  child: Text('Direct Enterprise Console Alias')),
+                            ];
+                      final validPortal = portalItems.any((i) => i.value == portalType)
+                          ? portalType
+                          : portalItems.first.value;
+                      return AppSearchableDropdownFormField<String>.fromMenuItems(
+                        value: validPortal,
+                        labelText: 'Portal Routing Mode',
+                        items: portalItems,
+                        onChanged: (v) {
+                          if (v != null) setS(() => portalType = v);
+                        },
+                      );
+                    }),
                     const SizedBox(height: 10),
                     SwitchListTile(
                       value: isPrimary,
@@ -549,292 +602,215 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
   }
 
   Widget _buildDomainsDirectory(bool isDark, Color primary) {
-    return PlatformSectionCard(
-      title: 'Registered Partner Domains (${_domains.length})',
-      subtitle: 'Select any domain to view live DNS records, HTTPS status, and partner portal routing',
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Wrap(
-            spacing: 10,
-            runSpacing: 10,
-            children: [
-              SizedBox(
-                width: 220,
-                child: TextField(
-                  controller: _searchCtrl,
-                  decoration: _domainInputDecoration(
-                    context,
-                    'Search domain or partner',
-                    hint: 'e.g. zenith or partners.acme.com',
+    final lookups = ref.watch(platformLookupsProvider);
+    final dnsStatusOpts = lookups.optionsFor('DOMAIN_DNS_STATUS');
+    final portalTypeOpts = lookups.optionsFor('DOMAIN_PORTAL_TYPE');
+
+    return SizedBox(
+      height: 520,
+      child: AzureGrid<Map<String, dynamic>>(
+        title: 'Registered Partner Domains (${_domains.length})',
+        items: _domains,
+      itemKey: (d) => '${d['id'] ?? d['domain']}',
+      loading: _loading,
+      enableSelection: true,
+      onRefresh: _load,
+      onRowTap: (item) => setState(() => _selected = item),
+      searchMatcher: (item) =>
+          '${item['domain']} ${item['company_name'] ?? item['school_name'] ?? ''} ${item['dns_status']} ${item['portal_type']}',
+      extraCommandFilters: [
+        SizedBox(
+          width: 210,
+          child: AppSearchableDropdownFormField<String>.fromMenuItems(
+            value: _schools.any((s) => s['id']?.toString() == _schoolFilter)
+                ? _schoolFilter
+                : 'all',
+            labelText: 'Partner Filter',
+            items: [
+              const DropdownMenuItem(
+                  value: 'all', child: Text('All Partners')),
+              ..._schools.map((s) => DropdownMenuItem(
+                    value: s['id'].toString(),
+                    child: Text((s['company_name'] ?? s['name'])?.toString() ?? 'Partner'),
+                  )),
+            ],
+            onChanged: (v) {
+              if (v != null) {
+                setState(() => _schoolFilter = v);
+                _load();
+              }
+            },
+          ),
+        ),
+      ],
+      filters: [
+        AzureGridFilter<Map<String, dynamic>>(
+          label: 'DNS Status',
+          options: dnsStatusOpts.isNotEmpty
+              ? dnsStatusOpts.map((e) => e.code).toList()
+              : const ['verified', 'pending', 'error'],
+          filterFn: (d, opt) =>
+              '${d['dns_status'] ?? 'pending'}'.toLowerCase() == opt.toLowerCase(),
+        ),
+        if (portalTypeOpts.isNotEmpty)
+          AzureGridFilter<Map<String, dynamic>>(
+            label: 'Portal Type',
+            options: portalTypeOpts.map((e) => e.code).toList(),
+            filterFn: (d, opt) =>
+                '${d['portal_type'] ?? 'partner'}'.toLowerCase() == opt.toLowerCase(),
+          ),
+      ],
+      bulkActions: (bCtx, selected) => [
+        PlatformPageHeader.secondaryButton(
+          context: bCtx,
+          onPressed: _verifyingId ? null : () => _bulkDomainsAction(selected, 'verify'),
+          icon: Icons.verified_outlined,
+          label: 'Verify DNS (${selected.length})',
+        ),
+        PlatformPageHeader.secondaryButton(
+          context: bCtx,
+          onPressed: _verifyingId ? null : () => _bulkDomainsAction(selected, 'enable_https'),
+          icon: Icons.lock_rounded,
+          label: 'Enable HTTPS',
+        ),
+        PlatformPageHeader.secondaryButton(
+          context: bCtx,
+          onPressed: _verifyingId ? null : () => _bulkDomainsAction(selected, 'disable_https'),
+          icon: Icons.lock_open_rounded,
+          label: 'Disable HTTPS',
+        ),
+        PlatformPageHeader.primaryButton(
+          onPressed: _verifyingId ? null : () => _bulkDomainsAction(selected, 'delete'),
+          icon: Icons.delete_outline,
+          label: 'Delete (${selected.length})',
+          color: const Color(0xFFEF4444),
+        ),
+      ],
+      columns: [
+        AzureGridColumn(
+          label: 'Domain Hostname',
+          width: 220,
+          compare: (a, b) => '${a['domain']}'.compareTo('${b['domain']}'),
+          cellBuilder: (item) {
+            final isSel = _selected?['id']?.toString() == item['id']?.toString();
+            final dom = item['domain']?.toString() ?? '';
+            final schoolName = (item['company_name'] ?? item['school_name'] ?? '').toString();
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(
+                  dom,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.outfit(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: isSel ? primary : (isDark ? Colors.white : const Color(0xFF0F172A)),
                   ),
-                  onChanged: (v) {
-                    _search = v;
-                    _load();
-                  },
                 ),
+                Text(
+                  schoolName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.dmSans(fontSize: 11, color: const Color(0xFF64748B)),
+                ),
+              ],
+            );
+          },
+        ),
+        AzureGridColumn(
+          label: 'Portal',
+          width: 95,
+          cellBuilder: (item) {
+            final portal = (item['portal_type']?.toString() ?? 'partner').toUpperCase();
+            return Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: BoxDecoration(
+                color: primary.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(6),
               ),
-              SizedBox(
-                width: 220,
-                child: AppSearchableDropdownFormField<String>.fromMenuItems(
-                  value: _schools.any((s) => s['id']?.toString() == _schoolFilter)
-                      ? _schoolFilter
-                      : 'all',
-                  labelText: 'Partner Filter',
-                  items: [
-                    const DropdownMenuItem(
-                        value: 'all', child: Text('All Partners')),
-                    ..._schools.map((s) => DropdownMenuItem(
-                          value: s['id'].toString(),
-                          child: Text((s['company_name'] ?? s['name'])?.toString() ?? 'Partner'),
-                        )),
-                  ],
-                  onChanged: (v) {
-                    if (v != null) {
-                      setState(() => _schoolFilter = v);
-                      _load();
-                    }
-                  },
-                ),
+              child: Text(
+                portal == 'ADMIN' ? 'ALIAS' : 'PARTNER',
+                style: GoogleFonts.dmSans(
+                    fontSize: 10, fontWeight: FontWeight.w700, color: primary),
               ),
-              SizedBox(
-                width: 150,
-                child: AppSearchableDropdownFormField<String>.fromMenuItems(
-                  value: _statusFilter,
-                  labelText: 'DNS Status',
-                  items: const [
-                    DropdownMenuItem(value: 'all', child: Text('All Statuses')),
-                    DropdownMenuItem(value: 'verified', child: Text('Verified')),
-                    DropdownMenuItem(value: 'pending', child: Text('Pending')),
-                    DropdownMenuItem(value: 'error', child: Text('Needs Fix')),
-                  ],
-                  onChanged: (v) {
-                    if (v != null) {
-                      setState(() => _statusFilter = v);
-                      _load();
-                    }
-                  },
+            );
+          },
+        ),
+        AzureGridColumn(
+          label: 'DNS',
+          width: 110,
+          cellBuilder: (item) => PlatformStatusBadge('${item['dns_status'] ?? 'pending'}'),
+        ),
+        AzureGridColumn(
+          label: 'HTTPS / SSL',
+          width: 105,
+          cellBuilder: (item) {
+            final tlsStatus = item['tls_status']?.toString() ?? 'pending';
+            final ok = tlsStatus == 'active';
+            return Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(ok ? Icons.lock_rounded : Icons.lock_open_rounded,
+                    size: 13, color: ok ? const Color(0xFF10B981) : const Color(0xFF64748B)),
+                const SizedBox(width: 4),
+                Text(
+                  ok ? 'HTTPS' : 'SSL WAIT',
+                  style: GoogleFonts.dmSans(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    color: ok ? const Color(0xFF10B981) : const Color(0xFF64748B),
+                  ),
                 ),
+              ],
+            );
+          },
+        ),
+        AzureGridColumn(
+          label: 'Actions',
+          width: 145,
+          cellBuilder: (item) => Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconButton(
+                tooltip: 'Inspect DNS',
+                icon: Icon(Icons.dns_outlined, size: 17, color: primary),
+                onPressed: () => setState(() => _selected = item),
+              ),
+              IconButton(
+                tooltip: 'Verify DNS Now',
+                icon: const Icon(Icons.verified_outlined, size: 17, color: Color(0xFF10B981)),
+                onPressed: _verifyingId ? null : () => _verifyDomain(item),
+              ),
+              IconButton(
+                tooltip: 'Edit Domain',
+                icon: const Icon(Icons.edit_outlined, size: 17),
+                onPressed: () => _showBindDialog(existing: item),
+              ),
+              IconButton(
+                tooltip: 'Remove Domain',
+                icon: const Icon(Icons.delete_outline_rounded, size: 17, color: Color(0xFFEF4444)),
+                onPressed: () => _deleteDomain(item),
               ),
             ],
           ),
-          const SizedBox(height: 14),
-          if (_loading)
-            const Padding(
-              padding: EdgeInsets.all(32),
-              child: Center(child: CircularProgressIndicator()),
-            )
-          else if (_domains.isEmpty)
-            Container(
-              padding: const EdgeInsets.all(28),
-              decoration: BoxDecoration(
-                color: isDark
-                    ? const Color(0xFF1E293B).withValues(alpha: 0.4)
-                    : const Color(0xFFF8FAFC),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                    color: isDark
-                        ? const Color(0xFF334155)
-                        : const Color(0xFFE2E8F0)),
-              ),
-              child: Column(
-                children: [
-                  Icon(Icons.language_rounded,
-                      size: 36,
-                      color: isDark
-                          ? const Color(0xFF64748B)
-                          : const Color(0xFF94A3B8)),
-                  const SizedBox(height: 10),
-                  Text(
-                    'No custom domains matched',
-                    style: GoogleFonts.outfit(
-                        fontSize: 15, fontWeight: FontWeight.w600),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Bind a domain for any Partner Organization to generate dynamic CNAME / A / TXT records and activate their white-label Partner Portal.',
-                    textAlign: TextAlign.center,
-                    style: GoogleFonts.dmSans(
-                        fontSize: 12.5,
-                        color: isDark
-                            ? const Color(0xFF94A3B8)
-                            : const Color(0xFF64748B)),
-                  ),
-                ],
-              ),
-            )
-          else
-            ListView.separated(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              itemCount: _domains.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 8),
-              itemBuilder: (ctx, idx) {
-                final item = _domains[idx];
-                final isSelected =
-                    _selected?['id']?.toString() == item['id']?.toString();
-                final dom = item['domain']?.toString() ?? '';
-                final schoolName = item['school_name']?.toString() ?? '';
-                final portal =
-                    (item['portal_type']?.toString() ?? 'admin').toUpperCase();
-                final dnsStatus = item['dns_status']?.toString() ?? 'pending';
-                final tlsStatus = item['tls_status']?.toString() ?? 'pending';
-
-                return InkWell(
-                  onTap: () => setState(() => _selected = item),
-                  borderRadius: BorderRadius.circular(12),
-                  child: Container(
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: isSelected
-                          ? primary.withValues(alpha: isDark ? 0.14 : 0.08)
-                          : (isDark
-                              ? const Color(0xFF1E293B).withValues(alpha: 0.45)
-                              : const Color(0xFFF8FAFC)),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(
-                        color: isSelected
-                            ? primary
-                            : (isDark
-                                ? const Color(0xFF334155)
-                                : const Color(0xFFE2E8F0)),
-                        width: isSelected ? 1.5 : 1,
-                      ),
-                    ),
-                    child: LayoutBuilder(
-                      builder: (ctx, c) {
-                        final actions = Wrap(
-                          spacing: 6,
-                          runSpacing: 4,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            PlatformStatusBadge(dnsStatus),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 8, vertical: 3),
-                              decoration: BoxDecoration(
-                                color: (tlsStatus == 'active'
-                                        ? const Color(0xFF10B981)
-                                        : const Color(0xFF64748B))
-                                    .withValues(alpha: 0.14),
-                                borderRadius: BorderRadius.circular(999),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    tlsStatus == 'active'
-                                        ? Icons.lock_rounded
-                                        : Icons.lock_open_rounded,
-                                    size: 11,
-                                    color: tlsStatus == 'active'
-                                        ? const Color(0xFF10B981)
-                                        : const Color(0xFF64748B),
-                                  ),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    tlsStatus == 'active' ? 'HTTPS' : 'SSL WAIT',
-                                    style: GoogleFonts.dmSans(
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.w700,
-                                      color: tlsStatus == 'active'
-                                          ? const Color(0xFF10B981)
-                                          : const Color(0xFF64748B),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            IconButton(
-                              tooltip: 'Edit domain',
-                              icon: const Icon(Icons.edit_outlined, size: 17),
-                              onPressed: () => _showBindDialog(existing: item),
-                            ),
-                            IconButton(
-                              tooltip: 'Remove domain',
-                              icon: const Icon(Icons.delete_outline_rounded,
-                                  size: 17, color: Color(0xFFEF4444)),
-                              onPressed: () => _deleteDomain(item),
-                            ),
-                          ],
-                        );
-                        final info = Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    dom,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: GoogleFonts.outfit(
-                                      fontSize: 14.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: isDark
-                                          ? Colors.white
-                                          : const Color(0xFF0F172A),
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 7, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color: primary.withValues(alpha: 0.12),
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
-                                  child: Text(
-                                    portal == 'ACADEMIC' ? 'ALIAS' : 'UNIFIED',
-                                    style: GoogleFonts.dmSans(
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.w700,
-                                      color: primary,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 3),
-                            Text(
-                              schoolName,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: GoogleFonts.dmSans(
-                                fontSize: 12,
-                                color: isDark
-                                    ? const Color(0xFF94A3B8)
-                                    : const Color(0xFF475569),
-                              ),
-                            ),
-                          ],
-                        );
-
-                        if (c.maxWidth < 540) {
-                          return Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              info,
-                              const SizedBox(height: 8),
-                              Wrap(spacing: 6, runSpacing: 6, children: [actions]),
-                            ],
-                          );
-                        }
-                        return Row(
-                          children: [
-                            Expanded(child: info),
-                            const SizedBox(width: 10),
-                            actions,
-                          ],
-                        );
-                      },
-                    ),
-                  ),
-                );
-              },
-            ),
-        ],
+        ),
+      ],
+      mobileCardBuilder: (mCtx, item) {
+        final dom = item['domain']?.toString() ?? '';
+        final schoolName = (item['company_name'] ?? item['school_name'] ?? '').toString();
+        final dnsStatus = item['dns_status']?.toString() ?? 'pending';
+        return Card(
+          margin: const EdgeInsets.only(bottom: 8),
+          child: ListTile(
+            title: Text(dom, style: GoogleFonts.outfit(fontWeight: FontWeight.w700)),
+            subtitle: Text(schoolName),
+            trailing: PlatformStatusBadge(dnsStatus),
+            onTap: () => setState(() => _selected = item),
+          ),
+        );
+      },
       ),
     );
   }

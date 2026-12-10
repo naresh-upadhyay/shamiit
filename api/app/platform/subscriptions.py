@@ -22,7 +22,7 @@ from app.core.platform_security import (
     record_platform_audit,
     require_platform_permission,
 )
-from app.services.db_pool import call_sp
+from app.services.db_pool import call_sp, exec_sql
 
 router = APIRouter(tags=["Platform Subscriptions & Billing"])
 
@@ -195,6 +195,50 @@ async def delete_subscription_plan(
     return {"success": True, "data": res}
 
 
+@router.post("/subscriptions/plans/bulk-action")
+async def bulk_action_plans(
+    payload: Dict[str, Any],
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.subscriptions.manage")),
+):
+    plan_ids = [str(p) for p in (payload.get("plan_ids") or []) if p]
+    action = str(payload.get("action") or "").strip().lower()
+    if not plan_ids or action not in ("activate", "deactivate", "delete"):
+        raise HTTPException(status_code=400, detail="plan_ids and valid action required")
+    results = []
+    for pid in plan_ids:
+        if action in ("activate", "deactivate"):
+            res = await call_sp("fn_platform_toggle_plan_status", "%s::UUID, %s::BOOLEAN", (pid, action == "activate")) or {}
+        else:
+            res = await call_sp("fn_platform_delete_plan", "%s::UUID", (pid,)) or {}
+        results.append({"plan_id": pid, **res})
+    await record_platform_audit(actor, f"PLANS_BULK_{action.upper()}", "subscription_plans", None, request=request, metadata={"plan_ids": plan_ids})
+    return {"success": True, "data": {"results": results}}
+
+
+@router.post("/subscriptions/bulk-action")
+async def bulk_action_subscriptions(
+    payload: Dict[str, Any],
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.subscriptions.manage")),
+):
+    school_ids = [str(s) for s in (payload.get("school_ids") or []) if s]
+    action = str(payload.get("action") or "").strip().lower()
+    reason = str(payload.get("reason") or f"Bulk subscription {action}")
+    if not school_ids or action not in ("activate", "suspend", "extend_trial"):
+        raise HTTPException(status_code=400, detail="school_ids and valid action required")
+    results = []
+    for sid in school_ids:
+        enforce_platform_school_scope(actor, sid)
+        if action == "extend_trial":
+            res = await call_sp("fn_platform_extend_school_trial", "%s::UUID, %s::INT, %s, %s::UUID", (sid, 14, reason, actor["id"])) or {}
+        else:
+            res = await call_sp("fn_platform_change_school_subscription", "%s::UUID, %s, %s, %s, %s, %s::UUID", (sid, action, None, None, reason, actor["id"])) or {}
+        results.append({"school_id": sid, **res})
+    await record_platform_audit(actor, f"SUBSCRIPTIONS_BULK_{action.upper()}", "school_subscriptions", None, reason=reason, request=request, metadata={"school_ids": school_ids})
+    return {"success": True, "data": {"results": results}}
+
+
 @router.post("/subscriptions/{school_id}/transition")
 async def transition_school_subscription(
     school_id: str,
@@ -345,6 +389,42 @@ async def send_invoice_dunning_reminder(
         raise HTTPException(status_code=404, detail=(res or {}).get("error", "Invoice not found"))
     await record_platform_audit(actor, "INVOICE_DUNNING_REMINDER_SENT", "subscription_invoices", invoice_id, request=request)
     return {"success": True, "data": res}
+
+
+@router.delete("/billing/invoices/{invoice_id}")
+async def delete_void_invoice(
+    invoice_id: str,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.billing.manage")),
+):
+    await exec_sql("DELETE FROM public.subscription_invoices WHERE id = %s::UUID; DELETE FROM public.partner_invoices WHERE id = %s::UUID;", (invoice_id, invoice_id), fetch=False)
+    await record_platform_audit(actor, "INVOICE_DELETED", "subscription_invoices", invoice_id, request=request)
+    return {"success": True}
+
+
+@router.post("/billing/invoices/bulk-action")
+async def bulk_action_invoices(
+    payload: Dict[str, Any],
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.billing.manage")),
+):
+    invoice_ids = [str(i) for i in (payload.get("invoice_ids") or []) if i]
+    action = str(payload.get("action") or "").strip().lower()
+    if not invoice_ids or action not in ("mark_paid", "void", "remind", "delete"):
+        raise HTTPException(status_code=400, detail="invoice_ids and valid action required")
+    results = []
+    for iid in invoice_ids:
+        if action in ("mark_paid", "void"):
+            st = "paid" if action == "mark_paid" else "void"
+            res = await call_sp("fn_platform_update_invoice_status", "%s::UUID, %s, %s", (iid, st, f"Bulk {st}")) or {}
+        elif action == "remind":
+            res = await call_sp("fn_platform_send_invoice_dunning_reminder", "%s::UUID, %s::UUID", (iid, actor["id"])) or {}
+        else:
+            await exec_sql("DELETE FROM public.subscription_invoices WHERE id = %s::UUID; DELETE FROM public.partner_invoices WHERE id = %s::UUID;", (iid, iid), fetch=False)
+            res = {"success": True}
+        results.append({"invoice_id": iid, **res})
+    await record_platform_audit(actor, f"INVOICES_BULK_{action.upper()}", "subscription_invoices", None, request=request, metadata={"invoice_ids": invoice_ids})
+    return {"success": True, "data": {"results": results}}
 
 
 @router.get("/billing/export")

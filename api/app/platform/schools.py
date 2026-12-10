@@ -494,6 +494,75 @@ async def bulk_transition_school_status(
     return {"success": True, "data": {"results": results}}
 
 
+@router.post("/partners/bulk-delete")
+@router.post("/schools/bulk-delete")
+async def bulk_delete_partners(
+    payload: Dict[str, Any],
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.schools.suspend")),
+):
+    school_ids = [str(s) for s in (payload.get("school_ids") or payload.get("partner_ids") or []) if s]
+    if not school_ids:
+        raise HTTPException(status_code=400, detail="Select at least one partner")
+    results = []
+    for sid in school_ids:
+        enforce_platform_school_scope(actor, sid)
+        res = await call_sp("fn_platform_soft_delete_school", "%s::UUID, %s::UUID", (sid, actor["id"])) or {}
+        results.append({"school_id": sid, **res})
+    await sync_nginx_portal_map() if "sync_nginx_portal_map" in globals() else None
+    await record_platform_audit(
+        actor,
+        "PARTNER_BULK_DELETED",
+        "schools",
+        None,
+        reason=str(payload.get("reason") or "Bulk partner offboarding"),
+        request=request,
+        metadata={"school_ids": school_ids},
+    )
+    return {"success": True, "data": {"results": results, "deleted_count": sum(1 for r in results if r.get("success"))}}
+
+
+@router.post("/partners/bulk-plan")
+@router.post("/schools/bulk-plan")
+async def bulk_assign_partner_plan(
+    payload: Dict[str, Any],
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.subscriptions.manage")),
+):
+    school_ids = [str(s) for s in (payload.get("school_ids") or payload.get("partner_ids") or []) if s]
+    plan_code = str(payload.get("plan_code") or "").strip()
+    billing_cycle = str(payload.get("billing_cycle") or "monthly").strip()
+    reason = str(payload.get("reason") or f"Bulk plan update to {plan_code}")
+    if not school_ids or not plan_code:
+        raise HTTPException(status_code=400, detail="school_ids and plan_code are required")
+    results = []
+    for sid in school_ids:
+        enforce_platform_school_scope(actor, sid)
+        res = await call_sp(
+            "fn_platform_change_school_subscription",
+            "%s::UUID, %s, %s, %s, %s, %s::UUID",
+            (sid, "change_plan", plan_code, billing_cycle, reason, actor["id"]),
+        ) or {}
+        results.append({"school_id": sid, **res})
+    await record_platform_audit(actor, "PARTNER_BULK_PLAN", "school_subscriptions", None, reason=reason, request=request, metadata={"school_ids": school_ids, "plan_code": plan_code})
+    return {"success": True, "data": {"results": results}}
+
+
+@router.delete("/partners/{school_id}")
+@router.delete("/schools/{school_id}")
+async def soft_delete_partner(
+    school_id: str,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.schools.suspend")),
+):
+    enforce_platform_school_scope(actor, school_id)
+    res = await call_sp("fn_platform_soft_delete_school", "%s::UUID, %s::UUID", (school_id, actor["id"])) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=400, detail=res.get("error") or "Failed to delete partner")
+    await record_platform_audit(actor, "PARTNER_DELETED", "schools", school_id, target_school_id=school_id, request=request)
+    return {"success": True, "data": res}
+
+
 @router.get("/partner-users")
 @router.get("/school-users")
 async def list_school_users_overview(

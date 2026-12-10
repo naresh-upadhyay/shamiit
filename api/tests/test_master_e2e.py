@@ -483,4 +483,122 @@ def test_company_partner_control_plane_and_custom_domain_portal_e2e():
         assert len(sess.json()["data"]["permission_definitions"]) >= 10
 
 
+def test_unified_lookups_and_bulk_crud_endpoints():
+    with TestClient(app) as client:
+        # 1. Public lookup endpoint (allowlisted)
+        pub_lkp = client.get("/api/public/lookups/COMPANY_INQUIRY_TYPE")
+        assert pub_lkp.status_code == 200, pub_lkp.text
+        vals = pub_lkp.json()["data"]["values"]
+        assert any(v["code"] == "partnership" for v in vals)
+        assert client.get("/api/public/lookups/VAULT_SECRET_TYPE").status_code in (403, 404)
+
+        owner = _login(client, "owner@shamiit.com", "ShamiitOwner#2026!")
+        hdr = {"Authorization": f"Bearer {owner['token']}"}
+
+        # 2. Unified lookup code check (014 migration seeds + compat alias)
+        for code in ["PARTNER_REGION", "DOMAIN_DNS_STATUS", "TICKET_CATEGORY", "VAULT_SCOPE"]:
+            r = client.get(f"/api/platform/compat/lookups/code/{code}", headers=hdr)
+            assert r.status_code == 200 and len(r.json()["data"]) >= 2, f"Missing lookup {code}: {r.text}"
+
+        # 3. Create temp partner, bulk-plan, bulk-status, soft-delete, clean up
+        slug = secrets.token_hex(3)
+        reg = client.post(
+            "/api/platform/partners/register",
+            headers=hdr,
+            json={
+                "name": f"Bulk Test Partner {slug}",
+                "board": "IN-WEST",
+                "admin_name": "Bulk Tester",
+                "admin_email": f"bulk.{slug}@example.org",
+                "plan_code": "growth_partner",
+                "billing_cycle": "monthly",
+            },
+        )
+        assert reg.status_code == 200, reg.text
+        pid = reg.json()["data"]["partner_id"]
+
+        bp = client.post(
+            "/api/platform/partners/bulk-plan",
+            headers=hdr,
+            json={"school_ids": [pid], "plan_code": "enterprise_partner", "billing_cycle": "yearly"},
+        )
+        assert bp.status_code == 200, bp.text
+
+        bd = client.post(
+            "/api/platform/partners/bulk-delete",
+            headers=hdr,
+            json={"school_ids": [pid], "reason": "E2E cleanup"},
+        )
+        assert bd.status_code == 200 and bd.json()["data"]["deleted_count"] == 1, bd.text
+
+        # 4. Bulk Domain CRUD + sync
+        d_res = client.post(
+            "/api/platform/domains/bulk-action",
+            headers=hdr,
+            json={"domain_ids": ["00000000-0000-0000-0000-000000000000"], "action": "disable_https"},
+        )
+        assert d_res.status_code == 200, d_res.text
+
+        # 5. Bulk Plans / Invoices / Sessions / Data Storage / Tickets / Gateway / Vault / Announcements
+        sub_plans = client.get("/api/platform/subscriptions", headers=hdr).json()["data"]["plans"]
+        assert len(sub_plans) >= 2
+        plan_res = client.post(
+            "/api/platform/subscriptions/plans/bulk-action",
+            headers=hdr,
+            json={"plan_ids": [sub_plans[0]["id"]], "action": "activate"},
+        )
+        assert plan_res.status_code == 200, plan_res.text
+
+        # Create temp announcement -> bulk publish -> bulk delete
+        ann = client.post(
+            "/api/platform/compat/admin-announcements",
+            headers=hdr,
+            json={"title": f"E2E Notice {slug}", "description": "Testing bulk notice", "status": "draft", "priority": "low"},
+        )
+        assert ann.status_code == 200, ann.text
+        aid = ann.json()["data"]["id"]
+        assert client.post(
+            "/api/platform/compat/admin-announcements/bulk-action",
+            headers=hdr,
+            json={"announcement_ids": [aid], "action": "publish"},
+        ).status_code == 200
+        assert client.post(
+            "/api/platform/compat/admin-announcements/bulk-action",
+            headers=hdr,
+            json={"announcement_ids": [aid], "action": "delete"},
+        ).status_code == 200
+
+        # Create temp API gateway route -> bulk enable -> delete
+        gw_prefix = f"/api/e2e-{slug}"
+        assert client.post(
+            "/api/platform/compat/admin-schools/gateway/configs",
+            headers=hdr,
+            json={"path_prefix": gw_prefix, "api_name": "E2E API", "category": "Others", "version": "v1.0", "is_active": False},
+        ).status_code == 200
+        assert client.post(
+            "/api/platform/compat/admin-schools/gateway/configs/bulk-action",
+            headers=hdr,
+            json={"path_prefixes": [gw_prefix], "action": "enable"},
+        ).status_code == 200
+        assert client.delete(
+            f"/api/platform/compat/admin-schools/gateway/configs/{gw_prefix.lstrip('/')}",
+            headers=hdr,
+        ).status_code == 200
+
+        # Create temp vault secret -> bulk activate -> bulk delete
+        sec = client.post(
+            "/api/platform/compat/admin-vault/secrets",
+            headers=hdr,
+            json={"name": f"E2E_SEC_{slug}", "value": "secret-val-123", "path": "secret/data/e2e", "secret_type": "API Key"},
+        )
+        assert sec.status_code == 200, sec.text
+        sid = sec.json()["data"]["id"]
+        assert client.post(
+            "/api/platform/compat/admin-vault/secrets/bulk-action",
+            headers=hdr,
+            json={"secret_ids": [sid], "action": "delete"},
+        ).status_code == 200
+
+
+
 

@@ -6,6 +6,7 @@ import 'package:shamiit_core/shamiit_core.dart';
 
 
 
+import '../platform_providers.dart';
 import 'platform_compliance_dialogs.dart';
 import 'platform_school_detail_dialogs.dart';
 
@@ -43,7 +44,7 @@ class _PlatformSubscriptionsScreenState
   // Interactive UI controls
   String _planCatalogFilter = 'all'; // all | erp | mail
   bool _showYearlyPricing = true;
-  bool _showComparisonMatrix = false;
+  String _plansViewMode = 'grid'; // grid | cards | matrix
   int _billingSubView = 0; // 0: Invoices, 1: Payments & Webhooks
   String? _schoolFilterId;
   String? _planFilterCode;
@@ -376,7 +377,11 @@ class _PlatformSubscriptionsScreenState
 
   Future<void> _recordManualPayment(Map<String, dynamic> inv) async {
     final refCtrl = TextEditingController();
-    String gateway = 'bank_transfer';
+    final gwLookup = ref.read(platformLookupsProvider).optionsFor('PAYMENT_GATEWAY');
+    final gwItems = gwLookup.isNotEmpty
+        ? gwLookup.map((e) => e.code).toList()
+        : ['bank_transfer', 'upi', 'razorpay', 'manual'];
+    String gateway = gwItems.first;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -392,7 +397,7 @@ class _PlatformSubscriptionsScreenState
                   AppSearchableDropdown<String>(
                     label: 'Payment Channel',
                     value: gateway,
-                    items: const ['bank_transfer', 'upi', 'razorpay', 'manual'],
+                    items: gwItems,
                     itemLabel: (g) => g.replaceAll('_', ' ').toUpperCase(),
                     compact: false,
                     pinAllOption: false,
@@ -451,6 +456,94 @@ class _PlatformSubscriptionsScreenState
     try {
       await ApiService().patch('/platform/billing/invoices/${inv['id']}/status', {'status': status});
       if (mounted) showPlatformToast(context, 'Invoice ${inv['invoice_number']} marked $status.');
+      await _load();
+    } catch (e) {
+      if (mounted) showPlatformToast(context, e.toString(), isError: true);
+    }
+  }
+
+  Future<void> _deleteInvoice(Map<String, dynamic> inv) async {
+    final ok = await showPlatformConfirmDialog(
+      context,
+      title: 'Delete Invoice ${inv['invoice_number']}?',
+      message: 'Permanently remove this invoice from billing history?',
+      confirmLabel: 'Delete Invoice',
+      confirmColor: const Color(0xFFEF4444),
+    );
+    if (!ok) return;
+    try {
+      await ApiService().delete('/platform/billing/invoices/${inv['id']}');
+      if (mounted) showPlatformToast(context, 'Invoice deleted.');
+      await _load();
+    } catch (e) {
+      if (mounted) showPlatformToast(context, e.toString(), isError: true);
+    }
+  }
+
+  Future<void> _bulkPlansAction(List<Map<String, dynamic>> selected, String action) async {
+    if (selected.isEmpty) return;
+    if (action == 'delete') {
+      final ok = await showPlatformConfirmDialog(
+        context,
+        title: 'Delete ${selected.length} Plan(s)?',
+        message: 'Only unused plans without active partner subscriptions can be deleted.',
+        confirmLabel: 'Delete Plans',
+        confirmColor: const Color(0xFFEF4444),
+      );
+      if (!ok) return;
+    }
+    try {
+      await ApiService().post('/platform/subscriptions/plans/bulk-action', {
+        'plan_ids': selected.map((e) => e['id']).toList(),
+        'action': action,
+      });
+      if (mounted) showPlatformToast(context, 'Bulk plan "$action" completed.');
+      await _load();
+    } catch (e) {
+      if (mounted) showPlatformToast(context, e.toString(), isError: true);
+    }
+  }
+
+  Future<void> _bulkSubsAction(List<Map<String, dynamic>> selected, String action) async {
+    if (selected.isEmpty) return;
+    final ok = await showPlatformConfirmDialog(
+      context,
+      title: '${action.replaceAll('_', ' ').toUpperCase()} (${selected.length} Subscriptions)?',
+      message: 'Apply "$action" across all selected partner subscriptions?',
+      confirmLabel: 'Confirm',
+      confirmColor: action == 'suspend' ? const Color(0xFFEF4444) : const Color(0xFF10B981),
+    );
+    if (!ok) return;
+    try {
+      await ApiService().post('/platform/subscriptions/bulk-action', {
+        'school_ids': selected.map((e) => e['school_id'] ?? e['id']).toList(),
+        'action': action,
+      });
+      if (mounted) showPlatformToast(context, 'Updated ${selected.length} subscription(s).');
+      await _load();
+    } catch (e) {
+      if (mounted) showPlatformToast(context, e.toString(), isError: true);
+    }
+  }
+
+  Future<void> _bulkInvoicesAction(List<Map<String, dynamic>> selected, String action) async {
+    if (selected.isEmpty) return;
+    if (action == 'delete' || action == 'void') {
+      final ok = await showPlatformConfirmDialog(
+        context,
+        title: '${action == 'delete' ? 'Delete' : 'Void'} ${selected.length} Invoice(s)?',
+        message: 'This action updates or deletes the selected GST invoices.',
+        confirmLabel: action == 'delete' ? 'Delete Selected' : 'Void Selected',
+        confirmColor: const Color(0xFFEF4444),
+      );
+      if (!ok) return;
+    }
+    try {
+      await ApiService().post('/platform/billing/invoices/bulk-action', {
+        'invoice_ids': selected.map((e) => e['id']).toList(),
+        'action': action,
+      });
+      if (mounted) showPlatformToast(context, 'Applied "${action.replaceAll('_', ' ')}" to ${selected.length} invoice(s).');
       await _load();
     } catch (e) {
       if (mounted) showPlatformToast(context, e.toString(), isError: true);
@@ -666,9 +759,19 @@ class _PlatformSubscriptionsScreenState
                   onSelected: (v) => setState(() => _showYearlyPricing = v),
                 ),
                 ChoiceChip(
-                  selected: _showComparisonMatrix,
-                  label: Text(_showComparisonMatrix ? 'Matrix View' : 'Pricing Cards View'),
-                  onSelected: (v) => setState(() => _showComparisonMatrix = !_showComparisonMatrix),
+                  selected: _plansViewMode == 'grid',
+                  label: const Text('Grid View'),
+                  onSelected: (_) => setState(() => _plansViewMode = 'grid'),
+                ),
+                ChoiceChip(
+                  selected: _plansViewMode == 'cards',
+                  label: const Text('Cards View'),
+                  onSelected: (_) => setState(() => _plansViewMode = 'cards'),
+                ),
+                ChoiceChip(
+                  selected: _plansViewMode == 'matrix',
+                  label: const Text('Matrix View'),
+                  onSelected: (_) => setState(() => _plansViewMode = 'matrix'),
                 ),
               ],
             ),
@@ -676,21 +779,130 @@ class _PlatformSubscriptionsScreenState
         ),
         const SizedBox(height: 12),
         Expanded(
-          child: SingleChildScrollView(
-            child: _showComparisonMatrix
-                ? _buildPlanComparisonMatrix(visiblePlans, isDark, primary)
-                : LayoutBuilder(
-                    builder: (ctx, c) {
-                      final cols = c.maxWidth >= 1060 ? 3 : (c.maxWidth >= 680 ? 2 : 1);
-                      final w = cols == 1 ? c.maxWidth : (c.maxWidth - (cols - 1) * 14) / cols;
-                      return Wrap(
-                        spacing: 14,
-                        runSpacing: 14,
-                        children: visiblePlans.map((p) => _buildPricingTierCard(p, w, isDark, primary)).toList(),
-                      );
-                    },
-                  ),
-          ),
+          child: _plansViewMode == 'grid'
+              ? AzureGrid<Map<String, dynamic>>(
+                  title: 'Partner Licensing Plans (${visiblePlans.length})',
+                  items: visiblePlans,
+                  itemKey: (p) => '${p['id'] ?? p['code']}',
+                  enableSelection: true,
+                  loading: _loading,
+                  onRefresh: _load,
+                  searchMatcher: (p) => '${p['name']} ${p['code']} ${p['plan_type']} ${p['description']}',
+                  extraCommandActions: [
+                    PlatformPageHeader.primaryButton(
+                      onPressed: () => _openPlanDialog(),
+                      icon: Icons.add_rounded,
+                      label: 'Create Plan',
+                    ),
+                  ],
+                  bulkActions: (bCtx, selected) => [
+                    PlatformPageHeader.secondaryButton(
+                      context: bCtx,
+                      onPressed: () => _bulkPlansAction(selected, 'activate'),
+                      icon: Icons.check_circle_outline,
+                      label: 'Activate (${selected.length})',
+                    ),
+                    PlatformPageHeader.secondaryButton(
+                      context: bCtx,
+                      onPressed: () => _bulkPlansAction(selected, 'deactivate'),
+                      icon: Icons.pause_circle_outline,
+                      label: 'Pause (${selected.length})',
+                    ),
+                    PlatformPageHeader.primaryButton(
+                      onPressed: () => _bulkPlansAction(selected, 'delete'),
+                      icon: Icons.delete_outline,
+                      label: 'Delete (${selected.length})',
+                      color: const Color(0xFFEF4444),
+                    ),
+                  ],
+                  columns: [
+                    AzureGridColumn(
+                      label: 'Plan Tier',
+                      width: 210,
+                      compare: (a, b) => '${a['name']}'.compareTo('${b['name']}'),
+                      cellBuilder: (p) => Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text('${p['name']}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                          Text('${p['code']} • ${'${p['plan_type'] ?? 'erp'}'.toUpperCase()}',
+                              style: GoogleFonts.jetBrainsMono(fontSize: 11, color: primary)),
+                        ],
+                      ),
+                    ),
+                    AzureGridColumn(
+                      label: 'Monthly / Yearly',
+                      width: 175,
+                      cellBuilder: (p) => Text(
+                        '${formatInr(p['price_per_month'] as num?)} / ${formatInr(p['price_per_year'] as num?)}',
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    AzureGridColumn(
+                      label: 'Max Schools / Seats',
+                      width: 165,
+                      cellBuilder: (p) => Text('${p['max_schools'] ?? 25} schools • ${p['max_students'] ?? 15000} seats'),
+                    ),
+                    AzureGridColumn(
+                      label: 'Partners',
+                      width: 90,
+                      cellBuilder: (p) => Text('${p['schools_count'] ?? 0}'),
+                    ),
+                    AzureGridColumn(
+                      label: 'Status',
+                      width: 110,
+                      cellBuilder: (p) => PlatformStatusBadge(p['is_active'] != false ? 'active' : 'suspended'),
+                    ),
+                    AzureGridColumn(
+                      label: 'Actions',
+                      width: 165,
+                      cellBuilder: (p) {
+                        final active = p['is_active'] != false;
+                        return Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              tooltip: 'Edit Plan',
+                              icon: const Icon(Icons.edit_outlined, size: 17),
+                              onPressed: () => _openPlanDialog(existing: p),
+                            ),
+                            IconButton(
+                              tooltip: 'Clone Plan',
+                              icon: const Icon(Icons.copy_rounded, size: 17),
+                              onPressed: () => _clonePlan(p),
+                            ),
+                            IconButton(
+                              tooltip: active ? 'Pause Plan' : 'Activate Plan',
+                              icon: Icon(active ? Icons.pause_circle_outline : Icons.play_circle_outline, size: 17),
+                              onPressed: () => _togglePlanStatus(p),
+                            ),
+                            IconButton(
+                              tooltip: 'Delete Unused Plan',
+                              icon: const Icon(Icons.delete_outline, size: 17, color: Color(0xFFEF4444)),
+                              onPressed: () => _deletePlan(p),
+                            ),
+                          ],
+                        );
+                      },
+                    ),
+                  ],
+                  mobileCardBuilder: (mCtx, p) => _buildPricingTierCard(p, MediaQuery.sizeOf(mCtx).width - 40, isDark, primary),
+                )
+              : SingleChildScrollView(
+                  child: _plansViewMode == 'matrix'
+                      ? _buildPlanComparisonMatrix(visiblePlans, isDark, primary)
+                      : LayoutBuilder(
+                          builder: (ctx, c) {
+                            final cols = c.maxWidth >= 1060 ? 3 : (c.maxWidth >= 680 ? 2 : 1);
+                            final w = cols == 1 ? c.maxWidth : (c.maxWidth - (cols - 1) * 14) / cols;
+                            return Wrap(
+                              spacing: 14,
+                              runSpacing: 14,
+                              children: visiblePlans.map((p) => _buildPricingTierCard(p, w, isDark, primary)).toList(),
+                            );
+                          },
+                        ),
+                ),
         ),
       ],
     );
@@ -861,9 +1073,15 @@ class _PlatformSubscriptionsScreenState
   }
 
   Widget _buildSchoolSubscriptionsTab(List<Map<String, dynamic>> filteredSubs, bool isDark, Color primary) {
+    final lookups = ref.watch(platformLookupsProvider);
+    final statusOpts = lookups.optionsFor('SCHOOL_STATUS').map((e) => e.code).toList();
+    final cycleOpts = lookups.optionsFor('BILLING_CYCLE').map((e) => e.code).toList();
+
     return AzureGrid<Map<String, dynamic>>(
       title: 'Partner Subscriptions & License Health (${filteredSubs.length})',
       items: filteredSubs,
+      itemKey: (s) => '${s['school_id'] ?? s['id']}',
+      enableSelection: true,
       onRefresh: _load,
       onSortChanged: (colIdx, sortKey, asc) {
         if (sortKey != null) {
@@ -879,13 +1097,37 @@ class _PlatformSubscriptionsScreenState
       filters: [
         AzureGridFilter<Map<String, dynamic>>(
           label: 'Status',
-          options: const ['active', 'trial', 'grace_period', 'suspended', 'expired'],
-          filterFn: (s, opt) => '${s['status']}'.toLowerCase() == opt,
+          options: statusOpts.isNotEmpty
+              ? statusOpts
+              : const ['active', 'trial', 'grace_period', 'suspended', 'expired'],
+          filterFn: (s, opt) => '${s['status']}'.toLowerCase() == opt.toLowerCase(),
         ),
         AzureGridFilter<Map<String, dynamic>>(
           label: 'Cycle',
-          options: const ['monthly', 'yearly', 'trial'],
-          filterFn: (s, opt) => '${s['billing_cycle']}'.toLowerCase() == opt,
+          options: cycleOpts.isNotEmpty
+              ? cycleOpts
+              : const ['monthly', 'yearly', 'trial'],
+          filterFn: (s, opt) => '${s['billing_cycle']}'.toLowerCase() == opt.toLowerCase(),
+        ),
+      ],
+      bulkActions: (bCtx, selected) => [
+        PlatformPageHeader.secondaryButton(
+          context: bCtx,
+          onPressed: () => _bulkSubsAction(selected, 'activate'),
+          icon: Icons.check_circle_outline,
+          label: 'Activate (${selected.length})',
+        ),
+        PlatformPageHeader.secondaryButton(
+          context: bCtx,
+          onPressed: () => _bulkSubsAction(selected, 'extend_trial'),
+          icon: Icons.more_time_rounded,
+          label: 'Extend Trial +14d',
+        ),
+        PlatformPageHeader.primaryButton(
+          onPressed: () => _bulkSubsAction(selected, 'suspend'),
+          icon: Icons.pause_circle_outline,
+          label: 'Suspend (${selected.length})',
+          color: const Color(0xFFEF4444),
         ),
       ],
       columns: [
@@ -992,6 +1234,8 @@ class _PlatformSubscriptionsScreenState
   }
 
   Widget _buildBillingTab(List<Map<String, dynamic>> filteredInvoices, List<Map<String, dynamic>> filteredPayments, bool isDark, Color primary) {
+    final lookups = ref.watch(platformLookupsProvider);
+    final invStatusOpts = lookups.optionsFor('INVOICE_STATUS').map((e) => e.code).toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1009,6 +1253,8 @@ class _PlatformSubscriptionsScreenState
               ? AzureGrid<Map<String, dynamic>>(
                   title: 'GST Subscription Invoices & Overdue Dunning Queue',
                   items: filteredInvoices,
+                  itemKey: (i) => '${i['id'] ?? i['invoice_number']}',
+                  enableSelection: true,
                   onRefresh: _load,
                   onSortChanged: (colIdx, sortKey, asc) {
                     if (sortKey != null) {
@@ -1024,8 +1270,36 @@ class _PlatformSubscriptionsScreenState
                   filters: [
                     AzureGridFilter<Map<String, dynamic>>(
                       label: 'Status',
-                      options: const ['issued', 'paid', 'overdue', 'void', 'draft'],
-                      filterFn: (i, opt) => '${i['status']}'.toLowerCase() == opt,
+                      options: invStatusOpts.isNotEmpty
+                          ? invStatusOpts
+                          : const ['issued', 'paid', 'overdue', 'void', 'draft'],
+                      filterFn: (i, opt) => '${i['status']}'.toLowerCase() == opt.toLowerCase(),
+                    ),
+                  ],
+                  bulkActions: (bCtx, selected) => [
+                    PlatformPageHeader.secondaryButton(
+                      context: bCtx,
+                      onPressed: () => _bulkInvoicesAction(selected, 'mark_paid'),
+                      icon: Icons.payments_outlined,
+                      label: 'Mark Paid (${selected.length})',
+                    ),
+                    PlatformPageHeader.secondaryButton(
+                      context: bCtx,
+                      onPressed: () => _bulkInvoicesAction(selected, 'remind'),
+                      icon: Icons.notifications_active_outlined,
+                      label: 'Remind',
+                    ),
+                    PlatformPageHeader.secondaryButton(
+                      context: bCtx,
+                      onPressed: () => _bulkInvoicesAction(selected, 'void'),
+                      icon: Icons.block_rounded,
+                      label: 'Void',
+                    ),
+                    PlatformPageHeader.primaryButton(
+                      onPressed: () => _bulkInvoicesAction(selected, 'delete'),
+                      icon: Icons.delete_outline,
+                      label: 'Delete (${selected.length})',
+                      color: const Color(0xFFEF4444),
                     ),
                   ],
                   extraCommandActions: [
@@ -1081,6 +1355,11 @@ class _PlatformSubscriptionsScreenState
                                 icon: const Icon(Icons.block_rounded, size: 18, color: Colors.grey),
                                 onPressed: () => _setInvoiceStatus(i, 'void'),
                               ),
+                            IconButton(
+                              tooltip: 'Delete Invoice',
+                              icon: const Icon(Icons.delete_outline, size: 18, color: Color(0xFFEF4444)),
+                              onPressed: () => _deleteInvoice(i),
+                            ),
                           ],
                         );
                       },

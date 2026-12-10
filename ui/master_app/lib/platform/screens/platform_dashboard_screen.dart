@@ -5,6 +5,8 @@ import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shamiit_core/shamiit_core.dart';
 
+import '../platform_providers.dart';
+
 
 class PlatformDashboardScreen extends ConsumerStatefulWidget {
   const PlatformDashboardScreen({super.key});
@@ -20,7 +22,6 @@ class _PlatformDashboardScreenState extends ConsumerState<PlatformDashboardScree
   int _days = 30;
   String _sortBy = 'schools_managed';
   String _sortOrder = 'DESC';
-  int? _sortColumnIndex = 4;
 
   @override
   void initState() {
@@ -28,17 +29,30 @@ class _PlatformDashboardScreenState extends ConsumerState<PlatformDashboardScree
     _load();
   }
 
-  void _onSortSchools(String col, int colIdx, bool asc) {
-    setState(() {
-      if (_sortBy == col) {
-        _sortOrder = _sortOrder == 'ASC' ? 'DESC' : 'ASC';
-      } else {
-        _sortBy = col;
-        _sortOrder = asc ? 'ASC' : 'DESC';
-      }
-      _sortColumnIndex = colIdx;
-    });
-    _load();
+  Future<void> _bulkDashboardPartnerAction(
+    List<Map<String, dynamic>> selected,
+    String action,
+  ) async {
+    if (selected.isEmpty) return;
+    final ok = await showPlatformConfirmDialog(
+      context,
+      title: '${action == 'activate' ? 'Activate' : 'Suspend'} ${selected.length} Partner(s)?',
+      message: 'Update partner portal status for the selected organizations.',
+      confirmLabel: action == 'activate' ? 'Activate Selected' : 'Suspend Selected',
+      confirmColor: action == 'activate' ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+    );
+    if (!ok) return;
+    try {
+      await ApiService().post('/platform/partners/bulk-status', {
+        'school_ids': selected.map((e) => e['id']).toList(),
+        'action': action,
+        'reason': 'Bulk $action from Executive Dashboard',
+      });
+      if (mounted) showPlatformToast(context, 'Updated ${selected.length} partner(s).');
+      _load();
+    } catch (e) {
+      if (mounted) showPlatformToast(context, e.toString(), isError: true);
+    }
   }
 
   Future<void> _load() async {
@@ -466,44 +480,137 @@ class _PlatformDashboardScreenState extends ConsumerState<PlatformDashboardScree
             }),
             const SizedBox(height: 18),
 
-            // Partner Ecosystem Portfolio + Recent Activity
-            PlatformSectionCard(
-              title: 'Partner Ecosystem Portfolio',
-              subtitle: 'Managed institutes quota utilization, student seats, monthly fee, and health across all B2B partners',
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: DataTable(
-                  showCheckboxColumn: false,
-                  sortColumnIndex: _sortColumnIndex,
-                  sortAscending: _sortOrder == 'ASC',
-                  columns: [
-                    DataColumn(label: const Text('Partner Organization'), onSort: (i, asc) => _onSortSchools('name', i, asc)),
-                    DataColumn(label: const Text('Code'), onSort: (i, asc) => _onSortSchools('partner_code', i, asc)),
-                    DataColumn(label: const Text('Status'), onSort: (i, asc) => _onSortSchools('subscription_status', i, asc)),
-                    DataColumn(label: const Text('Plan'), onSort: (i, asc) => _onSortSchools('subscription_tier', i, asc)),
-                    DataColumn(label: const Text('Schools / Quota'), numeric: true, onSort: (i, asc) => _onSortSchools('schools_managed', i, asc)),
-                    DataColumn(label: const Text('Students'), numeric: true, onSort: (i, asc) => _onSortSchools('students', i, asc)),
-                    DataColumn(label: const Text('Base MRR'), numeric: true, onSort: (i, asc) => _onSortSchools('monthly_base_fee', i, asc)),
-                    DataColumn(label: const Text('Storage (MB)'), numeric: true, onSort: (i, asc) => _onSortSchools('storage_mb', i, asc)),
-                  ],
-                  rows: schoolComparison.map((s) {
-                    return DataRow(
-                      onSelectChanged: (_) => context.go('/platform/schools/${s['id']}'),
-                      cells: [
-                        DataCell(Text('${s['company_name'] ?? s['name']}', style: const TextStyle(fontWeight: FontWeight.w600))),
-                        DataCell(Text('${s['partner_code'] ?? s['school_code'] ?? '-'}')),
-                        DataCell(PlatformStatusBadge('${s['subscription_status'] ?? 'active'}')),
-                        DataCell(Text('${s['subscription_tier'] ?? '-'}'.replaceAll('_', ' ').toUpperCase())),
-                        DataCell(Text('${s['schools_managed'] ?? s['teachers'] ?? 0} / ${s['max_schools_quota'] ?? 25}')),
-                        DataCell(Text('${s['students'] ?? 0}')),
-                        DataCell(Text(formatInr(s['monthly_base_fee'] as num?))),
-                        DataCell(Text('${s['storage_mb'] ?? 0}')),
-                      ],
-                    );
-                  }).toList(),
+            // Partner Ecosystem Portfolio (AzureGrid + Bulk Actions + Filters)
+            Builder(builder: (ctx) {
+              final lookups = ref.watch(platformLookupsProvider);
+              final statusOpts = lookups.optionsFor('SCHOOL_STATUS').map((e) => e.code).toList();
+              final tierOpts = schoolComparison
+                  .map((s) => '${s['subscription_tier'] ?? ''}'.trim())
+                  .where((t) => t.isNotEmpty)
+                  .toSet()
+                  .toList();
+              return SizedBox(
+                height: 460,
+                child: AzureGrid<Map<String, dynamic>>(
+                  title: 'Partner Ecosystem Portfolio',
+                  items: schoolComparison.map((e) => Map<String, dynamic>.from(e)).toList(),
+                itemKey: (s) => '${s['id'] ?? s['partner_code'] ?? s['school_code']}',
+                enableSelection: true,
+                loading: _loading,
+                onRefresh: _load,
+                onRowTap: (s) => context.go('/platform/schools/${s['id']}'),
+                onSortChanged: (colIdx, sortKey, asc) {
+                  if (sortKey != null) {
+                    setState(() {
+                      _sortBy = sortKey;
+                      _sortOrder = asc ? 'ASC' : 'DESC';
+                    });
+                    _load();
+                  }
+                },
+                searchMatcher: (s) =>
+                    '${s['company_name'] ?? s['name']} ${s['partner_code'] ?? s['school_code'] ?? ''} ${s['subscription_tier'] ?? ''} ${s['subscription_status'] ?? ''}',
+                filters: [
+                  AzureGridFilter<Map<String, dynamic>>(
+                    label: 'Status',
+                    options: statusOpts.isNotEmpty
+                        ? statusOpts
+                        : const ['active', 'trial', 'grace_period', 'suspended'],
+                    filterFn: (s, opt) =>
+                        '${s['subscription_status'] ?? s['status']}'.toLowerCase() == opt.toLowerCase(),
+                  ),
+                  if (tierOpts.isNotEmpty)
+                    AzureGridFilter<Map<String, dynamic>>(
+                      label: 'Plan',
+                      options: tierOpts,
+                      filterFn: (s, opt) =>
+                          '${s['subscription_tier'] ?? ''}'.toLowerCase() == opt.toLowerCase(),
+                    ),
+                ],
+                bulkActions: (bCtx, selected) => [
+                  PlatformPageHeader.secondaryButton(
+                    context: bCtx,
+                    onPressed: () => _bulkDashboardPartnerAction(selected, 'activate'),
+                    icon: Icons.check_circle_outline,
+                    label: 'Activate (${selected.length})',
+                  ),
+                  PlatformPageHeader.primaryButton(
+                    onPressed: () => _bulkDashboardPartnerAction(selected, 'suspend'),
+                    icon: Icons.pause_circle_outline,
+                    label: 'Suspend (${selected.length})',
+                    color: const Color(0xFFEF4444),
+                  ),
+                ],
+                columns: [
+                  AzureGridColumn(
+                    label: 'Partner Organization',
+                    sortKey: 'name',
+                    width: 220,
+                    cellBuilder: (s) => Text(
+                      '${s['company_name'] ?? s['name']}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                    ),
+                  ),
+                  AzureGridColumn(
+                    label: 'Code',
+                    sortKey: 'partner_code',
+                    width: 115,
+                    cellBuilder: (s) => Text('${s['partner_code'] ?? s['school_code'] ?? '-'}'),
+                  ),
+                  AzureGridColumn(
+                    label: 'Status',
+                    sortKey: 'subscription_status',
+                    width: 120,
+                    cellBuilder: (s) => PlatformStatusBadge('${s['subscription_status'] ?? 'active'}'),
+                  ),
+                  AzureGridColumn(
+                    label: 'Plan',
+                    sortKey: 'subscription_tier',
+                    width: 145,
+                    cellBuilder: (s) => Text('${s['subscription_tier'] ?? '-'}'.replaceAll('_', ' ').toUpperCase()),
+                  ),
+                  AzureGridColumn(
+                    label: 'Schools / Quota',
+                    sortKey: 'schools_managed',
+                    width: 130,
+                    cellBuilder: (s) => Text('${s['schools_managed'] ?? s['teachers'] ?? 0} / ${s['max_schools_quota'] ?? 25}'),
+                  ),
+                  AzureGridColumn(
+                    label: 'Students',
+                    sortKey: 'students',
+                    width: 95,
+                    cellBuilder: (s) => Text('${s['students'] ?? 0}'),
+                  ),
+                  AzureGridColumn(
+                    label: 'Base MRR',
+                    sortKey: 'monthly_base_fee',
+                    width: 120,
+                    cellBuilder: (s) => Text(formatInr(s['monthly_base_fee'] as num?)),
+                  ),
+                  AzureGridColumn(
+                    label: 'Storage (MB)',
+                    sortKey: 'storage_mb',
+                    width: 110,
+                    cellBuilder: (s) => Text('${s['storage_mb'] ?? 0}'),
+                  ),
+                ],
+                mobileCardBuilder: (mCtx, s) => Card(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  child: ListTile(
+                    title: Text('${s['company_name'] ?? s['name']}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                    subtitle: Text('${s['partner_code'] ?? ''} • ${s['schools_managed'] ?? 0}/${s['max_schools_quota'] ?? 25} schools'),
+                    trailing: PlatformStatusBadge('${s['subscription_status'] ?? 'active'}'),
+                    onTap: () => context.go('/platform/schools/${s['id']}'),
+                  ),
                 ),
-              ),
-            ),
+                ),
+              );
+            }),
             const SizedBox(height: 18),
             PlatformSectionCard(
               title: 'Recent Company & Partner Audit Timeline',

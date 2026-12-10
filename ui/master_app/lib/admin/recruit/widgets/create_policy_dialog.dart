@@ -1057,14 +1057,14 @@ class _CreatePolicyDialogState extends State<CreatePolicyDialog> with SingleTick
                     _contentController.text += '\n<h3>New Section</h3>\n<p>Enter text here...</p>\n';
                   },
                   icon: const Icon(Icons.title_rounded, size: 14),
-                  label: const Text('+ Heading', style: TextStyle(fontSize: 11)),
+                  label: const Text('Add Heading', style: TextStyle(fontSize: 11)),
                 ),
                 OutlinedButton.icon(
                   onPressed: () {
                     _contentController.text += '\n<ul>\n  <li>Compliance point 1</li>\n  <li>Compliance point 2</li>\n</ul>\n';
                   },
                   icon: const Icon(Icons.format_list_bulleted_rounded, size: 14),
-                  label: const Text('+ Bullets', style: TextStyle(fontSize: 11)),
+                  label: const Text('Add Bullets', style: TextStyle(fontSize: 11)),
                 ),
               ],
             ),

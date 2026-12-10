@@ -27,10 +27,133 @@ class _ApisScreenState extends State<ApisScreen> {
   int _currentPage = 0;
   int _pageSize = 5;
 
+  // Bulk selection & lookup state
+  final Set<String> _selectedPrefixes = {};
+  bool _isBulkProcessing = false;
+  List<String> _categoryOptions = [
+    'Authentication',
+    'Student',
+    'Academic',
+    'Finance',
+    'Communication',
+    'Others',
+  ];
+  List<String> _statusOptions = ['Active', 'Inactive'];
+
   @override
   void initState() {
     super.initState();
+    _fetchGatewayLookups();
     _fetchGatewayData();
+  }
+
+  Future<void> _fetchGatewayLookups() async {
+    try {
+      final catRes = await ApiService()
+          .get('/platform/compat/lookups/code/API_CATEGORY', useCache: true);
+      final stRes = await ApiService()
+          .get('/platform/compat/lookups/code/API_STATUS', useCache: true);
+      if (!mounted) return;
+      setState(() {
+        final cats = (catRes['data'] as List? ?? [])
+            .map((e) => (e['value_name'] ?? '').toString().trim())
+            .where((s) => s.isNotEmpty)
+            .toList();
+        if (cats.isNotEmpty) _categoryOptions = cats;
+        final sts = (stRes['data'] as List? ?? [])
+            .map((e) => (e['value_name'] ?? '').toString().trim())
+            .where((s) => s.isNotEmpty)
+            .toList();
+        if (sts.isNotEmpty) _statusOptions = sts;
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _executeBulkGatewayAction(String action) async {
+    if (_selectedPrefixes.isEmpty) return;
+    if (action == 'delete') {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Delete API Routes'),
+          content: Text(
+              'Delete ${_selectedPrefixes.length} selected API route(s)?'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Delete', style: TextStyle(color: Colors.white)),
+            ),
+          ],
+        ),
+      );
+      if (ok != true) return;
+    }
+    setState(() => _isBulkProcessing = true);
+    try {
+      await ApiService().post('/admin/schools/gateway/configs/bulk-action', {
+        'path_prefixes': _selectedPrefixes.toList(),
+        'action': action,
+      });
+      if (!mounted) return;
+      setState(() {
+        _selectedPrefixes.clear();
+        _isBulkProcessing = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Bulk action "$action" applied')),
+      );
+      _fetchGatewayData();
+    } catch (e) {
+      if (mounted) {
+        setState(() => _isBulkProcessing = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Bulk action failed: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _deleteSingleApi(dynamic api) async {
+    final prefix = api['path_prefix']?.toString() ?? '';
+    if (prefix.isEmpty) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete API Mapping'),
+        content: Text('Delete API route "$prefix"?'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete', style: TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      final clean = prefix.startsWith('/') ? prefix.substring(1) : prefix;
+      await ApiService().delete('/admin/schools/gateway/configs/$clean');
+      if (!mounted) return;
+      _selectedPrefixes.remove(prefix);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Deleted API route $prefix')),
+      );
+      _fetchGatewayData();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Delete failed: $e')),
+        );
+      }
+    }
   }
 
   Future<void> _fetchGatewayData() async {
@@ -845,7 +968,7 @@ class _ApisScreenState extends State<ApisScreen> {
 
               final categoryDropdown = _buildDropdownFilter(
                 _selectedCategory,
-                ["All Categories", "Authentication", "Student", "Academic", "Finance", "Communication", "Others"],
+                ["All Categories", ..._categoryOptions],
                 (val) {
                   setState(() {
                     _selectedCategory = val!;
@@ -858,7 +981,7 @@ class _ApisScreenState extends State<ApisScreen> {
 
               final statusDropdown = _buildDropdownFilter(
                 _selectedStatus,
-                ["All Status", "Active", "Inactive"],
+                ["All Status", ..._statusOptions],
                 (val) {
                   setState(() {
                     _selectedStatus = val!;
@@ -895,12 +1018,64 @@ class _ApisScreenState extends State<ApisScreen> {
             }
           ),
           const SizedBox(height: 16),
+          if (_selectedPrefixes.isNotEmpty) ...[
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              margin: const EdgeInsets.only(bottom: 12),
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                    color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.25)),
+              ),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    '${_selectedPrefixes.length} route(s) selected',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                  ),
+                  TextButton.icon(
+                    onPressed: _isBulkProcessing ? null : () => _executeBulkGatewayAction('enable'),
+                    icon: const Icon(Icons.check_circle_outline, size: 14),
+                    label: const Text('Enable', style: TextStyle(fontSize: 11)),
+                  ),
+                  TextButton.icon(
+                    onPressed: _isBulkProcessing ? null : () => _executeBulkGatewayAction('disable'),
+                    icon: const Icon(Icons.pause_circle_outline, size: 14),
+                    label: const Text('Disable', style: TextStyle(fontSize: 11)),
+                  ),
+                  TextButton.icon(
+                    onPressed: _isBulkProcessing ? null : () => _executeBulkGatewayAction('delete'),
+                    icon: const Icon(Icons.delete_outline, size: 14, color: Colors.redAccent),
+                    label: const Text('Delete', style: TextStyle(fontSize: 11, color: Colors.redAccent)),
+                  ),
+                  TextButton(
+                    onPressed: () => setState(() => _selectedPrefixes.clear()),
+                    child: const Text('Clear', style: TextStyle(fontSize: 11)),
+                  ),
+                ],
+              ),
+            ),
+          ],
 
           // Table Header & Rows wrapped in Horizontal Scroll on Mobile
           Builder(
             builder: (context) {
               final width = MediaQuery.of(context).size.width;
               final isMobileTable = width < 900;
+              final visiblePrefixes = apis
+                  .map((a) => a['path_prefix']?.toString() ?? '')
+                  .where((p) => p.isNotEmpty)
+                  .toList();
+              final allVisibleSelected = visiblePrefixes.isNotEmpty &&
+                  visiblePrefixes.every((p) => _selectedPrefixes.contains(p));
               
               final tableContent = Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -912,16 +1087,31 @@ class _ApisScreenState extends State<ApisScreen> {
                       color: isDark ? Colors.white.withValues(alpha: 0.02) : const Color(0xFFF8FAFC),
                       borderRadius: BorderRadius.circular(6),
                     ),
-                    child: const Row(
+                    child: Row(
                       children: [
-                        Expanded(flex: 3, child: Text('API Name', style: TextStyle(color: Color(0xFF64748B), fontSize: 11, fontWeight: FontWeight.bold))),
-                        Expanded(flex: 2, child: Text('Category', style: TextStyle(color: Color(0xFF64748B), fontSize: 11, fontWeight: FontWeight.bold))),
-                        Expanded(flex: 1, child: Text('Version', style: TextStyle(color: Color(0xFF64748B), fontSize: 11, fontWeight: FontWeight.bold))),
-                        Expanded(flex: 1, child: Text('Requests', style: TextStyle(color: Color(0xFF64748B), fontSize: 11, fontWeight: FontWeight.bold))),
-                        Expanded(flex: 1, child: Text('Success Rate', style: TextStyle(color: Color(0xFF64748B), fontSize: 11, fontWeight: FontWeight.bold))),
-                        Expanded(flex: 1, child: Text('Avg. Response', style: TextStyle(color: Color(0xFF64748B), fontSize: 11, fontWeight: FontWeight.bold))),
-                        Expanded(flex: 1, child: Text('Status', style: TextStyle(color: Color(0xFF64748B), fontSize: 11, fontWeight: FontWeight.bold))),
-                        Expanded(flex: 2, child: Text('Actions', style: TextStyle(color: Color(0xFF64748B), fontSize: 11, fontWeight: FontWeight.bold))),
+                        SizedBox(
+                          width: 36,
+                          child: Checkbox(
+                            value: allVisibleSelected,
+                            onChanged: (checked) {
+                              setState(() {
+                                if (checked == true) {
+                                  _selectedPrefixes.addAll(visiblePrefixes);
+                                } else {
+                                  _selectedPrefixes.removeAll(visiblePrefixes);
+                                }
+                              });
+                            },
+                          ),
+                        ),
+                        const Expanded(flex: 3, child: Text('API Name', style: TextStyle(color: Color(0xFF64748B), fontSize: 11, fontWeight: FontWeight.bold))),
+                        const Expanded(flex: 2, child: Text('Category', style: TextStyle(color: Color(0xFF64748B), fontSize: 11, fontWeight: FontWeight.bold))),
+                        const Expanded(flex: 1, child: Text('Version', style: TextStyle(color: Color(0xFF64748B), fontSize: 11, fontWeight: FontWeight.bold))),
+                        const Expanded(flex: 1, child: Text('Requests', style: TextStyle(color: Color(0xFF64748B), fontSize: 11, fontWeight: FontWeight.bold))),
+                        const Expanded(flex: 1, child: Text('Success Rate', style: TextStyle(color: Color(0xFF64748B), fontSize: 11, fontWeight: FontWeight.bold))),
+                        const Expanded(flex: 1, child: Text('Avg. Response', style: TextStyle(color: Color(0xFF64748B), fontSize: 11, fontWeight: FontWeight.bold))),
+                        const Expanded(flex: 1, child: Text('Status', style: TextStyle(color: Color(0xFF64748B), fontSize: 11, fontWeight: FontWeight.bold))),
+                        const Expanded(flex: 2, child: Text('Actions', style: TextStyle(color: Color(0xFF64748B), fontSize: 11, fontWeight: FontWeight.bold))),
                       ],
                     ),
                   ),
@@ -1026,12 +1216,32 @@ class _ApisScreenState extends State<ApisScreen> {
     final color = categoryColors[cat] ?? const Color(0xFF6B7280);
     final isActive = api['status']?.toString() == 'Active';
 
+    final prefix = api['path_prefix']?.toString() ?? '';
+    final isChecked = _selectedPrefixes.contains(prefix);
+
     return Column(
       children: [
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
           child: Row(
             children: [
+              SizedBox(
+                width: 36,
+                child: Checkbox(
+                  value: isChecked,
+                  onChanged: prefix.isEmpty
+                      ? null
+                      : (checked) {
+                          setState(() {
+                            if (checked == true) {
+                              _selectedPrefixes.add(prefix);
+                            } else {
+                              _selectedPrefixes.remove(prefix);
+                            }
+                          });
+                        },
+                ),
+              ),
               // API Name column
               Expanded(
                 flex: 3,
@@ -1127,6 +1337,14 @@ class _ApisScreenState extends State<ApisScreen> {
                       onPressed: () => _showEditApiDialog(api),
                       constraints: const BoxConstraints(),
                       padding: EdgeInsets.zero,
+                    ),
+                    const SizedBox(width: 8),
+                    IconButton(
+                      icon: const Icon(Icons.delete_outline, color: Colors.redAccent, size: 16),
+                      onPressed: () => _deleteSingleApi(api),
+                      constraints: const BoxConstraints(),
+                      padding: EdgeInsets.zero,
+                      tooltip: 'Delete API Route',
                     ),
                   ],
                 ),
@@ -1682,7 +1900,7 @@ class _ApisScreenState extends State<ApisScreen> {
                                     category = val!;
                                   });
                                 },
-                                items: ["Authentication", "Student", "Academic", "Finance", "Communication", "Others"]
+                                items: ({..._categoryOptions, category}.toList())
                                     .map((String item) {
                                   return DropdownMenuItem<String>(
                                     value: item,
@@ -1886,7 +2104,7 @@ class _ApisScreenState extends State<ApisScreen> {
                                     category = val!;
                                   });
                                 },
-                                items: ["Authentication", "Student", "Academic", "Finance", "Communication", "Others"]
+                                items: ({..._categoryOptions, category}.toList())
                                     .map((String item) {
                                   return DropdownMenuItem<String>(
                                     value: item,

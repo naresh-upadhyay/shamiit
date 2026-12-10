@@ -73,6 +73,8 @@ class AzureGrid<T> extends StatefulWidget {
   final void Function(int page)? onPageChanged;
   final void Function(int pageSize)? onPageSizeChanged;
   final void Function(T item)? onRowTap;
+  final String Function(T item)? itemKey;
+  final ValueChanged<List<T>>? onSelectionChanged;
 
   const AzureGrid({
     super.key,
@@ -99,6 +101,8 @@ class AzureGrid<T> extends StatefulWidget {
     this.onPageChanged,
     this.onPageSizeChanged,
     this.onRowTap,
+    this.itemKey,
+    this.onSelectionChanged,
   });
 
   @override
@@ -116,13 +120,74 @@ class _AzureGridState<T> extends State<AzureGrid<T>> {
   bool _sortAscending = true;
   int _currentPage = 0;
   late int _pageSize;
-  final Set<T> _selectedItems = {};
+  final Set<String> _selectedKeys = {};
+  final Map<String, T> _selectedByKey = {};
   T? _hoveredItem;
+
+  String _keyOf(T item) {
+    if (widget.itemKey != null) return widget.itemKey!(item);
+    if (item is Map) {
+      final k = item['id'] ??
+          item['code'] ??
+          item['key'] ??
+          item['path_prefix'] ??
+          item['domain'] ??
+          item['school_id'];
+      if (k != null && k.toString().isNotEmpty) return k.toString();
+    }
+    return '${identityHashCode(item)}';
+  }
+
+  List<T> get _selectedItems => _selectedKeys
+      .map((k) => _selectedByKey[k])
+      .whereType<T>()
+      .toList();
+
+  bool _isItemSelected(T item) => _selectedKeys.contains(_keyOf(item));
+
+  void _toggleItemSelection(T item, bool select) {
+    final k = _keyOf(item);
+    if (select) {
+      _selectedKeys.add(k);
+      _selectedByKey[k] = item;
+    } else {
+      _selectedKeys.remove(k);
+      _selectedByKey.remove(k);
+    }
+    widget.onSelectionChanged?.call(_selectedItems);
+  }
+
+  void _clearSelection() {
+    _selectedKeys.clear();
+    _selectedByKey.clear();
+    widget.onSelectionChanged?.call(const []);
+  }
 
   @override
   void initState() {
     super.initState();
     _pageSize = widget.defaultPageSize;
+  }
+
+  @override
+  void didUpdateWidget(covariant AzureGrid<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(widget.items, oldWidget.items)) {
+      final currentMap = <String, T>{
+        for (final item in widget.items) _keyOf(item): item,
+      };
+      final isServerPaged =
+          widget.totalItemsOverride != null || widget.onPageChanged != null;
+      if (!isServerPaged) {
+        _selectedKeys.removeWhere((k) => !currentMap.containsKey(k));
+        _selectedByKey.removeWhere((k, _) => !currentMap.containsKey(k));
+      }
+      for (final k in _selectedKeys) {
+        if (currentMap.containsKey(k)) {
+          _selectedByKey[k] = currentMap[k] as T;
+        }
+      }
+    }
   }
 
   @override
@@ -335,25 +400,40 @@ class _AzureGridState<T> extends State<AzureGrid<T>> {
                       ),
                     ),
                   ),
-                  if (_selectedItems.isNotEmpty) ...[
-                    const SizedBox(width: 12),
+                  if (_selectedKeys.isNotEmpty) ...[
+                    const SizedBox(width: 10),
                     Container(
                       padding: const EdgeInsets.symmetric(
                           horizontal: 8, vertical: 2),
                       decoration: BoxDecoration(
-                        color: theme.colorScheme.primary.withValues(alpha: 0.15),
-                        borderRadius: BorderRadius.circular(4),
+                        color: theme.colorScheme.primary.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(6),
                         border: Border.all(
                             color: theme.colorScheme.primary
-                                .withValues(alpha: 0.3)),
+                                .withValues(alpha: 0.35)),
                       ),
-                      child: Text(
-                        '${_selectedItems.length} selected',
-                        style: GoogleFonts.dmSans(
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold,
-                          color: theme.colorScheme.primary,
-                        ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            '${_selectedKeys.length} selected',
+                            style: GoogleFonts.dmSans(
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                              color: theme.colorScheme.primary,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          InkWell(
+                            onTap: () => setState(_clearSelection),
+                            borderRadius: BorderRadius.circular(4),
+                            child: Icon(
+                              Icons.close_rounded,
+                              size: 13,
+                              color: theme.colorScheme.primary,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ],
@@ -374,7 +454,7 @@ class _AzureGridState<T> extends State<AzureGrid<T>> {
                       padding: EdgeInsets.zero,
                       onPressed: () {
                         setState(() {
-                          _selectedItems.clear();
+                          _clearSelection();
                         });
                         widget.onRefresh!();
                       },
@@ -488,6 +568,7 @@ class _AzureGridState<T> extends State<AzureGrid<T>> {
                         child: DropdownButtonHideUnderline(
                           child: AppSearchableDropdown<String>.fromMenuItems(
                             value: currentVal,
+                            dropdownWidth: 230,
                             style: GoogleFonts.dmSans(
                               fontSize: 12,
                               color: currentVal != 'All'
@@ -518,8 +599,8 @@ class _AzureGridState<T> extends State<AzureGrid<T>> {
                       );
                     }),
                   ],
-                  if (_selectedItems.isNotEmpty && widget.bulkActions != null) ...[
-                    ...widget.bulkActions!(context, _selectedItems.toList()).map((action) => Padding(
+                  if (_selectedKeys.isNotEmpty && widget.bulkActions != null) ...[
+                    ...widget.bulkActions!(context, _selectedItems).map((action) => Padding(
                           padding: const EdgeInsets.only(right: 8.0),
                           child: SizedBox(
                             height: 32,
@@ -604,6 +685,7 @@ class _AzureGridState<T> extends State<AzureGrid<T>> {
                       child: DropdownButtonHideUnderline(
                         child: AppSearchableDropdown<String>.fromMenuItems(
                           value: currentVal,
+                          dropdownWidth: 230,
                           style: GoogleFonts.dmSans(
                             fontSize: 12,
                             color: currentVal != 'All'
@@ -633,8 +715,30 @@ class _AzureGridState<T> extends State<AzureGrid<T>> {
                       ),
                     );
                   }),
-                if (_selectedItems.isNotEmpty && widget.bulkActions != null)
-                  ...widget.bulkActions!(context, _selectedItems.toList()).map((action) {
+                if (_searchQuery.isNotEmpty || _activeFilters.values.any((v) => v != 'All'))
+                  TextButton.icon(
+                    onPressed: () {
+                      setState(() {
+                        _searchController.clear();
+                        _searchQuery = '';
+                        _activeFilters.clear();
+                        _currentPage = 0;
+                      });
+                      if (widget.onFilterChanged != null && widget.filters != null) {
+                        for (final f in widget.filters!) {
+                          widget.onFilterChanged!(f.label, 'All');
+                        }
+                      }
+                    },
+                    icon: const Icon(Icons.filter_alt_off_rounded, size: 14),
+                    label: Text('Reset', style: GoogleFonts.dmSans(fontSize: 11.5, fontWeight: FontWeight.w600)),
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      minimumSize: const Size(0, 32),
+                    ),
+                  ),
+                if (_selectedKeys.isNotEmpty && widget.bulkActions != null)
+                  ...widget.bulkActions!(context, _selectedItems).map((action) {
                     return SizedBox(
                       height: 32,
                       child: action,
@@ -749,9 +853,9 @@ class _AzureGridState<T> extends State<AzureGrid<T>> {
     );
 
     final isAllSelected = pagedItems.isNotEmpty &&
-        pagedItems.every((item) => _selectedItems.contains(item));
+        pagedItems.every((item) => _isItemSelected(item));
     final hasSomeSelected = pagedItems.isNotEmpty &&
-        pagedItems.any((item) => _selectedItems.contains(item)) &&
+        pagedItems.any((item) => _isItemSelected(item)) &&
         !isAllSelected;
 
     return Container(
@@ -770,10 +874,12 @@ class _AzureGridState<T> extends State<AzureGrid<T>> {
                   setState(() {
                     if (isAllSelected) {
                       for (final item in pagedItems) {
-                        _selectedItems.remove(item);
+                        _toggleItemSelection(item, false);
                       }
                     } else {
-                      _selectedItems.addAll(pagedItems);
+                      for (final item in pagedItems) {
+                        _toggleItemSelection(item, true);
+                      }
                     }
                   });
                 },
@@ -877,7 +983,7 @@ class _AzureGridState<T> extends State<AzureGrid<T>> {
     required double scale,
     required bool isDark,
   }) {
-    final isSelected = _selectedItems.contains(item);
+    final isSelected = _isItemSelected(item);
     final isHovered = _hoveredItem == item;
 
     Color rowColor = Colors.transparent;
@@ -904,11 +1010,7 @@ class _AzureGridState<T> extends State<AzureGrid<T>> {
           }
           if (widget.enableSelection) {
             setState(() {
-              if (isSelected) {
-                _selectedItems.remove(item);
-              } else {
-                _selectedItems.add(item);
-              }
+              _toggleItemSelection(item, !isSelected);
             });
           }
         },
@@ -925,11 +1027,7 @@ class _AzureGridState<T> extends State<AzureGrid<T>> {
                     value: isSelected,
                     onChanged: (val) {
                       setState(() {
-                        if (val == true) {
-                          _selectedItems.add(item);
-                        } else {
-                          _selectedItems.remove(item);
-                        }
+                        _toggleItemSelection(item, val == true);
                       });
                     },
                   ),
@@ -975,7 +1073,7 @@ class _AzureGridState<T> extends State<AzureGrid<T>> {
           mainAxisSize: MainAxisSize.min,
           children: List.generate(pagedItems.length, (idx) {
             final item = pagedItems[idx];
-            final isSelected = _selectedItems.contains(item);
+            final isSelected = _isItemSelected(item);
 
             Widget mobileCard = widget.mobileCardBuilder(context, item);
 
@@ -992,11 +1090,7 @@ class _AzureGridState<T> extends State<AzureGrid<T>> {
                         value: isSelected,
                         onChanged: (val) {
                           setState(() {
-                            if (val == true) {
-                              _selectedItems.add(item);
-                            } else {
-                              _selectedItems.remove(item);
-                            }
+                            _toggleItemSelection(item, val == true);
                           });
                         },
                       ),
@@ -1013,11 +1107,7 @@ class _AzureGridState<T> extends State<AzureGrid<T>> {
                 onLongPress: () {
                   if (widget.enableSelection) {
                     setState(() {
-                      if (isSelected) {
-                        _selectedItems.remove(item);
-                      } else {
-                        _selectedItems.add(item);
-                      }
+                      _toggleItemSelection(item, !isSelected);
                     });
                   }
                 },
@@ -1035,7 +1125,7 @@ class _AzureGridState<T> extends State<AzureGrid<T>> {
       separatorBuilder: (_, __) => const SizedBox(height: 8),
       itemBuilder: (context, idx) {
         final item = pagedItems[idx];
-        final isSelected = _selectedItems.contains(item);
+        final isSelected = _isItemSelected(item);
 
         Widget mobileCard = widget.mobileCardBuilder(context, item);
 
@@ -1052,11 +1142,7 @@ class _AzureGridState<T> extends State<AzureGrid<T>> {
                     value: isSelected,
                     onChanged: (val) {
                       setState(() {
-                        if (val == true) {
-                          _selectedItems.add(item);
-                        } else {
-                          _selectedItems.remove(item);
-                        }
+                        _toggleItemSelection(item, val == true);
                       });
                     },
                   ),
@@ -1070,11 +1156,7 @@ class _AzureGridState<T> extends State<AzureGrid<T>> {
           onLongPress: () {
             if (widget.enableSelection) {
               setState(() {
-                if (isSelected) {
-                  _selectedItems.remove(item);
-                } else {
-                  _selectedItems.add(item);
-                }
+                _toggleItemSelection(item, !isSelected);
               });
             }
           },

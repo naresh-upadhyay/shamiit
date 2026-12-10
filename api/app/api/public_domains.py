@@ -148,3 +148,14 @@ async def caddy_tls_ask(domain: str = Query(...)):
         return PlainTextResponse("OK", status_code=200)
 
     raise HTTPException(status_code=403, detail="Unregistered TLS domain")
+
+
+@router.get("/lookups/{key_code}")
+async def get_public_lookup_options(key_code: str):
+    """Read-only lookup values for public Company & Partner onboarding dropdowns."""
+    allowed = {"COMPANY_INQUIRY_TYPE", "PARTNER_REGION", "INSTITUTE_BOARD", "BILLING_CYCLE"}
+    clean_key = (key_code or "").strip().upper()
+    if clean_key not in allowed:
+        raise HTTPException(status_code=403, detail="Lookup key not public")
+    data = await call_sp("fn_platform_get_lookups", "%s, %s::BOOLEAN, %s, %s", (clean_key, False, "sort_order", "ASC"))
+    return {"success": True, "data": data or {"key_code": clean_key, "values": []}}

@@ -180,6 +180,38 @@ async def compat_gateway_upsert(
     return {"success": True, "data": res}
 
 
+@router.delete("/admin-schools/gateway/configs/{prefix:path}")
+async def compat_gateway_delete(
+    prefix: str,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+):
+    from app.services.db_pool import exec_sql
+    path_prefix = prefix if prefix.startswith("/") else f"/{prefix}"
+    await exec_sql("DELETE FROM public.api_gateway_configs WHERE path_prefix = %s", (path_prefix,), fetch=False)
+    await record_platform_audit(actor, "API_GATEWAY_DELETED", "api_gateway_configs", path_prefix, request=request)
+    return {"success": True}
+
+
+@router.post("/admin-schools/gateway/configs/bulk-action")
+async def compat_gateway_bulk_action(
+    payload: dict,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+):
+    from app.services.db_pool import exec_sql
+    prefixes = [str(p) for p in (payload.get("path_prefixes") or []) if p]
+    act = str(payload.get("action") or "").strip().lower()
+    if not prefixes or act not in ("enable", "disable", "delete"):
+        raise HTTPException(status_code=400, detail="path_prefixes and valid action required")
+    if act == "delete":
+        await exec_sql("DELETE FROM public.api_gateway_configs WHERE path_prefix = ANY(%s)", (prefixes,), fetch=False)
+    else:
+        await exec_sql("UPDATE public.api_gateway_configs SET is_active = %s WHERE path_prefix = ANY(%s)", (act == "enable", prefixes), fetch=False)
+    await record_platform_audit(actor, f"API_GATEWAY_BULK_{act.upper()}", "api_gateway_configs", None, request=request, metadata={"prefixes": prefixes})
+    return {"success": True, "processed": len(prefixes)}
+
+
 # ============================================================================
 # 2. SCHOOLS DIRECTORY COMPAT (AdminSchoolsScreen)
 # ============================================================================
@@ -452,6 +484,35 @@ async def compat_vault_upsert(
 ):
     from app.platform.workspace import _vault_enc_key
 
+    raw_type = str(payload.get("secret_type") or "api_key").strip().lower()
+    type_map = {
+        "api key": "api_key",
+        "api_key": "api_key",
+        "database": "database",
+        "connection string": "database",
+        "webhook": "webhook",
+        "url": "webhook",
+        "oauth": "oauth",
+        "token": "oauth",
+        "smtp": "smtp",
+        "email": "smtp",
+        "encryption": "encryption",
+        "private key": "encryption",
+        "key / secret": "encryption",
+        "password": "encryption",
+        "certificate": "certificate",
+        "config": "other",
+        "json": "other",
+        "username / pass": "other",
+        "other": "other",
+    }
+    norm_type = type_map.get(raw_type, raw_type.replace(" ", "_"))
+    if norm_type not in {"api_key", "database", "webhook", "oauth", "smtp", "encryption", "certificate", "other"}:
+        norm_type = "other"
+    raw_env = str(payload.get("environment") or "production").strip().lower()
+    if raw_env not in {"production", "staging", "development", "sandbox"}:
+        raw_env = "production"
+
     res = await call_sp(
         "fn_platform_upsert_vault_secret",
         "%s::UUID, %s, %s, %s, %s, %s, %s, %s, %s::UUID",
@@ -460,8 +521,8 @@ async def compat_vault_upsert(
             payload.get("name") or payload.get("secret_name"),
             payload.get("value") or payload.get("secret_value"),
             payload.get("path") or payload.get("secret_path") or "platform/prod",
-            payload.get("secret_type") or "api_key",
-            payload.get("environment") or "production",
+            norm_type,
+            raw_env,
             payload.get("description"),
             _vault_enc_key(),
             actor["id"],
@@ -482,6 +543,36 @@ async def compat_vault_delete(
         raise HTTPException(status_code=404, detail="Secret not found")
     await record_platform_audit(actor, "VAULT_SECRET_DELETED", "platform_vault_secrets", secret_id, request=request)
     return {"success": True}
+
+
+@router.post("/admin-vault/secrets/bulk-action")
+async def compat_vault_bulk_action(
+    payload: dict,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+):
+    from app.services.db_pool import exec_sql
+    ids = [str(i) for i in (payload.get("secret_ids") or payload.get("ids") or []) if i]
+    if not ids:
+        raise HTTPException(status_code=400, detail="Select at least one secret")
+    action = str(payload.get("action") or "delete").strip().lower()
+    results = []
+    if action in ("activate", "revoke", "expired", "rotating"):
+        target_status = "active" if action == "activate" else action
+        await exec_sql(
+            "UPDATE public.platform_vault_secrets SET status = %s, updated_by = %s::UUID, updated_at = NOW() WHERE id = ANY(%s::UUID[])",
+            (target_status, actor["id"], ids),
+            fetch=False,
+        )
+        results = [{"id": sid, "success": True, "status": target_status} for sid in ids]
+    elif action == "delete":
+        for sid in ids:
+            res = await call_sp("fn_platform_delete_vault_secret", "%s::UUID", (sid,)) or {}
+            results.append({"id": sid, **res})
+    else:
+        raise HTTPException(status_code=400, detail="Unsupported vault bulk action")
+    await record_platform_audit(actor, f"VAULT_BULK_{action.upper()}", "platform_vault_secrets", None, request=request, metadata={"secret_ids": ids})
+    return {"success": True, "data": {"results": results, "processed": len(ids)}}
 
 
 # ============================================================================
@@ -570,6 +661,27 @@ async def compat_announcements_delete(
         raise HTTPException(status_code=404, detail="Announcement not found")
     await record_platform_audit(actor, "ANNOUNCEMENT_DELETED", "platform_announcements", ann_id, request=request)
     return {"success": True}
+
+
+@router.post("/admin-announcements/bulk-action")
+async def compat_announcements_bulk_action(
+    payload: dict,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.notifications.manage")),
+):
+    from app.services.db_pool import exec_sql
+    ids = [str(i) for i in (payload.get("announcement_ids") or payload.get("ids") or []) if i]
+    action = str(payload.get("action") or "").strip().lower()
+    if not ids or action not in ("publish", "archive", "draft", "delete"):
+        raise HTTPException(status_code=400, detail="ids and valid action required")
+    if action == "delete":
+        for aid in ids:
+            await call_sp("fn_platform_delete_announcement", "%s::UUID", (aid,))
+    else:
+        st = "published" if action == "publish" else ("archived" if action == "archive" else "draft")
+        await exec_sql("UPDATE public.platform_announcements SET status = %s, updated_at = NOW() WHERE id = ANY(%s::UUID[])", (st, ids), fetch=False)
+    await record_platform_audit(actor, f"ANNOUNCEMENTS_BULK_{action.upper()}", "platform_announcements", None, request=request, metadata={"ids": ids})
+    return {"success": True, "processed": len(ids)}
 
 
 # ============================================================================
@@ -727,6 +839,28 @@ async def compat_lookup_delete(
 @router.get("/lookups/{lookup_id}/audit-logs")
 async def compat_lookup_audit_logs(_: str, __: dict = Depends(get_platform_user)):
     return {"success": True, "data": []}
+
+
+@router.post("/lookups/{lookup_id}/values/bulk-action")
+async def compat_lookup_values_bulk_action(
+    lookup_id: str,
+    payload: dict,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+):
+    from app.services.db_pool import exec_sql
+    ids = [str(i) for i in (payload.get("value_ids") or payload.get("ids") or []) if i]
+    action = str(payload.get("action") or "").strip().lower()
+    if not ids or action not in ("activate", "deactivate", "delete"):
+        raise HTTPException(status_code=400, detail="value_ids and valid action required")
+    if action == "delete":
+        for vid in ids:
+            await call_sp("fn_platform_compat_lookup_delete", "%s::UUID, %s::UUID, %s::BOOLEAN", (lookup_id, _safe_uuid(vid), False))
+    else:
+        st = "ACTIVE" if action == "activate" else "INACTIVE"
+        await exec_sql("UPDATE public.lookup_values SET status = %s, updated_at = NOW() WHERE lookup_key_id = %s::UUID AND id = ANY(%s::UUID[])", (st, lookup_id, ids), fetch=False)
+    await record_platform_audit(actor, f"LOOKUP_VALUES_BULK_{action.upper()}", "lookup_values", lookup_id, request=request, metadata={"ids": ids})
+    return {"success": True, "processed": len(ids)}
 
 
 # ============================================================================

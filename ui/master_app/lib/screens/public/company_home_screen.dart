@@ -36,6 +36,11 @@ class _CompanyHomeScreenState extends State<CompanyHomeScreen> {
   final _companyCtrl = TextEditingController();
   final _msgCtrl = TextEditingController();
   String _inquiryType = 'partnership';
+  List<Map<String, String>> _inquiryTypes = const [
+    {'code': 'partnership', 'label': 'EduSHAMIIT B2B Partner'},
+    {'code': 'software', 'label': 'Custom Software / AI Project'},
+    {'code': 'enterprise', 'label': 'Enterprise Cloud Deployment'},
+  ];
   bool _submitting = false;
 
   static const _services = [
@@ -93,15 +98,36 @@ class _CompanyHomeScreenState extends State<CompanyHomeScreen> {
 
   Future<void> _loadOverview() async {
     try {
-      final res = await MasterApiService().get('/api/public/overview');
+      final results = await Future.wait([
+        MasterApiService().get('/api/public/overview'),
+        MasterApiService()
+            .get('/api/public/lookups/COMPANY_INQUIRY_TYPE')
+            .catchError((_) => <String, dynamic>{}),
+      ]);
       if (!mounted) return;
+      final res = results[0];
+      final lkpRes = results[1];
       final data = res['data'] as Map<String, dynamic>? ?? {};
+      final lkpVals = (lkpRes['data']?['values'] as List<dynamic>? ?? [])
+          .whereType<Map>()
+          .map((e) => {
+                'code': (e['code'] ?? '').toString(),
+                'label': (e['label'] ?? '').toString(),
+              })
+          .where((e) => e['code']!.isNotEmpty && e['label']!.isNotEmpty)
+          .toList();
       setState(() {
         _stats = Map<String, dynamic>.from(data['stats'] as Map? ?? {});
         _plans = (data['plans'] as List<dynamic>? ?? [])
             .whereType<Map>()
             .map((e) => Map<String, dynamic>.from(e))
             .toList();
+        if (lkpVals.isNotEmpty) {
+          _inquiryTypes = lkpVals;
+          if (!_inquiryTypes.any((e) => e['code'] == _inquiryType)) {
+            _inquiryType = _inquiryTypes.first['code']!;
+          }
+        }
       });
     } catch (_) {}
   }
@@ -732,16 +758,18 @@ class _CompanyHomeScreenState extends State<CompanyHomeScreen> {
                                   SizedBox(width: 240, child: TextField(controller: _companyCtrl, decoration: const InputDecoration(labelText: 'Organization / Company'))),
                                   SizedBox(
                                     width: 240,
-                                    child: DropdownButtonFormField<String>(
-                                      isExpanded: true,
-                                      value: _inquiryType,
-                                      decoration: const InputDecoration(labelText: 'Inquiry Type'),
-                                      items: const [
-                                        DropdownMenuItem(value: 'partnership', child: Text('EduSHAMIIT B2B Partner')),
-                                        DropdownMenuItem(value: 'software', child: Text('Custom Software / AI Project')),
-                                        DropdownMenuItem(value: 'enterprise', child: Text('Enterprise Cloud Deployment')),
-                                      ],
-                                      onChanged: (v) => setState(() => _inquiryType = v ?? 'partnership'),
+                                    child: AppSearchableDropdownFormField<String>.fromMenuItems(
+                                      value: _inquiryTypes.any((e) => e['code'] == _inquiryType)
+                                          ? _inquiryType
+                                          : _inquiryTypes.first['code'],
+                                      labelText: 'Inquiry Type',
+                                      items: _inquiryTypes
+                                          .map((t) => DropdownMenuItem<String>(
+                                                value: t['code'],
+                                                child: Text(t['label'] ?? t['code']!),
+                                              ))
+                                          .toList(),
+                                      onChanged: (v) => setState(() => _inquiryType = v ?? _inquiryType),
                                     ),
                                   ),
                                 ],

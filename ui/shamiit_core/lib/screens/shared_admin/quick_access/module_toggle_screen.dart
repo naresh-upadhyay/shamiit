@@ -154,6 +154,7 @@ class _ModuleToggleScreenState extends State<ModuleToggleScreen> {
   // Sidebar selection
   Map<String, dynamic>? _selectedModule;
   Map<String, dynamic>? _selectedCategory;
+  final Set<String> _selectedModuleIds = {};
 
   // Selected school assignments locally managed
   final Set<String> _assignedSchoolIds = {};
@@ -1872,20 +1873,89 @@ class _ModuleToggleScreenState extends State<ModuleToggleScreen> {
           // Filter toolbar
           _buildFilterToolbar(
               isDark, cardBg, borderColor, textPrimary, textSecondary),
+          if (_selectedModuleIds.isNotEmpty) ...[
+            const Divider(height: 1, color: Colors.white10),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              color: accentColor.withValues(alpha: isDark ? 0.14 : 0.06),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: accentColor.withValues(alpha: 0.18),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      '${_selectedModuleIds.length} selected',
+                      style: GoogleFonts.dmSans(fontSize: 11.5, fontWeight: FontWeight.bold, color: accentColor),
+                    ),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      await ApiService().post('/platform/modules/bulk-action', {
+                        'module_ids': _selectedModuleIds.toList(),
+                        'action': 'enable',
+                      });
+                      setState(() => _selectedModuleIds.clear());
+                      _fetchData();
+                    },
+                    icon: const Icon(Icons.check_circle_outline, size: 14),
+                    label: const Text('Enable Selected', style: TextStyle(fontSize: 11.5)),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      await ApiService().post('/platform/modules/bulk-action', {
+                        'module_ids': _selectedModuleIds.toList(),
+                        'action': 'disable',
+                      });
+                      setState(() => _selectedModuleIds.clear());
+                      _fetchData();
+                    },
+                    icon: const Icon(Icons.pause_circle_outline, size: 14),
+                    label: const Text('Disable Selected', style: TextStyle(fontSize: 11.5)),
+                  ),
+                  ElevatedButton.icon(
+                    onPressed: () async {
+                      await ApiService().post('/platform/modules/bulk-action', {
+                        'module_ids': _selectedModuleIds.toList(),
+                        'action': 'delete',
+                      });
+                      setState(() => _selectedModuleIds.clear());
+                      _fetchData();
+                    },
+                    icon: const Icon(Icons.delete_outline, size: 14),
+                    label: const Text('Delete Selected', style: TextStyle(fontSize: 11.5)),
+                    style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFEF4444), foregroundColor: Colors.white),
+                  ),
+                  TextButton(
+                    onPressed: () => setState(() => _selectedModuleIds.clear()),
+                    child: const Text('Clear', style: TextStyle(fontSize: 11.5)),
+                  ),
+                ],
+              ),
+            ),
+          ],
           const Divider(height: 1, color: Colors.white10),
           LayoutBuilder(
             builder: (context, constraints) {
               final double containerWidth = constraints.maxWidth - 32;
-              const double baseWidth = 930.0;
+              const double baseWidth = 980.0;
               final double scale =
                   containerWidth > baseWidth ? containerWidth / baseWidth : 1.0;
 
-              final double col1 = 300.0 * scale;
+              final double colCheck = 42.0;
+              final double col1 = 290.0 * scale;
               final double col2 = 120.0 * scale;
               final double col3 = 100.0 * scale;
               final double col4 = 150.0 * scale;
               final double col5 = 140.0 * scale;
               final double col6 = 120.0 * scale;
+              final allPageSelected = paginated.isNotEmpty &&
+                  paginated.every((m) => _selectedModuleIds.contains('${m['id']}'));
 
               return SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
@@ -1895,9 +1965,30 @@ class _ModuleToggleScreenState extends State<ModuleToggleScreen> {
                     showCheckboxColumn: false,
                     horizontalMargin: 16,
                     columnSpacing: 20,
-                    sortColumnIndex: _modSortColIdx,
+                    sortColumnIndex: _modSortColIdx != null ? _modSortColIdx! + 1 : null,
                     sortAscending: _modSortDir == 'ASC',
                     columns: [
+                      DataColumn(
+                        label: SizedBox(
+                          width: colCheck,
+                          child: Checkbox(
+                            value: allPageSelected,
+                            onChanged: (val) {
+                              setState(() {
+                                if (val == true) {
+                                  for (final m in paginated) {
+                                    if (m['id'] != null) _selectedModuleIds.add('${m['id']}');
+                                  }
+                                } else {
+                                  for (final m in paginated) {
+                                    _selectedModuleIds.remove('${m['id']}');
+                                  }
+                                }
+                              });
+                            },
+                          ),
+                        ),
+                      ),
                       _buildTableHeaderColumn('Module Name', textSecondary,
                           width: col1,
                           onSort: (_, asc) => _onSortModules('name', asc)),
@@ -1919,6 +2010,7 @@ class _ModuleToggleScreenState extends State<ModuleToggleScreen> {
                     rows: paginated.map((module) {
                       final isSelected = _selectedModule?['id'] == module['id'];
                       final id = module['id'] ?? '';
+                      final isChecked = _selectedModuleIds.contains('$id');
                       final name = module['name'] ?? 'Module Name';
                       final desc = module['description'] ?? '';
                       final category = module['category'] ?? 'Core';
@@ -1936,9 +2028,26 @@ class _ModuleToggleScreenState extends State<ModuleToggleScreen> {
                       Color catColor = _getCategoryColor(category);
 
                       return DataRow(
-                        selected: isSelected,
+                        selected: isSelected || isChecked,
                         onSelectChanged: (_) => _selectModule(module),
                         cells: [
+                          DataCell(
+                            SizedBox(
+                              width: colCheck,
+                              child: Checkbox(
+                                value: isChecked,
+                                onChanged: (val) {
+                                  setState(() {
+                                    if (val == true) {
+                                      _selectedModuleIds.add('$id');
+                                    } else {
+                                      _selectedModuleIds.remove('$id');
+                                    }
+                                  });
+                                },
+                              ),
+                            ),
+                          ),
                           DataCell(
                             SizedBox(
                               width: col1,
@@ -3972,7 +4081,7 @@ class _ModuleToggleScreenState extends State<ModuleToggleScreen> {
                 child: ConstrainedBox(
                   constraints: BoxConstraints(minWidth: constraints.maxWidth),
                   child: DataTable(
-                    showCheckboxColumn: false,
+                    showCheckboxColumn: true,
                     horizontalMargin: 16,
                     columnSpacing: 20,
                     sortColumnIndex: _assignModSortColIdx,

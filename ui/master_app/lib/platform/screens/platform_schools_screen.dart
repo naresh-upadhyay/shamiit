@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -25,9 +26,17 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
   String _search = '';
   String _statusFilter = 'All';
   String _planFilter = 'All';
+  String _regionFilter = 'All';
   String _sortBy = 'created_at';
   String _sortDir = 'desc';
   List<String> _planOptions = ['All', 'basic', 'premium', 'enterprise'];
+  Timer? _searchDebounce;
+
+  @override
+  void dispose() {
+    _searchDebounce?.cancel();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -190,6 +199,219 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
     }
   }
 
+  Future<void> _bulkDelete(List<Map<String, dynamic>> selected) async {
+    final confirm = await showPlatformConfirmDialog(
+      context,
+      title: 'Offboard ${selected.length} Partner(s)?',
+      message: 'This will soft-delete and deactivate the selected B2B partner organizations and release custom domain mappings.',
+      confirmLabel: 'Delete Selected',
+      confirmColor: const Color(0xFFEF4444),
+    );
+    if (!confirm) return;
+    try {
+      await ApiService().post('/platform/partners/bulk-delete', {
+        'school_ids': selected.map((e) => e['id']).toList(),
+        'reason': 'Bulk delete from Partner Directory',
+      });
+      if (mounted) showPlatformToast(context, 'Removed ${selected.length} partner(s).');
+      _load();
+    } catch (e) {
+      if (mounted) showPlatformToast(context, e.toString(), isError: true);
+    }
+  }
+
+  Future<void> _bulkAssignPlan(List<Map<String, dynamic>> selected) async {
+    final plans = _planOptions.where((p) => p != 'All').toList();
+    if (plans.isEmpty) return;
+    String selectedPlan = plans.first;
+    final cycleOpts = ref.read(platformLookupsProvider).optionsFor('BILLING_CYCLE');
+    final cycles = cycleOpts.isNotEmpty
+        ? cycleOpts.map((e) => e.code).toList()
+        : ['monthly', 'yearly', 'trial'];
+    String selectedCycle = cycles.first;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          insetPadding: const ResponsiveInsetPadding(maxWidth: 420),
+          title: Text('Assign License Plan (${selected.length} Partners)',
+              style: GoogleFonts.outfit(fontWeight: FontWeight.w700)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AppSearchableDropdown<String>(
+                label: 'License Plan Tier',
+                value: selectedPlan,
+                items: plans,
+                compact: false,
+                pinAllOption: false,
+                onChanged: (v) {
+                  if (v != null) setS(() => selectedPlan = v);
+                },
+              ),
+              const SizedBox(height: 12),
+              AppSearchableDropdown<String>(
+                label: 'Billing Cycle',
+                value: selectedCycle,
+                items: cycles,
+                compact: false,
+                pinAllOption: false,
+                onChanged: (v) {
+                  if (v != null) setS(() => selectedCycle = v);
+                },
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Apply Plan')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await ApiService().post('/platform/partners/bulk-plan', {
+        'school_ids': selected.map((e) => e['id']).toList(),
+        'plan_code': selectedPlan,
+        'billing_cycle': selectedCycle,
+      });
+      if (mounted) showPlatformToast(context, 'Assigned $selectedPlan to ${selected.length} partner(s).');
+      _load();
+    } catch (e) {
+      if (mounted) showPlatformToast(context, e.toString(), isError: true);
+    }
+  }
+
+  Future<void> _quickEditPartner(Map<String, dynamic> partner) async {
+    final nameCtrl = TextEditingController(text: '${partner['company_name'] ?? partner['name'] ?? ''}');
+    final emailCtrl = TextEditingController(text: '${partner['school_email'] ?? partner['owner_email'] ?? ''}');
+    final phoneCtrl = TextEditingController(text: '${partner['phone'] ?? ''}');
+    final addrCtrl = TextEditingController(text: '${partner['address'] ?? ''}');
+    final domainCtrl = TextEditingController(text: '${partner['primary_domain'] ?? partner['custom_domain'] ?? ''}');
+    final lookups = ref.read(platformLookupsProvider);
+    final boardOpts = lookups.optionsFor('INSTITUTE_BOARD');
+    final regionOpts = lookups.optionsFor('PARTNER_REGION');
+    final boards = boardOpts.isNotEmpty
+        ? boardOpts.map((e) => e.label).toList()
+        : ['CBSE', 'ICSE', 'State Board', 'IB', 'Multi-Board'];
+    final regions = regionOpts.isNotEmpty
+        ? regionOpts.map((e) => e.code).toList()
+        : ['IN-NORTH', 'IN-WEST', 'IN-SOUTH', 'IN-EAST', 'GLOBAL'];
+    String selectedBoard = '${partner['board'] ?? boards.first}';
+    if (!boards.contains(selectedBoard)) boards.insert(0, selectedBoard);
+    String selectedRegion = '${partner['region'] ?? regions.first}';
+    if (!regions.contains(selectedRegion)) regions.insert(0, selectedRegion);
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          insetPadding: const ResponsiveInsetPadding(maxWidth: 500),
+          title: Text('Quick Edit Partner • ${partner['partner_code'] ?? partner['school_code'] ?? ''}',
+              style: GoogleFonts.outfit(fontWeight: FontWeight.w700)),
+          content: SizedBox(
+            width: 480,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Partner Company Name *')),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(child: TextField(controller: emailCtrl, decoration: const InputDecoration(labelText: 'Contact Email'))),
+                      const SizedBox(width: 10),
+                      Expanded(child: TextField(controller: phoneCtrl, decoration: const InputDecoration(labelText: 'Phone'))),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: AppSearchableDropdown<String>(
+                          label: 'Board / Focus',
+                          value: selectedBoard,
+                          items: boards,
+                          compact: false,
+                          pinAllOption: false,
+                          onChanged: (v) {
+                            if (v != null) setS(() => selectedBoard = v);
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: AppSearchableDropdown<String>(
+                          label: 'Region',
+                          value: selectedRegion,
+                          items: regions,
+                          compact: false,
+                          pinAllOption: false,
+                          onChanged: (v) {
+                            if (v != null) setS(() => selectedRegion = v);
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(controller: domainCtrl, decoration: const InputDecoration(labelText: 'Custom Domain (optional)')),
+                  const SizedBox(height: 10),
+                  TextField(controller: addrCtrl, maxLines: 2, decoration: const InputDecoration(labelText: 'Office Address')),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            ElevatedButton(
+              onPressed: () async {
+                if (nameCtrl.text.trim().isEmpty) return;
+                try {
+                  await ApiService().put('/platform/partners/${partner['id']}/profile', {
+                    'name': nameCtrl.text.trim(),
+                    'school_email': emailCtrl.text.trim(),
+                    'phone': phoneCtrl.text.trim(),
+                    'address': addrCtrl.text.trim(),
+                    'board': selectedBoard,
+                    if (domainCtrl.text.trim().isNotEmpty) 'custom_domain': domainCtrl.text.trim(),
+                  });
+                  if (ctx.mounted) Navigator.pop(ctx, true);
+                } catch (e) {
+                  if (ctx.mounted) showPlatformToast(ctx, e.toString(), isError: true);
+                }
+              },
+              child: const Text('Save Changes'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (saved == true) {
+      if (mounted) showPlatformToast(context, 'Partner details updated.');
+      _load();
+    }
+  }
+
+  Future<void> _deletePartner(Map<String, dynamic> partner) async {
+    final confirm = await showPlatformConfirmDialog(
+      context,
+      title: 'Delete Partner Organization?',
+      message: 'Soft-delete "${partner['company_name'] ?? partner['name']}" and deactivate its custom domain mappings?',
+      confirmLabel: 'Delete Partner',
+      confirmColor: const Color(0xFFEF4444),
+    );
+    if (!confirm) return;
+    try {
+      await ApiService().delete('/platform/partners/${partner['id']}');
+      if (mounted) showPlatformToast(context, 'Partner deleted.');
+      _load();
+    } catch (e) {
+      if (mounted) showPlatformToast(context, e.toString(), isError: true);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final lookups = ref.watch(platformLookupsProvider);
@@ -197,6 +419,15 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
     if (statusOpts.length == 1) {
       statusOpts.addAll(['active', 'trial', 'grace_period', 'suspended', 'inactive']);
     }
+    final regionOpts = ['All', ...lookups.optionsFor('PARTNER_REGION').map((e) => e.code)];
+    if (regionOpts.length == 1) {
+      regionOpts.addAll(['IN-NORTH', 'IN-WEST', 'IN-SOUTH', 'IN-EAST', 'GLOBAL']);
+    }
+    final visibleSchools = _regionFilter == 'All'
+        ? _schools
+        : _schools
+            .where((s) => '${s['region'] ?? s['board'] ?? ''}'.toUpperCase() == _regionFilter.toUpperCase())
+            .toList();
 
     return Padding(
       padding: const EdgeInsets.all(20),
@@ -233,7 +464,8 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
           Expanded(
             child: AzureGrid<Map<String, dynamic>>(
               title: 'Registered B2B Partners',
-              items: _schools,
+              items: visibleSchools,
+              itemKey: (s) => '${s['id'] ?? s['partner_code'] ?? s['school_code']}',
               loading: _loading,
               enableSelection: true,
               onRowTap: (s) => context.go('/platform/schools/${s['id']}'),
@@ -270,7 +502,19 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
                       prefixIcon: Icon(Icons.search, size: 16),
                       isDense: true,
                     ),
+                    onChanged: (v) {
+                      _searchDebounce?.cancel();
+                      _searchDebounce = Timer(const Duration(milliseconds: 350), () {
+                        if (!mounted) return;
+                        setState(() {
+                          _search = v.trim();
+                          _page = 1;
+                        });
+                        _load();
+                      });
+                    },
                     onSubmitted: (v) {
+                      _searchDebounce?.cancel();
                       setState(() {
                         _search = v.trim();
                         _page = 1;
@@ -313,6 +557,19 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
                     },
                   ),
                 ),
+                SizedBox(
+                  width: 150,
+                  child: AppSearchableDropdown<String>(
+                    value: regionOpts.contains(_regionFilter) ? _regionFilter : 'All',
+                    label: 'Region',
+                    items: regionOpts,
+                    onChanged: (v) {
+                      if (v != null) {
+                        setState(() => _regionFilter = v);
+                      }
+                    },
+                  ),
+                ),
               ],
               bulkActions: (ctx, selected) => [
                 PlatformPageHeader.secondaryButton(
@@ -321,10 +578,22 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
                   icon: Icons.check_circle_outline,
                   label: 'Activate (${selected.length})',
                 ),
+                PlatformPageHeader.secondaryButton(
+                  context: ctx,
+                  onPressed: () => _bulkAssignPlan(selected),
+                  icon: Icons.workspace_premium_outlined,
+                  label: 'Assign Plan',
+                ),
                 PlatformPageHeader.primaryButton(
                   onPressed: () => _bulkStatus(selected, 'suspend'),
                   icon: Icons.pause_circle_outline,
                   label: 'Suspend (${selected.length})',
+                  color: const Color(0xFFF59E0B),
+                ),
+                PlatformPageHeader.primaryButton(
+                  onPressed: () => _bulkDelete(selected),
+                  icon: Icons.delete_outline,
+                  label: 'Delete (${selected.length})',
                   color: const Color(0xFFEF4444),
                 ),
               ],
@@ -390,7 +659,7 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
                 ),
                 AzureGridColumn(
                   label: 'Actions',
-                  width: 245,
+                  width: 320,
                   cellBuilder: (s) => Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -398,6 +667,11 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
                         tooltip: 'Open Partner 360',
                         icon: const Icon(Icons.visibility_outlined, size: 18),
                         onPressed: () => context.go('/platform/schools/${s['id']}'),
+                      ),
+                      IconButton(
+                        tooltip: 'Quick Edit Partner',
+                        icon: const Icon(Icons.edit_outlined, size: 18),
+                        onPressed: () => _quickEditPartner(s),
                       ),
                       IconButton(
                         tooltip: 'Change Partner License',
@@ -428,9 +702,14 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
                         icon: Icon(
                           '${s['status']}'.toLowerCase() == 'suspended' ? Icons.play_circle_outline : Icons.pause_circle_outline,
                           size: 18,
-                          color: '${s['status']}'.toLowerCase() == 'suspended' ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                          color: '${s['status']}'.toLowerCase() == 'suspended' ? const Color(0xFF10B981) : const Color(0xFFF59E0B),
                         ),
                         onPressed: () => _suspendOrReactivate(s),
+                      ),
+                      IconButton(
+                        tooltip: 'Delete Partner',
+                        icon: const Icon(Icons.delete_outline, size: 18, color: Color(0xFFEF4444)),
+                        onPressed: () => _deletePartner(s),
                       ),
                     ],
                   ),

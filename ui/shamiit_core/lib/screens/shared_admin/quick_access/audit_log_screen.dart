@@ -55,8 +55,8 @@ class _AuditLogScreenState extends State<AuditLogScreen> {
   String _sortBy = 'created_at';
   bool _sortAscending = false;
 
-  // Constant Dropdown Options
-  final List<String> _eventTypes = [
+  // Constant Dropdown Options (populated dynamically from Lookup Management)
+  List<String> _eventTypes = [
     'All Event Types',
     'Create',
     'Update',
@@ -69,19 +69,21 @@ class _AuditLogScreenState extends State<AuditLogScreen> {
     'Bulk Update'
   ];
 
-  final List<String> _modules = [
+  List<String> _modules = [
     'All Modules',
-    'Institutions',
-    'Users',
-    'Students',
-    'Teachers',
-    'Authentication',
-    'Settings',
-    'Reports',
+    'Partners',
+    'Custom Domains',
+    'Billing & Plans',
+    'Support Sessions',
+    'Users & RBAC',
+    'Lookup Management',
+    'API Gateway',
+    'Vault Secrets',
+    'Compliance & DPDP',
     'System'
   ];
 
-  final List<String> _statuses = ['All Status', 'Success', 'Failed'];
+  List<String> _statuses = ['All Status', 'Success', 'Failed'];
 
   @override
   void initState() {
@@ -100,15 +102,41 @@ class _AuditLogScreenState extends State<AuditLogScreen> {
     super.dispose();
   }
 
-  // Fetch users to populate dropdown filter
+  // Fetch users + lookup catalogs to populate dropdown filters
   Future<void> _fetchFilterData() async {
+    Future<List<String>> fetchLookup(String keyCode) async {
+      try {
+        final r = await ApiService().get('/platform/compat/lookups/code/$keyCode', useCache: false);
+        if (r['success'] == true && r['data'] is List) {
+          return (r['data'] as List)
+              .whereType<Map>()
+              .map((e) => (e['value_name'] ?? e['label'] ?? e['value_code'] ?? '').toString().trim())
+              .where((s) => s.isNotEmpty)
+              .toList();
+        }
+      } catch (_) {}
+      return [];
+    }
+
     try {
-      final usersRes = await ApiService().get('/admin/audit-logs/users', useCache: false);
+      final results = await Future.wait([
+        ApiService().get('/admin/audit-logs/users', useCache: false),
+        fetchLookup('AUDIT_EVENT_TYPE'),
+        fetchLookup('AUDIT_MODULE'),
+        fetchLookup('AUDIT_STATUS'),
+      ]);
       if (!mounted) return;
+      final usersRes = results[0] as Map<String, dynamic>;
+      final ev = results[1] as List<String>;
+      final mods = results[2] as List<String>;
+      final st = results[3] as List<String>;
       setState(() {
         if (usersRes['success'] == true) {
           _users = usersRes['data'] ?? [];
         }
+        if (ev.isNotEmpty) _eventTypes = ['All Event Types', ...ev];
+        if (mods.isNotEmpty) _modules = ['All Modules', ...mods];
+        if (st.isNotEmpty) _statuses = ['All Status', ...st];
       });
     } catch (e) {
       debugPrint('Error loading filter dropdown data: $e');

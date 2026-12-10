@@ -31,6 +31,7 @@ class _LookupValuesTableState extends ConsumerState<LookupValuesTable> {
   bool _isReorderMode = false;
   List<LookupValueModel> _reorderList = [];
   final TextEditingController _valSearchController = TextEditingController();
+  final Set<String> _selectedValueIds = {};
 
   @override
   void initState() {
@@ -41,8 +42,50 @@ class _LookupValuesTableState extends ConsumerState<LookupValuesTable> {
   @override
   void didUpdateWidget(covariant LookupValuesTable oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.lookupKey.id != widget.lookupKey.id) {
+      _selectedValueIds.clear();
+    } else {
+      final validIds = widget.values.map((v) => v.id).toSet();
+      _selectedValueIds.removeWhere((id) => !validIds.contains(id));
+    }
     if (!_isReorderMode) {
       _reorderList = List.from(widget.values);
+    }
+  }
+
+  Future<void> _runBulkValueAction(String action) async {
+    if (_selectedValueIds.isEmpty) return;
+    if (action == 'delete') {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Delete Selected Values'),
+          content: Text(
+              'Delete ${_selectedValueIds.length} selected lookup value(s)?'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Delete', style: TextStyle(color: Colors.white)),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true) return;
+    }
+    final ok = await ref
+        .read(lookupProvider.notifier)
+        .bulkValueAction(_selectedValueIds.toList(), action);
+    if (mounted) {
+      if (ok) {
+        setState(() => _selectedValueIds.clear());
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Bulk action "$action" applied')),
+        );
+      }
     }
   }
 
@@ -321,6 +364,71 @@ class _LookupValuesTableState extends ConsumerState<LookupValuesTable> {
           ),
 
           const Divider(height: 1),
+
+          if (!_isReorderMode && _selectedValueIds.isNotEmpty)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              decoration: BoxDecoration(
+                color: Theme.of(context)
+                    .colorScheme
+                    .primary
+                    .withValues(alpha: 0.08),
+                border: Border(
+                  bottom: BorderSide(
+                    color: isDark
+                        ? const Color(0xFF334155)
+                        : const Color(0xFFE2E8F0),
+                  ),
+                ),
+              ),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    '${_selectedValueIds.length} value(s) selected',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                  ),
+                  if (widget.isOwner) ...[
+                    TextButton.icon(
+                      onPressed: state.isSaving
+                          ? null
+                          : () => _runBulkValueAction('activate'),
+                      icon: const Icon(Icons.check_circle_outline, size: 14),
+                      label:
+                          const Text('Activate', style: TextStyle(fontSize: 11)),
+                    ),
+                    TextButton.icon(
+                      onPressed: state.isSaving
+                          ? null
+                          : () => _runBulkValueAction('deactivate'),
+                      icon: const Icon(Icons.pause_circle_outline, size: 14),
+                      label: const Text('Deactivate',
+                          style: TextStyle(fontSize: 11)),
+                    ),
+                    TextButton.icon(
+                      onPressed: state.isSaving
+                          ? null
+                          : () => _runBulkValueAction('delete'),
+                      icon: const Icon(Icons.delete_outline,
+                          size: 14, color: Colors.redAccent),
+                      label: const Text('Delete',
+                          style:
+                              TextStyle(fontSize: 11, color: Colors.redAccent)),
+                    ),
+                  ],
+                  TextButton(
+                    onPressed: () => setState(() => _selectedValueIds.clear()),
+                    child: const Text('Clear', style: TextStyle(fontSize: 11)),
+                  ),
+                ],
+              ),
+            ),
 
           // Values Content
           if (state.isValuesLoading)
@@ -831,6 +939,25 @@ class _LookupValuesTableState extends ConsumerState<LookupValuesTable> {
               ),
               child: Row(
                 children: [
+                  if (widget.isOwner)
+                    SizedBox(
+                      width: 36,
+                      child: Checkbox(
+                        value: widget.values.isNotEmpty &&
+                            widget.values
+                                .every((v) => _selectedValueIds.contains(v.id)),
+                        onChanged: (checked) {
+                          setState(() {
+                            if (checked == true) {
+                              _selectedValueIds
+                                  .addAll(widget.values.map((v) => v.id));
+                            } else {
+                              _selectedValueIds.clear();
+                            }
+                          });
+                        },
+                      ),
+                    ),
                   Expanded(
                     flex: 3,
                     child:
@@ -885,10 +1012,17 @@ class _LookupValuesTableState extends ConsumerState<LookupValuesTable> {
 
             // Table Rows
             ...widget.values.map((val) {
+              final isChecked = _selectedValueIds.contains(val.id);
               return Container(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
                 decoration: BoxDecoration(
+                  color: isChecked
+                      ? Theme.of(context)
+                          .colorScheme
+                          .primary
+                          .withValues(alpha: 0.04)
+                      : null,
                   border: Border(
                     bottom: BorderSide(
                       color: isDark
@@ -899,6 +1033,22 @@ class _LookupValuesTableState extends ConsumerState<LookupValuesTable> {
                 ),
                 child: Row(
                   children: [
+                    if (widget.isOwner)
+                      SizedBox(
+                        width: 36,
+                        child: Checkbox(
+                          value: isChecked,
+                          onChanged: (checked) {
+                            setState(() {
+                              if (checked == true) {
+                                _selectedValueIds.add(val.id);
+                              } else {
+                                _selectedValueIds.remove(val.id);
+                              }
+                            });
+                          },
+                        ),
+                      ),
                     // Value Name & Description
                     Expanded(
                       flex: 3,

@@ -476,4 +476,100 @@ void main() {
       }
     }
   });
+
+  testWidgets('AzureGrid stable itemKey checkboxes persist across reloads and bulk bar fires', (tester) async {
+    var selectedIds = <String>[];
+    final items = <Map<String, dynamic>>[
+      {'id': '1', 'name': 'Zenith Campus'},
+      {'id': '2', 'name': 'Apex Network'},
+    ];
+
+    Widget buildGrid(List<Map<String, dynamic>> list) => ProviderScope(
+          child: MaterialApp(
+            home: Scaffold(
+              body: SizedBox(
+                height: 400,
+                child: AzureGrid<Map<String, dynamic>>(
+                  title: 'Test Partners',
+                  items: list,
+                  itemKey: (m) => '${m['id']}',
+                  enableSelection: true,
+                  onSelectionChanged: (sel) =>
+                      selectedIds = sel.map((e) => '${e['id']}').toList(),
+                  bulkActions: (ctx, sel) => [
+                    PlatformPageHeader.primaryButton(
+                      onPressed: () {},
+                      icon: Icons.check,
+                      label: '+ Bulk (${sel.length})',
+                    ),
+                  ],
+                  columns: [
+                    AzureGridColumn(
+                      label: 'Partner',
+                      width: 200,
+                      cellBuilder: (m) => Text('${m['name']}'),
+                    ),
+                  ],
+                  mobileCardBuilder: (_, m) => ListTile(title: Text('${m['name']}')),
+                ),
+              ),
+            ),
+          ),
+        );
+
+    await tester.pumpWidget(buildGrid(items));
+    await tester.pump();
+    final rowCheckboxes = find.byType(Checkbox);
+    expect(rowCheckboxes, findsNWidgets(3)); // header + 2 rows
+    await tester.tap(rowCheckboxes.at(1));
+    await tester.pump();
+    expect(selectedIds, equals(['1']));
+    // Verify PlatformPageHeader.primaryButton stripped accidental "+ " prefix to avoid "++"
+    expect(find.text('Bulk (1)'), findsOneWidget);
+    expect(find.textContaining('++'), findsNothing);
+
+    // Reload with brand new Map instances having same id -> selection preserved!
+    await tester.pumpWidget(buildGrid([
+      {'id': '1', 'name': 'Zenith Campus Updated'},
+      {'id': '2', 'name': 'Apex Network'},
+    ]));
+    await tester.pump();
+    final cbAfterReload = tester.widget<Checkbox>(find.byType(Checkbox).at(1));
+    expect(cbAfterReload.value, isTrue);
+  });
+
+  testWidgets('AppSearchableDropdown displays searchable popover field', (tester) async {
+    String selected = 'partnership';
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (ctx, setS) => Center(
+              child: SizedBox(
+                width: 240,
+                child: AppSearchableDropdown<String>.fromMenuItems(
+                  value: selected,
+                  pinAllOption: false,
+                  items: const [
+                    DropdownMenuItem(value: 'partnership', child: Text('EduSHAMIIT B2B Partner')),
+                    DropdownMenuItem(value: 'software', child: Text('Custom Software')),
+                  ],
+                  onChanged: (v) => setS(() => selected = v ?? selected),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('EduSHAMIIT B2B Partner'));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.byType(TextField), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'Custom');
+    await tester.pump();
+    expect(find.text('Custom Software'), findsOneWidget);
+    await tester.tap(find.text('Custom Software').last);
+    await tester.pump();
+    expect(selected, equals('software'));
+  });
 }

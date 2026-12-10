@@ -32,13 +32,14 @@ class PlatformPageHeader extends StatelessWidget {
     return Builder(
       builder: (context) {
         final effectiveColor = color ?? Theme.of(context).colorScheme.primary;
+        final cleanLabel = label.replaceFirst(RegExp(r'^\+\s*'), '');
         return SizedBox(
           height: 38,
           child: ElevatedButton.icon(
             onPressed: onPressed,
             icon: Icon(icon, size: 16, color: Colors.white),
             label: Text(
-              label,
+              cleanLabel,
               style: GoogleFonts.dmSans(
                 color: Colors.white,
                 fontWeight: FontWeight.w600,
@@ -66,13 +67,14 @@ class PlatformPageHeader extends StatelessWidget {
   }) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final primary = Theme.of(context).colorScheme.primary;
+    final cleanLabel = label.replaceFirst(RegExp(r'^\+\s*'), '');
     return SizedBox(
       height: 38,
       child: OutlinedButton.icon(
         onPressed: onPressed,
         icon: Icon(icon, size: 16, color: primary),
         label: Text(
-          label,
+          cleanLabel,
           style: GoogleFonts.dmSans(
             color: isDark ? const Color(0xFFE2E8F0) : const Color(0xFF334155),
             fontWeight: FontWeight.w600,

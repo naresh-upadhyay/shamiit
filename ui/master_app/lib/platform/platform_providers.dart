@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -312,7 +313,17 @@ class PlatformLookupsState {
 }
 
 class PlatformLookupsNotifier extends StateNotifier<PlatformLookupsState> {
-  PlatformLookupsNotifier() : super(const PlatformLookupsState());
+  void _onBusChange() => load(force: true);
+
+  PlatformLookupsNotifier() : super(const PlatformLookupsState()) {
+    LookupEventBus.instance.addListener(_onBusChange);
+  }
+
+  @override
+  void dispose() {
+    LookupEventBus.instance.removeListener(_onBusChange);
+    super.dispose();
+  }
 
   Future<void> load({bool force = false}) async {
     if (!force && state.byKey.isNotEmpty) return;

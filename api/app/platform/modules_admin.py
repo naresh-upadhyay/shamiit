@@ -272,3 +272,32 @@ async def decide_module_request(
         metadata={"status": status},
     )
     return {"success": True, "data": res.get("data")}
+
+
+@router.post("/bulk-action")
+async def bulk_action_modules(
+    payload: Dict[str, Any],
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.modules.manage")),
+):
+    from app.services.db_pool import exec_sql
+    ids = [str(m) for m in (payload.get("module_ids") or payload.get("ids") or []) if m]
+    action = str(payload.get("action") or "").strip().lower()
+    if not ids or action not in ("enable", "disable", "delete", "assign_schools"):
+        raise HTTPException(status_code=400, detail="module_ids and valid action required")
+    if action in ("enable", "disable"):
+        enabled = action == "enable"
+        await exec_sql("UPDATE public.modules SET is_active = %s, updated_at = NOW() WHERE id = ANY(%s::UUID[])", (enabled, ids), fetch=False)
+    elif action == "delete":
+        for mid in ids:
+            await call_sp("fn_platform_module_delete", "%s, %s::UUID", (mid, actor["id"]))
+    elif action == "assign_schools":
+        school_ids = [str(s) for s in (payload.get("school_ids") or []) if s]
+        mod_rows = await exec_sql("SELECT module_key FROM public.modules WHERE id = ANY(%s::UUID[])", (ids,)) or []
+        keys = [r["module_key"] for r in mod_rows if r.get("module_key")]
+        for sid in school_ids:
+            enforce_platform_school_scope(actor, sid)
+            toggles = {k: True for k in keys}
+            await call_sp("fn_platform_school_update_modules", "%s::UUID, %s::JSONB, %s::UUID", (sid, json.dumps(toggles), actor["id"]))
+    await record_platform_audit(actor, f"MODULES_BULK_{action.upper()}", "modules", None, request=request, metadata={"module_ids": ids})
+    return {"success": True, "processed": len(ids)}

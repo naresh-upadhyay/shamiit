@@ -43,13 +43,13 @@ class _SupportTabState extends ConsumerState<SupportTab> {
   int? get _ticketSortColIndex {
     final isPlat = ApiService.isPlatformMode;
     return switch (_sortBy) {
-      'ticket_number' => 0,
-      'subject' => 1,
-      'priority' => 2,
-      'requested_by' => 3,
-      'school_name' => isPlat ? 4 : null,
-      'status' => isPlat ? 5 : 4,
-      'updated_at' => isPlat ? 6 : 5,
+      'ticket_number' => 1,
+      'subject' => 2,
+      'priority' => 3,
+      'requested_by' => 4,
+      'school_name' => isPlat ? 5 : null,
+      'status' => isPlat ? 6 : 5,
+      'updated_at' => isPlat ? 7 : 6,
       _ => null,
     };
   }
@@ -83,22 +83,31 @@ class _SupportTabState extends ConsumerState<SupportTab> {
   String? _createSchoolId;
   String? _createRequestedById;
 
-  final List<String> _categories = [
-    'Login / Access',
-    'Academics',
-    'Fees',
-    'Documents',
-    'Notifications',
-    'Library',
-    'Transport',
-    'Performance',
-    'User Management',
-    'System',
-    'Others'
+  final List<String> _defaultCategories = [
+    'Partner Onboarding',
+    'Custom Domain & SSL',
+    'Quota & Licensing',
+    'Billing & RevShare',
+    'API & Webhooks',
+    'LiveKit & Media',
+    'Security & RBAC',
+    'Data & Backups',
+    'System'
+  ];
+  List<String> _categories = [
+    'Partner Onboarding',
+    'Custom Domain & SSL',
+    'Quota & Licensing',
+    'Billing & RevShare',
+    'API & Webhooks',
+    'LiveKit & Media',
+    'Security & RBAC',
+    'Data & Backups',
+    'System'
   ];
 
-  final List<String> _priorities = ['Low', 'Medium', 'High', 'Critical'];
-  final List<String> _statuses = [
+  List<String> _priorities = ['Low', 'Medium', 'High', 'Critical'];
+  List<String> _statuses = [
     'Open',
     'In Progress',
     'Pending User',
@@ -106,6 +115,7 @@ class _SupportTabState extends ConsumerState<SupportTab> {
     'Resolved',
     'Closed',
   ];
+  final Set<String> _selectedTicketIds = {};
 
   String get _ticketsBasePath =>
       ApiService.isPlatformMode ? '/platform/tickets' : '/admin/tickets';
@@ -149,6 +159,7 @@ class _SupportTabState extends ConsumerState<SupportTab> {
       await Future.wait([
         _fetchSchools(),
         _fetchUsers(),
+        _fetchLookupCatalog(),
       ]);
       if (_schools.isNotEmpty) {
         _createSchoolId = _schools.first['id'].toString();
@@ -163,17 +174,57 @@ class _SupportTabState extends ConsumerState<SupportTab> {
     _fetchTickets();
   }
 
+  Future<void> _fetchLookupCatalog() async {
+    Future<List<String>> fetchCode(String code) async {
+      try {
+        final res = await ApiService().get('/platform/compat/lookups/code/$code', useCache: false);
+        if (res['success'] == true && res['data'] is List) {
+          final vals = (res['data'] as List)
+              .whereType<Map>()
+              .map((e) => (e['value_name'] ?? e['label'] ?? e['value_code'] ?? '').toString().trim())
+              .where((s) => s.isNotEmpty)
+              .toList();
+          if (vals.isNotEmpty) return vals;
+        }
+      } catch (_) {}
+      return [];
+    }
+
+    final results = await Future.wait([
+      fetchCode('TICKET_CATEGORY'),
+      fetchCode('TICKET_PRIORITY'),
+      fetchCode('TICKET_STATUS'),
+    ]);
+    if (!mounted) return;
+    setState(() {
+      if (results[0].isNotEmpty) {
+        _categories = results[0];
+        if (!_categories.contains(_createCategory)) _createCategory = _categories.first;
+      } else {
+        _categories = List<String>.from(_defaultCategories);
+      }
+      if (results[1].isNotEmpty) {
+        _priorities = results[1];
+        if (!_priorities.contains(_createPriority)) _createPriority = _priorities.first;
+      }
+      if (results[2].isNotEmpty) {
+        _statuses = results[2];
+      }
+    });
+  }
+
   Future<void> _fetchSchools() async {
     try {
-      final path = ApiService.isPlatformMode ? '/platform/schools' : '/admin/schools';
+      final path = ApiService.isPlatformMode ? '/platform/partners?page_size=200' : '/admin/schools';
       final res = await ApiService().get(path, useCache: false);
       if (res['success'] == true) {
+        final rawList = (res['data']?['items'] ?? res['data']?['schools']) as List<dynamic>? ?? [];
         setState(() {
-          _schools = res['data']['schools'] as List<dynamic>? ?? [];
+          _schools = rawList;
         });
       }
     } catch (e) {
-      print("Error fetching schools: $e");
+      debugPrint("Error fetching partners: $e");
     }
   }
 
@@ -475,6 +526,33 @@ class _SupportTabState extends ConsumerState<SupportTab> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text("Failed to update assignment: $e")),
+        );
+      }
+    }
+  }
+
+  Future<void> _bulkTicketAction(String action, {String? status}) async {
+    if (_selectedTicketIds.isEmpty) return;
+    try {
+      final path = ApiService.isPlatformMode ? '/platform/tickets/bulk-action' : '/admin/tickets/bulk-action';
+      await ApiService().post(path, {
+        'ticket_ids': _selectedTicketIds.toList(),
+        'action': action,
+        if (status != null) 'status': status,
+      });
+      if (!mounted) return;
+      final cnt = _selectedTicketIds.length;
+      setState(() => _selectedTicketIds.clear());
+      await _fetchTickets();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Updated $cnt tickets ($action).')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Bulk action failed: $e')),
         );
       }
     }
@@ -827,10 +905,45 @@ class _SupportTabState extends ConsumerState<SupportTab> {
                     theme,
                     isDark,
                     displayMapper: (val) {
-                      if (val == "All Institutions") return val;
+                      if (val == "All Institutions") {
+                        return ApiService.isPlatformMode ? "All Partners" : val;
+                      }
                       final sch = _schools.firstWhere((s) => s['id'] == val, orElse: () => null);
-                      return sch != null ? sch['name'].toString() : val;
+                      return sch != null ? (sch['company_name'] ?? sch['name']).toString() : val;
                     },
+                  ),
+                ],
+                if (_selectedTicketIds.isNotEmpty) ...[
+                  const SizedBox(width: 10),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.primary.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      '${_selectedTicketIds.length} selected',
+                      style: TextStyle(color: theme.colorScheme.primary, fontSize: 11, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  OutlinedButton.icon(
+                    onPressed: () => _bulkTicketAction('status', status: 'In Progress'),
+                    icon: const Icon(Icons.play_arrow_rounded, size: 14),
+                    label: const Text('In Progress', style: TextStyle(fontSize: 11)),
+                  ),
+                  const SizedBox(width: 6),
+                  OutlinedButton.icon(
+                    onPressed: () => _bulkTicketAction('status', status: 'Resolved'),
+                    icon: const Icon(Icons.check_circle_outline, size: 14),
+                    label: const Text('Resolve', style: TextStyle(fontSize: 11)),
+                  ),
+                  const SizedBox(width: 6),
+                  ElevatedButton.icon(
+                    onPressed: () => _bulkTicketAction('delete'),
+                    icon: const Icon(Icons.delete_outline, size: 14),
+                    label: const Text('Delete', style: TextStyle(fontSize: 11)),
+                    style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFEF4444), foregroundColor: Colors.white),
                   ),
                 ],
               ],
@@ -923,6 +1036,22 @@ class _SupportTabState extends ConsumerState<SupportTab> {
                     sortAscending: _sortDir == 'ASC',
                     columns: [
                       DataColumn(
+                        label: Checkbox(
+                          value: _tickets.isNotEmpty && _tickets.every((t) => _selectedTicketIds.contains(t['id']?.toString())),
+                          onChanged: (val) {
+                            setState(() {
+                              if (val == true) {
+                                for (final t in _tickets) {
+                                  if (t['id'] != null) _selectedTicketIds.add(t['id'].toString());
+                                }
+                              } else {
+                                _selectedTicketIds.clear();
+                              }
+                            });
+                          },
+                        ),
+                      ),
+                      DataColumn(
                         label: Text('Ticket ID', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: isDark ? Colors.white70 : const Color(0xFF0F172A))),
                         onSort: (_, asc) => _onSortTickets('ticket_number', asc),
                       ),
@@ -940,7 +1069,7 @@ class _SupportTabState extends ConsumerState<SupportTab> {
                       ),
                       if (ApiService.isPlatformMode)
                         DataColumn(
-                          label: Text('Institution', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: isDark ? Colors.white70 : const Color(0xFF0F172A))),
+                          label: Text('Partner Org', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: isDark ? Colors.white70 : const Color(0xFF0F172A))),
                           onSort: (_, asc) => _onSortTickets('school_name', asc),
                         ),
                       DataColumn(
@@ -954,6 +1083,8 @@ class _SupportTabState extends ConsumerState<SupportTab> {
                       DataColumn(label: Text('Actions', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: isDark ? Colors.white70 : const Color(0xFF0F172A)))),
                     ],
                     rows: _tickets.map((ticket) {
+                      final ticketIdStr = ticket['id']?.toString() ?? '';
+                      final isChecked = _selectedTicketIds.contains(ticketIdStr);
                       final isSelected = _selectedTicket?['id'] == ticket['id'];
                       final reqUser = ticket['requested_by'] ?? {};
                       final school = ticket['school'] ?? {};
@@ -965,7 +1096,7 @@ class _SupportTabState extends ConsumerState<SupportTab> {
                           : '';
 
                       return DataRow(
-                        selected: isSelected,
+                        selected: isSelected || isChecked,
                         onSelectChanged: (_) {
                           setState(() {
                             _selectedTicket = ticket;
@@ -975,6 +1106,20 @@ class _SupportTabState extends ConsumerState<SupportTab> {
                           _fetchTicketMessages(ticket['id']);
                         },
                         cells: [
+                          DataCell(
+                            Checkbox(
+                              value: isChecked,
+                              onChanged: (val) {
+                                setState(() {
+                                  if (val == true) {
+                                    _selectedTicketIds.add(ticketIdStr);
+                                  } else {
+                                    _selectedTicketIds.remove(ticketIdStr);
+                                  }
+                                });
+                              },
+                            ),
+                          ),
                           DataCell(
                             Container(
                               constraints: const BoxConstraints(minWidth: 100, maxWidth: 120),
@@ -1864,7 +2009,7 @@ class _SupportTabState extends ConsumerState<SupportTab> {
 
           if (_schools.isNotEmpty)
             _buildDialogDropdown(
-              "Institution",
+              ApiService.isPlatformMode ? "Partner Organization" : "Institution",
               _createSchoolId ?? _schools.first['id'].toString(),
               _schools.map((s) => s['id'].toString()).toList(),
               (val) {
@@ -1876,7 +2021,7 @@ class _SupportTabState extends ConsumerState<SupportTab> {
               isDark,
               displayMapper: (id) {
                 final match = _schools.firstWhere((s) => s['id'].toString() == id, orElse: () => null);
-                return match != null ? match['name'].toString() : id;
+                return match != null ? (match['company_name'] ?? match['name']).toString() : id;
               },
             ),
           const SizedBox(height: 16),

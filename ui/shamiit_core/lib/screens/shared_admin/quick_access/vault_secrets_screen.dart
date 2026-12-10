@@ -16,6 +16,24 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
   bool _isLoading = true;
   dynamic _selectedSecret;
 
+  // Selection & Lookup state
+  final Set<String> _selectedSecretIds = {};
+  bool _isBulkActionLoading = false;
+  List<String> _secretTypeOptions = [
+    'API Key',
+    'Config',
+    'Password',
+    'Key / Secret',
+    'Username / Pass',
+    'Token',
+    'Private Key',
+    'Connection String',
+    'URL',
+    'Certificate',
+    'JSON',
+  ];
+  List<String> _secretScopeOptions = ['Global', 'Individual'];
+
   // Search & Filter state
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = "";
@@ -33,18 +51,18 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
   int? _visibleSortColIndex(bool isMobile) {
     if (isMobile) {
       return switch (_sortBy) {
-        'name' => 0,
-        'status' => 1,
+        'name' => 1,
+        'status' => 2,
         _ => null,
       };
     }
     return switch (_sortBy) {
-      'name' => 0,
-      'path' => 1,
-      'secret_type' => 2,
-      'updated_at' => 3,
-      'next_rotation' => 4,
-      'status' => 5,
+      'name' => 1,
+      'path' => 2,
+      'secret_type' => 3,
+      'updated_at' => 4,
+      'next_rotation' => 5,
+      'status' => 6,
       _ => null,
     };
   }
@@ -73,7 +91,83 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
   @override
   void initState() {
     super.initState();
+    _fetchVaultLookups();
     _fetchSecrets();
+  }
+
+  Future<void> _fetchVaultLookups() async {
+    try {
+      final typeRes = await ApiService()
+          .get('/platform/compat/lookups/code/VAULT_SECRET_TYPE', useCache: true);
+      final scopeRes = await ApiService()
+          .get('/platform/compat/lookups/code/VAULT_SCOPE', useCache: true);
+      if (!mounted) return;
+      setState(() {
+        final types = (typeRes['data'] as List? ?? [])
+            .map((e) => (e['value_name'] ?? '').toString().trim())
+            .where((s) => s.isNotEmpty)
+            .toList();
+        if (types.isNotEmpty) _secretTypeOptions = types;
+        final scopes = (scopeRes['data'] as List? ?? [])
+            .map((e) => (e['value_name'] ?? '').toString().trim())
+            .where((s) => s.isNotEmpty)
+            .toList();
+        if (scopes.isNotEmpty) _secretScopeOptions = scopes;
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _executeBulkVaultAction(String action) async {
+    if (_selectedSecretIds.isEmpty) return;
+    if (action == 'delete') {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Delete Selected Secrets'),
+          content: Text(
+              'Delete ${_selectedSecretIds.length} selected secret(s) permanently?'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+              onPressed: () => Navigator.pop(ctx, true),
+              child:
+                  const Text('Delete', style: TextStyle(color: Colors.white)),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true) return;
+    }
+    setState(() => _isBulkActionLoading = true);
+    try {
+      await ApiService().post('/admin/vault/secrets/bulk-action', {
+        'secret_ids': _selectedSecretIds.toList(),
+        'action': action,
+      });
+      if (!mounted) return;
+      setState(() {
+        for (final id in _selectedSecretIds) {
+          _revealedSecrets.remove(id);
+        }
+        if (_selectedSecret != null &&
+            _selectedSecretIds.contains(_selectedSecret['id']?.toString())) {
+          _selectedSecret = null;
+        }
+        _selectedSecretIds.clear();
+        _isBulkActionLoading = false;
+      });
+      _showSnackBar('Bulk secret update applied', Colors.green);
+      _fetchSecrets();
+    } catch (e) {
+      if (mounted) {
+        setState(() => _isBulkActionLoading = false);
+        _showSnackBar('Bulk action failed: $e', Colors.red);
+      }
+    }
   }
 
   @override
@@ -253,19 +347,7 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
     final pathController =
         TextEditingController(text: isEdit ? secret['path'] : 'secret/data/');
 
-    final List<String> standardTypes = [
-      'API Key',
-      'Config',
-      'Password',
-      'Key / Secret',
-      'Username / Pass',
-      'Token',
-      'Private Key',
-      'Connection String',
-      'URL',
-      'Certificate',
-      'JSON',
-    ];
+    final List<String> standardTypes = List<String>.from(_secretTypeOptions);
 
     String rawType =
         (isEdit ? (secret['secret_type']?.toString() ?? 'API Key') : 'API Key')
@@ -1086,16 +1168,17 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
 
       // 3. Type Filter
       if (_typeFilter != "All Types") {
-        final type = (s['secret_type'] ?? '').toString();
-        if (type != _typeFilter) {
+        final type = (s['secret_type'] ?? '').toString().toLowerCase().replaceAll('_', ' ');
+        final filt = _typeFilter.toLowerCase().replaceAll('_', ' ');
+        if (type != filt && !type.contains(filt) && !filt.contains(type)) {
           return false;
         }
       }
 
       // 4. Status Filter
       if (_statusFilter != "All Status") {
-        final status = (s['status'] ?? '').toString();
-        if (status != _statusFilter) {
+        final status = (s['status'] ?? '').toString().toLowerCase();
+        if (status != _statusFilter.toLowerCase()) {
           return false;
         }
       }
@@ -1646,18 +1729,7 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
                 _buildFilterDropdown(
                   'Type',
                   _typeFilter,
-                  [
-                    'All Types',
-                    'API Key',
-                    'Config',
-                    'Password',
-                    'Key / Secret',
-                    'Username / Pass',
-                    'Token',
-                    'Private Key',
-                    'Connection String',
-                    'URL'
-                  ],
+                  ['All Types', ..._secretTypeOptions],
                   (val) => setState(() {
                     _typeFilter = val!;
                     _currentPage = 1;
@@ -1785,18 +1857,7 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
           _buildFilterDropdown(
             'Type',
             _typeFilter,
-            [
-              'All Types',
-              'API Key',
-              'Config',
-              'Password',
-              'Key / Secret',
-              'Username / Pass',
-              'Token',
-              'Private Key',
-              'Connection String',
-              'URL'
-            ],
+            ['All Types', ..._secretTypeOptions],
             (val) => setState(() {
               _typeFilter = val!;
               _currentPage = 1;
@@ -1824,7 +1885,7 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
           _buildFilterDropdown(
             'Scope',
             _scopeFilter,
-            ['All Scopes', 'Global', 'Individual'],
+            ['All Scopes', ..._secretScopeOptions],
             (val) => setState(() {
               _scopeFilter = val!;
               _currentPage = 1;
@@ -1919,6 +1980,49 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (_selectedSecretIds.isNotEmpty)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              decoration: BoxDecoration(
+                color: accentColor.withValues(alpha: 0.08),
+                border: Border(bottom: BorderSide(color: borderColor)),
+              ),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    '${_selectedSecretIds.length} secret(s) selected',
+                    style: GoogleFonts.dmSans(
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                      color: accentColor,
+                    ),
+                  ),
+                  TextButton.icon(
+                    onPressed: _isBulkActionLoading
+                        ? null
+                        : () => _executeBulkVaultAction('activate'),
+                    icon: const Icon(Icons.check_circle_outline, size: 14),
+                    label: const Text('Activate', style: TextStyle(fontSize: 11)),
+                  ),
+                  TextButton.icon(
+                    onPressed: _isBulkActionLoading
+                        ? null
+                        : () => _executeBulkVaultAction('delete'),
+                    icon: const Icon(Icons.delete_outline,
+                        size: 14, color: Colors.redAccent),
+                    label: const Text('Delete',
+                        style: TextStyle(fontSize: 11, color: Colors.redAccent)),
+                  ),
+                  TextButton(
+                    onPressed: () => setState(() => _selectedSecretIds.clear()),
+                    child: const Text('Clear', style: TextStyle(fontSize: 11)),
+                  ),
+                ],
+              ),
+            ),
           // Table Layout
           Expanded(
             child: LayoutBuilder(
@@ -1951,6 +2055,25 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
                         sortColumnIndex: _visibleSortColIndex(isMobile),
                         sortAscending: _sortDir == 'ASC',
                         columns: [
+                          DataColumn(
+                            label: Checkbox(
+                              value: paginated.isNotEmpty &&
+                                  paginated.every((s) => _selectedSecretIds
+                                      .contains(s['id']?.toString() ?? '')),
+                              onChanged: (checked) {
+                                setState(() {
+                                  final pageIds = paginated
+                                      .map((s) => s['id']?.toString() ?? '')
+                                      .where((id) => id.isNotEmpty);
+                                  if (checked == true) {
+                                    _selectedSecretIds.addAll(pageIds);
+                                  } else {
+                                    _selectedSecretIds.removeAll(pageIds);
+                                  }
+                                });
+                              },
+                            ),
+                          ),
                           _buildTableHeaderColumn('Secret Name', textSecondary,
                               width: colName,
                               onSort: (_, asc) => _onSortSecrets('name', asc)),
@@ -2004,11 +2127,26 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
 
                           final isSelected = _selectedSecret != null &&
                               _selectedSecret['id'] == id;
+                          final isChecked = _selectedSecretIds.contains(id);
 
                           return DataRow(
-                            selected: isSelected,
+                            selected: isSelected || isChecked,
                             onSelectChanged: (_) => _selectSecret(sec),
                             cells: [
+                              DataCell(
+                                Checkbox(
+                                  value: isChecked,
+                                  onChanged: (checked) {
+                                    setState(() {
+                                      if (checked == true) {
+                                        _selectedSecretIds.add(id);
+                                      } else {
+                                        _selectedSecretIds.remove(id);
+                                      }
+                                    });
+                                  },
+                                ),
+                              ),
                               DataCell(
                                 SizedBox(
                                   width: colName,

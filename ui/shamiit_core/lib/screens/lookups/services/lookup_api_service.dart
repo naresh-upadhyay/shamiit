@@ -131,6 +131,14 @@ class LookupApiService {
     return await _api.patch('/lookups/$lookupId/values/reorder', {'ordered_value_ids': orderedIds});
   }
 
+  /// Bulk activate/deactivate/delete lookup values
+  Future<Map<String, dynamic>> bulkValueAction(String lookupId, List<String> valueIds, String action) async {
+    return await _api.post('/lookups/$lookupId/values/bulk-action', {
+      'value_ids': valueIds,
+      'action': action,
+    });
+  }
+
   /// Import values from CSV string or parsed payload
   Future<Map<String, dynamic>> importLookupValues(String lookupId, {String? csvContent, List<Map<String, dynamic>>? values}) async {
     return await _api.post('/lookups/$lookupId/import', {

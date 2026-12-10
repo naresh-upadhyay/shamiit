@@ -6,6 +6,8 @@ import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shamiit_core/shamiit_core.dart';
 
+import '../platform_providers.dart';
+
 
 
 
@@ -174,21 +176,31 @@ class _PlatformAnalyticsScreenState
             isLoading: _loading,
             onRefresh: _load,
             actions: [
-              SizedBox(
-                width: 155,
-                child: AppSearchableDropdown<int>(
-                  value: _days,
-                  items: const [30, 90, 180, 365],
-                  itemLabel: (d) => 'Last $d Days',
-                  pinAllOption: false,
-                  onChanged: (v) {
-                    if (v != null) {
-                      setState(() => _days = v);
-                      _load();
-                    }
-                  },
-                ),
-              ),
+              Builder(builder: (tCtx) {
+                final tLookups = ref.watch(platformLookupsProvider);
+                final tfOpts = tLookups
+                    .optionsFor('ANALYTICS_TIMEFRAME')
+                    .map((e) => int.tryParse(e.code))
+                    .whereType<int>()
+                    .toList();
+                final daysList = tfOpts.isNotEmpty ? tfOpts : const [30, 90, 180, 365];
+                final currentDays = daysList.contains(_days) ? _days : daysList.first;
+                return SizedBox(
+                  width: 155,
+                  child: AppSearchableDropdown<int>(
+                    value: currentDays,
+                    items: daysList,
+                    itemLabel: (d) => 'Last $d Days',
+                    pinAllOption: false,
+                    onChanged: (v) {
+                      if (v != null) {
+                        setState(() => _days = v);
+                        _load();
+                      }
+                    },
+                  ),
+                );
+              }),
               PlatformPageHeader.primaryButton(
                 onPressed: _exportCsv,
                 icon: Icons.download_rounded,
@@ -1396,6 +1408,7 @@ class _PlatformAnalyticsScreenState
             title:
                 'Partner Ecosystem Telemetry & Revenue Leaderboard (${topSchools.length})',
             items: topSchools,
+            itemKey: (s) => '${s['school_id'] ?? s['school_code']}',
             onRefresh: _load,
             onRowTap: (s) => context.go('/platform/schools/${s['school_id']}'),
             searchMatcher: (s) =>
@@ -1403,8 +1416,10 @@ class _PlatformAnalyticsScreenState
             filters: [
               AzureGridFilter<Map<String, dynamic>>(
                 label: 'Status',
-                options: const ['active', 'trial', 'grace_period', 'suspended'],
-                filterFn: (s, opt) => '${s['status']}'.toLowerCase() == opt,
+                options: ref.watch(platformLookupsProvider).optionsFor('SCHOOL_STATUS').isNotEmpty
+                    ? ref.watch(platformLookupsProvider).optionsFor('SCHOOL_STATUS').map((e) => e.code).toList()
+                    : const ['active', 'trial', 'grace_period', 'suspended'],
+                filterFn: (s, opt) => '${s['status']}'.toLowerCase() == opt.toLowerCase(),
               ),
             ],
             columns: [

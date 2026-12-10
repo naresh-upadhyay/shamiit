@@ -268,6 +268,30 @@ class _PlatformSupportSessionsScreenState
     }
   }
 
+  Future<void> _bulkSessionsAction(List<Map<String, dynamic>> selected, String action) async {
+    if (selected.isEmpty) return;
+    final ok = await showPlatformConfirmDialog(
+      context,
+      title: '${action.toUpperCase()} ${selected.length} Support Session(s)?',
+      message: 'Apply "$action" to all selected support access sessions?',
+      confirmLabel: 'Confirm',
+      confirmColor: (action == 'reject' || action == 'revoke')
+          ? const Color(0xFFEF4444)
+          : const Color(0xFF10B981),
+    );
+    if (!ok) return;
+    try {
+      await ApiService().post('/platform/support-sessions/bulk-action', {
+        'session_ids': selected.map((e) => e['id']).toList(),
+        'action': action,
+      });
+      if (mounted) showPlatformToast(context, 'Applied "$action" to ${selected.length} session(s).');
+      _load();
+    } catch (e) {
+      if (mounted) showPlatformToast(context, e.toString(), isError: true);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_detail != null && widget.detailSessionId != null) {
@@ -347,36 +371,68 @@ class _PlatformSupportSessionsScreenState
           ),
           const SizedBox(height: 16),
           Expanded(
-            child: AzureGrid<Map<String, dynamic>>(
-              title: 'Support Sessions',
-              items: _sessions,
-              loading: _loading,
-              onRefresh: _load,
-              onSortChanged: (colIdx, sortKey, asc) {
-                if (sortKey != null) {
-                  setState(() {
-                    _sortBy = sortKey;
-                    _sortDir = asc ? 'ASC' : 'DESC';
-                  });
-                  _load();
-                }
-              },
-              extraCommandFilters: [
-                SizedBox(
-                  width: 170,
-                  child: AppSearchableDropdown<String>(
-                    value: _statusFilter,
-                    label: 'Status',
-                    items: const ['All', 'active', 'pending_approval', 'ended', 'expired', 'revoked'],
-                    onChanged: (v) {
-                      if (v != null) {
-                        setState(() => _statusFilter = v);
-                        _load();
-                      }
-                    },
-                  ),
-                ),
-              ],
+            child: Builder(
+              builder: (sCtx) {
+                final sLookups = ref.watch(platformLookupsProvider);
+                final statusOpts = sLookups.optionsFor('SUPPORT_SESSION_STATUS');
+                final statusItems = [
+                  'All',
+                  ...(statusOpts.isNotEmpty
+                      ? statusOpts.map((e) => e.code)
+                      : const ['active', 'pending_approval', 'ended', 'expired', 'revoked']),
+                ];
+                return AzureGrid<Map<String, dynamic>>(
+                  title: 'Support Sessions',
+                  items: _sessions,
+                  itemKey: (s) => '${s['id'] ?? s['session_code']}',
+                  enableSelection: true,
+                  loading: _loading,
+                  onRefresh: _load,
+                  onSortChanged: (colIdx, sortKey, asc) {
+                    if (sortKey != null) {
+                      setState(() {
+                        _sortBy = sortKey;
+                        _sortDir = asc ? 'ASC' : 'DESC';
+                      });
+                      _load();
+                    }
+                  },
+                  extraCommandFilters: [
+                    SizedBox(
+                      width: 185,
+                      child: AppSearchableDropdown<String>(
+                        value: statusItems.contains(_statusFilter) ? _statusFilter : 'All',
+                        label: 'Status',
+                        items: statusItems,
+                        onChanged: (v) {
+                          if (v != null) {
+                            setState(() => _statusFilter = v);
+                            _load();
+                          }
+                        },
+                      ),
+                    ),
+                  ],
+                  bulkActions: (bCtx, selected) => [
+                    PlatformPageHeader.secondaryButton(
+                      context: bCtx,
+                      onPressed: () => _bulkSessionsAction(selected, 'approve'),
+                      icon: Icons.check_circle_outline,
+                      label: 'Approve (${selected.length})',
+                    ),
+                    PlatformPageHeader.secondaryButton(
+                      context: bCtx,
+                      onPressed: () => _bulkSessionsAction(selected, 'end'),
+                      icon: Icons.stop_circle_outlined,
+                      label: 'End',
+                    ),
+                    PlatformPageHeader.primaryButton(
+                      onPressed: () => _bulkSessionsAction(selected, 'revoke'),
+                      icon: Icons.block,
+                      label: 'Revoke (${selected.length})',
+                      color: const Color(0xFFEF4444),
+                    ),
+                  ],
               columns: [
                 AzureGridColumn(label: 'Code', sortKey: 'session_code', width: 120, cellBuilder: (s) => Text('${s['session_code']}', style: const TextStyle(fontWeight: FontWeight.w700))),
                 AzureGridColumn(label: 'Partner Org', sortKey: 'school_name', width: 200, cellBuilder: (s) => Text('${s['school_name']}')),
@@ -430,6 +486,8 @@ class _PlatformSupportSessionsScreenState
                   onTap: () => context.go('/platform/support-sessions/${s['id']}'),
                 ),
               ),
+            );
+              },
             ),
           ),
         ],

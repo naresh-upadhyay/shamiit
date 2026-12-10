@@ -74,6 +74,12 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
   DateTime? _formScheduledAt;
   DateTime? _formExpiresAt;
 
+  // Bulk & Lookup state
+  final Set<String> _selectedAnnIds = {};
+  List<String> _statusOptions = ["Draft", "Published", "Scheduled", "Expired"];
+  List<String> _priorityOptions = ["Low", "Medium", "High"];
+  List<String> _audienceLookupOptions = [];
+
   @override
   void initState() {
     super.initState();
@@ -83,6 +89,7 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
     if (!ApiService.isPlatformMode && sid != null && sid.isNotEmpty) {
       _selectedInstitution = sid;
     }
+    _fetchAnnouncementLookups();
     _fetchStats();
     _fetchAnnouncements();
     _fetchRecentAnnouncements();
@@ -97,6 +104,83 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
       ];
     }
     _fetchRoles();
+  }
+
+  Future<void> _fetchAnnouncementLookups() async {
+    try {
+      final stRes = await ApiService()
+          .get('/platform/compat/lookups/code/ANNOUNCEMENT_STATUS', useCache: true);
+      final prRes = await ApiService()
+          .get('/platform/compat/lookups/code/ANNOUNCEMENT_PRIORITY', useCache: true);
+      final auRes = await ApiService()
+          .get('/platform/compat/lookups/code/ANNOUNCEMENT_AUDIENCE', useCache: true);
+      if (!mounted) return;
+      setState(() {
+        final st = (stRes['data'] as List? ?? [])
+            .map((e) => (e['value_name'] ?? '').toString().trim())
+            .where((s) => s.isNotEmpty)
+            .toList();
+        if (st.isNotEmpty) _statusOptions = st;
+        final pr = (prRes['data'] as List? ?? [])
+            .map((e) => (e['value_name'] ?? '').toString().trim())
+            .where((s) => s.isNotEmpty)
+            .toList();
+        if (pr.isNotEmpty) _priorityOptions = pr;
+        final au = (auRes['data'] as List? ?? [])
+            .map((e) => (e['value_name'] ?? '').toString().trim())
+            .where((s) => s.isNotEmpty)
+            .toList();
+        if (au.isNotEmpty) _audienceLookupOptions = au;
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _executeBulkAnnouncementAction(String action) async {
+    if (_selectedAnnIds.isEmpty) return;
+    if (action == 'delete') {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Delete Selected Announcements'),
+          content: Text(
+              'Permanently delete ${_selectedAnnIds.length} announcement(s)?'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Delete', style: TextStyle(color: Colors.white)),
+            ),
+          ],
+        ),
+      );
+      if (ok != true) return;
+    }
+    setState(() => _isActionLoading = true);
+    try {
+      await ApiService().post('/admin/announcements/bulk-action', {
+        'announcement_ids': _selectedAnnIds.toList(),
+        'action': action,
+      });
+      if (!mounted) return;
+      setState(() {
+        _selectedAnnIds.clear();
+        _isActionLoading = false;
+      });
+      _refreshData();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Bulk announcement "$action" completed')),
+      );
+    } catch (e) {
+      if (mounted) {
+        setState(() => _isActionLoading = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Bulk action failed: $e')),
+        );
+      }
+    }
   }
 
   Future<void> _fetchRecentAnnouncements() async {
@@ -694,6 +778,70 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _buildFilterBar(theme, isDark),
+          if (_selectedAnnIds.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              decoration: BoxDecoration(
+                color: Theme.of(context)
+                    .colorScheme
+                    .primary
+                    .withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: Theme.of(context)
+                      .colorScheme
+                      .primary
+                      .withValues(alpha: 0.25),
+                ),
+              ),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    '${_selectedAnnIds.length} announcement(s) selected',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                  ),
+                  TextButton.icon(
+                    onPressed: _isActionLoading
+                        ? null
+                        : () => _executeBulkAnnouncementAction('publish'),
+                    icon: const Icon(Icons.publish_rounded, size: 14),
+                    label:
+                        const Text('Publish', style: TextStyle(fontSize: 11)),
+                  ),
+                  TextButton.icon(
+                    onPressed: _isActionLoading
+                        ? null
+                        : () => _executeBulkAnnouncementAction('archive'),
+                    icon: const Icon(Icons.archive_outlined, size: 14),
+                    label:
+                        const Text('Archive', style: TextStyle(fontSize: 11)),
+                  ),
+                  TextButton.icon(
+                    onPressed: _isActionLoading
+                        ? null
+                        : () => _executeBulkAnnouncementAction('delete'),
+                    icon: const Icon(Icons.delete_outline,
+                        size: 14, color: Colors.redAccent),
+                    label: const Text('Delete',
+                        style:
+                            TextStyle(fontSize: 11, color: Colors.redAccent)),
+                  ),
+                  TextButton(
+                    onPressed: () => setState(() => _selectedAnnIds.clear()),
+                    child: const Text('Clear', style: TextStyle(fontSize: 11)),
+                  ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 20),
           _isLoading
               ? SizedBox(
@@ -704,22 +852,29 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
                 )
               : LayoutBuilder(
                   builder: (context, constraints) {
-                    final tableWidth = constraints.maxWidth < 950
-                        ? 950.0
+                    final tableWidth = constraints.maxWidth < 990
+                        ? 990.0
                         : constraints.maxWidth;
+                    final pageIds = filteredAnnouncements
+                        .map((a) => (a['id'] ?? '').toString())
+                        .where((id) => id.isNotEmpty)
+                        .toList();
+                    final allChecked = pageIds.isNotEmpty &&
+                        pageIds.every((id) => _selectedAnnIds.contains(id));
                     return SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
                       child: SizedBox(
                         width: tableWidth,
                         child: Table(
                           columnWidths: const {
-                            0: FlexColumnWidth(2.5),
-                            1: FlexColumnWidth(1.0),
-                            2: FlexColumnWidth(1.8),
-                            3: FlexColumnWidth(1.0),
+                            0: FixedColumnWidth(40),
+                            1: FlexColumnWidth(2.5),
+                            2: FlexColumnWidth(1.0),
+                            3: FlexColumnWidth(1.8),
                             4: FlexColumnWidth(1.0),
-                            5: FlexColumnWidth(1.8),
-                            6: FlexColumnWidth(1.0),
+                            5: FlexColumnWidth(1.0),
+                            6: FlexColumnWidth(1.8),
+                            7: FlexColumnWidth(1.0),
                           },
                           children: [
                             TableRow(
@@ -731,6 +886,22 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
                                             : const Color(0xFFF1F5F9))),
                               ),
                               children: [
+                                Padding(
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 4),
+                                  child: Checkbox(
+                                    value: allChecked,
+                                    onChanged: (checked) {
+                                      setState(() {
+                                        if (checked == true) {
+                                          _selectedAnnIds.addAll(pageIds);
+                                        } else {
+                                          _selectedAnnIds.removeAll(pageIds);
+                                        }
+                                      });
+                                    },
+                                  ),
+                                ),
                                 _buildSortableHeader("Title", "title"),
                                 const Padding(
                                     padding: EdgeInsets.symmetric(vertical: 12),
@@ -740,7 +911,7 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
                                             fontSize: 11,
                                             color: Color(0xFF64748B)))),
                                 _buildSortableHeader(
-                                    "Institution", "school_id"),
+                                    "Partner Org", "school_id"),
                                 _buildSortableHeader("Priority", "priority"),
                                 _buildSortableHeader("Status", "status"),
                                 _buildSortableHeader(
@@ -755,8 +926,16 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
                               ],
                             ),
                             ...filteredAnnouncements.map((ann) {
+                              final annId = (ann['id'] ?? '').toString();
+                              final isChecked = _selectedAnnIds.contains(annId);
                               return TableRow(
                                 decoration: BoxDecoration(
+                                  color: isChecked
+                                      ? Theme.of(context)
+                                          .colorScheme
+                                          .primary
+                                          .withValues(alpha: 0.04)
+                                      : null,
                                   border: Border(
                                       bottom: BorderSide(
                                           color: isDark
@@ -764,6 +943,24 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
                                               : const Color(0xFFF1F5F9))),
                                 ),
                                 children: [
+                                  Padding(
+                                    padding:
+                                        const EdgeInsets.symmetric(vertical: 8),
+                                    child: Checkbox(
+                                      value: isChecked,
+                                      onChanged: annId.isEmpty
+                                          ? null
+                                          : (checked) {
+                                              setState(() {
+                                                if (checked == true) {
+                                                  _selectedAnnIds.add(annId);
+                                                } else {
+                                                  _selectedAnnIds.remove(annId);
+                                                }
+                                              });
+                                            },
+                                    ),
+                                  ),
                                   Padding(
                                     padding: const EdgeInsets.symmetric(
                                         vertical: 12),
@@ -804,7 +1001,7 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
                                     child: Text(
                                       ann['school'] != null
                                           ? ann['school']['name']
-                                          : "All Institutions",
+                                          : "All Partner Orgs",
                                       style: TextStyle(
                                           fontSize: 11,
                                           color: ann['school'] != null
@@ -910,7 +1107,7 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
         ),
         _buildDropdownFilter(
           _selectedStatus,
-          ["All Status", "Draft", "Published", "Scheduled", "Expired"],
+          ["All Status", ..._statusOptions],
           (val) {
             if (val != null) {
               setState(() {
@@ -940,7 +1137,8 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
             theme,
             isDark,
             displayMapper: (id) {
-              if (id == "All Institutions" || id == "Global") return id;
+              if (id == "All Institutions") return "All Partner Orgs";
+              if (id == "Global") return id;
               final match = _schools.firstWhere((s) => s['id'].toString() == id,
                   orElse: () => null);
               return match != null ? match['name'].toString() : id;
@@ -948,9 +1146,12 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
           ),
         _buildDropdownFilter(
           _selectedAudience,
-          ["All Audience"] +
-              _roles.map((r) => r['name'].toString()).toList() +
-              ["public"],
+          {
+            "All Audience",
+            ..._roles.map((r) => r['name'].toString()),
+            ..._audienceLookupOptions,
+            "public",
+          }.toList(),
           (val) {
             if (val != null) {
               setState(() {
@@ -969,7 +1170,7 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
         ),
         _buildDropdownFilter(
           _selectedPriority,
-          ["All Priority", "Low", "Medium", "High"],
+          ["All Priority", ..._priorityOptions],
           (val) {
             if (val != null) {
               setState(() {
@@ -1839,7 +2040,7 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
               if (ApiService.isPlatformMode)
                 Expanded(
                   child: _buildFormDropdown(
-                    "Institution",
+                    "Partner Org",
                     _formSchoolId ?? "All Institutions",
                     ["All Institutions"] +
                         _schools.map((s) => s['id'].toString()).toList(),
@@ -1851,7 +2052,7 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
                     theme,
                     isDark,
                     displayMapper: (id) {
-                      if (id == "All Institutions") return id;
+                      if (id == "All Institutions") return "All Partner Orgs";
                       final match = _schools.firstWhere(
                           (s) => s['id'].toString() == id,
                           orElse: () => null);
@@ -1868,7 +2069,7 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
                 child: _buildFormDropdown(
                   "Priority",
                   _formPriority,
-                  ["Low", "Medium", "High"],
+                  {..._priorityOptions, _formPriority}.toList(),
                   (val) {
                     if (val != null) setState(() => _formPriority = val);
                   },
@@ -1881,7 +2082,7 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
                 child: _buildFormDropdown(
                   "Status",
                   _formStatus,
-                  ["Draft", "Published", "Scheduled", "Expired"],
+                  {..._statusOptions, _formStatus}.toList(),
                   (val) {
                     if (val != null) setState(() => _formStatus = val);
                   },

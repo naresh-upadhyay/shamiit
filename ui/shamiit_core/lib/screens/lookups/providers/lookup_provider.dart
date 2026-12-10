@@ -489,6 +489,24 @@ class LookupNotifier extends StateNotifier<LookupState> {
     }
   }
 
+  /// Bulk Activate/Deactivate/Delete Values
+  Future<bool> bulkValueAction(List<String> valueIds, String action) async {
+    if (state.selectedKey == null || valueIds.isEmpty) return false;
+    state = state.copyWith(isSaving: true, clearError: true);
+    try {
+      await _service.bulkValueAction(state.selectedKey!.id, valueIds, action);
+      AcademicLookupHelper.instance.clearCache(state.selectedKey?.keyCode);
+      ApiService().clearCache();
+      LookupEventBus.instance.notifyLookupChanged(state.selectedKey?.keyCode, 'bulk_$action');
+      state = state.copyWith(isSaving: false);
+      await selectKey(state.selectedKey!.id);
+      return true;
+    } catch (e) {
+      state = state.copyWith(isSaving: false, errorMessage: e.toString());
+      return false;
+    }
+  }
+
   /// Import Values from CSV
   Future<Map<String, dynamic>> importValues({String? csvContent, List<Map<String, dynamic>>? values}) async {
     if (state.selectedKey == null) return {'success': false};

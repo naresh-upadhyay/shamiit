@@ -12,6 +12,7 @@ import 'package:master_shamiit_com/platform/screens/platform_data_backups_screen
 import 'package:master_shamiit_com/platform/screens/platform_domains_screen.dart';
 import 'package:master_shamiit_com/platform/screens/platform_school_detail_screen.dart';
 import 'package:master_shamiit_com/platform/screens/platform_school_register_screen.dart';
+import 'package:master_shamiit_com/platform/screens/platform_schools_screen.dart';
 import 'package:master_shamiit_com/platform/screens/platform_subscriptions_screen.dart';
 import 'package:master_shamiit_com/platform/screens/platform_support_sessions_screen.dart';
 import 'package:master_shamiit_com/platform/screens/platform_tickets_screen.dart';
@@ -121,7 +122,7 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           ),
           GoRoute(
             path: '/platform/schools',
-            pageBuilder: (_, __) => const NoTransitionPage(child: AdminSchoolsScreen()),
+            pageBuilder: (_, __) => const NoTransitionPage(child: PlatformSchoolsScreen()),
           ),
           GoRoute(
             path: '/platform/schools/register',

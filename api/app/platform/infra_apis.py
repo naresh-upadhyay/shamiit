@@ -6,7 +6,7 @@ All database reads/writes execute PostgreSQL `fn_platform_*` stored procedures.
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
@@ -18,7 +18,7 @@ from app.platform.infra_telemetry import (
     fetch_docker_container_logs,
     run_safe_infra_diagnostic,
 )
-from app.services.db_pool import call_sp
+from app.services.db_pool import call_sp, exec_sql
 
 router = APIRouter(tags=["Platform Infra & API Gateway"])
 
@@ -175,3 +175,38 @@ async def upsert_platform_api_config(
     )
     await record_platform_audit(actor, "API_GATEWAY_UPSERTED", "api_gateway_configs", body.path_prefix, request=request)
     return {"success": True, "data": res}
+
+
+@router.delete("/api-gateway/configs")
+async def delete_platform_api_config(
+    path_prefix: str = Query(...),
+    request: Request = None,
+    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+):
+    await exec_sql("DELETE FROM public.api_gateway_configs WHERE path_prefix = %s", (path_prefix,), fetch=False)
+    await record_platform_audit(actor, "API_GATEWAY_DELETED", "api_gateway_configs", path_prefix, request=request)
+    return {"success": True}
+
+
+class ApiGatewayBulkRequest(BaseModel):
+    path_prefixes: List[str]
+    action: str  # enable | disable | delete
+
+
+@router.post("/api-gateway/configs/bulk-action")
+async def bulk_action_api_gateway(
+    body: ApiGatewayBulkRequest,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+):
+    if not body.path_prefixes:
+        raise HTTPException(status_code=400, detail="Select at least one API route")
+    act = (body.action or "").strip().lower()
+    if act not in ("enable", "disable", "delete"):
+        raise HTTPException(status_code=400, detail="Unsupported action")
+    if act == "delete":
+        await exec_sql("DELETE FROM public.api_gateway_configs WHERE path_prefix = ANY(%s)", (body.path_prefixes,), fetch=False)
+    else:
+        await exec_sql("UPDATE public.api_gateway_configs SET is_active = %s WHERE path_prefix = ANY(%s)", (act == "enable", body.path_prefixes), fetch=False)
+    await record_platform_audit(actor, f"API_GATEWAY_BULK_{act.upper()}", "api_gateway_configs", None, request=request, metadata={"prefixes": body.path_prefixes})
+    return {"success": True, "processed": len(body.path_prefixes)}
