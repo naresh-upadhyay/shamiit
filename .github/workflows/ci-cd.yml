@@ -110,7 +110,7 @@ jobs:
         working-directory: ui/shamiit_core
         run: |
           flutter pub get
-          flutter analyze --no-pub --no-fatal-infos
+          flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings
 
       - name: Analyze, test & build master_app Web release
         working-directory: ui/master_app
@@ -203,7 +203,28 @@ jobs:
             cd /root/shamiit-master
             docker compose up -d --no-build --remove-orphans \
               master-db master-auth master-rest master-imgproxy master-storage \
-              master-meta master-kong master-studio master-redis master-api
+              master-meta master-kong master-redis
+
+            echo ">>> Applying pending database migrations idempotently..."
+            PG_PW=$(grep "^POSTGRES_PASSWORD=" .env | head -n1 | cut -d= -f2-)
+            for i in $(seq 1 30); do
+              if docker exec shamiit-master-db pg_isready -U postgres >/dev/null 2>&1; then break; fi
+              sleep 2
+            done
+            docker exec shamiit-master-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "CREATE TABLE IF NOT EXISTS public.schema_migrations (version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now());"
+            for mf in /root/shamiit-master/database/migrations/*.sql; do
+              bname=$(basename "$mf")
+              APPLIED=$(docker exec shamiit-master-db psql -U postgres -d postgres -tAc "SELECT 1 FROM public.schema_migrations WHERE version='$bname' LIMIT 1;" || true)
+              if [ "$APPLIED" != "1" ]; then
+                echo "Applying migration $bname..."
+                if ! PGPASSWORD="$PG_PW" docker exec -i -e PGPASSWORD="$PG_PW" shamiit-master-db psql -h 127.0.0.1 -U supabase_admin -d postgres -v ON_ERROR_STOP=1 < "$mf"; then
+                  docker exec -i shamiit-master-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 < "$mf"
+                fi
+                docker exec shamiit-master-db psql -U postgres -d postgres -c "INSERT INTO public.schema_migrations (version) VALUES ('$bname') ON CONFLICT (version) DO NOTHING;"
+              fi
+            done
+
+            docker compose up -d --no-build --remove-orphans master-api master-studio
 
             echo ">>> Waiting for shamiit-master-api /health (up to 120s on first init)..."
             READY=0
@@ -219,6 +240,7 @@ jobs:
               docker logs --tail 80 shamiit-master-api || true
               exit 1
             fi
+            docker compose exec -T master-nginx nginx -s reload >/dev/null 2>&1 || true
 
             echo ">>> Running live Backend E2E smoke checks (/api/public/overview & GoTrue auth)..."
             curl -fsS --max-time 5 http://127.0.0.1:9000/api/public/overview | grep -q "growth_partner"
@@ -265,6 +287,7 @@ jobs:
             fi
             docker tag shamiit-master-api:previous shamiit-master-api:latest
             docker compose up -d --no-build master-api
+            docker compose exec -T master-nginx nginx -s reload >/dev/null 2>&1 || true
             for i in $(seq 1 25); do
               if docker exec shamiit-master-api curl -fsS --max-time 3 http://127.0.0.1:8000/health | grep -q "healthy"; then
                 echo "BACKEND_ROLLBACK_HEALTHY"

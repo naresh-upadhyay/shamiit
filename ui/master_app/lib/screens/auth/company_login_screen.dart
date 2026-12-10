@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shamiit_core/shamiit_core.dart';
+import 'package:master_shamiit_com/platform/platform_providers.dart';
 
 class CompanyLoginScreen extends ConsumerStatefulWidget {
   const CompanyLoginScreen({super.key});
@@ -34,7 +35,14 @@ class _CompanyLoginScreenState extends ConsumerState<CompanyLoginScreen> {
         return;
       }
       final ok = await ref.read(masterAuthProvider.notifier).verifyMfa(_totpCtrl.text.trim());
-      if (ok && mounted) context.go('/console/dashboard');
+      if (ok) {
+        final mState = ref.read(masterAuthProvider);
+        if (mState.token != null && mState.user != null) {
+          await ref.read(platformAuthProvider.notifier).syncFromMasterLogin(mState.token!, mState.user!);
+        }
+        await ref.read(authProvider.notifier).initialize();
+        if (mounted) context.go('/platform/dashboard');
+      }
       return;
     }
 
@@ -43,7 +51,14 @@ class _CompanyLoginScreenState extends ConsumerState<CompanyLoginScreen> {
           _emailCtrl.text.trim(),
           _passCtrl.text,
         );
-    if (ok && mounted) context.go('/console/dashboard');
+    if (ok) {
+        final mState = ref.read(masterAuthProvider);
+        if (mState.token != null && mState.user != null) {
+          await ref.read(platformAuthProvider.notifier).syncFromMasterLogin(mState.token!, mState.user!);
+        }
+        await ref.read(authProvider.notifier).initialize();
+        if (mounted) context.go('/platform/dashboard');
+      }
   }
 
   @override

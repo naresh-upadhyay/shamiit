@@ -1,0 +1,1950 @@
+"""
+Enterprise Public Live Chat + AI Assistant (PUBLIC_SUPPORT_ASSISTANT) + Human Support API
+==========================================================================================
+Mounted at /api/live-chat and /api/ws/live-chat (main.py).
+Reuses:
+- Internal AI engine via process_public_support_message / generate_public_support_summary / generate_agent_reply_suggestion
+- Shared knowledge_base (strictly filtered is_public=TRUE AND status='PUBLISHED')
+- Shared communication_templates (message_type='LIVE_CHAT_CANNED')
+- Shared lookup_keys/lookup_values, profiles, campuses, contact_queries, notifications, audit_logs
+"""
+
+import asyncio
+import csv
+import hashlib
+import html
+import io
+import json
+import logging
+import os
+import re
+import uuid
+import zipfile
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+from zoneinfo import ZoneInfo
+
+import openpyxl
+import psycopg2
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, StreamingResponse
+from psycopg2.extras import RealDictCursor
+from pydantic import BaseModel, Field
+
+from app.api.contact import _check_rate_limit, _detect_verified_mime, _enqueue_contact_email, _sanitize_html, _strip_html
+from app.config import settings
+from app.middleware.auth import get_current_user, get_current_user_optional
+from app.services.langchain_agent import (
+    generate_agent_reply_suggestion,
+    generate_public_support_summary,
+    process_public_support_message,
+)
+from app.services.live_chat_ws import live_chat_ws_manager
+
+logger = logging.getLogger(__name__)
+router = APIRouter()
+ws_router = APIRouter()
+
+LC_ATTACHMENT_ROOT = Path(os.environ.get("LIVE_CHAT_UPLOAD_DIR", "/app/storage/live_chat_attachments"))
+LC_ATTACHMENT_ROOT.mkdir(parents=True, exist_ok=True)
+
+
+# ============================================================================
+# SQL Helper & Permissions
+# ============================================================================
+async def exec_sql(sql: str, params: tuple = (), fetch: bool = True) -> List[Dict[str, Any]]:
+    from app.services.db_pool import exec_sql as pooled_exec_sql
+    return await pooled_exec_sql(sql, params, fetch=fetch)
+
+
+async def call_sp(fn_name: str, arg_casts: str = "", params: tuple = ()) -> Any:
+    """Invoke a PostgreSQL stored function `public.<fn_name>` and return its `res` value."""
+    from app.services.db_pool import call_sp as pooled_call_sp
+    return await pooled_call_sp(fn_name, arg_casts, params)
+
+
+def _check_lc_permission(user: dict, permission: str):
+    from app.services.rbac_service import has_permission
+
+    if user.get("is_system_root") or has_permission(user, permission):
+        return
+    raise HTTPException(status_code=403, detail=f"Missing required permission: {permission}")
+
+
+def _resolve_school_id(user: Optional[dict], requested: Optional[str] = None) -> Optional[str]:
+    if requested:
+        return requested
+    if user:
+        if user.get("effective_school_id"):
+            return str(user["effective_school_id"])
+        if user.get("school_id"):
+            return str(user["school_id"])
+    return None
+
+
+async def _resolve_effective_school_or_default(user: Optional[dict], requested: Optional[str] = None) -> Optional[str]:
+    sid = _resolve_school_id(user, requested)
+    if sid:
+        return sid
+    uid = str(user["id"]) if user and user.get("id") else None
+    info = await call_sp("fn_lc_resolve_school_and_profile", "%s::UUID", (uid,)) or {}
+    eff = info.get("school_id")
+    return str(eff) if eff else None
+
+
+async def _resolve_agent_name(user: dict) -> str:
+    """Resolve human agent display name from profiles via SP; never expose raw email."""
+    uid = str(user.get("id") or "").strip()
+    if uid:
+        try:
+            info = await call_sp("fn_lc_resolve_school_and_profile", "%s::UUID", (uid,)) or {}
+            db_name = (info.get("full_name") or "").strip()
+            if db_name and "@" not in db_name:
+                return db_name
+        except Exception:
+            pass
+    claim_name = (user.get("full_name") or user.get("name") or "").strip()
+    if claim_name and "@" not in claim_name:
+        return claim_name
+    return "Support Agent"
+
+
+async def _write_lc_audit_log(
+    school_id: Optional[str],
+    user: Optional[dict],
+    event_type: str,
+    action: str,
+    resource_type: str,
+    resource: str,
+    changes: Optional[Dict[str, Any]] = None,
+    status: str = "Success",
+):
+    try:
+        uid = str(user.get("id")) if user and user.get("id") else None
+        actor_name = await _resolve_agent_name(user) if user else "System"
+        role = str((user or {}).get("role") or "system")
+        await call_sp(
+            "fn_lc_write_audit_log",
+            "%s::UUID, %s::UUID, %s, %s, %s, %s, %s, %s, %s, %s::JSONB",
+            (
+                school_id,
+                uid,
+                actor_name,
+                role,
+                event_type,
+                action,
+                resource_type,
+                resource,
+                status if status in ("Success", "Failed") else "Success",
+                json.dumps(changes or {}, default=str),
+            ),
+        )
+    except Exception as exc:
+        logger.warning("Failed writing live chat audit log: %s", exc)
+
+
+def _decode_ws_jwt(token: str) -> Optional[Dict[str, Any]]:
+    from jose import jwt
+    secrets = []
+    for s in (getattr(settings, "SUPABASE_JWT_SECRET", None), getattr(settings, "JWT_SECRET", None)):
+        if s and s not in secrets:
+            secrets.append(s)
+    for secret in secrets:
+        try:
+            return jwt.decode(token, secret, algorithms=["HS256"], options={"verify_aud": False})
+        except Exception:
+            continue
+    return None
+
+
+async def _verify_visitor_conversation(conversation_id: str, session_token: str) -> Dict[str, Any]:
+    conv = await call_sp("fn_lc_verify_visitor_conversation", "%s::UUID", (conversation_id,))
+    if not conv:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    if not session_token or conv.get("session_token") != session_token.strip():
+        raise HTTPException(status_code=403, detail="Unauthorized visitor session")
+    if conv.get("is_blocked"):
+        raise HTTPException(status_code=403, detail="Chat access is restricted for this visitor.")
+    return conv
+
+
+async def _run_automation_for_message(school_id: str, conv_id: str, message_text: str) -> List[Dict[str, Any]]:
+    try:
+        actions = await call_sp(
+            "fn_lc_run_automation_for_message",
+            "%s::UUID, %s::UUID, %s",
+            (school_id, conv_id, message_text or ""),
+        )
+        return list(actions or [])
+    except Exception as e:
+        logger.warning("[LiveChat Automation] Skipped: %s", e)
+        return []
+
+
+async def _notify_agents_in_app(school_id: str, title: str, body: str, conv_id: str, target_agent_id: Optional[str] = None):
+    try:
+        await call_sp(
+            "fn_lc_notify_agents_in_app",
+            "%s::UUID, %s, %s, %s::UUID, %s::UUID",
+            (school_id, title, body, conv_id, target_agent_id),
+        )
+    except Exception as e:
+        logger.warning("[LiveChat Notify] In-app notification failed: %s", e)
+
+
+# ============================================================================
+# Schemas
+# ============================================================================
+class StartConversationPayload(BaseModel):
+    school_id: Optional[str] = None
+    session_token: Optional[str] = None
+    conversation_id: Optional[str] = None
+    mode: str = "HYBRID"
+    category_code: str = "GENERAL"
+    source_page: str = "/"
+    full_name: Optional[str] = None
+    email: Optional[str] = None
+    mobile_number: Optional[str] = None
+    country: Optional[str] = None
+    force_new: bool = False
+
+
+class PublicMessagePayload(BaseModel):
+    session_token: str
+    message_text: str
+    language: str = "English"
+    client_msg_id: Optional[str] = None
+    attachment_ids: List[str] = Field(default_factory=list)
+
+
+class PublicHandoverPayload(BaseModel):
+    session_token: str
+    full_name: Optional[str] = None
+    email: Optional[str] = None
+    mobile_number: Optional[str] = None
+    category_code: Optional[str] = None
+    department_code: Optional[str] = None
+
+
+class PublicFeedbackPayload(BaseModel):
+    session_token: str
+    message_id: Optional[str] = None
+    feedback: Optional[str] = None  # HELPFUL / NOT_HELPFUL
+    csat_rating: Optional[int] = None
+    csat_comment: Optional[str] = None
+
+
+class AgentReplyPayload(BaseModel):
+    body_text: str
+    body_html: Optional[str] = None
+    is_internal: bool = False
+    mark_resolved: bool = False
+    attachment_ids: List[str] = Field(default_factory=list)
+
+
+class ConversationAssignPayload(BaseModel):
+    assigned_agent_id: Optional[str] = None
+    assigned_team_id: Optional[str] = None
+    reason: Optional[str] = None
+
+
+class ConversationStatusPayload(BaseModel):
+    status: Optional[str] = None
+    priority: Optional[str] = None
+    category_code: Optional[str] = None
+    department_code: Optional[str] = None
+
+
+class SummaryUpdatePayload(BaseModel):
+    ai_summary: Dict[str, Any]
+    verified: bool = True
+
+
+class ConvertEnquiryPayload(BaseModel):
+    session_token: Optional[str] = None
+    full_name: Optional[str] = None
+    email: Optional[str] = None
+    mobile_number: Optional[str] = None
+    subject: Optional[str] = None
+    category_code: Optional[str] = None
+    department_code: Optional[str] = None
+
+
+class AgentProfilePayload(BaseModel):
+    availability: str = "Available"
+    is_enabled: bool = True
+    max_concurrent_chats: int = 5
+    departments: List[str] = Field(default_factory=lambda: ["GENERAL", "STUDENT_AFFAIRS", "ACCOUNTS_FINANCE", "IT_INFRA"])
+
+
+class AgentBulkPayload(BaseModel):
+    profile_ids: List[str] = Field(default_factory=list)
+    action: str = "ASSIGN"  # ASSIGN | UNASSIGN | ENABLE_BELL | DISABLE_BELL
+    availability: str = "Available"
+    is_enabled: bool = True
+    max_concurrent_chats: int = 5
+    departments: List[str] = Field(default_factory=lambda: ["GENERAL"])
+    remove_from_teams: bool = True
+
+
+class TeamPayload(BaseModel):
+    id: Optional[str] = None
+    team_name: str
+    department_code: str = "GENERAL"
+    description: Optional[str] = None
+    max_capacity: int = 25
+    sla_response_minutes: int = 15
+    is_available: bool = True
+    is_active: bool = True
+    member_ids: List[str] = Field(default_factory=list)
+
+
+class CannedTemplatePayload(BaseModel):
+    id: Optional[str] = None
+    template_code: str
+    template_name: str
+    subject: str = "/reply"
+    body: str
+    language: str = "English"
+    is_active: bool = True
+
+
+class KnowledgeArticlePayload(BaseModel):
+    id: Optional[str] = None
+    title: str
+    subject: Optional[str] = None
+    category: str = "GENERAL"
+    content_type: str = "FAQ"
+    status: str = "PUBLISHED"
+    is_public: bool = True
+    summary: Optional[str] = None
+    content: str
+    tags: List[str] = Field(default_factory=list)
+
+
+class AutomationRulePayload(BaseModel):
+    id: Optional[str] = None
+    rule_name: str
+    description: Optional[str] = None
+    trigger_event: str = "ON_VISITOR_MESSAGE"
+    condition_json: Dict[str, Any] = Field(default_factory=dict)
+    action_json: Dict[str, Any] = Field(default_factory=dict)
+    execution_order: int = 10
+    is_active: bool = True
+
+
+class AiPlaygroundPayload(BaseModel):
+    question: str
+    language: str = "English"
+    model_name: Optional[str] = None
+
+
+# ============================================================================
+# PUBLIC LIVE CHAT & AI ENDPOINTS (No login required)
+# ============================================================================
+async def _evaluate_support_availability(school_id: str, cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Evaluate real-time human support schedule, holidays, working hours, and eligible responders."""
+    ctx = await call_sp("fn_lc_get_availability_context", "%s::UUID", (school_id,)) or {}
+    if cfg is None:
+        cfg = ctx.get("cfg") or {}
+
+    ops = cfg.get("operations") or {}
+    live_online = ops.get("live_chat_online", True)
+    ring_timeout_sec = max(30, min(900, int(ops.get("ring_timeout_seconds") or 300)))
+    ring_all_selected = ops.get("ring_all_selected_agents", True)
+    schedule = ops.get("schedule") or {}
+    tz_name = str(schedule.get("timezone") or "Asia/Kolkata")
+    try:
+        tz = ZoneInfo(tz_name)
+    except Exception:
+        tz_name = "Asia/Kolkata"
+        try:
+            tz = ZoneInfo(tz_name)
+        except Exception:
+            tz = timezone.utc
+
+    now_local = datetime.now(tz)
+    today_ymd = now_local.strftime("%Y-%m-%d")
+    today_md = now_local.strftime("%m-%d")
+    day_keys = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+    day_key = day_keys[now_local.weekday()]
+    working_days = schedule.get("working_days") or {}
+    day_cfg = working_days.get(day_key) or {"enabled": True, "start": "09:00", "end": "18:00"}
+
+    # 1. Check Holidays
+    is_holiday = False
+    holiday_name = None
+    for h in (schedule.get("holidays") or []):
+        if not isinstance(h, dict):
+            continue
+        h_date = str(h.get("date") or "").strip()
+        if h_date == today_ymd or (h.get("recurring") and len(h_date) >= 5 and h_date[-5:] == today_md):
+            is_holiday = True
+            holiday_name = str(h.get("name") or "Holiday").strip() or "Holiday"
+            break
+
+    # 2. Check Working Hours
+    day_enabled = bool(day_cfg.get("enabled", True))
+    start_str = str(day_cfg.get("start") or "09:00")
+    end_str = str(day_cfg.get("end") or "18:00")
+    now_hhmm = now_local.strftime("%H:%M")
+    within_hours = day_enabled and (start_str <= now_hhmm <= end_str)
+
+    # 3. Query enabled public query responders from SP context
+    agent_rows = ctx.get("agents") or []
+    available_ids = [str(r["profile_id"]) for r in agent_rows if str(r.get("availability") or "") == "Available"]
+    enabled_ids = [str(r["profile_id"]) for r in agent_rows]
+    target_ids = available_ids if available_ids else enabled_ids
+
+    today_hours_text = f"{start_str} - {end_str} ({tz_name})" if day_enabled else f"Closed today ({tz_name})"
+    custom_holiday_msg = str(schedule.get("holiday_message") or "").strip()
+    custom_off_msg = str(schedule.get("off_hours_message") or "").strip()
+
+    if not live_online:
+        status = "OFFLINE"
+        reason = "Live human support is currently set to Offline. EduAI Assistant is active 24/7 to help you!"
+    elif is_holiday:
+        status = "HOLIDAY"
+        reason = custom_holiday_msg or f"Today is a holiday ({holiday_name}). Human agents are unavailable — EduAI Assistant is here 24/7 to help you!"
+        if holiday_name and holiday_name.lower() not in reason.lower():
+            reason = f"Holiday Notice ({holiday_name}): {reason}"
+    elif not within_hours:
+        status = "OUTSIDE_HOURS"
+        reason = custom_off_msg or f"Our live agents are available during working hours ({today_hours_text}). EduAI Assistant is active to help you right now!"
+    elif len(available_ids) == 0:
+        status = "NO_AGENTS"
+        reason = "No support agents are currently available. EduAI Assistant is here to help you right away or you can leave an enquiry."
+    else:
+        status = "ONLINE"
+        reason = f"Live agents are online ({today_hours_text})."
+
+    return {
+        "support_available": status == "ONLINE",
+        "availability_status": status,
+        "availability_reason": reason,
+        "is_holiday": is_holiday,
+        "holiday_name": holiday_name,
+        "within_working_hours": within_hours,
+        "timezone": tz_name,
+        "today_hours_text": today_hours_text,
+        "ring_timeout_seconds": ring_timeout_sec,
+        "ring_all_selected_agents": ring_all_selected,
+        "available_agents_count": len(available_ids),
+        "selected_agent_ids": target_ids,
+        "schedule": schedule,
+    }
+
+
+async def _stop_conversation_ring(
+    conversation_id: str,
+    school_id: str,
+    reason: str = "accepted",
+    accepted_by_id: Optional[str] = None,
+    accepted_by_name: Optional[str] = None,
+    new_ring_status: str = "ACCEPTED",
+):
+    await call_sp("fn_lc_stop_conversation_ring", "%s::UUID, %s", (conversation_id, new_ring_status))
+    await live_chat_ws_manager.broadcast_inbox(
+        school_id,
+        {
+            "type": "handover_ring_stop",
+            "conversation_id": str(conversation_id),
+            "reason": reason,
+            "accepted_by_id": accepted_by_id,
+            "accepted_by_name": accepted_by_name,
+        },
+    )
+
+
+async def _schedule_ring_timeout(conversation_id: str, school_id: str, timeout_seconds: int):
+    await asyncio.sleep(timeout_seconds)
+    try:
+        res = await call_sp("fn_lc_timeout_conversation_ring", "%s::UUID, %s::UUID", (conversation_id, school_id)) or {}
+        if res.get("timed_out") and res.get("message"):
+            sys_msg = res["message"]
+            await live_chat_ws_manager.broadcast_inbox(
+                school_id,
+                {"type": "handover_ring_stop", "conversation_id": str(conversation_id), "reason": "timeout"},
+            )
+            await live_chat_ws_manager.broadcast_inbox(
+                school_id,
+                {"type": "inbox_refresh", "conversation_id": str(conversation_id)},
+            )
+            await live_chat_ws_manager.broadcast_conversation(
+                conversation_id,
+                {"type": "new_message", "message": sys_msg},
+            )
+    except Exception as exc:
+        logger.warning("Ring timeout check failed for %s: %s", conversation_id, exc)
+
+
+@router.get("/public/bootstrap")
+async def get_public_live_chat_bootstrap(
+    school_id: Optional[str] = Query(None),
+    session_token: Optional[str] = Query(None),
+    source_page: str = Query("/"),
+):
+    res = await call_sp("fn_lc_get_public_bootstrap", "%s::UUID, %s, %s", (school_id, session_token, source_page)) or {"success": False}
+    if isinstance(res, dict) and res.get("success") and res.get("school_id"):
+        avail = await _evaluate_support_availability(str(res["school_id"]))
+        cfg = res.setdefault("config", {})
+        ops = cfg.setdefault("operations", {})
+        ops["live_chat_online"] = avail["support_available"]
+        ops["availability_status"] = avail["availability_status"]
+        ops["availability_reason"] = avail["availability_reason"]
+        ops["is_holiday"] = avail["is_holiday"]
+        ops["holiday_name"] = avail["holiday_name"]
+        ops["within_working_hours"] = avail["within_working_hours"]
+        ops["today_hours_text"] = avail["today_hours_text"]
+        ops["ring_timeout_seconds"] = avail["ring_timeout_seconds"]
+        ops["available_agents_count"] = avail["available_agents_count"]
+        ops["schedule"] = avail["schedule"]
+        res["availability"] = avail
+    return res
+
+
+@router.post("/public/conversations")
+async def start_or_resume_public_conversation(payload: StartConversationPayload, request: Request):
+    ip = request.client.host if request.client else "unknown"
+    await _check_rate_limit(f"lc_start:{ip}", limit=30, window_seconds=300)
+
+    sp_payload = {
+        "school_id": payload.school_id,
+        "session_token": payload.session_token,
+        "conversation_id": payload.conversation_id,
+        "mode": payload.mode,
+        "category_code": payload.category_code,
+        "source_page": payload.source_page,
+        "full_name": payload.full_name,
+        "email": payload.email,
+        "mobile_number": payload.mobile_number,
+        "country": payload.country,
+        "user_agent": (request.headers.get("user-agent") or "")[:300],
+        "force_new": payload.force_new,
+    }
+    res = await call_sp("fn_lc_start_or_resume_conversation", "%s::JSONB", (json.dumps(sp_payload),)) or {"success": False}
+    if not res.get("success"):
+        raise HTTPException(status_code=403, detail=res.get("error") or "Unable to start chat")
+
+    conv = res["conversation"]
+    visitor_info = res.get("visitor") or {}
+    v_full_name = str(visitor_info.get("full_name") or payload.full_name or "").strip()
+    if v_full_name and v_full_name.lower() not in ("visitor", "anonymous", "guest"):
+        msgs = res.get("messages") or []
+        if msgs and isinstance(msgs[0], dict) and str(msgs[0].get("sender_type") or "").upper() == "AI":
+            orig_body = str(msgs[0].get("body_text") or "")
+            new_body = re.sub(r"\b(Hi|Hello|Hey)\s+there\b", f"Hi {v_full_name}", orig_body, flags=re.IGNORECASE)
+            if new_body != orig_body:
+                msgs[0]["body_text"] = new_body
+                if msgs[0].get("id"):
+                    await call_sp("fn_lc_update_message_body", "%s::UUID, %s", (str(msgs[0]["id"]), new_body))
+    await live_chat_ws_manager.broadcast_inbox(
+        str(conv["school_id"]),
+        {"type": "inbox_refresh", "conversation_id": str(conv["id"])},
+    )
+    return res
+
+
+@router.get("/public/conversations/{conversation_id}/messages")
+async def get_public_conversation_messages(conversation_id: str, session_token: str = Query(...)):
+    conv = await _verify_visitor_conversation(conversation_id, session_token)
+    msgs = await call_sp("fn_lc_get_public_messages", "%s::UUID", (conversation_id,)) or []
+    avail = await _evaluate_support_availability(str(conv["school_id"]))
+    return {
+        "success": True,
+        "conversation": {
+            "id": str(conv["id"]),
+            "reference_number": conv["reference_number"],
+            "mode": conv["mode"],
+            "status": conv["status"],
+            "handover_status": conv["handover_status"],
+            "assigned_agent_id": str(conv["assigned_agent_id"]) if conv.get("assigned_agent_id") else None,
+            "ring_status": conv.get("ring_status") or "NONE",
+            "ring_expires_at": conv["ring_expires_at"].isoformat() if hasattr(conv.get("ring_expires_at"), "isoformat") else conv.get("ring_expires_at"),
+        },
+        "availability": avail,
+        "messages": msgs,
+    }
+
+
+@router.post("/public/attachments")
+async def upload_public_chat_attachment(
+    request: Request,
+    file: UploadFile = File(...),
+    session_token: str = Form(...),
+    conversation_id: Optional[str] = Form(None),
+):
+    ip = request.client.host if request.client else "unknown"
+    await _check_rate_limit(f"lc_upload:{ip}", limit=25, window_seconds=300)
+
+    vis = await call_sp("fn_lc_verify_visitor_session", "%s", (session_token.strip(),))
+    if not vis:
+        raise HTTPException(status_code=403, detail="Active chat session required to upload files.")
+    if vis.get("is_blocked"):
+        raise HTTPException(status_code=403, detail="Chat uploads disabled for this visitor.")
+
+    if not file.filename:
+        raise HTTPException(status_code=400, detail="Filename required")
+    ext = Path(file.filename).suffix.lower().lstrip(".")
+    content = await file.read()
+    verified_mime = _detect_verified_mime(ext, content)
+    if not verified_mime:
+        raise HTTPException(status_code=400, detail=f"Unsupported or invalid file signature for .{ext}")
+    if len(content) > 5 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="File exceeds 5 MB limit")
+
+    school_id = str(vis.get("school_id") or "default")
+    sha256 = hashlib.sha256(content).hexdigest()
+    safe_dir = LC_ATTACHMENT_ROOT / school_id
+    safe_dir.mkdir(parents=True, exist_ok=True)
+    stored_name = f"{uuid.uuid4().hex}.{ext}"
+    target_path = safe_dir / stored_name
+    await asyncio.to_thread(target_path.write_bytes, content)
+
+    att = await call_sp(
+        "fn_lc_create_attachment",
+        "%s::UUID, %s::UUID, %s, %s, %s, %s, %s::BIGINT, %s, %s::UUID",
+        (
+            conversation_id,
+            vis.get("school_id"),
+            Path(file.filename).name[:255],
+            stored_name,
+            str(target_path),
+            verified_mime,
+            len(content),
+            sha256,
+            str(vis["id"]),
+        ),
+    )
+    return {"success": True, "attachment": att}
+
+
+async def _handle_visitor_message_core(conversation_id: str, payload: PublicMessagePayload):
+    conv = await _verify_visitor_conversation(conversation_id, payload.session_token)
+    school_id = str(conv["school_id"])
+    clean_text = _strip_html(_sanitize_html(payload.message_text.strip())) or payload.message_text.strip()
+    if not clean_text:
+        raise HTTPException(status_code=422, detail="Message text cannot be empty")
+
+    sender_label = conv.get("visitor_full_name") or conv.get("anonymous_code") or "Visitor"
+    rec = await call_sp(
+        "fn_lc_record_visitor_message",
+        "%s::UUID, %s::UUID, %s, %s, %s::UUID[], %s",
+        (conversation_id, school_id, sender_label, clean_text, payload.attachment_ids or [], payload.client_msg_id),
+    ) or {}
+    visitor_msg = rec.get("message")
+    if rec.get("duplicate"):
+        return conv, visitor_msg, None
+
+    await live_chat_ws_manager.broadcast_conversation(
+        conversation_id,
+        {"type": "new_message", "message": visitor_msg},
+    )
+    await live_chat_ws_manager.broadcast_inbox(school_id, {"type": "inbox_refresh", "conversation_id": conversation_id})
+
+    # Only pause AI once a real human agent has actually accepted/joined the chat.
+    # While ringing / waiting for an agent (or on holiday/offline), AI stays engaged!
+    handover_st = str(conv.get("handover_status") or "AI_ACTIVE")
+    if handover_st == "AGENT_JOINED":
+        await _notify_agents_in_app(
+            school_id,
+            f"New chat message [{conv['reference_number']}]",
+            f"{sender_label}: {clean_text[:100]}",
+            conversation_id,
+            target_agent_id=str(conv["assigned_agent_id"]) if conv.get("assigned_agent_id") else None,
+        )
+        return conv, visitor_msg, "NO_AI_AGENT_ACTIVE"
+
+    if handover_st in ("WAITING_FOR_AGENT", "AGENT_ASSIGNED", "CONNECTING"):
+        await _notify_agents_in_app(
+            school_id,
+            f"Visitor Waiting [{conv['reference_number']}]",
+            f"{sender_label}: {clean_text[:100]}",
+            conversation_id,
+            target_agent_id=str(conv["assigned_agent_id"]) if conv.get("assigned_agent_id") else None,
+        )
+
+    cfg = rec.get("published_config") or {}
+    ai_cfg = cfg.get("ai") or {}
+    if not ai_cfg.get("enabled", True) or ai_cfg.get("maintenance_mode", False):
+        fallback_msg = ai_cfg.get("fallback_message") or "AI Assistant is temporarily paused. Click Talk to a Real Agent for help."
+        ai_msg = await call_sp(
+            "fn_lc_save_ai_message",
+            "%s::UUID, %s::UUID, %s, %s, %s::JSONB, %s::JSONB, %s, %s::INT, %s::INT, %s::INT, %s::BOOLEAN",
+            (conversation_id, school_id, ai_cfg.get("assistant_name") or "EduAI", fallback_msg, "[]", "[]", "maintenance-notice", 0, 0, 0, False),
+        )
+        await live_chat_ws_manager.broadcast_conversation(conversation_id, {"type": "new_message", "message": ai_msg})
+        return conv, visitor_msg, ai_msg
+
+    # Retrieve strictly PUBLIC approved KB chunks
+    kb_chunks = await call_sp("fn_lc_public_search_knowledge", "%s::UUID, %s, 4", (school_id, clean_text)) or []
+    quick_actions = await _run_automation_for_message(school_id, conversation_id, clean_text)
+    for kb in kb_chunks:
+        meta = kb.get("metadata") or {}
+        if meta.get("quick_action_label") and meta.get("quick_action_route"):
+            qa = {"label": meta["quick_action_label"], "route": meta["quick_action_route"]}
+            if qa not in quick_actions:
+                quick_actions.append(qa)
+
+    return conv, visitor_msg, {
+        "run_ai": True,
+        "clean_text": clean_text,
+        "cfg": cfg,
+        "kb_chunks": kb_chunks,
+        "quick_actions": quick_actions,
+    }
+
+
+def _enrich_ai_quick_actions(
+    quick_actions: List[Dict[str, Any]],
+    *,
+    question: str,
+    ai_text: str,
+    kb_chunks: List[Dict[str, Any]],
+    waiting_for_agent: bool,
+) -> List[Dict[str, Any]]:
+    actions = list(quick_actions or [])
+    if waiting_for_agent:
+        return actions
+
+    has_handover = any(
+        str(a.get("route") or "").strip() == "__handover__"
+        or "real agent" in str(a.get("label") or "").lower()
+        or "request agent" in str(a.get("label") or "").lower()
+        for a in actions
+        if isinstance(a, dict)
+    )
+    if has_handover:
+        return actions
+
+    q_low = (question or "").lower()
+    a_low = (ai_text or "").lower()
+    complex_keywords = (
+        "agent", "human", "representative", "advisor", "counselor", "counsellor",
+        "refund", "waiver", "concession", "discount", "dispute", "complaint",
+        "grievance", "escalation", "urgent", "emergency", "error", "failed",
+        "not working", "issue", "problem", "broken", "unable", "exception",
+        "approval", "custom quote", "callback", "call me", "talk to", "speak to",
+        "transfer certificate", "correction", "change name", "billing issue",
+    )
+    ai_escalation_signals = (
+        "could not find", "couldn't find", "cannot", "can't", "unable to",
+        "not available", "don't have", "do not have", "contact us", "reach out",
+        "support team", "talk to a real agent", "human support agent",
+        "human agent", "accounts team", "admissions team", "visit the office",
+        "specific policy", "assist you further", "help you directly",
+    )
+    is_complex_or_needs_agent = (
+        len(kb_chunks) == 0
+        or len(question.strip()) >= 90
+        or any(kw in q_low for kw in complex_keywords)
+        or any(sig in a_low for sig in ai_escalation_signals)
+    )
+    if is_complex_or_needs_agent:
+        actions.append({
+            "label": "Request Real Agent",
+            "route": "__handover__",
+            "kind": "handover",
+        })
+    return actions
+
+
+@router.post("/public/conversations/{conversation_id}/messages")
+async def send_public_chat_message(conversation_id: str, payload: PublicMessagePayload, request: Request):
+    ip = request.client.host if request.client else "unknown"
+    await _check_rate_limit(f"lc_msg:{ip}:{conversation_id}", limit=40, window_seconds=300)
+
+    conv, visitor_msg, ai_ctx = await _handle_visitor_message_core(conversation_id, payload)
+    if ai_ctx is None or ai_ctx == "NO_AI_AGENT_ACTIVE":
+        return {"success": True, "visitor_message": visitor_msg, "ai_message": None}
+    if not isinstance(ai_ctx, dict) or not ai_ctx.get("run_ai"):
+        return {"success": True, "visitor_message": visitor_msg, "ai_message": ai_ctx}
+
+    school_id = str(conv["school_id"])
+    cfg = ai_ctx["cfg"]
+    ai_cfg = cfg.get("ai") or {}
+    kb_chunks = ai_ctx["kb_chunks"]
+    quick_actions = ai_ctx["quick_actions"]
+
+    chat_ctx = await call_sp("fn_lc_get_ai_chat_context", "%s::UUID, %s::UUID, 24", (conversation_id, school_id)) or {}
+    hist = chat_ctx.get("history") or []
+    inst_info = chat_ctx.get("institution") or {"name": "School ERP"}
+
+    waiting_for_agent = str(conv.get("handover_status") or "") in ("WAITING_FOR_AGENT", "AGENT_ASSIGNED", "CONNECTING")
+    avail = await _evaluate_support_availability(school_id, cfg)
+    avail_note = "" if avail["support_available"] else avail["availability_reason"]
+    visitor_name = (conv.get("visitor_full_name") or "").strip()
+
+    chunks: List[str] = []
+    meta_done: Dict[str, Any] = {}
+    async for ev in process_public_support_message(
+        question=ai_ctx["clean_text"],
+        school_id=school_id,
+        history=hist[:-1],
+        knowledge_chunks=kb_chunks,
+        ai_config=ai_cfg,
+        institution_info=inst_info,
+        language=payload.language,
+        stream=False,
+        waiting_for_agent=waiting_for_agent,
+        availability_note=avail_note,
+        visitor_name=visitor_name,
+    ):
+        if ev.get("type") == "text":
+            chunks.append(ev.get("content") or "")
+        elif ev.get("type") == "done":
+            meta_done = ev
+
+    ai_text = "".join(chunks).strip()
+    quick_actions = _enrich_ai_quick_actions(
+        quick_actions,
+        question=ai_ctx["clean_text"],
+        ai_text=ai_text,
+        kb_chunks=kb_chunks,
+        waiting_for_agent=waiting_for_agent,
+    )
+    kb_sources = [{"id": str(k["id"]), "title": k.get("title"), "content_type": k.get("content_type")} for k in kb_chunks]
+    ai_msg = await call_sp(
+        "fn_lc_save_ai_message",
+        "%s::UUID, %s::UUID, %s, %s, %s::JSONB, %s::JSONB, %s, %s::INT, %s::INT, %s::INT, %s::BOOLEAN",
+        (
+            conversation_id,
+            school_id,
+            ai_cfg.get("assistant_name") or "EduAI",
+            ai_text,
+            json.dumps(quick_actions),
+            json.dumps(kb_sources),
+            meta_done.get("model_used"),
+            int(meta_done.get("prompt_tokens", 0) or 0),
+            int(meta_done.get("completion_tokens", 0) or 0),
+            int(meta_done.get("latency_ms", 0) or 0),
+            True,
+        ),
+    )
+
+    await live_chat_ws_manager.broadcast_conversation(conversation_id, {"type": "new_message", "message": ai_msg})
+    return {"success": True, "visitor_message": visitor_msg, "ai_message": ai_msg, "safety_blocked": meta_done.get("safety_blocked", False)}
+
+
+@router.post("/public/conversations/{conversation_id}/messages/stream")
+async def stream_public_chat_message(conversation_id: str, payload: PublicMessagePayload, request: Request):
+    ip = request.client.host if request.client else "unknown"
+    await _check_rate_limit(f"lc_msg:{ip}:{conversation_id}", limit=40, window_seconds=300)
+
+    conv, visitor_msg, ai_ctx = await _handle_visitor_message_core(conversation_id, payload)
+
+    async def _sse():
+        yield f"data: {json.dumps({'type': 'visitor_message', 'message': visitor_msg})}\n\n"
+        if ai_ctx is None or ai_ctx == "NO_AI_AGENT_ACTIVE":
+            yield f"data: {json.dumps({'type': 'done', 'ai_skipped': True})}\n\n"
+            return
+        if not isinstance(ai_ctx, dict) or not ai_ctx.get("run_ai"):
+            yield f"data: {json.dumps({'type': 'ai_message', 'message': ai_ctx})}\n\n"
+            yield f"data: {json.dumps({'type': 'done'})}\n\n"
+            return
+
+        school_id = str(conv["school_id"])
+        cfg = ai_ctx["cfg"]
+        ai_cfg = cfg.get("ai") or {}
+        kb_chunks = ai_ctx["kb_chunks"]
+        quick_actions = ai_ctx["quick_actions"]
+
+        chat_ctx = await call_sp("fn_lc_get_ai_chat_context", "%s::UUID, %s::UUID, 24", (conversation_id, school_id)) or {}
+        hist = chat_ctx.get("history") or []
+        inst_info = chat_ctx.get("institution") or {"name": "School ERP"}
+
+        waiting_for_agent = str(conv.get("handover_status") or "") in ("WAITING_FOR_AGENT", "AGENT_ASSIGNED", "CONNECTING")
+        avail = await _evaluate_support_availability(school_id, cfg)
+        avail_note = "" if avail["support_available"] else avail["availability_reason"]
+        visitor_name = (conv.get("visitor_full_name") or "").strip()
+
+        chunks: List[str] = []
+        meta_done: Dict[str, Any] = {}
+        async for ev in process_public_support_message(
+            question=ai_ctx["clean_text"],
+            school_id=school_id,
+            history=hist[:-1],
+            knowledge_chunks=kb_chunks,
+            ai_config=ai_cfg,
+            institution_info=inst_info,
+            language=payload.language,
+            stream=True,
+            waiting_for_agent=waiting_for_agent,
+            availability_note=avail_note,
+            visitor_name=visitor_name,
+        ):
+            if ev.get("type") == "text":
+                chunks.append(ev.get("content") or "")
+                yield f"data: {json.dumps(ev)}\n\n"
+            elif ev.get("type") == "done":
+                meta_done = ev
+
+        ai_text = "".join(chunks).strip()
+        quick_actions = _enrich_ai_quick_actions(
+            quick_actions,
+            question=ai_ctx["clean_text"],
+            ai_text=ai_text,
+            kb_chunks=kb_chunks,
+            waiting_for_agent=waiting_for_agent,
+        )
+        kb_sources = [{"id": str(k["id"]), "title": k.get("title"), "content_type": k.get("content_type")} for k in kb_chunks]
+        ai_msg = await call_sp(
+            "fn_lc_save_ai_message",
+            "%s::UUID, %s::UUID, %s, %s, %s::JSONB, %s::JSONB, %s, %s::INT, %s::INT, %s::INT, %s::BOOLEAN",
+            (
+                conversation_id,
+                school_id,
+                ai_cfg.get("assistant_name") or "EduAI",
+                ai_text,
+                json.dumps(quick_actions),
+                json.dumps(kb_sources),
+                meta_done.get("model_used"),
+                int(meta_done.get("prompt_tokens", 0) or 0),
+                int(meta_done.get("completion_tokens", 0) or 0),
+                int(meta_done.get("latency_ms", 0) or 0),
+                False,
+            ),
+        )
+        await live_chat_ws_manager.broadcast_conversation(conversation_id, {"type": "new_message", "message": ai_msg})
+        yield f"data: {json.dumps({'type': 'ai_message', 'message': ai_msg, **meta_done})}\n\n"
+
+    return StreamingResponse(_sse(), media_type="text/event-stream")
+
+
+@router.post("/public/conversations/{conversation_id}/handover")
+async def request_public_human_handover(conversation_id: str, payload: PublicHandoverPayload):
+    conv = await _verify_visitor_conversation(conversation_id, payload.session_token)
+    school_id = str(conv["school_id"])
+    chat_ctx = await call_sp("fn_lc_get_ai_chat_context", "%s::UUID, %s::UUID, 24", (conversation_id, school_id)) or {}
+    hist = chat_ctx.get("history") or []
+    ai_summary = await generate_public_support_summary(hist)
+
+    avail = await _evaluate_support_availability(school_id)
+    if not avail["support_available"]:
+        notice_msg = avail["availability_reason"]
+        sys_msg = await call_sp(
+            "fn_lc_set_handover_unavailable",
+            "%s::UUID, %s::UUID, %s, %s, %s::JSONB, %s",
+            (conversation_id, school_id, payload.category_code, payload.department_code, json.dumps(ai_summary), notice_msg),
+        )
+        offline_res = {
+            "success": True,
+            "support_available": False,
+            "availability": avail,
+            "handover_status": "SUPPORT_UNAVAILABLE",
+            "reference_number": conv["reference_number"],
+            "system_message": notice_msg,
+            "ai_summary": ai_summary,
+        }
+        await live_chat_ws_manager.broadcast_conversation(
+            conversation_id,
+            {"type": "handover_status", "data": offline_res},
+        )
+        await live_chat_ws_manager.broadcast_conversation(
+            conversation_id,
+            {"type": "new_message", "message": sys_msg},
+        )
+        await live_chat_ws_manager.broadcast_inbox(school_id, {"type": "inbox_refresh", "conversation_id": conversation_id})
+        return offline_res
+
+    sp_payload = {
+        "full_name": payload.full_name,
+        "email": payload.email,
+        "mobile_number": payload.mobile_number,
+        "category_code": payload.category_code,
+        "department_code": payload.department_code,
+        "ai_summary": ai_summary,
+    }
+    res = await call_sp(
+        "fn_lc_request_human_handover",
+        "%s::UUID, %s, %s::JSONB",
+        (conversation_id, payload.session_token, json.dumps(sp_payload)),
+    ) or {"success": False}
+    if not res.get("success"):
+        raise HTTPException(status_code=400, detail=res.get("error") or "Handover failed")
+
+    friendly_wait_msg = "Agents will be available soon. In the meantime, if you have any questions, you can ask me!"
+    res["system_message"] = friendly_wait_msg
+
+    ring_timeout_sec = int(avail.get("ring_timeout_seconds") or 300)
+    target_ids: List[str] = list(avail.get("selected_agent_ids") or [])
+    assigned_id = str(res["assigned_agent_id"]) if res.get("assigned_agent_id") else None
+    if not avail.get("ring_all_selected_agents", True) and assigned_id:
+        target_ids = [assigned_id]
+    elif assigned_id and assigned_id not in target_ids:
+        target_ids.append(assigned_id)
+
+    ring_info = await call_sp(
+        "fn_lc_start_conversation_ring",
+        "%s::UUID, %s::INT, %s::UUID[], %s",
+        (conversation_id, ring_timeout_sec, target_ids, friendly_wait_msg),
+    ) or {}
+    ring_started_iso = ring_info.get("ring_started_at")
+    ring_expires_iso = ring_info.get("ring_expires_at")
+
+    visitor_name = (
+        (payload.full_name or "").strip()
+        or (conv.get("visitor_full_name") or "").strip()
+        or conv.get("anonymous_code")
+        or "Website Visitor"
+    )
+    visitor_contact = (
+        (payload.mobile_number or "").strip()
+        or (payload.email or "").strip()
+        or (conv.get("visitor_mobile") or "").strip()
+        or (conv.get("visitor_email") or "").strip()
+    )
+
+    notify_targets = target_ids if target_ids else ([assigned_id] if assigned_id else [None])
+    for tid in notify_targets:
+        await _notify_agents_in_app(
+            school_id,
+            f"Incoming Live Chat Ring [{res['reference_number']}]",
+            f"{visitor_name} requested a live support agent. EduAI is keeping them engaged while ringing.",
+            conversation_id,
+            target_agent_id=tid,
+        )
+
+    enriched_res = {
+        **res,
+        "support_available": True,
+        "availability": avail,
+        "ring_status": "RINGING",
+        "ring_started_at": ring_started_iso,
+        "ring_expires_at": ring_expires_iso,
+        "ring_timeout_seconds": ring_timeout_sec,
+        "target_agent_ids": target_ids,
+        "ai_summary": ai_summary,
+    }
+    await live_chat_ws_manager.broadcast_inbox(
+        school_id,
+        {
+            "type": "handover_ring_start",
+            "conversation_id": str(conversation_id),
+            "reference_number": res.get("reference_number") or conv["reference_number"],
+            "visitor_name": visitor_name,
+            "visitor_contact": visitor_contact,
+            "source_page": conv.get("source_page") or "/",
+            "ai_summary": ai_summary,
+            "ring_status": "RINGING",
+            "ring_started_at": ring_started_iso,
+            "ring_expires_at": ring_expires_iso,
+            "ring_timeout_seconds": ring_timeout_sec,
+            "target_agent_ids": target_ids,
+        },
+    )
+    await live_chat_ws_manager.broadcast_conversation(
+        conversation_id,
+        {"type": "handover_status", "data": enriched_res},
+    )
+    await live_chat_ws_manager.broadcast_inbox(school_id, {"type": "inbox_refresh", "conversation_id": conversation_id})
+    asyncio.create_task(_schedule_ring_timeout(conversation_id, school_id, ring_timeout_sec))
+
+    return enriched_res
+
+
+@router.post("/public/conversations/{conversation_id}/feedback")
+async def submit_public_chat_feedback(conversation_id: str, payload: PublicFeedbackPayload):
+    conv = await _verify_visitor_conversation(conversation_id, payload.session_token)
+    fb = None
+    if payload.message_id and payload.feedback:
+        fb = payload.feedback.upper()
+        if fb not in ("HELPFUL", "NOT_HELPFUL"):
+            raise HTTPException(status_code=400, detail="feedback must be HELPFUL or NOT_HELPFUL")
+    if payload.csat_rating is not None and (payload.csat_rating < 1 or payload.csat_rating > 5):
+        raise HTTPException(status_code=400, detail="csat_rating must be 1..5")
+    if fb or payload.csat_rating is not None:
+        await call_sp(
+            "fn_lc_submit_feedback",
+            "%s::UUID, %s::UUID, %s, %s::INT, %s",
+            (conversation_id, payload.message_id, fb, payload.csat_rating, payload.csat_comment),
+        )
+    return {"success": True, "conversation_id": str(conv["id"])}
+
+
+@router.post("/public/conversations/{conversation_id}/convert-enquiry")
+async def public_convert_chat_to_enquiry(conversation_id: str, payload: ConvertEnquiryPayload):
+    if not payload.session_token:
+        raise HTTPException(status_code=403, detail="session_token required")
+    conv = await _verify_visitor_conversation(conversation_id, payload.session_token)
+    res = await call_sp(
+        "fn_lc_convert_to_contact_enquiry",
+        "%s::UUID, %s::UUID, NULL, %s::JSONB",
+        (conversation_id, str(conv["school_id"]), json.dumps(payload.model_dump(exclude={"session_token"}))),
+    ) or {"success": False}
+    if not res.get("success"):
+        raise HTTPException(status_code=400, detail=res.get("error") or "Conversion failed")
+
+    if not res.get("already_linked") and payload.email:
+        await _enqueue_contact_email(
+            school_id=str(conv["school_id"]),
+            actor_id=None,
+            recipient_name=payload.full_name or conv.get("visitor_full_name") or "Visitor",
+            recipient_email=payload.email,
+            subject=f"We received your enquiry [{res.get('reference_number')}]",
+            body_text=f"Thank you for contacting support. Your Live Chat session {conv['reference_number']} has been logged as formal Contact Enquiry {res.get('reference_number')}.",
+            message_type="CONTACT_AUTO_ACK",
+            reference_id=str(res.get("query_id")),
+        )
+    return res
+
+
+@router.get("/attachments/{attachment_id}/download")
+async def download_live_chat_attachment(
+    attachment_id: str,
+    session_token: Optional[str] = Query(None),
+    user=Depends(get_current_user_optional),
+):
+    att = await call_sp("fn_lc_get_attachment_for_download", "%s::UUID", (attachment_id,))
+    if not att:
+        raise HTTPException(status_code=404, detail="Attachment not found")
+    if user:
+        _check_lc_permission(user, "live_chat.view")
+    elif not session_token or att.get("session_token") != session_token.strip():
+        raise HTTPException(status_code=403, detail="Unauthorized attachment access")
+
+    p = Path(att["storage_path"])
+    if not p.exists():
+        raise HTTPException(status_code=404, detail="File not found on disk")
+    return FileResponse(path=str(p), filename=att["original_filename"], media_type=att["mime_type"])
+
+
+# ============================================================================
+# ADMIN LIVE CHAT & AI SUPPORT DASHBOARD ENDPOINTS
+# ============================================================================
+@router.get("/admin/lookups")
+async def get_admin_lc_lookups(user=Depends(get_current_user)):
+    _check_lc_permission(user, "live_chat.view")
+    eff_school = await _resolve_effective_school_or_default(user)
+    return await call_sp("fn_lc_admin_get_lookups", "%s::UUID", (eff_school,)) or {"success": True}
+
+
+@router.get("/admin/active-rings")
+async def get_admin_active_rings(user=Depends(get_current_user)):
+    _check_lc_permission(user, "live_chat.view")
+    eff_school = await _resolve_effective_school_or_default(user)
+    agent_id = str(user["id"])
+    res = await call_sp("fn_lc_admin_get_active_rings", "%s::UUID, %s::UUID", (eff_school, agent_id)) or {}
+    if eff_school:
+        for ex_id in res.get("expired_ids") or []:
+            await live_chat_ws_manager.broadcast_inbox(
+                eff_school,
+                {"type": "handover_ring_stop", "conversation_id": str(ex_id), "reason": "timeout"},
+            )
+    return {"success": True, "rings": res.get("rings") or []}
+
+
+@router.get("/admin/conversations")
+async def list_admin_conversations(
+    tab: str = Query("ALL"),
+    status: Optional[str] = Query(None),
+    priority: Optional[str] = Query(None),
+    search: Optional[str] = Query(None),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(15, ge=1, le=100),
+    sort_by: Optional[str] = Query("last_activity_at"),
+    sort_dir: str = Query("DESC"),
+    sort_order: Optional[str] = Query(None),
+    user=Depends(get_current_user),
+):
+    _check_lc_permission(user, "live_chat.view")
+    eff_school = _resolve_school_id(user)
+    eff_dir = "ASC" if (sort_order or sort_dir or "DESC").strip().upper() == "ASC" else "DESC"
+    res = await call_sp(
+        "fn_lc_admin_get_inbox",
+        "%s::UUID, %s::UUID, %s, %s::JSONB",
+        (eff_school, str(user["id"]), user.get("role") or "", json.dumps({"tab": tab, "status": status, "priority": priority, "search": search, "page": page, "page_size": page_size, "sort_by": sort_by or "last_activity_at", "sort_dir": eff_dir})),
+    )
+    return res or {"success": True, "kpis": {}, "data": [], "total": 0}
+
+
+@router.get("/admin/conversations/{conversation_id}")
+async def get_admin_conversation_detail(conversation_id: str, user=Depends(get_current_user)):
+    _check_lc_permission(user, "live_chat.view")
+    eff_school = _resolve_school_id(user)
+    res = await call_sp("fn_lc_admin_get_detail", "%s::UUID, %s::UUID", (conversation_id, eff_school)) or {"success": False}
+    if not res.get("success"):
+        raise HTTPException(status_code=404, detail=res.get("error") or "Conversation not found")
+
+    await call_sp("fn_lc_admin_mark_conversation_read", "%s::UUID", (conversation_id,))
+    return res
+
+
+@router.post("/admin/conversations/{conversation_id}/accept")
+async def accept_agent_handover(conversation_id: str, user=Depends(get_current_user)):
+    _check_lc_permission(user, "live_chat.reply")
+    agent_id = str(user["id"])
+    agent_name = await _resolve_agent_name(user)
+    res = await call_sp("fn_lc_admin_accept_handover", "%s::UUID, %s::UUID, %s", (conversation_id, agent_id, agent_name)) or {"success": False}
+    if not res.get("success"):
+        raise HTTPException(status_code=404, detail=res.get("error") or "Conversation not found")
+    school_id = str(res["school_id"])
+    sys_msg = res["message"]
+
+    await live_chat_ws_manager.broadcast_inbox(
+        school_id,
+        {
+            "type": "handover_ring_stop",
+            "conversation_id": str(conversation_id),
+            "reason": "accepted",
+            "accepted_by_id": agent_id,
+            "accepted_by_name": agent_name,
+        },
+    )
+    await live_chat_ws_manager.broadcast_conversation(
+        conversation_id,
+        {"type": "agent_joined", "agent_name": agent_name, "message": sys_msg},
+    )
+    await live_chat_ws_manager.broadcast_inbox(school_id, {"type": "inbox_refresh", "conversation_id": conversation_id})
+    await _write_lc_audit_log(
+        school_id, user, "AGENT_ACCEPT_CHAT", f"{agent_name} accepted live chat",
+        "live_chat_conversations", str(res.get("reference_number") or conversation_id),
+        {"conversation_id": conversation_id},
+    )
+    return {"success": True, "handover_status": "AGENT_JOINED", "agent_name": agent_name, "message": sys_msg}
+
+
+@router.post("/admin/conversations/{conversation_id}/handover-ai")
+async def handover_conversation_to_ai(
+    conversation_id: str,
+    payload: Optional[Dict[str, Any]] = None,
+    user=Depends(get_current_user),
+):
+    perms = user.get("permissions") or []
+    if "*" not in perms and "live_chat.handover_ai" not in perms:
+        _check_lc_permission(user, "live_chat.reply")
+
+    actor_id = str(user["id"])
+    agent_name = await _resolve_agent_name(user)
+    reason = str((payload or {}).get("reason") or "").strip() or "Handed back to AI Assistant by support agent"
+    res = await call_sp("fn_lc_admin_handover_to_ai", "%s::UUID, %s::UUID, %s, %s", (conversation_id, actor_id, agent_name, reason)) or {"success": False}
+    if not res.get("success"):
+        raise HTTPException(status_code=404, detail=res.get("error") or "Conversation not found")
+
+    school_id = str(res["school_id"])
+    assistant_name = res.get("assistant_name") or "EduAI"
+    sys_msg = res["message"]
+
+    await live_chat_ws_manager.broadcast_inbox(
+        school_id,
+        {
+            "type": "handover_ring_stop",
+            "conversation_id": str(conversation_id),
+            "reason": "handover_to_ai",
+            "accepted_by_id": actor_id,
+            "accepted_by_name": agent_name,
+        },
+    )
+    await live_chat_ws_manager.broadcast_conversation(
+        conversation_id,
+        {
+            "type": "handover_status",
+            "data": {
+                "handover_status": "AI_ACTIVE",
+                "mode": "HYBRID",
+                "assistant_name": assistant_name,
+            },
+        },
+    )
+    await live_chat_ws_manager.broadcast_conversation(
+        conversation_id,
+        {"type": "new_message", "message": sys_msg},
+    )
+    await live_chat_ws_manager.broadcast_inbox(school_id, {"type": "inbox_refresh", "conversation_id": conversation_id})
+    return {
+        "success": True,
+        "handover_status": "AI_ACTIVE",
+        "mode": "HYBRID",
+        "assistant_name": assistant_name,
+        "message": sys_msg,
+    }
+
+
+@router.post("/admin/conversations/{conversation_id}/reply")
+async def post_admin_chat_reply_or_note(conversation_id: str, payload: AgentReplyPayload, user=Depends(get_current_user)):
+    _check_lc_permission(user, "live_chat.reply")
+    clean_html = _sanitize_html(payload.body_html) if payload.body_html else None
+    plain_text = (payload.body_text or "").strip() or _strip_html(clean_html)
+    if not plain_text:
+        raise HTTPException(status_code=422, detail="Message text cannot be empty")
+
+    agent_id = str(user["id"])
+    agent_name = await _resolve_agent_name(user)
+    res = await call_sp(
+        "fn_lc_admin_add_reply_or_note",
+        "%s::UUID, %s::UUID, %s, %s, %s, %s::BOOLEAN, %s::BOOLEAN",
+        (conversation_id, agent_id, agent_name, plain_text, clean_html, payload.is_internal, payload.mark_resolved),
+    ) or {"success": False}
+    if not res.get("success"):
+        raise HTTPException(status_code=404, detail=res.get("error") or "Conversation not found")
+
+    school_id = str(res["school_id"])
+    msg = res["message"]
+    if res.get("stopped_ring"):
+        await live_chat_ws_manager.broadcast_inbox(
+            school_id,
+            {
+                "type": "handover_ring_stop",
+                "conversation_id": str(conversation_id),
+                "reason": "accepted",
+                "accepted_by_id": agent_id,
+                "accepted_by_name": agent_name,
+            },
+        )
+
+    await live_chat_ws_manager.broadcast_conversation(
+        conversation_id,
+        {"type": "new_message", "message": msg},
+        include_visitor=not payload.is_internal,
+    )
+    await live_chat_ws_manager.broadcast_inbox(school_id, {"type": "inbox_refresh", "conversation_id": conversation_id})
+    return {"success": True, "message": msg}
+
+
+@router.post("/admin/conversations/{conversation_id}/ai-suggest")
+async def get_admin_ai_suggested_reply(conversation_id: str, user=Depends(get_current_user)):
+    _check_lc_permission(user, "live_chat.reply")
+    eff_school = _resolve_school_id(user)
+    ctx = await call_sp("fn_lc_admin_get_ai_suggest_context", "%s::UUID", (conversation_id,)) or {"success": False}
+    if not ctx.get("success"):
+        raise HTTPException(status_code=404, detail=ctx.get("error") or "Conversation not found")
+    msgs = ctx.get("messages") or []
+    last_vis = next((m.get("body_text") or "" for m in reversed(msgs) if m.get("sender_type") == "VISITOR"), "")
+    kb_chunks = await call_sp("fn_lc_public_search_knowledge", "%s::UUID, %s, 3", (eff_school, last_vis)) or []
+
+    suggestion = await generate_agent_reply_suggestion(
+        messages=msgs,
+        knowledge_chunks=kb_chunks,
+        visitor_name=ctx.get("visitor_name") or "Visitor",
+    )
+    return {"success": True, "suggested_reply": suggestion, "ai_generated": True}
+
+
+@router.patch("/admin/conversations/{conversation_id}/assign")
+async def assign_or_transfer_conversation(conversation_id: str, payload: ConversationAssignPayload, user=Depends(get_current_user)):
+    _check_lc_permission(user, "live_chat.assign")
+    res = await call_sp(
+        "fn_lc_admin_assign_conversation",
+        "%s::UUID, %s::UUID, %s::UUID, %s::UUID, %s",
+        (conversation_id, payload.assigned_agent_id, payload.assigned_team_id, str(user["id"]), payload.reason),
+    ) or {"success": False}
+    if not res.get("success"):
+        raise HTTPException(status_code=404, detail=res.get("error") or "Conversation not found")
+    await live_chat_ws_manager.broadcast_inbox(str(res["school_id"]), {"type": "inbox_refresh", "conversation_id": conversation_id})
+    return {"success": True, "assigned_agent_name": res.get("assigned_agent_name")}
+
+
+@router.patch("/admin/conversations/{conversation_id}/status")
+async def update_conversation_status(conversation_id: str, payload: ConversationStatusPayload, user=Depends(get_current_user)):
+    _check_lc_permission(user, "live_chat.reply")
+    res = await call_sp(
+        "fn_lc_admin_update_conversation_status",
+        "%s::UUID, %s, %s, %s, %s",
+        (conversation_id, payload.status, payload.priority, payload.category_code, payload.department_code),
+    ) or {}
+    if res.get("stopped_ring") and res.get("school_id"):
+        await live_chat_ws_manager.broadcast_inbox(
+            str(res["school_id"]),
+            {"type": "handover_ring_stop", "conversation_id": str(conversation_id), "reason": (payload.status or "closed").lower()},
+        )
+    return {"success": True}
+
+
+@router.patch("/admin/conversations/{conversation_id}/summary")
+async def verify_edit_ai_summary(conversation_id: str, payload: SummaryUpdatePayload, user=Depends(get_current_user)):
+    _check_lc_permission(user, "live_chat.reply")
+    await call_sp(
+        "fn_lc_admin_update_summary",
+        "%s::UUID, %s::JSONB, %s::BOOLEAN",
+        (conversation_id, json.dumps(payload.ai_summary), payload.verified),
+    )
+    return {"success": True}
+
+
+@router.post("/admin/conversations/{conversation_id}/convert-enquiry")
+async def admin_convert_chat_to_enquiry(conversation_id: str, payload: ConvertEnquiryPayload, user=Depends(get_current_user)):
+    _check_lc_permission(user, "live_chat.reply")
+    eff_school = _resolve_school_id(user)
+    res = await call_sp(
+        "fn_lc_convert_to_contact_enquiry",
+        "%s::UUID, %s::UUID, %s::UUID, %s::JSONB",
+        (conversation_id, eff_school, str(user["id"]), json.dumps(payload.model_dump(exclude={"session_token"}))),
+    ) or {"success": False}
+    if not res.get("success"):
+        raise HTTPException(status_code=400, detail=res.get("error") or "Conversion failed")
+    return res
+
+
+@router.post("/admin/visitors/{visitor_id}/block")
+async def block_unblock_visitor(visitor_id: str, payload: Dict[str, Any], user=Depends(get_current_user)):
+    _check_lc_permission(user, "live_chat.block_visitor")
+    blocked = bool(payload.get("is_blocked", True))
+    res = await call_sp("fn_lc_admin_toggle_visitor_block", "%s::UUID, %s::BOOLEAN", (visitor_id, blocked)) or {}
+    if res.get("found"):
+        await _write_lc_audit_log(
+            str(res["school_id"]) if res.get("school_id") else None,
+            user,
+            "VISITOR_BLOCK" if blocked else "VISITOR_UNBLOCK",
+            "Blocked visitor session" if blocked else "Unblocked visitor session",
+            "live_chat_visitors",
+            str(res.get("visitor_label") or visitor_id),
+            {"visitor_id": visitor_id, "is_blocked": blocked},
+        )
+    return {"success": True, "is_blocked": blocked}
+
+
+# ============================================================================
+# VISITORS, AGENTS & TEAMS, CANNED RESPONSES, KNOWLEDGE BASE, AUTOMATION, CONFIG
+# ============================================================================
+@router.get("/admin/visitors")
+async def list_admin_visitors(
+    sort_by: Optional[str] = Query("last_seen_at"),
+    sort_dir: str = Query("DESC"),
+    sort_order: Optional[str] = Query(None),
+    user=Depends(get_current_user),
+):
+    _check_lc_permission(user, "live_chat.view")
+    eff_school = _resolve_school_id(user)
+    eff_dir = "ASC" if (sort_order or sort_dir or "DESC").strip().upper() == "ASC" else "DESC"
+    data = await call_sp(
+        "fn_lc_admin_list_visitors",
+        "%s::UUID, %s, %s",
+        (eff_school, sort_by or "last_seen_at", eff_dir),
+    ) or []
+    return {"success": True, "data": data}
+
+
+@router.get("/admin/agents")
+async def list_admin_agents_and_teams(user=Depends(get_current_user)):
+    _check_lc_permission(user, "live_chat.view")
+    eff_school = await _resolve_effective_school_or_default(user)
+    return await call_sp("fn_lc_admin_get_agents_and_teams", "%s::UUID", (eff_school,)) or {"success": True}
+
+
+@router.post("/admin/agents/bulk")
+async def bulk_manage_agents(payload: AgentBulkPayload, user=Depends(get_current_user)):
+    _check_lc_permission(user, "live_chat.manage_agents")
+    eff_school = await _resolve_effective_school_or_default(user)
+    res = await call_sp(
+        "fn_lc_admin_bulk_manage_agents",
+        "%s::UUID, %s::UUID[], %s, %s::BOOLEAN, %s, %s::INT, %s::JSONB, %s::BOOLEAN",
+        (
+            eff_school,
+            payload.profile_ids,
+            payload.action,
+            payload.is_enabled,
+            payload.availability,
+            payload.max_concurrent_chats,
+            json.dumps(payload.departments),
+            payload.remove_from_teams,
+        ),
+    ) or {"success": True, "updated": 0}
+    act = str(res.get("action") or payload.action or "ASSIGN").upper()
+    if payload.profile_ids:
+        await _write_lc_audit_log(
+            eff_school,
+            user,
+            f"AGENTS_BULK_{act}",
+            f"Bulk {act.lower()} for {len(payload.profile_ids)} staff member(s)",
+            "live_chat_agent_profiles",
+            None,
+            {"action": act, "count": len(payload.profile_ids)},
+        )
+    return {"success": True, "updated": int(res.get("updated") or 0)}
+
+
+@router.post("/admin/agents/{profile_id}")
+async def update_agent_profile(profile_id: str, payload: AgentProfilePayload, user=Depends(get_current_user)):
+    eff_school = await _resolve_effective_school_or_default(user)
+    if str(user["id"]) != profile_id:
+        _check_lc_permission(user, "live_chat.manage_agents")
+    data = await call_sp(
+        "fn_lc_admin_upsert_agent_profile",
+        "%s::UUID, %s::UUID, %s, %s::BOOLEAN, %s::INT, %s::JSONB",
+        (eff_school, profile_id, payload.availability, payload.is_enabled, payload.max_concurrent_chats, json.dumps(payload.departments)),
+    )
+    await _write_lc_audit_log(
+        eff_school,
+        user,
+        "AGENT_PROFILE_UPDATE",
+        f"Updated responder profile ({payload.availability}, bell={'ON' if payload.is_enabled else 'OFF'})",
+        "live_chat_agent_profiles",
+        profile_id,
+        payload.model_dump(),
+    )
+    return {"success": True, "data": data}
+
+
+@router.delete("/admin/agents/{profile_id}")
+async def remove_agent_from_roster(
+    profile_id: str,
+    remove_from_teams: bool = Query(True),
+    user=Depends(get_current_user),
+):
+    _check_lc_permission(user, "live_chat.manage_agents")
+    eff_school = await _resolve_effective_school_or_default(user)
+    await call_sp(
+        "fn_lc_admin_remove_agent_from_roster",
+        "%s::UUID, %s::UUID, %s::BOOLEAN",
+        (eff_school, profile_id, remove_from_teams),
+    )
+    await _write_lc_audit_log(
+        eff_school,
+        user,
+        "AGENT_UNASSIGNED",
+        "Removed staff member from Live Chat responder roster",
+        "live_chat_agent_profiles",
+        profile_id,
+        {"remove_from_teams": remove_from_teams},
+    )
+    return {"success": True}
+
+
+@router.post("/admin/teams")
+async def save_live_chat_team(payload: TeamPayload, user=Depends(get_current_user)):
+    _check_lc_permission(user, "live_chat.manage_agents")
+    eff_school = await _resolve_effective_school_or_default(user)
+    if not eff_school:
+        raise HTTPException(status_code=400, detail="School context required")
+    data = await call_sp(
+        "fn_lc_admin_save_team",
+        "%s::UUID, %s::UUID, %s::JSONB",
+        (eff_school, str(user["id"]), json.dumps(payload.model_dump())),
+    )
+    await _write_lc_audit_log(
+        eff_school,
+        user,
+        "TEAM_SAVE",
+        f"Saved support team '{payload.team_name.strip()}' ({len(payload.member_ids)} members)",
+        "live_chat_teams",
+        str((data or {}).get("id") or ""),
+        {"department_code": payload.department_code, "member_count": len(payload.member_ids)},
+    )
+    return {"success": True, "data": data}
+
+
+@router.delete("/admin/teams/{team_id}")
+async def delete_live_chat_team(team_id: str, user=Depends(get_current_user)):
+    _check_lc_permission(user, "live_chat.manage_agents")
+    eff_school = await _resolve_effective_school_or_default(user)
+    await call_sp("fn_lc_admin_delete_team", "%s::UUID, %s::UUID", (eff_school, team_id))
+    await _write_lc_audit_log(eff_school, user, "TEAM_DELETED", "Deleted support team", "live_chat_teams", team_id)
+    return {"success": True}
+
+
+@router.delete("/admin/teams/{team_id}/members/{profile_id}")
+async def remove_team_member(team_id: str, profile_id: str, user=Depends(get_current_user)):
+    _check_lc_permission(user, "live_chat.manage_agents")
+    eff_school = await _resolve_effective_school_or_default(user)
+    await call_sp(
+        "fn_lc_admin_remove_team_member",
+        "%s::UUID, %s::UUID, %s::UUID",
+        (eff_school, team_id, profile_id),
+    )
+    await _write_lc_audit_log(
+        eff_school,
+        user,
+        "TEAM_MEMBER_REMOVED",
+        "Removed member from support team",
+        "live_chat_team_members",
+        f"{team_id}:{profile_id}",
+    )
+    return {"success": True}
+
+
+@router.get("/admin/canned-responses")
+async def list_canned_responses(user=Depends(get_current_user)):
+    _check_lc_permission(user, "live_chat.view")
+    eff_school = _resolve_school_id(user)
+    data = await call_sp("fn_lc_admin_list_canned_responses", "%s::UUID", (eff_school,)) or []
+    return {"success": True, "data": data}
+
+
+@router.post("/admin/canned-responses")
+@router.put("/admin/canned-responses/{template_id}")
+async def save_canned_response(payload: CannedTemplatePayload, template_id: Optional[str] = None, user=Depends(get_current_user)):
+    _check_lc_permission(user, "live_chat.reply")
+    eff_school = await _resolve_effective_school_or_default(user)
+    body = payload.model_dump()
+    if template_id:
+        body["id"] = template_id
+    data = await call_sp(
+        "fn_lc_admin_save_canned_response",
+        "%s::UUID, %s::UUID, %s::JSONB",
+        (eff_school, str(user["id"]), json.dumps(body)),
+    )
+    await _write_lc_audit_log(
+        eff_school, user, "CANNED_RESPONSE_SAVE",
+        f"Saved canned response {payload.template_name.strip()}",
+        "live_chat_canned_responses", payload.template_code.strip().upper(),
+        {"subject": payload.subject, "is_active": payload.is_active},
+    )
+    return {"success": True, "data": data}
+
+
+@router.delete("/admin/canned-responses/{template_id}")
+async def delete_canned_response(template_id: str, user=Depends(get_current_user)):
+    _check_lc_permission(user, "live_chat.manage_settings")
+    eff_school = await _resolve_effective_school_or_default(user)
+    await call_sp("fn_lc_admin_delete_canned_response", "%s::UUID", (template_id,))
+    await _write_lc_audit_log(eff_school, user, "CANNED_RESPONSE_DELETE", "Deleted canned response", "live_chat_canned_responses", template_id)
+    return {"success": True}
+
+
+@router.get("/admin/knowledge-base")
+async def list_knowledge_base_articles(user=Depends(get_current_user)):
+    _check_lc_permission(user, "live_chat.view")
+    eff_school = _resolve_school_id(user)
+    data = await call_sp("fn_lc_admin_list_knowledge_base", "%s::UUID", (eff_school,)) or []
+    return {"success": True, "data": data}
+
+
+@router.post("/admin/knowledge-base")
+@router.put("/admin/knowledge-base/{kb_id}")
+async def save_knowledge_base_article(payload: KnowledgeArticlePayload, kb_id: Optional[str] = None, user=Depends(get_current_user)):
+    _check_lc_permission(user, "live_chat.manage_kb")
+    eff_school = await _resolve_effective_school_or_default(user)
+    body = payload.model_dump()
+    if kb_id:
+        body["id"] = kb_id
+    data = await call_sp(
+        "fn_lc_admin_save_knowledge_article",
+        "%s::UUID, %s::UUID, %s::JSONB",
+        (eff_school, str(user["id"]), json.dumps(body)),
+    )
+    await _write_lc_audit_log(
+        eff_school, user, "KNOWLEDGE_BASE_SAVE",
+        f"Saved KB article '{payload.title.strip()}'",
+        "knowledge_base", str((data or {}).get("id") or ""),
+        {"content_type": payload.content_type, "status": payload.status, "is_public": payload.is_public},
+    )
+    return {"success": True, "data": data}
+
+
+@router.delete("/admin/knowledge-base/{kb_id}")
+async def delete_knowledge_base_article(kb_id: str, user=Depends(get_current_user)):
+    _check_lc_permission(user, "live_chat.manage_kb")
+    eff_school = await _resolve_effective_school_or_default(user)
+    await call_sp("fn_lc_admin_delete_knowledge_article", "%s::UUID", (kb_id,))
+    await _write_lc_audit_log(eff_school, user, "KNOWLEDGE_BASE_DELETE", "Deleted KB article", "knowledge_base", kb_id)
+    return {"success": True}
+
+
+@router.post("/admin/knowledge-base/test-retrieval")
+async def test_public_kb_retrieval(payload: Dict[str, Any], user=Depends(get_current_user)):
+    _check_lc_permission(user, "live_chat.manage_kb")
+    eff_school = _resolve_school_id(user)
+    q = str(payload.get("query") or "")
+    matches = await call_sp("fn_lc_public_search_knowledge", "%s::UUID, %s, 5", (eff_school, q)) or []
+    return {"success": True, "matches": matches}
+
+
+@router.get("/admin/automation-rules")
+async def list_lc_automation_rules(user=Depends(get_current_user)):
+    _check_lc_permission(user, "live_chat.view")
+    eff_school = _resolve_school_id(user)
+    data = await call_sp("fn_lc_admin_list_automation_rules", "%s::UUID", (eff_school,)) or []
+    return {"success": True, "data": data}
+
+
+@router.post("/admin/automation-rules")
+@router.put("/admin/automation-rules/{rule_id}")
+async def save_lc_automation_rule(payload: AutomationRulePayload, rule_id: Optional[str] = None, user=Depends(get_current_user)):
+    _check_lc_permission(user, "live_chat.manage_settings")
+    eff_school = _resolve_school_id(user)
+    body = payload.model_dump()
+    if rule_id:
+        body["id"] = rule_id
+    data = await call_sp(
+        "fn_lc_admin_save_automation_rule",
+        "%s::UUID, %s::UUID, %s::JSONB",
+        (eff_school, str(user["id"]), json.dumps(body)),
+    )
+    return {"success": True, "data": data}
+
+
+@router.delete("/admin/automation-rules/{rule_id}")
+async def delete_lc_automation_rule(rule_id: str, user=Depends(get_current_user)):
+    _check_lc_permission(user, "live_chat.manage_settings")
+    await call_sp("fn_lc_admin_delete_automation_rule", "%s::UUID", (rule_id,))
+    return {"success": True}
+
+
+@router.get("/admin/config")
+async def get_lc_admin_config(user=Depends(get_current_user)):
+    _check_lc_permission(user, "live_chat.view")
+    eff_school = _resolve_school_id(user)
+    return await call_sp("fn_lc_admin_get_config", "%s::UUID", (eff_school,)) or {
+        "success": True, "draft_config": {}, "published_config": {}, "prompt_history": []
+    }
+
+
+@router.put("/admin/config/draft")
+async def save_lc_config_draft(payload: Dict[str, Any], user=Depends(get_current_user)):
+    _check_lc_permission(user, "live_chat.manage_widget")
+    eff_school = _resolve_school_id(user)
+    return await call_sp(
+        "fn_lc_admin_save_config_draft",
+        "%s::UUID, %s::UUID, %s::JSONB",
+        (eff_school, str(user["id"]), json.dumps(payload)),
+    ) or {"success": True}
+
+
+@router.post("/admin/config/publish")
+async def publish_lc_config(user=Depends(get_current_user)):
+    _check_lc_permission(user, "live_chat.manage_widget")
+    eff_school = _resolve_school_id(user)
+    actor_name = await _resolve_agent_name(user)
+    res = await call_sp(
+        "fn_lc_admin_publish_config",
+        "%s::UUID, %s::UUID, %s",
+        (eff_school, str(user["id"]), actor_name),
+    ) or {"success": True, "published_config": {}}
+    await _write_lc_audit_log(
+        eff_school,
+        user,
+        "CONFIG_PUBLISH",
+        "Published Live Chat, Routing & Schedule settings",
+        "live_chat_configs",
+        str(eff_school),
+    )
+    return res
+
+
+@router.post("/admin/config/revert")
+async def revert_lc_config_draft(user=Depends(get_current_user)):
+    _check_lc_permission(user, "live_chat.manage_widget")
+    eff_school = _resolve_school_id(user)
+    return await call_sp(
+        "fn_lc_admin_revert_config_draft",
+        "%s::UUID, %s::UUID",
+        (eff_school, str(user["id"])),
+    ) or {"success": True, "draft_config": {}}
+
+
+@router.post("/admin/ai/playground")
+async def test_public_ai_playground(payload: AiPlaygroundPayload, user=Depends(get_current_user)):
+    _check_lc_permission(user, "live_chat.manage_ai")
+    eff_school = _resolve_school_id(user)
+    if not eff_school:
+        raise HTTPException(status_code=403, detail="Institute context required")
+    cfg_res = await call_sp("fn_lc_admin_get_config", "%s::UUID", (eff_school,)) or {}
+    cfg = cfg_res.get("draft_config") or {}
+    ai_cfg = dict(cfg.get("ai") or {})
+    if payload.model_name:
+        ai_cfg["model_name"] = payload.model_name
+
+    kb_chunks = await call_sp("fn_lc_public_search_knowledge", "%s::UUID, %s, 4", (eff_school, payload.question)) or []
+
+    chunks: List[str] = []
+    meta_done: Dict[str, Any] = {}
+    async for ev in process_public_support_message(
+        question=payload.question,
+        school_id=eff_school,
+        history=[],
+        knowledge_chunks=kb_chunks,
+        ai_config=ai_cfg,
+        institution_info={"name": "School ERP"},
+        language=payload.language,
+        stream=False,
+    ):
+        if ev.get("type") == "text":
+            chunks.append(ev.get("content") or "")
+        elif ev.get("type") == "done":
+            meta_done = ev
+
+    return {
+        "success": True,
+        "question": payload.question,
+        "answer": "".join(chunks).strip(),
+        "sources": [{"id": str(k["id"]), "title": k.get("title"), "content_type": k.get("content_type")} for k in kb_chunks],
+        **meta_done,
+    }
+
+
+@router.get("/admin/reports")
+async def get_lc_reports(
+    date_from: Optional[str] = Query(None),
+    date_to: Optional[str] = Query(None),
+    days: int = Query(14, ge=0, le=365),
+    user=Depends(get_current_user),
+):
+    _check_lc_permission(user, "live_chat.view_reports")
+    eff_school = _resolve_school_id(user)
+
+    now_local = datetime.now(ZoneInfo("Asia/Kolkata"))
+    eff_from = date_from
+    eff_to = date_to
+    if not eff_from and days > 0:
+        start_local = (now_local - timedelta(days=days - 1)).replace(hour=0, minute=0, second=0, microsecond=0)
+        eff_from = start_local.astimezone(timezone.utc).isoformat()
+
+    report = await call_sp(
+        "fn_lc_admin_get_reports_enriched",
+        "%s::UUID, %s::TIMESTAMPTZ, %s::TIMESTAMPTZ, %s::INT",
+        (eff_school, eff_from, eff_to, days),
+    )
+    return report or {"success": True}
+
+
+@router.get("/admin/audit-logs")
+async def get_lc_audit_logs(
+    limit: int = Query(100, ge=1, le=500),
+    category: Optional[str] = Query(None),
+    user=Depends(get_current_user),
+):
+    _check_lc_permission(user, "live_chat.view_audit")
+    eff_school = _resolve_school_id(user)
+    data = await call_sp(
+        "fn_lc_admin_get_audit_logs",
+        "%s::UUID, %s::INT, %s",
+        (eff_school, limit, category),
+    ) or []
+    return {"success": True, "data": data}
+
+
+@router.get("/admin/export")
+async def export_lc_conversations(format: str = Query("csv"), tab: str = Query("ALL"), user=Depends(get_current_user)):
+    _check_lc_permission(user, "live_chat.export")
+    eff_school = _resolve_school_id(user)
+    res = await call_sp(
+        "fn_lc_admin_get_inbox",
+        "%s::UUID, %s::UUID, %s, %s::JSONB",
+        (eff_school, str(user["id"]), user.get("role") or "", json.dumps({"tab": tab, "page": 1, "page_size": 100})),
+    ) or {}
+    items = res.get("data", [])
+    cols = [
+        ("reference_number", "Reference"),
+        ("visitor_name", "Visitor"),
+        ("visitor_email", "Email"),
+        ("mode", "Mode"),
+        ("status", "Status"),
+        ("handover_status", "Handover"),
+        ("priority", "Priority"),
+        ("assigned_agent_name", "Agent"),
+        ("last_message_preview", "Last Message"),
+        ("created_at", "Started At"),
+    ]
+    if format.lower() == "xlsx":
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "Live Chat"
+        ws.append([h for _, h in cols])
+        for it in items:
+            ws.append([str(it.get(k) or "") for k, _ in cols])
+        out = io.BytesIO()
+        wb.save(out)
+        out.seek(0)
+        return StreamingResponse(out, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": "attachment; filename=live_chat_conversations.xlsx"})
+
+    sio = io.StringIO()
+    writer = csv.writer(sio)
+    writer.writerow([h for _, h in cols])
+    for it in items:
+        writer.writerow([str(it.get(k) or "") for k, _ in cols])
+    return StreamingResponse(io.BytesIO(sio.getvalue().encode("utf-8-sig")), media_type="text/csv", headers={"Content-Disposition": "attachment; filename=live_chat_conversations.csv"})
+
+
+# ============================================================================
+# WEBSOCKET ENDPOINTS (Visitor room + Admin/Agent live inbox)
+# ============================================================================
+@ws_router.websocket("/api/ws/live-chat/admin/inbox")
+async def ws_live_chat_admin_inbox(websocket: WebSocket):
+    token = websocket.query_params.get("token")
+    if not token:
+        await websocket.close(code=4401)
+        return
+    payload = _decode_ws_jwt(token)
+    if not payload:
+        await websocket.close(code=4401)
+        return
+    uid = str(payload.get("sub") or payload.get("user_id") or "")
+    if not uid:
+        await websocket.close(code=4401)
+        return
+
+    role = str(payload.get("role") or "").lower()
+    school_id = str(payload.get("school_id") or "")
+    try:
+        info = await call_sp("fn_lc_resolve_school_and_profile", "%s::UUID", (uid,))
+        if info:
+            role = str(info.get("role") or role).lower()
+            school_id = str(info.get("profile_school_id") or info.get("school_id") or school_id)
+    except Exception:
+        pass
+
+    from app.services.rbac_service import get_effective_permissions
+    from app.middleware.auth import is_cross_institution_caller
+    eff = await get_effective_permissions(uid, school_id, role_name=role or None)
+    eff_with_home = {**eff, "school_id": school_id}
+    is_cross_inst = is_cross_institution_caller(eff_with_home)
+    if not is_cross_inst and not school_id:
+        await websocket.close(code=4403)
+        return
+    inbox_key = "*" if is_cross_inst else school_id
+    await live_chat_ws_manager.connect_inbox(websocket, inbox_key, uid)
+    try:
+        while True:
+            raw = await websocket.receive_text()
+            try:
+                msg = json.loads(raw)
+                if msg.get("type") == "ping":
+                    await websocket.send_json({"type": "pong"})
+            except Exception:
+                pass
+    except WebSocketDisconnect:
+        live_chat_ws_manager.disconnect_inbox(websocket, inbox_key)
+
+
+@ws_router.websocket("/api/ws/live-chat/{conversation_id}")
+async def ws_live_chat_conversation(conversation_id: str, websocket: WebSocket):
+    session_token = websocket.query_params.get("session_token")
+    token = websocket.query_params.get("token")
+
+    participant_type = None
+    school_id = ""
+    uid = None
+
+    if token:
+        payload = _decode_ws_jwt(token)
+        if not payload:
+            await websocket.close(code=4401)
+            return
+        uid = str(payload.get("sub") or payload.get("user_id") or "")
+        school_id = str(payload.get("school_id") or "")
+        if not uid:
+            await websocket.close(code=4401)
+            return
+        participant_type = "AGENT"
+    elif session_token:
+        try:
+            conv = await _verify_visitor_conversation(conversation_id, session_token)
+            school_id = str(conv["school_id"])
+            participant_type = "VISITOR"
+        except Exception:
+            await websocket.close(code=4403)
+            return
+    else:
+        await websocket.close(code=4401)
+        return
+
+    await live_chat_ws_manager.connect_conversation(
+        websocket, conversation_id, participant_type, school_id, session_token=session_token, user_id=uid
+    )
+    try:
+        while True:
+            raw = await websocket.receive_text()
+            try:
+                msg = json.loads(raw)
+                if msg.get("type") == "ping":
+                    await websocket.send_json({"type": "pong"})
+                elif msg.get("type") == "typing":
+                    await live_chat_ws_manager.broadcast_conversation(
+                        conversation_id,
+                        {"type": "typing", "sender_type": participant_type, "is_typing": bool(msg.get("is_typing"))},
+                    )
+            except Exception:
+                pass
+    except WebSocketDisconnect:
+        live_chat_ws_manager.disconnect_conversation(websocket, conversation_id)

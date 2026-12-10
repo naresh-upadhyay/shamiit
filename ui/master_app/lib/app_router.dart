@@ -1,107 +1,383 @@
-import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shamiit_core/shamiit_core.dart';
-import 'package:master_shamiit_com/shell/master_shell_screen.dart';
-import 'package:master_shamiit_com/screens/public/company_home_screen.dart';
-import 'package:master_shamiit_com/screens/auth/company_login_screen.dart';
-import 'package:master_shamiit_com/screens/auth/partner_activation_screen.dart';
-import 'package:master_shamiit_com/screens/partners/master_dashboard_screen.dart';
-import 'package:master_shamiit_com/screens/partners/master_analytics_screen.dart';
-import 'package:master_shamiit_com/screens/partners/partners_directory_screen.dart';
-import 'package:master_shamiit_com/screens/partners/partner_detail_screen.dart';
-import 'package:master_shamiit_com/screens/partners/partner_domains_billing_support_screens.dart';
-import 'package:master_shamiit_com/screens/workspace/master_profile_screen.dart';
-import 'package:master_shamiit_com/screens/workspace/master_calendar_messages_ai_screens.dart';
-import 'package:master_shamiit_com/screens/workspace/master_work_leaderboard_screens.dart';
-import 'package:master_shamiit_com/screens/operations/master_ops_screens.dart';
-import 'package:master_shamiit_com/screens/operations/master_advanced_ops_screens.dart';
+import 'package:master_shamiit_com/platform/platform_providers.dart';
+import 'package:master_shamiit_com/platform/platform_shell_screen.dart';
+import 'package:master_shamiit_com/platform/screens/platform_analytics_screen.dart';
+import 'package:master_shamiit_com/platform/screens/platform_compliance_screen.dart';
+import 'package:master_shamiit_com/platform/screens/platform_config_screen.dart';
+import 'package:master_shamiit_com/platform/screens/platform_dashboard_screen.dart';
+import 'package:master_shamiit_com/platform/screens/platform_data_backups_screen.dart';
+import 'package:master_shamiit_com/platform/screens/platform_domains_screen.dart';
+import 'package:master_shamiit_com/platform/screens/platform_school_detail_screen.dart';
+import 'package:master_shamiit_com/platform/screens/platform_school_register_screen.dart';
+import 'package:master_shamiit_com/platform/screens/platform_subscriptions_screen.dart';
+import 'package:master_shamiit_com/platform/screens/platform_support_sessions_screen.dart';
+import 'package:master_shamiit_com/platform/screens/platform_tickets_screen.dart';
+import 'package:master_shamiit_com/admin/tickets/contact_queries_screen.dart';
+import 'package:master_shamiit_com/admin/tickets/live_chat_screen.dart';
+import 'package:master_shamiit_com/admin/recruit/hr_overview_screen.dart';
+import 'package:master_shamiit_com/admin/recruit/recruitment_screen.dart';
+import 'package:master_shamiit_com/admin/recruit/hr_onboarding_screen.dart';
+import 'package:master_shamiit_com/admin/recruit/hr_training_screen.dart';
+import 'package:master_shamiit_com/admin/recruit/hr_policies_screen.dart';
+import 'package:master_shamiit_com/admin/config/system_config_screen.dart';
+import 'screens/public/company_home_screen.dart';
+import 'screens/auth/company_login_screen.dart';
+import 'screens/auth/partner_activation_screen.dart';
 
-class _AuthRouterRefresh extends ChangeNotifier {
-  _AuthRouterRefresh(Ref ref) {
-    _sub = ref.listen<MasterAuthState>(masterAuthProvider, (_, __) {
-      notifyListeners();
-    });
-  }
-  late final ProviderSubscription<MasterAuthState> _sub;
+final masterRootNavigatorKey = GlobalKey<NavigatorState>(debugLabel: 'masterRoot');
+final platformShellKey = GlobalKey<NavigatorState>(debugLabel: 'platformShell');
 
-  @override
-  void dispose() {
-    _sub.close();
-    super.dispose();
+class _MasterRouterNotifier extends ChangeNotifier {
+  final Ref _ref;
+  _MasterRouterNotifier(this._ref) {
+    _ref.listen<PlatformAuthState>(platformAuthProvider, (_, __) => notifyListeners());
+    _ref.listen<MasterAuthState>(masterAuthProvider, (_, __) => notifyListeners());
   }
 }
 
 final masterRouterProvider = Provider<GoRouter>((ref) {
-  final refresh = _AuthRouterRefresh(ref);
-  ref.onDispose(refresh.dispose);
+  final notifier = _MasterRouterNotifier(ref);
 
   return GoRouter(
+    navigatorKey: masterRootNavigatorKey,
     initialLocation: '/',
-    refreshListenable: refresh,
+    refreshListenable: notifier,
     redirect: (context, state) {
-      final auth = ref.read(masterAuthProvider);
-      if (auth.isLoading) return null;
-      final loc = state.matchedLocation;
-      final isPublic = loc == '/' || loc == '/login' || loc == '/activate-partner';
+      final pAuth = ref.read(platformAuthProvider);
+      final mAuth = ref.read(masterAuthProvider);
+      final isAuth = pAuth.isAuthenticated || mAuth.isAuthenticated;
+      final path = state.uri.path;
 
-      if (!auth.isAuthenticated && !isPublic) {
-        return '/login';
+      ApiService.isPlatformMode = true;
+      if (pAuth.user != null) {
+        ApiService.platformUser = pAuth.user;
+      } else if (mAuth.user != null) {
+        ApiService.platformUser = mAuth.user;
       }
-      if (auth.isAuthenticated && loc == '/login') {
-        return '/console/dashboard';
+
+      if (path == '/login' || path == '/platform/login') {
+        return isAuth ? '/platform/dashboard' : null;
+      }
+      if (path == '/' || path.isEmpty || path == '/activate-partner') {
+        return null;
+      }
+
+      // Compat aliases from legacy /console/* routes to exact EduSHAMIIT /platform/* shell routes
+      if (path == '/console' || path == '/console/dashboard') return '/platform/dashboard';
+      if (path == '/console/partners') return '/platform/schools';
+      if (path == '/console/domains') return '/platform/domains';
+      if (path == '/console/billing' || path == '/console/plans') return '/platform/subscriptions';
+      if (path == '/console/analytics') return '/platform/analytics';
+      if (path == '/console/support-sessions') return '/platform/support-sessions';
+      if (path == '/console/tickets') return '/platform/tickets';
+      if (path == '/console/infra') return '/platform/infra';
+      if (path == '/console/lookups') return '/platform/lookups';
+      if (path == '/console/ai-chat') return '/platform/ai-chat';
+      if (path == '/console/messages') return '/platform/messages';
+      if (path == '/console/calendar') return '/platform/calendar';
+      if (path == '/console/profile') return '/platform/profile';
+      if (path == '/console/work') return '/platform/work/board';
+      if (path == '/console/leaderboard') return '/platform/leaderboard';
+      if (path == '/console/hr') return '/platform/hr/overview';
+      if (path == '/console/contact-queries') return '/platform/contact-queries';
+      if (path == '/console/vault') return '/platform/vault';
+      if (path == '/console/users') return '/platform/users';
+      if (path == '/console/roles') return '/platform/roles';
+      if (path == '/console/audit-logs') return '/platform/audit-logs';
+      if (path == '/console/announcements') return '/platform/announcements';
+      if (path == '/console/notifications') return '/platform/notifications';
+      if (path == '/console/compliance') return '/platform/compliance/documents';
+      if (path == '/console/backups') return '/platform/backups';
+      if (path == '/console/config') return '/platform/config';
+      if (path.startsWith('/console/')) return path.replaceFirst('/console/', '/platform/');
+      if (path.startsWith('/admin/hr/')) return path.replaceFirst('/admin/hr/', '/platform/hr/');
+
+      if (!isAuth && path.startsWith('/platform')) {
+        return '/login';
       }
       return null;
     },
     routes: [
-      GoRoute(
-        path: '/',
-        builder: (context, state) => const CompanyHomeScreen(),
-      ),
-      GoRoute(
-        path: '/login',
-        builder: (context, state) => const CompanyLoginScreen(),
-      ),
+      GoRoute(path: '/', builder: (_, __) => const CompanyHomeScreen()),
+      GoRoute(path: '/login', builder: (_, __) => const CompanyLoginScreen()),
+      GoRoute(path: '/platform/login', builder: (_, __) => const CompanyLoginScreen()),
       GoRoute(
         path: '/activate-partner',
-        builder: (context, state) => PartnerActivationScreen(
+        builder: (_, state) => PartnerActivationScreen(
           initialToken: state.uri.queryParameters['token'],
         ),
       ),
       ShellRoute(
-        builder: (context, state, child) => MasterShellScreen(child: child),
+        navigatorKey: platformShellKey,
+        builder: (_, __, child) => PlatformShellScreen(child: child),
         routes: [
-          GoRoute(path: '/console/dashboard', builder: (_, __) => const MasterDashboardScreen()),
-          GoRoute(path: '/console/partners', builder: (_, __) => const PartnersDirectoryScreen()),
+          GoRoute(path: '/platform', redirect: (_, __) => '/platform/dashboard'),
           GoRoute(
-            path: '/console/partners/:id',
-            builder: (_, state) => PartnerDetailScreen(partnerId: state.pathParameters['id'] ?? ''),
+            path: '/platform/dashboard',
+            pageBuilder: (_, __) => const NoTransitionPage(child: PlatformDashboardScreen()),
           ),
-          GoRoute(path: '/console/domains', builder: (_, __) => const PartnerDomainsScreen()),
-          GoRoute(path: '/console/billing', builder: (_, __) => const PartnerBillingScreen()),
-          GoRoute(path: '/console/analytics', builder: (_, __) => const MasterAnalyticsScreen()),
-          GoRoute(path: '/console/support-sessions', builder: (_, __) => const PartnerSupportSessionsScreen()),
-          GoRoute(path: '/console/api-gateway', builder: (_, __) => const MasterApiGatewayScreen()),
-          GoRoute(path: '/console/compliance', builder: (_, __) => const MasterComplianceScreen()),
-          GoRoute(path: '/console/backups', builder: (_, __) => const MasterBackupsScreen()),
-          GoRoute(path: '/console/work', builder: (_, __) => const MasterWorkScreen()),
-          GoRoute(path: '/console/calendar', builder: (_, __) => const MasterCalendarScreen()),
-          GoRoute(path: '/console/messages', builder: (_, __) => const MasterMessagesScreen()),
-          GoRoute(path: '/console/ai-chat', builder: (_, __) => const MasterAiChatScreen()),
-          GoRoute(path: '/console/leaderboard', builder: (_, __) => const MasterLeaderboardScreen()),
-          GoRoute(path: '/console/tickets', builder: (_, __) => const MasterTicketsScreen()),
-          GoRoute(path: '/console/contact-queries', builder: (_, __) => const MasterContactQueriesScreen()),
-          GoRoute(path: '/console/announcements', builder: (_, __) => const MasterAnnouncementsScreen()),
-          GoRoute(path: '/console/notifications', builder: (_, __) => const MasterNotificationsScreen()),
-          GoRoute(path: '/console/users', builder: (_, __) => const MasterUsersScreen()),
-          GoRoute(path: '/console/roles', builder: (_, __) => const MasterRolesScreen()),
-          GoRoute(path: '/console/hr', builder: (_, __) => const MasterHrScreen()),
-          GoRoute(path: '/console/audit-logs', builder: (_, __) => const MasterAuditLogsScreen()),
-          GoRoute(path: '/console/vault', builder: (_, __) => const MasterVaultScreen()),
-          GoRoute(path: '/console/infra', builder: (_, __) => const MasterInfraScreen()),
-          GoRoute(path: '/console/lookups', builder: (_, __) => const MasterLookupsScreen()),
-          GoRoute(path: '/console/config', builder: (_, __) => const MasterConfigScreen()),
-          GoRoute(path: '/console/profile', builder: (_, __) => const MasterProfileScreen()),
+          GoRoute(
+            path: '/platform/schools',
+            pageBuilder: (_, __) => const NoTransitionPage(child: AdminSchoolsScreen()),
+          ),
+          GoRoute(
+            path: '/platform/schools/register',
+            pageBuilder: (_, __) => const NoTransitionPage(child: PlatformSchoolRegisterScreen()),
+          ),
+          GoRoute(
+            path: '/platform/schools/:schoolId',
+            pageBuilder: (_, state) => NoTransitionPage(
+              key: ValueKey('plat_sch_${state.pathParameters['schoolId']}'),
+              child: PlatformSchoolDetailScreen(schoolId: state.pathParameters['schoolId']!),
+            ),
+          ),
+          GoRoute(
+            path: '/platform/schools/:schoolId/users',
+            pageBuilder: (_, state) => NoTransitionPage(
+              key: ValueKey('plat_sch_usr_${state.pathParameters['schoolId']}'),
+              child: PlatformSchoolDetailScreen(
+                schoolId: state.pathParameters['schoolId']!,
+              ),
+            ),
+          ),
+          GoRoute(
+            path: '/platform/users',
+            pageBuilder: (_, __) => const NoTransitionPage(child: AdminUsersScreen()),
+          ),
+          GoRoute(
+            path: '/platform/roles',
+            pageBuilder: (_, state) {
+              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
+              return NoTransitionPage(
+                key: ValueKey('plat_roles_$tab'),
+                child: AdminRolesScreen(initialTab: tab),
+              );
+            },
+          ),
+          GoRoute(
+            path: '/platform/subscriptions',
+            pageBuilder: (_, state) => NoTransitionPage(
+              key: ValueKey('plat_sub_${state.uri.queryParameters['school_id'] ?? ''}'),
+              child: PlatformSubscriptionsScreen(
+                initialTab: 1,
+                initialSchoolId: state.uri.queryParameters['school_id'],
+              ),
+            ),
+          ),
+          GoRoute(
+            path: '/platform/subscriptions/plans',
+            pageBuilder: (_, state) => NoTransitionPage(
+              key: ValueKey('plat_plans_${state.uri.queryParameters['school_id'] ?? ''}'),
+              child: PlatformSubscriptionsScreen(
+                initialTab: 0,
+                initialSchoolId: state.uri.queryParameters['school_id'],
+              ),
+            ),
+          ),
+          GoRoute(
+            path: '/platform/billing',
+            pageBuilder: (_, state) => NoTransitionPage(
+              key: ValueKey('plat_bill_${state.uri.queryParameters['school_id'] ?? ''}'),
+              child: PlatformSubscriptionsScreen(
+                initialTab: 2,
+                initialSchoolId: state.uri.queryParameters['school_id'],
+              ),
+            ),
+          ),
+          GoRoute(
+            path: '/platform/analytics',
+            pageBuilder: (_, state) {
+              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
+              return NoTransitionPage(
+                key: ValueKey('plat_analytics_$tab'),
+                child: PlatformAnalyticsScreen(initialTab: tab),
+              );
+            },
+          ),
+          GoRoute(path: '/platform/analytics/revenue', redirect: (_, __) => '/platform/analytics?tab=0'),
+          GoRoute(path: '/platform/analytics/usage', redirect: (_, __) => '/platform/analytics?tab=1'),
+          GoRoute(
+            path: '/platform/support-sessions',
+            pageBuilder: (_, state) => NoTransitionPage(
+              key: ValueKey('plat_ss_${state.uri.queryParameters['school_id'] ?? ''}'),
+              child: PlatformSupportSessionsScreen(
+                preselectedSchoolId: state.uri.queryParameters['school_id'],
+              ),
+            ),
+          ),
+          GoRoute(
+            path: '/platform/support-sessions/:id',
+            pageBuilder: (_, state) => NoTransitionPage(
+              key: ValueKey('plat_ss_det_${state.pathParameters['id']}'),
+              child: PlatformSupportSessionsScreen(detailSessionId: state.pathParameters['id']!),
+            ),
+          ),
+          GoRoute(
+            path: '/platform/audit-logs',
+            pageBuilder: (_, __) => const NoTransitionPage(child: AuditLogScreen()),
+          ),
+          GoRoute(
+            path: '/platform/config',
+            pageBuilder: (_, __) => const NoTransitionPage(child: PlatformConfigScreen()),
+          ),
+          GoRoute(
+            path: '/platform/system-config',
+            pageBuilder: (_, __) => const NoTransitionPage(child: AdminSystemConfigScreen()),
+          ),
+          GoRoute(
+            path: '/platform/domains',
+            pageBuilder: (_, state) => NoTransitionPage(
+              key: ValueKey('plat_dom_${state.uri.queryParameters['school_id'] ?? 'all'}'),
+              child: PlatformDomainsScreen(preselectedSchoolId: state.uri.queryParameters['school_id']),
+            ),
+          ),
+          GoRoute(
+            path: '/platform/data-management',
+            pageBuilder: (_, __) => const NoTransitionPage(child: PlatformDataBackupsScreen(initialTab: 0)),
+          ),
+          GoRoute(
+            path: '/platform/backups',
+            pageBuilder: (_, __) => const NoTransitionPage(child: PlatformDataBackupsScreen(initialTab: 1)),
+          ),
+          GoRoute(
+            path: '/platform/data-management/deletions',
+            pageBuilder: (_, __) => const NoTransitionPage(child: PlatformDataBackupsScreen(initialTab: 2)),
+          ),
+          GoRoute(
+            path: '/platform/data-management/integrity',
+            pageBuilder: (_, __) => const NoTransitionPage(child: PlatformDataBackupsScreen(initialTab: 3)),
+          ),
+          GoRoute(
+            path: '/platform/tickets',
+            pageBuilder: (_, __) => const NoTransitionPage(child: PlatformTicketsScreen()),
+          ),
+          GoRoute(path: '/platform/support', redirect: (_, __) => '/platform/tickets'),
+          GoRoute(
+            path: '/platform/contact-queries',
+            pageBuilder: (_, __) => const NoTransitionPage(child: ContactQueriesScreen()),
+          ),
+          GoRoute(
+            path: '/platform/live-chat',
+            pageBuilder: (_, __) => const NoTransitionPage(child: LiveChatSupportScreen()),
+          ),
+          GoRoute(
+            path: '/platform/hr/overview',
+            pageBuilder: (_, __) => const NoTransitionPage(child: HROverviewScreen()),
+          ),
+          GoRoute(
+            path: '/platform/hr/recruitment',
+            pageBuilder: (_, __) => const NoTransitionPage(child: RecruitmentScreen()),
+          ),
+          GoRoute(
+            path: '/platform/hr/onboarding',
+            pageBuilder: (_, __) => const NoTransitionPage(child: HROnboardingScreen()),
+          ),
+          GoRoute(
+            path: '/platform/hr/training',
+            pageBuilder: (_, __) => const NoTransitionPage(child: HRTrainingScreen()),
+          ),
+          GoRoute(
+            path: '/platform/hr/policies',
+            pageBuilder: (_, __) => const NoTransitionPage(child: HRPoliciesScreen()),
+          ),
+          GoRoute(
+            path: '/platform/modules',
+            pageBuilder: (_, state) {
+              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
+              return NoTransitionPage(
+                key: ValueKey('plat_mod_$tab'),
+                child: ModuleToggleScreen(initialTab: tab),
+              );
+            },
+          ),
+          GoRoute(path: '/platform/compliance', redirect: (_, __) => '/platform/compliance/documents'),
+          GoRoute(
+            path: '/platform/compliance/documents',
+            pageBuilder: (_, __) => const NoTransitionPage(child: PlatformComplianceScreen(initialTab: 0)),
+          ),
+          GoRoute(
+            path: '/platform/compliance/agreements',
+            pageBuilder: (_, __) => const NoTransitionPage(child: PlatformComplianceScreen(initialTab: 1)),
+          ),
+          GoRoute(
+            path: '/platform/compliance/data-requests',
+            pageBuilder: (_, __) => const NoTransitionPage(child: PlatformComplianceScreen(initialTab: 2)),
+          ),
+          GoRoute(
+            path: '/platform/compliance/retention',
+            pageBuilder: (_, __) => const NoTransitionPage(child: PlatformComplianceScreen(initialTab: 3)),
+          ),
+          GoRoute(
+            path: '/platform/compliance/governance',
+            pageBuilder: (_, __) => const NoTransitionPage(child: PlatformComplianceScreen(initialTab: 4)),
+          ),
+          GoRoute(
+            path: '/platform/notifications',
+            pageBuilder: (_, __) => const NoTransitionPage(child: AlertsNotificationsScreen()),
+          ),
+          GoRoute(
+            path: '/platform/infra',
+            pageBuilder: (_, __) => const NoTransitionPage(child: AdminInfraMonitorScreen()),
+          ),
+          GoRoute(
+            path: '/platform/apis',
+            pageBuilder: (_, __) => const NoTransitionPage(child: ApisScreen()),
+          ),
+          GoRoute(
+            path: '/platform/lookups',
+            pageBuilder: (_, __) => const NoTransitionPage(child: LookupManagementScreen()),
+          ),
+          GoRoute(
+            path: '/platform/work',
+            pageBuilder: (_, state) {
+              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
+              return NoTransitionPage(
+                key: ValueKey('plat_work_$tab'),
+                child: WorkManagementScreen(initialTabIndex: tab),
+              );
+            },
+          ),
+          GoRoute(path: '/platform/work/board', pageBuilder: (_, __) => const NoTransitionPage(child: WorkManagementScreen(initialTabIndex: 0))),
+          GoRoute(path: '/platform/work/list', pageBuilder: (_, __) => const NoTransitionPage(child: WorkManagementScreen(initialTabIndex: 1))),
+          GoRoute(path: '/platform/work/backlog', pageBuilder: (_, __) => const NoTransitionPage(child: WorkManagementScreen(initialTabIndex: 2))),
+          GoRoute(path: '/platform/work/sprints', pageBuilder: (_, __) => const NoTransitionPage(child: WorkManagementScreen(initialTabIndex: 3))),
+          GoRoute(path: '/platform/work/team', pageBuilder: (_, __) => const NoTransitionPage(child: WorkManagementScreen(initialTabIndex: 4))),
+          GoRoute(path: '/platform/leaderboard', pageBuilder: (_, __) => const NoTransitionPage(child: LeaderboardXpScreen())),
+          GoRoute(path: '/platform/documents', pageBuilder: (_, __) => const NoTransitionPage(child: DocumentsScreen())),
+          GoRoute(path: '/platform/vault', pageBuilder: (_, __) => const NoTransitionPage(child: VaultSecretsScreen())),
+          GoRoute(path: '/platform/calendar', pageBuilder: (_, __) => const NoTransitionPage(child: UniversalCalendarScreen())),
+          GoRoute(path: '/platform/announcements', pageBuilder: (_, __) => const NoTransitionPage(child: AnnouncementsScreen())),
+          GoRoute(
+            path: '/platform/messages',
+            pageBuilder: (_, state) => NoTransitionPage(
+              child: MessagingScreen(
+                initialChatId: state.uri.queryParameters['chat_id'],
+                role: 'platform_owner',
+              ),
+            ),
+          ),
+          GoRoute(
+            path: '/platform/ai-chat',
+            pageBuilder: (_, __) => const NoTransitionPage(child: AiChatScreen(launchedFrom: 'platform')),
+          ),
+          GoRoute(path: '/platform/security', redirect: (_, __) => '/platform/profile'),
+          GoRoute(
+            path: '/platform/profile',
+            pageBuilder: (_, __) => NoTransitionPage(
+              child: Consumer(
+                builder: (context, ref, _) => MyProfileScreen(
+                  onSignOut: () async {
+                    await ref.read(platformAuthProvider.notifier).logout();
+                    await ref.read(masterAuthProvider.notifier).logout();
+                    if (context.mounted) context.go('/login');
+                  },
+                ),
+              ),
+            ),
+          ),
         ],
       ),
     ],

@@ -1,0 +1,559 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:http/http.dart' as http;
+import 'package:http_parser/http_parser.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../config/app_config.dart';
+import 'tenant_domain_service.dart';
+
+/// API service for communicating with Python FastAPI backend
+class ApiService {
+  static final ApiService _instance = ApiService._internal();
+  factory ApiService() => _instance;
+  ApiService._internal();
+
+  /// Set to true while inside /platform/* console so shared ERP screens
+  /// route automatically to isolated /api/platform/compat/* SP endpoints.
+  static bool isPlatformMode = false;
+  static Map<String, dynamic>? platformUser;
+  static String? _overrideToken;
+  void setToken(String token) { _overrideToken = token.isEmpty ? null : token; }
+
+  static String rewriteEndpoint(String endpoint) {
+    if (!isPlatformMode) return endpoint;
+    if (endpoint.startsWith('/platform/') || endpoint.startsWith('http://') || endpoint.startsWith('https://')) {
+      return endpoint;
+    }
+    const mappings = <List<String>>[
+      ['/admin/schools/infra', '/platform/compat/admin-schools/infra'],
+      ['/admin/schools/gateway', '/platform/compat/admin-schools/gateway'],
+      ['/admin/schools/my-profile', '/platform/compat/admin-schools/my-profile'],
+      ['/admin/schools/plans', '/platform/compat/admin-schools/plans'],
+      ['/admin/schools/mail-subscriptions', '/platform/compat/admin-schools/mail-subscriptions'],
+      ['/admin/schools/roles', '/platform/compat/admin-schools/roles'],
+      ['/admin/schools/modules/all', '/platform/compat/admin-schools/modules/all'],
+      ['/admin/schools', '/platform/compat/admin-schools'],
+      ['/admin/audit-logs', '/platform/compat/admin-audit-logs'],
+      ['/admin/system-alerts', '/platform/compat/admin-system-alerts'],
+      ['/admin/vault', '/platform/compat/admin-vault'],
+      ['/admin/announcements', '/platform/compat/admin-announcements'],
+      ['/admin/system-config', '/platform/compat/admin-system-config'],
+      ['/auth/users', '/platform/compat/auth/users'],
+      ['/auth/register', '/platform/compat/auth/register'],
+      ['/auth/bulk-update', '/platform/compat/auth/bulk-update'],
+      ['/auth/bulk-delete', '/platform/compat/auth/bulk-delete'],
+      ['/auth/user/', '/platform/compat/auth/user/'],
+      ['/auth/my-institute', '/platform/compat/auth/my-institute'],
+      ['/v1/work', '/platform/compat/v1-work'],
+      ['/v1/lookups', '/platform/compat/v1-lookups'],
+      ['/lookups', '/platform/compat/lookups'],
+      ['/calendars', '/platform/compat/calendars'],
+      ['/schedules', '/platform/compat/schedules'],
+      ['/calendar/', '/platform/compat/calendar/'],
+      ['/messages', '/platform/compat/messages'],
+      ['/groups', '/platform/compat/groups'],
+      ['/users/search', '/platform/compat/users/search'],
+      ['/users/blocked', '/platform/compat/users/blocked'],
+      ['/user/change-password', '/platform/compat/user/change-password'],
+      ['/chat/', '/platform/compat/chat/'],
+    ];
+    for (final m in mappings) {
+      if (endpoint == m[0] || endpoint.startsWith('${m[0]}/') || endpoint.startsWith('${m[0]}?') || m[0].endsWith('/') && endpoint.startsWith(m[0])) {
+        return '${m[1]}${endpoint.substring(m[0].length)}';
+      }
+    }
+    return endpoint;
+  }
+
+  final http.Client _client = InterceptorClient();
+  
+  /// Global callback for 401 Unauthorized responses
+  void Function()? onUnauthorized;
+
+  /// Get headers with authorization and tenant context
+  Future<Map<String, String>> get _headers async {
+    final prefs = await SharedPreferences.getInstance();
+    final platformToken = _overrideToken ?? (prefs.getString('platform_auth_token') ?? prefs.getString('shamiit_master_token'));
+    final token = isPlatformMode
+        ? (platformToken ?? (prefs.getString('auth_token') ?? prefs.getString('shamiit_master_token')))
+        : ((prefs.getString('auth_token') ?? prefs.getString('shamiit_master_token')) ?? platformToken);
+    final supportSessionId = prefs.getString('active_support_session_id');
+    final schoolId = isPlatformMode
+        ? null
+        : (prefs.getString('school_id') ??
+            prefs.getString('current_school_id') ??
+            prefs.getString('selected_school_id'));
+    return {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+      ...TenantDomainService.instance.tenantHeaders,
+      if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
+      if (schoolId != null && schoolId.isNotEmpty) 'X-School-Id': schoolId,
+      if (!isPlatformMode && supportSessionId != null && supportSessionId.isNotEmpty)
+        'X-Support-Session-Id': supportSessionId,
+    };
+  }
+
+  final Map<String, dynamic> _cache = {};
+  final Map<String, Future<Map<String, dynamic>>> _inFlightGets = {};
+  
+  /// Clear in-memory cache
+  void clearCache() {
+    _cache.clear();
+  }
+
+  /// GET request
+  Future<Map<String, dynamic>> get(String endpoint,
+      {Map<String, dynamic>? query, bool useCache = true}) async {
+    final target = rewriteEndpoint(endpoint);
+    final prefs = await SharedPreferences.getInstance();
+    final scope = isPlatformMode
+        ? 'platform:${(prefs.getString('platform_auth_token') ?? prefs.getString('shamiit_master_token')) ?? ''}'
+        : '${prefs.getString('school_id') ?? prefs.getString('current_school_id') ?? prefs.getString('selected_school_id') ?? ''}:${(prefs.getString('auth_token') ?? prefs.getString('shamiit_master_token')) ?? ''}';
+    final cacheKey = '$scope|$target${query?.toString() ?? ''}';
+    
+    // Return cached data immediately if available
+    if (useCache && _cache.containsKey(cacheKey)) {
+      // Fetch in background to update cache (stale-while-revalidate) without unhandled errors
+      _fetchAndCache(target, query, cacheKey).catchError((_) => <String, dynamic>{});
+      return _cache[cacheKey];
+    }
+
+    // Deduplicate concurrent in-flight GET calls to the same endpoint & query
+    final existing = _inFlightGets[cacheKey];
+    if (existing != null) {
+      return existing;
+    }
+
+    final future = _fetchAndCache(target, query, cacheKey);
+    _inFlightGets[cacheKey] = future;
+    try {
+      return await future;
+    } finally {
+      _inFlightGets.remove(cacheKey);
+    }
+  }
+
+  Future<Map<String, dynamic>> _fetchAndCache(String endpoint, Map<String, dynamic>? query, String cacheKey) async {
+    try {
+      var uri = Uri.parse('${AppConfig.apiBaseUrl}${rewriteEndpoint(endpoint)}');
+      if (query != null && query.isNotEmpty) {
+        final Map<String, String> mergedParams = {...uri.queryParameters};
+        query.forEach((key, value) {
+          if (value != null) {
+            mergedParams[key] = value.toString();
+          }
+        });
+        uri = uri.replace(queryParameters: mergedParams);
+      }
+      final response = await _client
+          .get(uri, headers: await _headers)
+          .timeout(AppConfig.apiTimeout);
+      final data = _handleResponse(response);
+      _cache[cacheKey] = data;
+      if (_cache.length > 50) {
+        _cache.remove(_cache.keys.first);
+      }
+      return data;
+    } catch (e) {
+      if (e is ApiException) rethrow;
+      if (_cache.containsKey(cacheKey)) return _cache[cacheKey];
+      throw ApiException(e.toString().replaceAll(RegExp(r'^(ApiException:|Exception:|\s*Api)+', caseSensitive: false), '').trim());
+    }
+  }
+
+  /// GET raw string (e.g. for CSV/text downloads)
+  Future<String> getString(String endpoint, {Map<String, dynamic>? query}) async {
+    try {
+      var uri = Uri.parse('${AppConfig.apiBaseUrl}${rewriteEndpoint(endpoint)}');
+      if (query != null && query.isNotEmpty) {
+        final Map<String, String> mergedParams = {...uri.queryParameters};
+        query.forEach((key, value) {
+          if (value != null) {
+            mergedParams[key] = value.toString();
+          }
+        });
+        uri = uri.replace(queryParameters: mergedParams);
+      }
+      final response = await _client
+          .get(uri, headers: await _headers)
+          .timeout(AppConfig.apiTimeout);
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        return response.body;
+      } else if (response.statusCode == 401) {
+        onUnauthorized?.call();
+        throw ApiException('Unauthorized: Please login again');
+      } else {
+        throw ApiException('Server returned error: ${response.statusCode}');
+      }
+    } catch (e) {
+      if (e is ApiException) rethrow;
+      throw ApiException(e.toString().replaceAll(RegExp(r'^(ApiException:|Exception:|\s*Api)+', caseSensitive: false), '').trim());
+    }
+  }
+
+  /// POST request returning raw bytes (e.g. for ZIP/PDF binary downloads)
+  Future<List<int>> postBytes(String endpoint, Map<String, dynamic> data) async {
+    try {
+      final uri = Uri.parse('${AppConfig.apiBaseUrl}${rewriteEndpoint(endpoint)}');
+      final response = await _client
+          .post(
+            uri,
+            headers: await _headers,
+            body: jsonEncode(data),
+          )
+          .timeout(AppConfig.apiTimeout);
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        return response.bodyBytes;
+      } else if (response.statusCode == 401) {
+        onUnauthorized?.call();
+        throw ApiException('Unauthorized: Please login again');
+      } else {
+        throw ApiException('Server returned error: ${response.statusCode}');
+      }
+    } catch (e) {
+      if (e is ApiException) rethrow;
+      throw ApiException(e.toString().replaceAll(RegExp(r'^(ApiException:|Exception:|\s*Api)+', caseSensitive: false), '').trim());
+    }
+  }
+
+  /// GET request returning raw bytes (e.g. for PDF / CSV / binary downloads)
+  Future<List<int>> getBytes(String endpoint,
+      {Map<String, dynamic>? query, Map<String, String>? extraHeaders}) async {
+    try {
+      var uri = Uri.parse('${AppConfig.apiBaseUrl}${rewriteEndpoint(endpoint)}');
+      if (query != null && query.isNotEmpty) {
+        final Map<String, String> mergedParams = {...uri.queryParameters};
+        query.forEach((key, value) {
+          if (value != null) {
+            mergedParams[key] = value.toString();
+          }
+        });
+        uri = uri.replace(queryParameters: mergedParams);
+      }
+      final headers = await _headers;
+      if (extraHeaders != null) {
+        headers.addAll(extraHeaders);
+      }
+      final response = await _client
+          .get(uri, headers: headers)
+          .timeout(AppConfig.apiTimeout);
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        return response.bodyBytes;
+      } else if (response.statusCode == 401) {
+        onUnauthorized?.call();
+        throw ApiException('Unauthorized: Please login again');
+      } else {
+        throw ApiException('Server returned error: ${response.statusCode}');
+      }
+    } catch (e) {
+      if (e is ApiException) rethrow;
+      throw ApiException(e.toString().replaceAll(RegExp(r'^(ApiException:|Exception:|\s*Api)+', caseSensitive: false), '').trim());
+    }
+  }
+
+  /// Alias for getBytes returning raw byte list
+  Future<List<int>> getRawBytes(String endpoint, {Map<String, dynamic>? query}) =>
+      getBytes(endpoint, query: query);
+
+  /// POST request
+  Future<Map<String, dynamic>> post(
+      String endpoint, Map<String, dynamic> data,
+      {Map<String, String>? extraHeaders}) async {
+    try {
+      final uri = Uri.parse('${AppConfig.apiBaseUrl}${rewriteEndpoint(endpoint)}');
+      final headers = await _headers;
+      if (extraHeaders != null) {
+        headers.addAll(extraHeaders);
+      }
+      final response = await _client
+          .post(
+            uri,
+            headers: headers,
+            body: jsonEncode(data),
+          )
+          .timeout(AppConfig.apiTimeout);
+      final res = _handleResponse(response);
+      clearCache();
+      return res;
+    } catch (e) {
+      if (e is ApiException) rethrow;
+      throw ApiException(e.toString().replaceAll(RegExp(r'^(ApiException:|Exception:|\s*Api)+', caseSensitive: false), '').trim());
+    }
+  }
+
+  /// POST request returning raw response body string (e.g. CSV export)
+  Future<String> postRaw(String endpoint, Map<String, dynamic> data) async {
+    try {
+      final uri = Uri.parse('${AppConfig.apiBaseUrl}${rewriteEndpoint(endpoint)}');
+      final response = await _client
+          .post(uri, headers: await _headers, body: jsonEncode(data))
+          .timeout(AppConfig.apiTimeout);
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        return response.body;
+      } else if (response.statusCode == 401) {
+        onUnauthorized?.call();
+        throw ApiException('Unauthorized: Please login again');
+      } else {
+        throw ApiException('Server returned error: ${response.statusCode}');
+      }
+    } catch (e) {
+      if (e is ApiException) rethrow;
+      throw ApiException(e.toString());
+    }
+  }
+
+  /// PUT request
+  Future<Map<String, dynamic>> put(
+      String endpoint, Map<String, dynamic> data) async {
+    try {
+      final uri = Uri.parse('${AppConfig.apiBaseUrl}${rewriteEndpoint(endpoint)}');
+      final response = await _client
+          .put(
+            uri,
+            headers: await _headers,
+            body: jsonEncode(data),
+          )
+          .timeout(AppConfig.apiTimeout);
+      final res = _handleResponse(response);
+      clearCache();
+      return res;
+    } catch (e) {
+      if (e is ApiException) rethrow;
+      throw ApiException(e.toString().replaceAll(RegExp(r'^(ApiException:|Exception:|\s*Api)+', caseSensitive: false), '').trim());
+    }
+  }
+
+  /// PATCH request
+  Future<Map<String, dynamic>> patch(
+      String endpoint, Map<String, dynamic> data) async {
+    try {
+      final uri = Uri.parse('${AppConfig.apiBaseUrl}${rewriteEndpoint(endpoint)}');
+      final response = await _client
+          .patch(
+            uri,
+            headers: await _headers,
+            body: jsonEncode(data),
+          )
+          .timeout(AppConfig.apiTimeout);
+      final res = _handleResponse(response);
+      clearCache();
+      return res;
+    } catch (e) {
+      if (e is ApiException) rethrow;
+      throw ApiException(e.toString().replaceAll(RegExp(r'^(ApiException:|Exception:|\s*Api)+', caseSensitive: false), '').trim());
+    }
+  }
+
+  /// DELETE request
+  Future<Map<String, dynamic>> delete(String endpoint) async {
+    try {
+      final uri = Uri.parse('${AppConfig.apiBaseUrl}${rewriteEndpoint(endpoint)}');
+      final response = await _client
+          .delete(uri, headers: await _headers)
+          .timeout(AppConfig.apiTimeout);
+      final res = _handleResponse(response);
+      clearCache();
+      return res;
+    } catch (e) {
+      if (e is ApiException) rethrow;
+      throw ApiException(e.toString().replaceAll(RegExp(r'^(ApiException:|Exception:|\s*Api)+', caseSensitive: false), '').trim());
+    }
+  }
+
+  static dynamic _deepNormalizeJson(dynamic value) {
+    if (value is Map) {
+      return value.map<String, dynamic>(
+        (k, v) => MapEntry(k.toString(), _deepNormalizeJson(v)),
+      );
+    }
+    if (value is List) {
+      return value.map(_deepNormalizeJson).toList();
+    }
+    return value;
+  }
+
+  /// Handle HTTP response
+  Map<String, dynamic> _handleResponse(http.Response response) {
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      if (response.body.isEmpty) return {};
+      final dynamic decoded = _deepNormalizeJson(jsonDecode(response.body));
+      if (decoded is Map<String, dynamic>) {
+        return decoded;
+      } else if (decoded is Map) {
+        return Map<String, dynamic>.from(decoded);
+      } else if (decoded is List) {
+        return {'data': decoded, 'items': decoded};
+      }
+      return {'data': decoded};
+    } else if (response.statusCode == 401) {
+      onUnauthorized?.call();
+      throw ApiException('Unauthorized: Please login again');
+    } else {
+      String errMsg = 'Server error: ${response.statusCode}';
+      try {
+        if (response.body.isNotEmpty) {
+          final decoded = jsonDecode(response.body);
+          if (decoded is Map && decoded.containsKey('detail')) {
+            errMsg = decoded['detail'].toString();
+          } else if (decoded is Map && decoded.containsKey('message')) {
+            errMsg = decoded['message'].toString();
+          }
+        }
+      } catch (_) {}
+      
+      if (response.statusCode == 403) {
+        throw ApiException(errMsg.startsWith('Server error:') ? 'Forbidden: Access denied' : errMsg);
+      } else if (response.statusCode == 404) {
+        throw ApiException(errMsg.startsWith('Server error:') ? 'Resource not found' : errMsg);
+      } else {
+        throw ApiException(errMsg);
+      }
+    }
+  }
+
+  /// Multipart POST — used for file uploads (avatar, documents)
+  Future<Map<String, dynamic>> multipartPost(
+      String endpoint, File file, String fieldName, {Map<String, String>? fields}) async {
+    try {
+      final uri = Uri.parse('${AppConfig.apiBaseUrl}${rewriteEndpoint(endpoint)}');
+      final prefs = await SharedPreferences.getInstance();
+      final token = isPlatformMode
+          ? ((prefs.getString('platform_auth_token') ?? prefs.getString('shamiit_master_token')) ?? (prefs.getString('auth_token') ?? prefs.getString('shamiit_master_token')))
+          : ((prefs.getString('auth_token') ?? prefs.getString('shamiit_master_token')) ?? (prefs.getString('platform_auth_token') ?? prefs.getString('shamiit_master_token')));
+
+      final request = http.MultipartRequest('POST', uri);
+      if (token != null) {
+        request.headers['Authorization'] = 'Bearer $token';
+      }
+      if (fields != null) {
+        request.fields.addAll(fields);
+      }
+      request.files.add(await http.MultipartFile.fromPath(fieldName, file.path));
+
+      final streamedResponse =
+          await request.send().timeout(AppConfig.apiTimeout);
+      final response = await http.Response.fromStream(streamedResponse);
+      final res = _handleResponse(response);
+      clearCache();
+      return res;
+    } catch (e) {
+      throw ApiException('Multipart POST failed: $e');
+    }
+  }
+
+  /// Multipart POST using bytes — safe for Web and cross-platform
+  Future<Map<String, dynamic>> multipartPostBytes(
+      String endpoint, List<int> bytes, String filename, String fieldName,
+      {Map<String, String>? fields, Map<String, String>? extraHeaders, Duration? timeout}) async {
+    try {
+      final uri = Uri.parse('${AppConfig.apiBaseUrl}${rewriteEndpoint(endpoint)}');
+      final prefs = await SharedPreferences.getInstance();
+      final token = isPlatformMode
+          ? ((prefs.getString('platform_auth_token') ?? prefs.getString('shamiit_master_token')) ?? (prefs.getString('auth_token') ?? prefs.getString('shamiit_master_token')))
+          : ((prefs.getString('auth_token') ?? prefs.getString('shamiit_master_token')) ?? (prefs.getString('platform_auth_token') ?? prefs.getString('shamiit_master_token')));
+
+      final request = http.MultipartRequest('POST', uri);
+      if (token != null) {
+        request.headers['Authorization'] = 'Bearer $token';
+      }
+      if (extraHeaders != null) {
+        request.headers.addAll(extraHeaders);
+      }
+      if (fields != null) {
+        request.fields.addAll(fields);
+      }
+      MediaType? mediaType;
+      final ext = filename.contains('.') ? filename.split('.').last.toLowerCase() : '';
+      if (ext == 'jpg' || ext == 'jpeg') {
+        mediaType = MediaType('image', 'jpeg');
+      } else if (ext == 'png') {
+        mediaType = MediaType('image', 'png');
+      } else if (ext == 'webp') {
+        mediaType = MediaType('image', 'webp');
+      } else if (ext == 'gif') {
+        mediaType = MediaType('image', 'gif');
+      } else if (ext == 'pdf') {
+        mediaType = MediaType('application', 'pdf');
+      } else if (ext == 'ppt') {
+        mediaType = MediaType('application', 'vnd.ms-powerpoint');
+      } else if (ext == 'pptx') {
+        mediaType = MediaType('application', 'vnd.openxmlformats-officedocument.presentationml.presentation');
+      } else if (ext == 'docx') {
+        mediaType = MediaType('application', 'vnd.openxmlformats-officedocument.wordprocessingml.document');
+      } else if (ext == 'xlsx') {
+        mediaType = MediaType('application', 'vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      } else if (ext == 'csv') {
+        mediaType = MediaType('text', 'csv');
+      } else if (ext == 'mp4' || ext == 'm4v') {
+        mediaType = MediaType('video', 'mp4');
+      } else if (ext == 'webm') {
+        mediaType = MediaType('video', 'webm');
+      } else if (ext == 'mov') {
+        mediaType = MediaType('video', 'quicktime');
+      } else if (ext == 'mkv') {
+        mediaType = MediaType('video', 'x-matroska');
+      } else if (ext == 'avi') {
+        mediaType = MediaType('video', 'x-msvideo');
+      } else if (ext == 'mp3') {
+        mediaType = MediaType('audio', 'mpeg');
+      } else if (ext == 'm4a') {
+        mediaType = MediaType('audio', 'mp4');
+      }
+      request.files.add(http.MultipartFile.fromBytes(
+        fieldName,
+        bytes,
+        filename: filename,
+        contentType: mediaType,
+      ));
+
+      final streamedResponse = await request.send().timeout(timeout ?? AppConfig.apiTimeout);
+      final response = await http.Response.fromStream(streamedResponse);
+      final res = _handleResponse(response);
+      clearCache();
+      return res;
+    } catch (e) {
+      throw ApiException('Multipart POST (bytes) failed: $e');
+    }
+  }
+
+  /// Health check
+  Future<bool> healthCheck() async {
+    try {
+      final uri = Uri.parse('${AppConfig.baseUrl}/health');
+      final response =
+          await _client.get(uri).timeout(AppConfig.connectionTimeout);
+      return response.statusCode == 200;
+    } catch (e) {
+      return false;
+    }
+  }
+}
+
+/// API Exception
+class ApiException implements Exception {
+  final String message;
+  ApiException(this.message);
+  @override
+  String toString() => message;
+}
+
+/// A custom HTTP client that intercepts 401 Unauthorized responses to trigger logout
+class InterceptorClient extends http.BaseClient {
+  final http.Client _inner = http.Client();
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final response = await _inner.send(request);
+    if (response.statusCode == 401) {
+      ApiService().onUnauthorized?.call();
+    }
+    return response;
+  }
+
+  @override
+  void close() {
+    _inner.close();
+    super.close();
+  }
+}

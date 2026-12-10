@@ -11,15 +11,13 @@ import 'package:shamiit_core/shamiit_core.dart';
 import 'package:master_shamiit_com/app_router.dart';
 import 'package:master_shamiit_com/main.dart';
 import 'package:master_shamiit_com/screens/auth/company_login_screen.dart';
-import 'package:master_shamiit_com/screens/operations/master_ops_screens.dart';
-import 'package:master_shamiit_com/screens/operations/master_advanced_ops_screens.dart';
-import 'package:master_shamiit_com/screens/partners/master_analytics_screen.dart';
-import 'package:master_shamiit_com/screens/partners/master_dashboard_screen.dart';
-import 'package:master_shamiit_com/screens/partners/partners_directory_screen.dart';
+import 'package:master_shamiit_com/platform/screens/platform_analytics_screen.dart';
+import 'package:master_shamiit_com/platform/screens/platform_compliance_screen.dart';
+import 'package:master_shamiit_com/platform/screens/platform_dashboard_screen.dart';
+import 'package:master_shamiit_com/platform/screens/platform_data_backups_screen.dart';
+import 'package:master_shamiit_com/platform/screens/platform_tickets_screen.dart';
+import 'package:master_shamiit_com/admin/tickets/contact_queries_screen.dart';
 import 'package:master_shamiit_com/screens/public/company_home_screen.dart';
-import 'package:master_shamiit_com/screens/workspace/master_calendar_messages_ai_screens.dart';
-import 'package:master_shamiit_com/screens/workspace/master_profile_screen.dart';
-import 'package:master_shamiit_com/screens/workspace/master_work_leaderboard_screens.dart';
 
 class _FakeHttpOverrides extends HttpOverrides {
   @override
@@ -442,20 +440,24 @@ void main() {
     expect(router.routeInformationProvider.value.uri.path, equals('/login'));
   });
 
-  testWidgets('Key console screens render live payloads cleanly on mobile, laptop and desktop without overflow',
+  testWidgets('Key EduSHAMIIT parity screens render cleanly on mobile, laptop and desktop without overflow',
       (tester) async {
+    AppConfig.configureForTesting(useLiveApi: false, webSameOrigin: 'http://localhost:9080');
     final screens = <Widget>[
-      const MasterDashboardScreen(),
-      const PartnersDirectoryScreen(),
-      const MasterWorkScreen(),
-      const MasterLeaderboardScreen(),
-      const MasterProfileScreen(),
-      const MasterInfraScreen(),
-      const MasterAiChatScreen(),
-      const MasterAnalyticsScreen(),
-      const MasterApiGatewayScreen(),
-      const MasterComplianceScreen(),
-      const MasterBackupsScreen(),
+      const PlatformDashboardScreen(),
+      const AdminSchoolsScreen(),
+      const WorkManagementScreen(initialTabIndex: 0),
+      const LeaderboardXpScreen(),
+      const MyProfileScreen(),
+      const AdminInfraMonitorScreen(),
+      const AiChatScreen(launchedFrom: 'platform'),
+      const PlatformAnalyticsScreen(initialTab: 0),
+      const ApisScreen(),
+      const PlatformComplianceScreen(initialTab: 0),
+      const PlatformDataBackupsScreen(initialTab: 0),
+      const PlatformTicketsScreen(),
+      const LookupManagementScreen(),
+      const ContactQueriesScreen(),
     ];
 
     for (final screen in screens) {

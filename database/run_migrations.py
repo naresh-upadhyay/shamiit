@@ -31,7 +31,7 @@ def resolve_db_url() -> str:
     if host == "master-db":
         host = "127.0.0.1"
     port = os.environ.get("POSTGRES_PORT", "56322")
-    db = os.environ.get("POSTGRES_DB", "shamiit_master")
+    db = os.environ.get("POSTGRES_DB", "postgres")
     user = os.environ.get("POSTGRES_USER", "postgres")
     pwd = os.environ.get("POSTGRES_PASSWORD", "shamiitMaster2026_pg")
     return f"postgresql://{user}:{pwd}@{host}:{port}/{db}"

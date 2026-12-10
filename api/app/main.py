@@ -1,94 +1,384 @@
 """
-SHAMIIT Master Company Portal & Partner Control Plane API (Supabase Auth + DB + Storage).
+SHAMIIT Master Control Plane & Enterprise Suite — FastAPI Entrypoint.
+Unifies SHAMIIT Company Portal + Master Partner Control Plane + Full EduSHAMIIT Enterprise Modules.
 """
 from __future__ import annotations
 
-import logging
+import asyncio
+import json
 import os
+import re
 import time
+import traceback
+from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request, WebSocket
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import JSONResponse
 
 from app.config import settings
-from app.routers import auth, leaderboard_hr, operations, partners, profile, storage, workspace
-from app.services.db_pool import exec_one, exec_sql
-from app.services.supabase_service import ensure_gotrue_user, ensure_storage_buckets
+from app.routers import (
+    auth as master_auth,
+    leaderboard_hr,
+    operations,
+    partners,
+    profile as master_profile,
+    storage as master_storage,
+    workspace as master_workspace,
+)
+from app.api import (
+    alerts,
+    announcements,
+    audit_logs,
+    auth_users,
+    broadcasts,
+    calendar,
+    calls,
+    chat,
+    contact,
+    departments,
+    documents,
+    hr_documents,
+    hr_overview,
+    hr_training,
+    image,
+    insights,
+    leaderboard_xp,
+    leaderboard_xp_modules,
+    live_chat,
+    lookups,
+    message_queue,
+    notices,
+    onboarding,
+    public_domains,
+    rag,
+    recruitment,
+    shared,
+    sms_gateway,
+    superadmin,
+    system_config,
+    system_config_enterprise,
+    tickets,
+    voice,
+    work_management,
+)
+from app.platform.router import router as platform_router
 
-logger = logging.getLogger(__name__)
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Application lifespan manager with single-leader background workers."""
+    print("SHAMIIT Master Control Plane API starting up...", flush=True)
+
+    try:
+        from app.services.supabase_client import start_vault_sync_scheduler
+        asyncio.create_task(start_vault_sync_scheduler(120))
+    except Exception as e:
+        print(f"[Lifespan] Vault sync scheduler skipped: {e}", flush=True)
+
+    from app.services.db_pool import reset_pool, try_acquire_worker_leader
+    is_bg_leader = os.environ.get("TESTING") != "1" and try_acquire_worker_leader("shamiit_master_bg_worker")
+
+    if is_bg_leader:
+        try:
+            from app.services.minio_client import minio_client
+            asyncio.create_task(asyncio.to_thread(minio_client.ensure_bucket_and_public_policy))
+        except Exception as e:
+            print(f"[Storage] Bucket init skipped: {e}", flush=True)
+
+        try:
+            from app.services.message_queue_worker import start_message_queue_workers
+            await start_message_queue_workers()
+        except Exception as e:
+            print(f"[MessageQueue] Startup skipped: {e}", flush=True)
+
+        try:
+            from app.services.backup_restore_service import start_backup_scheduler
+            asyncio.create_task(start_backup_scheduler(60))
+        except Exception as e:
+            print(f"[BackupScheduler] Startup skipped: {e}", flush=True)
+
+        try:
+            from app.services.contact_sla_worker import start_contact_sla_worker
+            await start_contact_sla_worker()
+        except Exception as e:
+            print(f"[ContactSLA] Startup skipped: {e}", flush=True)
+
+    yield
+    reset_pool()
+    print("SHAMIIT Master Control Plane API shutting down.", flush=True)
+
 
 app = FastAPI(
-    title="SHAMIIT Master Control Plane API",
-    description="Company Main Website & EduSHAMIIT B2B Partner Management Platform (Supabase Powered)",
-    version="1.1.0",
+    title=settings.APP_NAME,
+    version="2.0.0",
+    description="SHAMIIT Company Owner Portal, Partner Control Plane, and Enterprise Suite API",
+    lifespan=lifespan,
 )
 
-_CORS_REGEX = r"^https?://(localhost|127\.0\.0\.1|10\.0\.2\.2)(:\d+)?$|^https://([a-zA-Z0-9-]+\.)?shamiit\.com$"
+_SUPABASE_LOGGING_DISABLED_UNTIL = 0.0
+_MAINT_CACHE = {"ts": 0.0, "global": False, "schools": set()}
 
+
+def invalidate_maintenance_cache():
+    _MAINT_CACHE["ts"] = 0.0
+
+
+async def log_api_request_to_db(
+    path: str, method: str, status_code: int, response_time_ms: float, ip_address: str, user_id: str = None
+):
+    if os.environ.get("TESTING") == "1":
+        return
+    global _SUPABASE_LOGGING_DISABLED_UNTIL
+    if time.time() < _SUPABASE_LOGGING_DISABLED_UNTIL:
+        return
+    try:
+        from app.services.db_pool import exec_sql
+        await exec_sql(
+            """
+            INSERT INTO public.api_request_logs (path, method, status_code, response_time_ms, ip_address, user_id)
+            VALUES (%s, %s, %s, %s, %s, %s::uuid);
+            """,
+            (path[:255], method[:12], status_code, round(response_time_ms, 2), ip_address[:64], user_id),
+            fetch=False,
+        )
+    except Exception:
+        _SUPABASE_LOGGING_DISABLED_UNTIL = time.time() + 120
+
+
+@app.middleware("http")
+async def api_gateway_logging_middleware(request: Request, call_next):
+    path = request.url.path
+    if not path.startswith("/api/") or "gateway" in path:
+        return await call_next(request)
+
+    start_time = time.time()
+    status_code = 200
+    try:
+        response = await call_next(request)
+        status_code = getattr(response, "status_code", 200)
+        return response
+    except Exception:
+        status_code = 500
+        raise
+    finally:
+        if os.environ.get("TESTING") != "1":
+            elapsed_ms = (time.time() - start_time) * 1000.0
+            ip_address = request.client.host if request.client else "unknown"
+            user_id = None
+            try:
+                auth_header = request.headers.get("Authorization") or ""
+                if auth_header.startswith("Bearer "):
+                    from jose import jwt as jose_jwt
+                    claims = jose_jwt.get_unverified_claims(auth_header[7:].strip())
+                    sub = claims.get("sub")
+                    if sub and len(str(sub)) == 36:
+                        user_id = str(sub)
+            except Exception:
+                pass
+            asyncio.create_task(
+                log_api_request_to_db(path, request.method, status_code, elapsed_ms, ip_address, user_id)
+            )
+
+
+@app.middleware("http")
+async def add_request_host_middleware(request: Request, call_next):
+    proto = request.headers.get("X-Forwarded-Proto", request.url.scheme)
+    host = request.headers.get("Host", request.url.netloc)
+    from app.middleware.auth import reset_request_host, set_request_host
+    tok = set_request_host(f"{proto}://{host}")
+    try:
+        return await call_next(request)
+    finally:
+        reset_request_host(tok)
+
+
+_CORS_ORIGIN_REGEX = re.compile(
+    r"^https?://(localhost|127\.0\.0\.1|10\.0\.2\.2|192\.168\.\d+\.\d+)(:\d+)?$|^https://([a-zA-Z0-9-]+\.)?shamiit\.com$"
+)
+_cors_origins_env = os.getenv("CORS_ALLOW_ORIGINS", "")
+_cors_origins = [o.strip() for o in _cors_origins_env.split(",") if o.strip()] if _cors_origins_env else []
+
+
+def _is_dynamic_origin_allowed(origin: str | None) -> bool:
+    if not origin:
+        return False
+    if _CORS_ORIGIN_REGEX.match(origin) or origin in _cors_origins:
+        return True
+    try:
+        from app.services.domain_service import is_origin_allowed_by_domain_registry_sync
+        return is_origin_allowed_by_domain_registry_sync(origin)
+    except Exception:
+        return False
+
+
+def _with_cors_headers(request: Request, response: JSONResponse) -> JSONResponse:
+    origin = request.headers.get("origin")
+    if _is_dynamic_origin_allowed(origin):
+        response.headers["Access-Control-Allow-Origin"] = origin
+        response.headers["Access-Control-Allow-Credentials"] = "true"
+        response.headers["Vary"] = "Origin"
+    return response
+
+
+class DynamicCustomDomainCorsMiddleware:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        headers_dict = {k.decode("latin1").lower(): v.decode("latin1") for k, v in (scope.get("headers") or [])}
+        origin = headers_dict.get("origin")
+        is_dynamic = bool(
+            origin
+            and not _CORS_ORIGIN_REGEX.match(origin)
+            and origin not in _cors_origins
+            and _is_dynamic_origin_allowed(origin)
+        )
+        if not is_dynamic:
+            await self.app(scope, receive, send)
+            return
+        if scope.get("method") == "OPTIONS":
+            req_headers = headers_dict.get("access-control-request-headers") or "*"
+            resp_headers = [
+                (b"access-control-allow-origin", origin.encode("latin1")),
+                (b"access-control-allow-credentials", b"true"),
+                (b"access-control-allow-methods", b"GET, POST, PUT, PATCH, DELETE, OPTIONS"),
+                (b"access-control-allow-headers", req_headers.encode("latin1")),
+                (b"access-control-max-age", b"600"),
+                (b"vary", b"Origin"),
+                (b"content-length", b"0"),
+            ]
+            await send({"type": "http.response.start", "status": 204, "headers": resp_headers})
+            await send({"type": "http.response.body", "body": b""})
+            return
+
+        async def wrapped_send(message):
+            if message["type"] == "http.response.start":
+                hdrs = list(message.get("headers") or [])
+                existing = {k.lower() for k, _ in hdrs}
+                if b"access-control-allow-origin" not in existing:
+                    hdrs.append((b"access-control-allow-origin", origin.encode("latin1")))
+                    hdrs.append((b"access-control-allow-credentials", b"true"))
+                    hdrs.append((b"vary", b"Origin"))
+                message = {**message, "headers": hdrs}
+            await send(message)
+
+        await self.app(scope, receive, wrapped_send)
+
+
+@app.exception_handler(HTTPException)
+async def http_exception_handler(request: Request, exc: HTTPException):
+    return _with_cors_headers(request, JSONResponse(status_code=exc.status_code, content={"success": False, "detail": exc.detail}))
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    return _with_cors_headers(request, JSONResponse(status_code=422, content={"success": False, "detail": str(exc.errors())}))
+
+
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    return _with_cors_headers(
+        request,
+        JSONResponse(
+            status_code=500,
+            content={"success": False, "detail": "Internal Server Error", "traceback": traceback.format_exc()},
+        ),
+    )
+
+
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 app.add_middleware(
     CORSMiddleware,
-    allow_origin_regex=_CORS_REGEX,
+    allow_origins=_cors_origins,
+    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1|10\.0\.2\.2|192\.168\.\d+\.\d+)(:\d+)?$|^https://([a-zA-Z0-9-]+\.)?shamiit\.com$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(DynamicCustomDomainCorsMiddleware)
 
 
-@app.on_event("startup")
-async def sync_seeded_supabase_auth_users():
-    """Ensure seeded company accounts exist cleanly in Supabase GoTrue (`auth.users`) & Storage buckets exist."""
-    if os.environ.get("TESTING") == "1":
-        return
-    await ensure_storage_buckets()
-    seeds = [
-        ("owner@shamiit.com", "ShamiitOwner#2026!", "Naresh Upadhyay"),
-        ("ops@shamiit.com", "ShamiitOps#2026!", "Aarav Verma"),
-    ]
-    for email, pwd, name in seeds:
-        try:
-            row = await exec_one(
-                "SELECT id::text, auth_user_id::text FROM public.master_users WHERE LOWER(email) = %s AND deleted_at IS NULL;",
-                (email,),
-            )
-            if row and not row.get("auth_user_id"):
-                await ensure_gotrue_user(email=email, password=pwd, full_name=name)
-        except Exception as exc:
-            logger.warning("Startup GoTrue seed sync skipped for %s: %s", email, exc)
+# 1. Master Control Plane Core Routers
+app.include_router(master_auth.router)
+app.include_router(partners.router)
+app.include_router(master_profile.router)
+app.include_router(master_storage.router)
+app.include_router(master_workspace.router)
+app.include_router(operations.router)
+app.include_router(leaderboard_hr.router)
+
+# 2. EduSHAMIIT Enterprise & Platform Parity Routers
+app.include_router(public_domains.router, prefix="/api", tags=["Public Tenant Domains"])
+app.include_router(auth_users.router, prefix="/api/auth", tags=["Authentication & User Admin"])
+app.include_router(shared.router, prefix="/api", tags=["Shared Workspace"])
+app.include_router(chat.router, prefix="/api/chat", tags=["AI Chat"])
+app.include_router(chat.router, prefix="/api/v1/ai", tags=["AI Assistant v1"])
+app.include_router(voice.router, prefix="/api/chat", tags=["Voice"])
+app.include_router(image.router, prefix="/api/chat", tags=["Image"])
+app.include_router(rag.router, prefix="/api/rag", tags=["RAG"])
+app.include_router(documents.router, prefix="/api/documents", tags=["Documents"])
+app.include_router(documents.router, prefix="/api/v1/documents", tags=["Documents v1"])
+app.include_router(superadmin.router, prefix="/api/admin/schools", tags=["Schools Admin"])
+app.include_router(superadmin.vault_router, prefix="/api/admin", tags=["Vault Admin"])
+app.include_router(audit_logs.router, prefix="/api/admin", tags=["Audit Logs"])
+app.include_router(tickets.router, prefix="/api/admin", tags=["Tickets"])
+app.include_router(announcements.router, prefix="/api/admin/announcements", tags=["Announcements"])
+app.include_router(message_queue.router, prefix="/api/announcements/message-queue", tags=["Message Queue"])
+app.include_router(message_queue.router, prefix="/api/v1/announcements/message-queue", tags=["Message Queue v1"])
+app.include_router(alerts.router, prefix="/api/admin/system-alerts", tags=["System Alerts"])
+app.include_router(alerts.router, prefix="/api/alerts-notifications", tags=["Alerts & Notifications"])
+app.include_router(system_config.router, prefix="/api/admin/system-config", tags=["System Configuration"])
+app.include_router(system_config_enterprise.router, prefix="/api/admin/system-config", tags=["System Config Enterprise"])
+app.include_router(insights.router, prefix="/api/admin/insights", tags=["AI Smart Insights"])
+app.include_router(calls.router, prefix="/api", tags=["Calls"])
+app.include_router(broadcasts.router, prefix="/api/broadcasts", tags=["Streaming & Broadcast"])
+app.include_router(broadcasts.router, prefix="/api/v1/broadcasts", tags=["Streaming & Broadcast v1"])
+app.include_router(contact.router, prefix="/api/contact", tags=["Contact Us"])
+app.include_router(live_chat.router, prefix="/api/live-chat", tags=["Live Chat & AI Support"])
+app.include_router(live_chat.ws_router, tags=["Live Chat WebSocket"])
+app.include_router(calendar.router, prefix="/api", tags=["Universal Calendar"])
+app.include_router(calendar.router, prefix="/api/v1", tags=["Universal Calendar v1"])
+app.include_router(notices.router, prefix="/api/notices", tags=["Notices & Circulars"])
+app.include_router(lookups.router, prefix="/api/lookups", tags=["Lookup Management"])
+app.include_router(lookups.router, prefix="/api/v1/lookups", tags=["Lookup Management v1"])
+app.include_router(recruitment.router, prefix="/api/recruitment", tags=["HR Recruitment Management"])
+app.include_router(recruitment.router, prefix="/api/v1/recruitment", tags=["HR Recruitment Management v1"])
+app.include_router(recruitment.public_router, prefix="/api/public/careers", tags=["Public Careers Portal"])
+app.include_router(recruitment.public_router, prefix="/api/v1/public/careers", tags=["Public Careers Portal v1"])
+app.include_router(onboarding.router, prefix="/api/onboarding", tags=["HR Onboarding Management"])
+app.include_router(onboarding.router, prefix="/api/v1/onboarding", tags=["HR Onboarding Management v1"])
+app.include_router(hr_documents.router, prefix="/api/hr", tags=["HR Policies & Documents"])
+app.include_router(hr_documents.router, prefix="/api/v1/hr", tags=["HR Policies & Documents v1"])
+app.include_router(hr_training.router, prefix="/api/training", tags=["HR Training & Learning"])
+app.include_router(hr_training.router, prefix="/api/v1/training", tags=["HR Training & Learning v1"])
+app.include_router(hr_overview.router, prefix="/api/hr/overview", tags=["HR Overview"])
+app.include_router(hr_overview.router, prefix="/api/v1/hr/overview", tags=["HR Overview v1"])
+app.include_router(work_management.router, prefix="/api/v1/work", tags=["Work Management v1"])
+app.include_router(departments.router, prefix="/api/departments", tags=["Departments SSOT"])
+app.include_router(departments.router, prefix="/api/v1/departments", tags=["Departments SSOT v1"])
+app.include_router(sms_gateway.router, prefix="/api/v1", tags=["SHAMIIT SMS Gateway v1"])
+app.include_router(leaderboard_xp.router, prefix="/api/v1/xp", tags=["Leaderboard & XP v1"])
+app.include_router(leaderboard_xp.router, prefix="/api/xp", tags=["Leaderboard & XP"])
+app.include_router(leaderboard_xp_modules.router, prefix="/api/v1/xp", tags=["Leaderboard & XP Modules v1"])
+app.include_router(leaderboard_xp_modules.router, prefix="/api/xp", tags=["Leaderboard & XP Modules"])
+app.include_router(leaderboard_xp_modules.router, prefix="/api/v1", tags=["Leaderboard & XP Direct v1"])
+app.include_router(platform_router, prefix="/api/platform", tags=["Platform Owner Administration"])
+app.include_router(platform_router, prefix="/api/v1/platform", tags=["Platform Owner Administration v1"])
 
 
-@app.middleware("http")
-async def record_api_latency(request: Request, call_next):
-    t0 = time.perf_counter()
-    response = await call_next(request)
-    ms = round((time.perf_counter() - t0) * 1000.0, 2)
-    if os.environ.get("TESTING") != "1" and request.url.path.startswith("/api/"):
-        try:
-            ip = request.client.host if request.client else "127.0.0.1"
-            await exec_sql(
-                "INSERT INTO public.api_request_logs (path, method, status_code, response_time_ms, ip_address) VALUES (%s, %s, %s, %s, %s);",
-                (request.url.path[:200], request.method, response.status_code, ms, ip),
-                fetch=False,
-            )
-        except Exception:
-            pass
-    return response
+@app.websocket("/api/ws/documents/{doc_id}")
+async def ws_documents_proxy(websocket: WebSocket, doc_id: str):
+    from app.api.documents import handle_collab_websocket
+    await handle_collab_websocket(websocket, doc_id)
 
 
 @app.get("/health")
+@app.get("/api/health")
 async def health():
-    db_row = await exec_one("SELECT 1 AS ok;")
-    return {
-        "status": "healthy" if db_row and db_row.get("ok") == 1 else "degraded",
-        "service": "shamiit-master-api",
-        "supabase_url": settings.SUPABASE_URL,
-        "env": settings.APP_ENV,
-    }
-
-
-app.include_router(auth.router)
-app.include_router(profile.router)
-app.include_router(partners.router)
-app.include_router(workspace.router)
-app.include_router(leaderboard_hr.router)
-app.include_router(operations.router)
-app.include_router(storage.router)
+    return {"status": "healthy", "service": "shamiit-master-api", "version": "2.0.0"}

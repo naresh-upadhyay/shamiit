@@ -105,7 +105,7 @@ async def award_team_xp(
 async def get_hr_overview(user: dict = Depends(require_permission("master.hr.manage"))):
     employees = await exec_sql("SELECT id::text, employee_code, full_name, email, department, designation, employment_type, status, monthly_salary, joined_on FROM public.hr_employees ORDER BY employee_code;")
     jobs = await exec_sql("SELECT id::text, title, department, location, employment_type, openings, status, description, created_at FROM public.hr_recruitment_jobs ORDER BY created_at DESC;")
-    policies = await exec_sql("SELECT id::text, title, category, version, summary, is_mandatory, effective_date FROM public.hr_policies ORDER BY effective_date DESC;")
+    policies = await exec_sql("SELECT id::text, policy_code, title, COALESCE(category_name, 'General') AS category, COALESCE(current_version, '1.0') AS version, COALESCE(description, '') AS summary, acknowledgement_mandatory AS is_mandatory, effective_date FROM public.hr_policies WHERE deleted_at IS NULL ORDER BY created_at DESC;")
     return {"success": True, "data": {"employees": employees, "jobs": jobs, "policies": policies}}
 
 
@@ -139,12 +139,14 @@ async def create_hr_job(body: HrJobRequest, user: dict = Depends(require_permiss
 
 @router.post("/hr/policies")
 async def create_hr_policy(body: HrPolicyRequest, user: dict = Depends(require_permission("master.hr.manage"))):
+    import secrets as _sec
+    pcode = f"POL-{1000 + _sec.randbelow(8999)}"
     row = await exec_one(
         """
-        INSERT INTO public.hr_policies (title, category, version, summary)
-        VALUES (%s, %s, %s, %s)
-        RETURNING id::text, title, category, version, effective_date;
+        INSERT INTO public.hr_policies (school_id, policy_code, title, category_name, current_version, description, status, effective_date)
+        VALUES ('00000000-0000-0000-0000-000000000001'::uuid, %s, %s, %s, %s, %s, 'Published', CURRENT_DATE)
+        RETURNING id::text, policy_code, title, category_name AS category, current_version AS version, effective_date;
         """,
-        (body.title.strip(), body.category, body.version, body.summary),
+        (pcode, body.title.strip(), body.category, body.version, body.summary),
     )
     return {"success": True, "data": row}

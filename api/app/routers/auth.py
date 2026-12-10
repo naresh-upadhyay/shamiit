@@ -88,14 +88,58 @@ async def _issue_session_response(user_row: dict, request: Request, supabase_ses
     perms = await load_user_permissions(
         user_row["id"], user_row.get("role_id"), bool(user_row.get("is_company_owner"))
     )
+    auth_uid_row = await exec_one(
+        """
+        SELECT COALESCE(u.auth_user_id, au.id, pu.id)::text AS auth_uid
+        FROM public.master_users u
+        LEFT JOIN auth.users au ON LOWER(au.email) = LOWER(u.email) AND au.deleted_at IS NULL
+        LEFT JOIN public.platform_users pu ON LOWER(pu.email) = LOWER(u.email)
+        WHERE u.id = %s::uuid
+        LIMIT 1;
+        """,
+        (user_row["id"],),
+    )
+    auth_uid = (auth_uid_row or {}).get("auth_uid") or user_row["id"]
+    is_owner = bool(user_row.get("is_company_owner"))
+    role_code = "super_admin" if is_owner else (user_row.get("role_code") or "admin").lower()
+    hq_school_id = "00000000-0000-0000-0000-000000000001"
+
     token = create_access_token(
         {
             "sub": user_row["id"],
+            "auth_user_id": auth_uid,
             "sid": sess["id"],
+            "jti": sess["id"],
             "email": user_row["email"],
-            "is_company_owner": bool(user_row.get("is_company_owner")),
+            "school_id": hq_school_id,
+            "role": role_code,
+            "is_company_owner": is_owner,
+            "is_platform_owner": is_owner,
         }
     )
+    # Mirror active session in platform_user_sessions for parity with EduSHAMIIT /api/platform/* audit/sessions
+    try:
+        await exec_sql(
+            """
+            INSERT INTO public.platform_user_sessions (platform_user_id, session_token_jti, ip_address, user_agent, expires_at)
+            SELECT pu.id, %s, %s, %s, %s
+            FROM public.platform_users pu
+            WHERE pu.id = %s::uuid OR LOWER(pu.email) = LOWER(%s)
+            ON CONFLICT DO NOTHING;
+            """,
+            (
+                sess["id"],
+                _client_ip(request),
+                (request.headers.get("user-agent") or "")[:250],
+                expires_at,
+                auth_uid,
+                user_row["email"],
+            ),
+            fetch=False,
+        )
+    except Exception:
+        pass
+
     await record_audit_log(
         actor_id=user_row["id"],
         actor_email=user_row["email"],
@@ -109,16 +153,27 @@ async def _issue_session_response(user_row: dict, request: Request, supabase_ses
         for k, v in user_row.items()
         if k not in ("password_hash", "mfa_secret", "mfa_backup_codes")
     }
+    clean_user["auth_user_id"] = auth_uid
+    clean_user["school_id"] = hq_school_id
+    clean_user["role"] = role_code
+    clean_user["is_platform_owner"] = is_owner
     clean_user["session_id"] = sess["id"]
     clean_user["permissions"] = sorted(perms)
     return {
         "success": True,
+        "access_token": token,
+        "token": token,
+        "token_type": "bearer",
+        "user": clean_user,
         "data": {
             "token": token,
+            "access_token": token,
             "session_id": sess["id"],
             "user": clean_user,
             "permissions": sorted(perms),
-            "is_company_owner": bool(user_row.get("is_company_owner")),
+            "is_company_owner": is_owner,
+            "is_platform_owner": is_owner,
+            "school_id": hq_school_id,
             "auth_provider": "supabase_gotrue",
             "supabase_access_token": (supabase_session or {}).get("access_token"),
         },

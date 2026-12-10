@@ -1,0 +1,477 @@
+import 'package:flutter/foundation.dart'
+    show debugPrint, kIsWeb, kReleaseMode, visibleForTesting;
+import 'app_config_host.dart';
+
+/// Application configuration constants
+class AppConfig {
+  static String contactEmail = '';
+  static String contactPhone = '';
+  static String contactAddress = '';
+  static String liveChatInfo = 'Available in the application';
+  static String defaultTimezone = '(UTC+05:30) Asia/Kolkata';
+  static String dateFormat = 'May 24, 2025 (MMM DD, YYYY)';
+  static String timeFormat = '12 Hour (hh:mm AM/PM)';
+  static String footerDesc = 'An all-in-one school management system designed to simplify administration, improve communication and enhance overall efficiency.';
+  static String footerCopyright = '© 2026 EduSHAMIIT. All rights reserved.';
+  static List<FooterLink> footerQuickLinks = [
+    FooterLink(label: 'Home', url: '/'),
+    FooterLink(label: 'Features', url: '/#features'),
+    FooterLink(label: 'Modules', url: '/#modules'),
+    FooterLink(label: 'Pricing', url: '/#pricing'),
+    FooterLink(label: 'About Us', url: '/#about'),
+    FooterLink(label: 'Careers', url: '/careers'),
+    FooterLink(label: 'Contact Us', url: '/contact'),
+    FooterLink(label: 'FAQ', url: '/faq'),
+    FooterLink(label: 'Help Center', url: '/help-center'),
+  ];
+  static List<FooterLink> footerModules = [
+    FooterLink(label: 'Student Management', url: '/'),
+    FooterLink(label: 'Attendance Management', url: '/'),
+    FooterLink(label: 'Examination Management', url: '/'),
+    FooterLink(label: 'Fee Management', url: '/'),
+    FooterLink(label: 'Transport Management', url: '/'),
+    FooterLink(label: 'Library Management', url: '/'),
+  ];
+  static List<FooterLink> footerSupport = [
+    FooterLink(label: 'Help Center', url: '/help-center'),
+    FooterLink(label: 'User Guides', url: '/user-guides'),
+    FooterLink(label: 'FAQ\'s', url: '/faq'),
+    FooterLink(label: 'Privacy Policy', url: '/privacy-policy'),
+    FooterLink(label: 'Terms & Conditions', url: '/terms-conditions'),
+  ];
+  static List<FooterSocialLink> footerSocialLinks = [
+    FooterSocialLink(platform: 'facebook', url: 'https://facebook.com'),
+    FooterSocialLink(platform: 'instagram', url: 'https://instagram.com'),
+    FooterSocialLink(platform: 'email', url: 'mailto:support@schoolerp.com'),
+    FooterSocialLink(platform: 'youtube', url: 'https://youtube.com'),
+  ];
+
+  // ─── Compile-time overrides (--dart-define) ──────────────────────────────
+  static const String _envApiBaseUrl = String.fromEnvironment('API_BASE_URL');
+  static const String _envSupabaseUrl = String.fromEnvironment('SUPABASE_URL');
+  static const bool _forceLiveApi = bool.fromEnvironment('USE_LIVE_API');
+  static const bool _forceLocalApi = bool.fromEnvironment('USE_LOCAL_API');
+
+  // ─── Production Cloud URLs ───────────────────────────────────────────────
+  static const String _productionApiUrl = String.fromEnvironment(
+    'API_BASE_URL',
+    defaultValue: 'https://shamiit.com',
+  );
+  static const String _productionSupabaseUrl = String.fromEnvironment(
+    'SUPABASE_URL',
+    defaultValue: 'https://shamiit.com',
+  );
+
+  // ─── Runtime environment state ───────────────────────────────────────────
+  static bool _initialized = false;
+  static bool _isEmulator = false;
+  // Safe default before initialize(): native builds default to live cloud API
+  // so physical phones never accidentally target 127.0.0.1.
+  static bool _useLiveRuntime = !kIsWeb;
+  static String? _runtimeLocalSupabaseUrl;
+  static String? _runtimeWebSameOrigin;
+
+  static bool get isEmulator => _isEmulator;
+  static bool get isUsingLiveApi => _isProduction;
+  static bool get isUsingSameOriginGateway =>
+      kIsWeb && _runtimeWebSameOrigin != null && _runtimeWebSameOrigin!.isNotEmpty;
+
+  /// Resolves the backend URL dynamically at app startup:
+  /// - Explicit `--dart-define=API_BASE_URL` / `USE_LIVE_API` / `USE_LOCAL_API` always win.
+  /// - Web on a live domain (`!isWebLocalHost(host)`) uses the live cloud API (`https://eduapi.shamiit.com`).
+  /// - Web on localhost / LAN (`localhost`, `127.0.0.1`, private IPs, `*.local`) uses the local gateway (`http://<host>:8082`).
+  /// - Physical Android phones always use the live cloud API (`https://eduapi.shamiit.com`), matching `edu_shamiit_payment_bridge`.
+  /// - Android emulators and local desktop dev builds always use the local gateway (`http://10.0.2.2:8082` / `http://127.0.0.1:8082`).
+  /// - Native release builds (`kReleaseMode`) use the live cloud API unless `USE_LOCAL_API=true` is passed.
+  static Future<void> initialize({bool forceRefresh = false}) async {
+    if (_initialized && !forceRefresh) return;
+
+    if (_envApiBaseUrl.isNotEmpty || _forceLiveApi) {
+      _useLiveRuntime = true;
+      _initialized = true;
+      debugPrint('[AppConfig] Forced live/custom API: $baseUrl');
+      return;
+    }
+
+    if (!kIsWeb) {
+      _isEmulator = await isAndroidEmulatorPlatform();
+
+      if (_forceLocalApi) {
+        _useLiveRuntime = false;
+        await _resolveLocalSupabaseUrl();
+        _initialized = true;
+        debugPrint('[AppConfig] Forced local API: $baseUrl (emulator=$_isEmulator)');
+        return;
+      }
+
+      // Physical Android phones cannot reach host loopback 127.0.0.1 over Wi-Fi/mobile data,
+      // so route straight to live cloud API just like edu_shamiit_payment_bridge.
+      if (isAndroidNative && !_isEmulator) {
+        _useLiveRuntime = true;
+        _initialized = true;
+        debugPrint('[AppConfig] Physical Android device detected -> using live API: $baseUrl');
+        return;
+      }
+
+      if (kReleaseMode) {
+        _useLiveRuntime = true;
+        _initialized = true;
+        debugPrint('[AppConfig] Release build detected -> using live API: $baseUrl');
+        return;
+      }
+
+      // Android emulator and local desktop dev builds always target local backend.
+      _useLiveRuntime = false;
+      await _resolveLocalSupabaseUrl();
+      _initialized = true;
+      debugPrint(
+        '[AppConfig] Native initialized (emulator=$_isEmulator, live=$_useLiveRuntime) -> $baseUrl (supabase=$supabaseUrl)',
+      );
+      return;
+    }
+
+    // Flutter Web: route by browser host dynamically (always prefer same-origin /api gateway!).
+    final host = getWebHostname();
+    final webOrigin = getWebOrigin().replaceAll(RegExp(r'/+$'), '');
+    if (webOrigin.isNotEmpty && await probeEduShamiitGateway(webOrigin)) {
+      _runtimeWebSameOrigin = webOrigin;
+      _runtimeLocalSupabaseUrl = webOrigin;
+      _useLiveRuntime = !isWebLocalHost(host);
+      _initialized = true;
+      return;
+    }
+    if (!isWebLocalHost(host)) {
+      _useLiveRuntime = true;
+      _runtimeWebSameOrigin = webOrigin.isNotEmpty ? webOrigin : null;
+      _initialized = true;
+      return;
+    }
+    // Local flutter dev server fallback -> point at docker master-nginx / master-api
+    _runtimeWebSameOrigin = 'http://$host:9080';
+    _runtimeLocalSupabaseUrl = 'http://$host:56321';
+    _useLiveRuntime = false;
+    _initialized = true;
+    debugPrint(
+      '[AppConfig] Local web initialized (host=$host, live=$_useLiveRuntime) -> $baseUrl (supabase=$supabaseUrl)',
+    );
+  }
+
+  static Future<void> _resolveLocalSupabaseUrl({String? hostOverride}) async {
+    final targetHost = hostOverride ?? _host;
+    final kongUrl = 'http://$targetHost:8000';
+    final gatewayUrl = 'http://$targetHost:8082';
+    final results = await Future.wait([
+      probeLocalServer(kongUrl, timeout: const Duration(milliseconds: 1200)),
+      probeLocalServer(gatewayUrl, timeout: const Duration(milliseconds: 1200)),
+    ]);
+    final kongReachable = results[0];
+    final gatewayReachable = results[1];
+    if (kongReachable) {
+      _runtimeLocalSupabaseUrl = kongUrl;
+    } else if (gatewayReachable) {
+      _runtimeLocalSupabaseUrl = gatewayUrl;
+    } else {
+      _runtimeLocalSupabaseUrl = kongUrl;
+    }
+  }
+
+  @visibleForTesting
+  static void configureForTesting({
+    required bool useLiveApi,
+    bool isEmulator = false,
+    String? supabaseUrl,
+    String? webSameOrigin,
+  }) {
+    _useLiveRuntime = useLiveApi;
+    _isEmulator = isEmulator;
+    _runtimeLocalSupabaseUrl = supabaseUrl;
+    _runtimeWebSameOrigin = webSameOrigin?.replaceAll(RegExp(r'/+$'), '');
+    _initialized = true;
+  }
+
+  @visibleForTesting
+  static void resetForTesting() {
+    _initialized = false;
+    _isEmulator = false;
+    _useLiveRuntime = !kIsWeb;
+    _runtimeLocalSupabaseUrl = null;
+    _runtimeWebSameOrigin = null;
+  }
+
+  static bool isWebLocalHost(String host) {
+    final h = host.trim().toLowerCase();
+    if (h == 'localhost' ||
+        h == '127.0.0.1' ||
+        h == '0.0.0.0' ||
+        h == '::1' ||
+        h == '[::1]' ||
+        h.startsWith('192.168.') ||
+        h.startsWith('10.') ||
+        h.endsWith('.local')) {
+      return true;
+    }
+    if (h.startsWith('172.')) {
+      final parts = h.split('.');
+      if (parts.length == 4) {
+        final secondOctet = int.tryParse(parts[1]);
+        if (secondOctet != null && secondOctet >= 16 && secondOctet <= 31) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  // ─── Dynamic host detection ───────────────────────────────────────────────
+  static String get _host {
+    if (kIsWeb) {
+      return getWebHostname();
+    }
+    if (isAndroidNative && _isEmulator) {
+      return '10.0.2.2';
+    }
+    return '127.0.0.1';
+  }
+
+  /// Returns true when using cloud/production API, false when using local dev gateway
+  static bool get _isProduction {
+    if (_envApiBaseUrl.isNotEmpty || _forceLiveApi) return true;
+    if (_forceLocalApi) return false;
+    if (_initialized) return _useLiveRuntime;
+    if (!kIsWeb) return true;
+    return !isWebLocalHost(_host);
+  }
+
+  // ─── API Configuration ───────────────────────────────────────────────────
+  /// Base URL for the backend API
+  static String get baseUrl {
+    if (_envApiBaseUrl.isNotEmpty) {
+      return _envApiBaseUrl.replaceAll(RegExp(r'/+$'), '');
+    }
+    if (kIsWeb &&
+        _runtimeWebSameOrigin != null &&
+        _runtimeWebSameOrigin!.isNotEmpty) {
+      return _runtimeWebSameOrigin!;
+    }
+    if (_isProduction) {
+      return _productionApiUrl.replaceAll(RegExp(r'/+$'), '');
+    }
+    return 'http://$_host:8082';
+  }
+
+  /// API base URL with /api prefix
+  static String get apiBaseUrl => '$baseUrl/api';
+
+  /// Supabase URL — uses same-origin gateway or cloud Supabase in production, local Kong/Nginx in dev
+  static String get supabaseUrl {
+    if (_envSupabaseUrl.isNotEmpty) {
+      return _envSupabaseUrl.replaceAll(RegExp(r'/+$'), '');
+    }
+    if (kIsWeb &&
+        _runtimeWebSameOrigin != null &&
+        _runtimeWebSameOrigin!.isNotEmpty) {
+      return _runtimeWebSameOrigin!;
+    }
+    if (_isProduction) {
+      return _productionSupabaseUrl.replaceAll(RegExp(r'/+$'), '');
+    }
+    return _runtimeLocalSupabaseUrl ?? 'http://$_host:8000';
+  }
+
+  /// Resolves LiveKit SFU WebSocket URL dynamically for live classes and proctoring.
+  static String resolveSfuUrl(String? rawSfuUrl) {
+    String sfuUrl = (rawSfuUrl ?? '').trim();
+    if (sfuUrl.contains('//livekit:')) {
+      sfuUrl = sfuUrl.replaceAll('//livekit:', '//localhost:');
+    }
+
+    if (_isProduction) {
+      final prodUri = Uri.parse(_productionApiUrl);
+      final wsScheme = prodUri.scheme == 'http' ? 'ws' : 'wss';
+      if (sfuUrl.isEmpty) {
+        return _replaceWithProdHost(Uri(), prodUri, wsScheme);
+      }
+      try {
+        final uri = Uri.parse(sfuUrl);
+        final internalHosts = [
+          'livekit',
+          'localhost',
+          '127.0.0.1',
+          '10.0.2.2',
+          'eduapi.shamiit.com',
+        ];
+        if (internalHosts.contains(uri.host)) {
+          return _replaceWithProdHost(uri, prodUri, wsScheme);
+        }
+      } catch (_) {}
+    } else {
+      if (sfuUrl.isEmpty) {
+        return 'ws://$_host:8082';
+      }
+      try {
+        final uri = Uri.parse(sfuUrl);
+        final localTargets = [
+          'livekit',
+          'localhost',
+          '127.0.0.1',
+          '10.0.2.2',
+          'eduapi.shamiit.com',
+        ];
+        if (localTargets.contains(uri.host) || uri.port == 7880) {
+          return uri
+              .replace(
+                scheme: 'ws',
+                host: _host,
+                port: 8082,
+              )
+              .toString();
+        }
+      } catch (_) {}
+    }
+
+    if (sfuUrl.startsWith('http://')) {
+      sfuUrl = sfuUrl.replaceFirst('http://', 'ws://');
+    } else if (sfuUrl.startsWith('https://')) {
+      sfuUrl = sfuUrl.replaceFirst('https://', 'wss://');
+    }
+    return sfuUrl;
+  }
+
+  /// Resolves media/document/image URLs dynamically depending on whether running in production or dev.
+  static String resolveUrl(String? rawUrl) {
+    if (rawUrl == null || rawUrl.trim().isEmpty) return '';
+    final trimmed = rawUrl.trim();
+    String result;
+    if (trimmed.startsWith('/')) {
+      result = '$baseUrl$trimmed';
+    } else {
+      try {
+        final uri = Uri.parse(trimmed);
+        if (!uri.hasScheme) {
+          result = '$baseUrl/$trimmed';
+        } else if (_isProduction) {
+          final internalHosts = [
+            'kong',
+            'supabase-kong',
+            '127.0.0.1',
+            'localhost',
+            '10.0.2.2',
+            'eduapi.shamiit.com'
+          ];
+          if (internalHosts.contains(uri.host)) {
+            final prodUri = Uri.parse(_productionApiUrl);
+            result = _replaceWithProdHost(uri, prodUri, prodUri.scheme);
+          } else {
+            result = trimmed;
+          }
+        } else {
+          final internalHosts = [
+            'kong',
+            'supabase-kong',
+            '127.0.0.1',
+            'localhost',
+            '10.0.2.2'
+          ];
+          if (internalHosts.contains(uri.host)) {
+            int targetPort = 8082; // Default to local Nginx gateway
+            if (uri.path.contains('/storage/v1/')) {
+              targetPort = 8082; // Route storage requests through Nginx to prevent CORS issues
+            } else if (uri.port != 0 && uri.port != 80 && uri.port != 443) {
+              targetPort = uri.port;
+            }
+            result = uri.replace(
+              scheme: 'http',
+              host: _host,
+              port: targetPort,
+            ).toString();
+          } else {
+            result = trimmed;
+          }
+        }
+      } catch (e) {
+        result = trimmed;
+      }
+    }
+    return Uri.encodeFull(result);
+  }
+
+  static String _replaceWithProdHost(Uri uri, Uri prodUri, String scheme) {
+    final hasCustomPort =
+        prodUri.hasPort && prodUri.port != 80 && prodUri.port != 443;
+    return Uri(
+      scheme: scheme,
+      userInfo: uri.userInfo.isNotEmpty ? uri.userInfo : null,
+      host: prodUri.host,
+      port: hasCustomPort ? prodUri.port : null,
+      path: uri.path.isNotEmpty ? uri.path : null,
+      query: uri.hasQuery ? uri.query : null,
+      fragment: uri.hasFragment ? uri.fragment : null,
+    ).toString();
+  }
+
+  /// Supabase Anon Key — uses cloud key in production, local key in dev
+  static const String _productionSupabaseAnonKey =
+      'sb_publishable_OPkfyiUb-oJJ-Y56ZOY2XA_jn1OymYc';
+  static const String _localSupabaseAnonKey =
+      'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYW5vbiIsImlzcyI6InN1cGFiYXNlIiwiaWF0IjoxNjAwMDAwMDAwLCJleHAiOjIwMDAwMDAwMDB9.V-Nq7_uazFUYvZFXyq_whGnFkWy4W_3o4k6m04sGc5Q';
+
+  static String get supabaseAnonKey {
+    if (_isProduction) return _productionSupabaseAnonKey;
+    return _localSupabaseAnonKey;
+  }
+
+  // ─── Global Constants ────────────────────────────────────────────────────
+  static const String appName = 'EduSHAMIIT AI';
+  static const String appVersion = '1.0.0';
+  static const String aiAssistantName = 'Shami';
+
+  // Timeouts
+  static const Duration apiTimeout = Duration(seconds: 30);
+  static const Duration connectionTimeout = Duration(seconds: 10);
+
+  // Storage Keys
+  static const String tokenStorageKey = 'auth_token';
+  static const String userStorageKey = 'user_data';
+  static const String roleStorageKey = 'user_role';
+
+  // Routes
+  static const String splashRoute = '/splash';
+  static const String loginRoute = '/login';
+  static const String studentDashboardRoute = '/student/dashboard';
+  static const String teacherDashboardRoute = '/teacher/dashboard';
+  static const String settingsRoute = '/settings';
+  static const String aiChatRoute = '/ai-chat';
+
+  // Feature Flags
+  static const bool enableAnalytics = true;
+  static const bool enableCrashReporting = true;
+  static const bool enableOfflineMode = true;
+}
+
+class FooterLink {
+  final String label;
+  final String url;
+  FooterLink({required this.label, required this.url});
+
+  Map<String, dynamic> toJson() => {'label': label, 'url': url};
+  factory FooterLink.fromJson(Map<String, dynamic> json) {
+    return FooterLink(
+      label: json['label'] ?? '',
+      url: json['url'] ?? '',
+    );
+  }
+}
+
+class FooterSocialLink {
+  final String platform;
+  final String url;
+  FooterSocialLink({required this.platform, required this.url});
+
+  Map<String, dynamic> toJson() => {'platform': platform, 'url': url};
+  factory FooterSocialLink.fromJson(Map<String, dynamic> json) {
+    return FooterSocialLink(
+      platform: json['platform'] ?? '',
+      url: json['url'] ?? '',
+    );
+  }
+}

@@ -1,10 +1,11 @@
 """
-PostgreSQL Threaded Connection Pool & Async Wrapper for SHAMIIT Master API.
+PostgreSQL Threaded Connection Pool & Stored Procedure Wrapper for SHAMIIT Master API.
 """
 from __future__ import annotations
 
 import asyncio
 import threading
+import zlib
 from typing import Any, Dict, List, Optional
 
 import psycopg2
@@ -15,6 +16,7 @@ from app.config import settings
 
 _pool: Optional[pg_pool.ThreadedConnectionPool] = None
 _pool_lock = threading.Lock()
+_leader_conns: Dict[str, Any] = {}
 
 
 def reset_pool() -> None:
@@ -28,6 +30,10 @@ def reset_pool() -> None:
             _pool = None
 
 
+def close_pool() -> None:
+    reset_pool()
+
+
 def _get_pool() -> pg_pool.ThreadedConnectionPool:
     global _pool
     if _pool is not None:
@@ -36,7 +42,7 @@ def _get_pool() -> pg_pool.ThreadedConnectionPool:
         if _pool is None:
             _pool = pg_pool.ThreadedConnectionPool(
                 minconn=1,
-                maxconn=15,
+                maxconn=20,
                 dsn=settings.DATABASE_URL,
                 connect_timeout=8,
             )
@@ -106,3 +112,79 @@ async def exec_sql(
 
 async def exec_one(sql: str, params: tuple = ()) -> Optional[Dict[str, Any]]:
     return await asyncio.to_thread(exec_one_sync, sql, params)
+
+
+def _call_sp_sync_impl(fn_name: str, arg_casts: str = "", params: tuple = ()) -> Any:
+    placeholders = arg_casts if arg_casts else ", ".join(["%s"] * len(params))
+    sql = f"SELECT public.{fn_name}({placeholders}) AS result;"
+    rows = exec_sql_sync(sql, params, fetch=True)
+    return rows[0].get("result") if rows else None
+
+
+async def call_sp(fn_name: str, arg_casts: str = "", params: tuple = ()) -> Any:
+    return await asyncio.to_thread(_call_sp_sync_impl, fn_name, arg_casts, params)
+
+
+def call_sp_tx_sync(
+    fn_name: str,
+    arg_casts: str = "",
+    params: tuple = (),
+    set_config: Optional[Dict[str, str]] = None,
+) -> Any:
+    p, conn = _borrow_conn()
+    broken = False
+    try:
+        with conn.cursor(cursor_factory=RealDictCursor) as cur:
+            if set_config:
+                for k, v in set_config.items():
+                    if v is not None:
+                        cur.execute("SELECT set_config(%s, %s, true);", (k, str(v)))
+            placeholders = arg_casts if arg_casts else ", ".join(["%s"] * len(params))
+            cur.execute(f"SELECT public.{fn_name}({placeholders}) AS result;", params)
+            row = cur.fetchone()
+            conn.commit()
+            return row.get("result") if row else None
+    except (psycopg2.OperationalError, psycopg2.InterfaceError):
+        broken = True
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        raise
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        raise
+    finally:
+        try:
+            p.putconn(conn, close=broken or bool(conn.closed))
+        except Exception:
+            pass
+
+
+async def call_sp_tx(
+    fn_name: str,
+    arg_casts: str = "",
+    params: tuple = (),
+    set_config: Optional[Dict[str, str]] = None,
+) -> Any:
+    return await asyncio.to_thread(call_sp_tx_sync, fn_name, arg_casts, params, set_config)
+
+
+def try_acquire_worker_leader(lock_name: str = "shamiit_master_bg_worker") -> bool:
+    try:
+        key = zlib.crc32(lock_name.encode("utf-8")) & 0x7FFFFFFF
+        conn = psycopg2.connect(dsn=settings.DATABASE_URL, connect_timeout=5)
+        conn.autocommit = True
+        with conn.cursor() as cur:
+            cur.execute("SELECT pg_try_advisory_lock(%s);", (key,))
+            acquired = bool(cur.fetchone()[0])
+        if acquired:
+            _leader_conns[lock_name] = conn
+            return True
+        conn.close()
+        return False
+    except Exception:
+        return True

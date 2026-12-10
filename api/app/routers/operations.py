@@ -159,32 +159,13 @@ async def reply_ticket(ticket_id: str, body: TicketReplyRequest, user: dict = De
     return {"success": True, "data": row}
 
 
-# ---------------- Lookups ----------------
-@router.get("/lookups")
-async def list_lookups(user: dict = Depends(get_current_user)):
-    keys = await exec_sql("SELECT id::text, code, name, description, module, is_system, is_active FROM public.lookup_keys ORDER BY name;")
-    vals = await exec_sql("SELECT id::text, lookup_key_id::text, code, label, color_hex, sort_order, is_active FROM public.lookup_values WHERE deleted_at IS NULL ORDER BY sort_order, label;")
-    return {"success": True, "data": {"keys": keys, "values": vals}}
-
-
-@router.post("/lookups/values")
-async def upsert_lookup_value(body: LookupValueRequest, user: dict = Depends(get_current_user)):
-    row = await exec_one(
-        """
-        INSERT INTO public.lookup_values (lookup_key_id, code, label, color_hex, sort_order)
-        VALUES (%s::uuid, %s, %s, %s, %s)
-        ON CONFLICT (lookup_key_id, code) DO UPDATE SET label = EXCLUDED.label, color_hex = EXCLUDED.color_hex, sort_order = EXCLUDED.sort_order, deleted_at = NULL
-        RETURNING id::text, code, label, color_hex, sort_order;
-        """,
-        (body.lookup_key_id, body.code.strip().lower(), body.label.strip(), body.color_hex, body.sort_order),
-    )
-    return {"success": True, "data": row}
+# Lookups managed cleanly by app.api.lookups (/api/lookups & /api/v1/lookups)
 
 
 # ---------------- Announcements & Notifications ----------------
 @router.get("/announcements")
 async def list_announcements(user: dict = Depends(get_current_user)):
-    rows = await exec_sql("SELECT id::text, title, body, category, priority, status, target_scope, published_at, created_at FROM public.announcements WHERE deleted_at IS NULL ORDER BY created_at DESC;")
+    rows = await exec_sql("SELECT id::text, title, body, category, priority, status, target_scope, published_at, created_at FROM public.platform_announcements ORDER BY created_at DESC;")
     return {"success": True, "data": rows}
 
 
@@ -192,11 +173,11 @@ async def list_announcements(user: dict = Depends(get_current_user)):
 async def create_announcement(body: AnnouncementCreateRequest, user: dict = Depends(get_current_user)):
     row = await exec_one(
         """
-        INSERT INTO public.announcements (title, body, category, priority, created_by)
-        VALUES (%s, %s, %s, %s, %s::uuid)
+        INSERT INTO public.platform_announcements (title, body, category, priority, status, published_at, created_by)
+        VALUES (%s, %s, %s, %s, 'published', NOW(), %s::uuid)
         RETURNING id::text, title, body, category, priority, status, created_at;
         """,
-        (body.title.strip(), body.body.strip(), body.category, body.priority, user["id"]),
+        (body.title.strip(), body.body.strip(), body.category, body.priority, user.get("auth_user_id") or user["id"]),
     )
     return {"success": True, "data": row}
 
@@ -204,7 +185,7 @@ async def create_announcement(body: AnnouncementCreateRequest, user: dict = Depe
 @router.get("/notifications")
 async def list_notifications(user: dict = Depends(get_current_user)):
     rows = await exec_sql(
-        "SELECT id::text, title, body, notification_type, severity, is_read, created_at FROM public.notifications WHERE user_id = %s::uuid OR user_id IS NULL ORDER BY created_at DESC LIMIT 40;",
+        "SELECT id::text, title, body, type AS notification_type, priority AS severity, is_read, created_at FROM public.notifications WHERE user_id = %s::uuid OR user_id IS NULL ORDER BY created_at DESC LIMIT 40;",
         (user["id"],),
     )
     return {"success": True, "data": rows}
@@ -213,7 +194,7 @@ async def list_notifications(user: dict = Depends(get_current_user)):
 @router.post("/notifications/{notif_id}/read")
 async def mark_notification_read(notif_id: str, user: dict = Depends(get_current_user)):
     await exec_sql(
-        "UPDATE public.notifications SET is_read = TRUE, read_at = NOW() WHERE id = %s::uuid;",
+        "UPDATE public.notifications SET is_read = TRUE, updated_at = NOW() WHERE id = %s::uuid;",
         (notif_id,),
         fetch=False,
     )
@@ -429,35 +410,64 @@ async def get_public_overview():
 
 @router.post("/public/contact")
 async def submit_public_contact(body: PublicContactRequest):
+    ref_no = f"SHM-ENQ-{secrets.randbelow(900000) + 100000}"
+    subj = f"{body.inquiry_type.title()}: {body.company_name or body.full_name}".strip()
+    meta = json.dumps({"company_name": body.company_name, "inquiry_type": body.inquiry_type})
     row = await exec_one(
         """
-        INSERT INTO public.contact_queries (full_name, email, phone, company_name, inquiry_type, message)
-        VALUES (%s, %s, %s, %s, %s, %s)
-        RETURNING id::text, full_name, email, status, created_at;
+        INSERT INTO public.contact_queries (
+            school_id, reference_number, full_name, email, mobile_number,
+            subject, message, form_type, category_code, source_channel, status, metadata
+        )
+        VALUES ('00000000-0000-0000-0000-000000000001'::uuid, %s, %s, %s, %s, %s, %s, %s, %s, 'website', 'new', %s::jsonb)
+        RETURNING id::text, reference_number, full_name, email, status, created_at;
         """,
-        (body.full_name.strip(), body.email.strip().lower(), body.phone, body.company_name, body.inquiry_type, body.message.strip()),
+        (ref_no, body.full_name.strip(), body.email.strip().lower(), body.phone, subj, body.message.strip(), body.inquiry_type, body.inquiry_type, meta),
     )
     return {"success": True, "data": row}
 
 
 @router.get("/contact-queries")
 async def list_contact_queries(user: dict = Depends(get_current_user)):
-    rows = await exec_sql("SELECT id::text, full_name, email, phone, company_name, inquiry_type, message, status, created_at FROM public.contact_queries ORDER BY created_at DESC LIMIT 100;")
+    rows = await exec_sql(
+        """
+        SELECT id::text, reference_number, full_name, email, mobile_number AS phone,
+               COALESCE(metadata->>'company_name', '') AS company_name,
+               COALESCE(category_code, form_type, 'general') AS inquiry_type,
+               subject, message, status, created_at
+        FROM public.contact_queries ORDER BY created_at DESC LIMIT 100;
+        """
+    )
     return {"success": True, "data": rows}
 
 
 @router.post("/public/live-chat")
 async def public_live_chat(body: PublicLiveChatRequest):
     cid = body.conversation_id
+    hq_id = "00000000-0000-0000-0000-000000000001"
     if not cid:
+        ref_no = f"SHM-LC-{secrets.randbelow(900000) + 100000}"
+        meta = json.dumps({"visitor_name": body.visitor_name, "visitor_email": body.visitor_email})
+        vis = await exec_one(
+            """
+            INSERT INTO public.live_chat_visitors (school_id, session_token, anonymous_code, full_name, email)
+            VALUES (%s::uuid, %s, %s, %s, %s)
+            RETURNING id::text;
+            """,
+            (hq_id, f"vis_{secrets.token_hex(12)}", f"VIS-{secrets.token_hex(4).upper()}", body.visitor_name, body.visitor_email),
+        )
         conv = await exec_one(
-            "INSERT INTO public.live_chat_conversations (visitor_name, visitor_email) VALUES (%s, %s) RETURNING id::text;",
-            (body.visitor_name, body.visitor_email),
+            """
+            INSERT INTO public.live_chat_conversations (school_id, visitor_id, reference_number, mode, status, source_channel, metadata)
+            VALUES (%s::uuid, %s::uuid, %s, 'ai', 'open', 'website_widget', %s::jsonb)
+            RETURNING id::text;
+            """,
+            (hq_id, vis["id"], ref_no, meta),
         )
         cid = conv["id"]
     await exec_sql(
-        "INSERT INTO public.live_chat_messages (conversation_id, sender_type, sender_name, content) VALUES (%s::uuid, 'visitor', %s, %s);",
-        (cid, body.visitor_name, body.message.strip()),
+        "INSERT INTO public.live_chat_messages (conversation_id, school_id, sender_type, sender_name, body_text) VALUES (%s::uuid, %s::uuid, 'visitor', %s, %s);",
+        (cid, hq_id, body.visitor_name, body.message.strip()),
         fetch=False,
     )
     ai_reply = (
@@ -466,7 +476,7 @@ async def public_live_chat(body: PublicLiveChatRequest):
         "Leave your work email or visit our Partner Onboarding form and our team will reach out shortly."
     )
     msg = await exec_one(
-        "INSERT INTO public.live_chat_messages (conversation_id, sender_type, sender_name, content) VALUES (%s::uuid, 'ai', 'Shami AI Concierge', %s) RETURNING id::text, content, created_at;",
-        (cid, ai_reply),
+        "INSERT INTO public.live_chat_messages (conversation_id, school_id, sender_type, sender_name, body_text) VALUES (%s::uuid, %s::uuid, 'ai', 'Shami AI Concierge', %s) RETURNING id::text, body_text AS content, created_at;",
+        (cid, hq_id, ai_reply),
     )
     return {"success": True, "data": {"conversation_id": cid, "reply": msg}}

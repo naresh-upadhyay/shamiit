@@ -378,3 +378,35 @@ def test_supabase_auth_db_and_storage_e2e():
         assert client.get("/api/master/compliance", headers=hdr).status_code == 200
         assert client.get("/api/master/backups", headers=hdr).status_code == 200
 
+
+def test_edushamiit_platform_and_enterprise_parity_e2e():
+    with TestClient(app) as client:
+        owner = _login(client, "owner@shamiit.com", "ShamiitOwner#2026!")
+        hdr = {"Authorization": f"Bearer {owner['token']}"}
+
+        # Platform Control Plane parity routes
+        for path in [
+            "/api/platform/auth/me",
+            "/api/platform/dashboard",
+            "/api/platform/schools",
+            "/api/platform/subscriptions",
+            "/api/platform/domains",
+            "/api/platform/infra",
+            "/api/platform/api-gateway",
+            "/api/platform/lookups",
+            "/api/platform/tickets",
+            "/api/admin/tickets",
+            "/api/platform/compat/admin-schools/my-profile",
+            "/api/platform/compat/admin-schools/infra/stats",
+            "/api/v1/work/overview",
+            "/api/v1/xp/overview",
+            "/api/lookups",
+            "/api/contact/admin/queries",
+            "/api/recruitment/stats",
+            "/api/hr/overview/stats",
+            "/api/admin/system-config",
+        ]:
+            resp = client.get(path, headers=hdr)
+            assert resp.status_code == 200, f"{path} failed: {resp.status_code} {resp.text}"
+
+

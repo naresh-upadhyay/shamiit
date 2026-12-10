@@ -358,7 +358,7 @@ async def stream_ai_chat(body: AiPromptRequest, user: dict = Depends(get_current
     return StreamingResponse(_sse(), media_type="text/event-stream")
 
 
-# ---------------- 4. Work Management (Sprints, Items, Comments, Links) ----------------
+# ---------------- 4. Work Management (Compat aliases backed by full EduSHAMIIT work_* schema) ----------------
 @router.get("/work/overview")
 async def get_work_overview(
     status: Optional[str] = None,
@@ -366,7 +366,7 @@ async def get_work_overview(
     user: dict = Depends(get_current_user),
 ):
     sprints = await exec_sql(
-        "SELECT id::text, name, goal, status, start_date, end_date FROM public.work_sprints ORDER BY created_at DESC;"
+        "SELECT id::text, name, goal, status, start_date, end_date FROM public.work_sprints WHERE deleted_at IS NULL ORDER BY created_at DESC;"
     )
     clauses = ["w.deleted_at IS NULL"]
     params: list = []
@@ -378,12 +378,13 @@ async def get_work_overview(
         params.append(priority)
     items = await exec_sql(
         f"""
-        SELECT w.id::text, w.item_key, w.title, w.description, w.item_type, w.status, w.priority,
-               w.story_points, w.sprint_id::text, w.partner_id::text, p.company_name AS partner_name,
-               w.assignee_id::text, u.full_name AS assignee_name, w.due_date, w.tags, w.created_at
+        SELECT w.id::text, w.item_number AS item_key, w.title, w.description,
+               COALESCE(w.work_type, 'Task') AS item_type, w.status, w.priority,
+               w.story_points, w.sprint_id::text, NULL::text AS partner_id,
+               w.reporter_id::text AS assignee_id, u.full_name AS assignee_name,
+               w.due_date, w.created_at
         FROM public.work_items w
-        LEFT JOIN public.master_partners p ON p.id = w.partner_id
-        LEFT JOIN public.master_users u ON u.id = w.assignee_id
+        LEFT JOIN public.master_users u ON u.id = w.reporter_id
         WHERE {' AND '.join(clauses)}
         ORDER BY w.updated_at DESC;
         """,
@@ -396,8 +397,8 @@ async def get_work_overview(
 async def create_sprint(body: WorkSprintRequest, user: dict = Depends(get_current_user)):
     row = await exec_one(
         """
-        INSERT INTO public.work_sprints (name, goal, status, created_by)
-        VALUES (%s, %s, %s, %s::uuid)
+        INSERT INTO public.work_sprints (school_id, name, goal, status, owner_id)
+        VALUES ('00000000-0000-0000-0000-000000000001'::uuid, %s, %s, %s, %s::uuid)
         RETURNING id::text, name, goal, status, start_date, end_date;
         """,
         (body.name.strip(), body.goal, body.status, user["id"]),
@@ -408,42 +409,66 @@ async def create_sprint(body: WorkSprintRequest, user: dict = Depends(get_curren
 @router.post("/work/items")
 async def create_work_item(body: WorkItemRequest, user: dict = Depends(get_current_user)):
     key = f"SHM-{100 + secrets.randbelow(899)}"
+    wt = (body.item_type or "Task").title()
+    if wt not in ("Task", "Epic", "Story", "Bug", "Issue", "ChangeRequest"):
+        wt = "Task"
+    st = {"backlog": "Backlog", "todo": "To Do", "in_progress": "In Progress", "in_review": "Review", "done": "Done"}.get((body.status or "").lower(), body.status or "To Do")
+    pr = (body.priority or "Medium").title()
+    if pr not in ("Low", "Medium", "High", "Critical"):
+        pr = "Medium"
+    board_row = await exec_one(
+        "SELECT id::text FROM public.work_boards WHERE school_id = '00000000-0000-0000-0000-000000000001'::uuid ORDER BY CASE WHEN id = '00000000-0000-0000-0000-000000000021'::uuid THEN 0 ELSE 1 END, created_at ASC LIMIT 1;"
+    )
+    board_id = (board_row or {}).get("id") or "00000000-0000-0000-0000-000000000021"
     row = await exec_one(
         """
         INSERT INTO public.work_items (
-            item_key, title, description, item_type, status, priority, story_points,
-            sprint_id, partner_id, assignee_id, reporter_id, due_date
+            school_id, board_id, item_number, title, description, work_type, status, priority, story_points,
+            sprint_id, reporter_id, due_date, created_by
         ) VALUES (
+            '00000000-0000-0000-0000-000000000001'::uuid,
+            %s::uuid,
             %s, %s, %s, %s, %s, %s, %s,
-            %s::uuid, %s::uuid, %s::uuid, %s::uuid, %s::date
+            %s::uuid, %s::uuid, %s::timestamptz, %s::uuid
         )
-        RETURNING id::text, item_key, title, item_type, status, priority, story_points;
+        RETURNING id::text, item_number AS item_key, title, work_type AS item_type, status, priority, story_points;
         """,
         (
+            board_id,
             key,
             body.title.strip(),
             body.description,
-            body.item_type,
-            body.status,
-            body.priority,
+            wt,
+            st,
+            pr,
             body.story_points,
             body.sprint_id or None,
-            body.partner_id or None,
-            body.assignee_id or user["id"],
             user["id"],
             body.due_date or None,
+            user["id"],
         ),
     )
+    if row and (body.assignee_id or user.get("id")):
+        try:
+            await exec_sql(
+                "INSERT INTO public.work_item_assignees (work_item_id, user_id, role_type) VALUES (%s::uuid, %s::uuid, 'assignee') ON CONFLICT DO NOTHING;",
+                (row["id"], body.assignee_id or user["id"]),
+                fetch=False,
+            )
+        except Exception:
+            pass
     return {"success": True, "data": row}
 
 
 @router.patch("/work/items/{item_id}/status")
 async def move_work_item_status(item_id: str, status: str = Query(...), user: dict = Depends(get_current_user)):
-    if status not in ("backlog", "todo", "in_progress", "in_review", "done"):
+    smap = {"backlog": "Backlog", "todo": "To Do", "in_progress": "In Progress", "in_review": "Review", "done": "Done"}
+    norm = smap.get(status.lower(), status)
+    if norm not in ("Backlog", "To Do", "In Progress", "Review", "Done", "Blocked", "Cancelled"):
         raise HTTPException(status_code=400, detail="Invalid work item status")
     row = await exec_one(
-        "UPDATE public.work_items SET status = %s, updated_at = NOW() WHERE id = %s::uuid RETURNING id::text, item_key, status;",
-        (status, item_id),
+        "UPDATE public.work_items SET status = %s, updated_at = NOW() WHERE id = %s::uuid RETURNING id::text, item_number AS item_key, status;",
+        (norm, item_id),
     )
     if not row:
         raise HTTPException(status_code=404, detail="Work item not found")
@@ -456,10 +481,10 @@ async def link_work_items(item_id: str, body: WorkLinkRequest, user: dict = Depe
         raise HTTPException(status_code=400, detail="Cannot link an item to itself")
     row = await exec_one(
         """
-        INSERT INTO public.work_item_links (source_item_id, target_item_id, relationship)
+        INSERT INTO public.work_item_dependencies (work_item_id, depends_on_item_id, dependency_type)
         VALUES (%s::uuid, %s::uuid, %s)
         ON CONFLICT DO NOTHING
-        RETURNING id::text, source_item_id::text, target_item_id::text, relationship;
+        RETURNING id::text, work_item_id::text AS source_item_id, depends_on_item_id::text AS target_item_id, dependency_type AS relationship;
         """,
         (item_id, body.target_item_id, body.relationship),
     )
