@@ -80,6 +80,49 @@ class ShamiitMasterApp extends ConsumerWidget {
         primaryColor: customPrimary,
       ),
       routerConfig: router,
+      builder: (context, child) {
+        final mq = MediaQuery.of(context);
+        final double bottomSysPad =
+            mq.viewInsets.bottom > 0 ? 0.0 : mq.padding.bottom;
+        final bool isDark = Theme.of(context).brightness == Brightness.dark;
+        final Color sysNavBg =
+            isDark ? const Color(0xFF0F172A) : Colors.white;
+
+        Widget appChild = DesktopViewportScale(
+          child: child ?? const SizedBox.shrink(),
+        );
+
+        if (bottomSysPad > 0) {
+          appChild = ColoredBox(
+            color: sysNavBg,
+            child: Padding(
+              padding: EdgeInsets.only(bottom: bottomSysPad),
+              child: MediaQuery.removePadding(
+                context: context,
+                removeBottom: true,
+                child: appChild,
+              ),
+            ),
+          );
+        }
+
+        return AnnotatedRegion<SystemUiOverlayStyle>(
+          value: SystemUiOverlayStyle(
+            statusBarColor: Colors.transparent,
+            statusBarIconBrightness:
+                isDark ? Brightness.light : Brightness.dark,
+            statusBarBrightness:
+                isDark ? Brightness.dark : Brightness.light,
+            systemNavigationBarColor: sysNavBg,
+            systemNavigationBarDividerColor:
+                isDark ? const Color(0xFF1E293B) : const Color(0xFFE2E8F0),
+            systemNavigationBarIconBrightness:
+                isDark ? Brightness.light : Brightness.dark,
+            systemNavigationBarContrastEnforced: false,
+          ),
+          child: appChild,
+        );
+      },
     );
   }
 }

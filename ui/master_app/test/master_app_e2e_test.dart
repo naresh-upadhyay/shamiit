@@ -572,4 +572,14 @@ void main() {
     await tester.pump();
     expect(selected, equals('software'));
   });
+
+  testWidgets('DesktopViewportScale preserves responsive scaling wrapper defaults', (tester) async {
+    const widget = DesktopViewportScale(child: Text('Scaled Content'));
+    expect(widget.scale, equals(0.75));
+    expect(widget.minDesktopWidth, equals(900.0));
+    await tester.pumpWidget(
+      const MaterialApp(home: Scaffold(body: widget)),
+    );
+    expect(find.text('Scaled Content'), findsOneWidget);
+  });
 }
