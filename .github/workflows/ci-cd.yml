@@ -222,18 +222,8 @@ jobs:
 
             echo ">>> Running live Backend E2E smoke checks (/api/public/overview & GoTrue auth)..."
             curl -fsS --max-time 5 http://127.0.0.1:9000/api/public/overview | grep -q "growth_partner"
-            docker exec shamiit-master-api python -c "
-import urllib.request, json
-req = urllib.request.Request(
-    \"http://127.0.0.1:8000/api/auth/login\",
-    data=json.dumps({\"email\": \"owner@shamiit.com\", \"password\": \"ShamiitOwner#2026!\"}).encode(),
-    headers={\"Content-Type\": \"application/json\"}
-)
-with urllib.request.urlopen(req, timeout=8) as r:
-    body = json.loads(r.read().decode())
-    assert r.status == 200 and body.get(\"data\", {}).get(\"auth_provider\") == \"supabase_gotrue\"
-    print(\"BACKEND_GOTRUE_SMOKE_OK\")
-"
+            curl -fsS --max-time 8 -X POST http://127.0.0.1:9000/api/auth/login -H "Content-Type: application/json" -d "{\"email\":\"owner@shamiit.com\",\"password\":\"ShamiitOwner#2026!\"}" | grep -q "supabase_gotrue"
+            echo "BACKEND_GOTRUE_SMOKE_OK"
             docker image prune -f >/dev/null 2>&1 || true
           '
 
