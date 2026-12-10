@@ -19,6 +19,16 @@ except ImportError:
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MIGRATIONS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "migrations")
 
+CONSOLIDATED_BASELINE = [
+    "001_extensions_schemas_and_storage.sql",
+    "002_company_control_plane_tables.sql",
+    "003_workspace_comms_work_hr_and_ops_tables.sql",
+    "004_constraints_and_indexes.sql",
+    "005_functions_views_and_triggers.sql",
+    "006_rls_policies_and_grants.sql",
+    "007_system_config_lookups_and_owner_bootstrap.sql",
+]
+
 
 def resolve_db_url() -> str:
     for arg in sys.argv[1:]:
@@ -37,6 +47,29 @@ def resolve_db_url() -> str:
     return f"postgresql://{user}:{pwd}@{host}:{port}/{db}"
 
 
+def get_tracking_column(cur) -> str:
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS public.schema_migrations (
+            version TEXT PRIMARY KEY,
+            applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        """
+    )
+    cur.execute(
+        """
+        SELECT column_name
+        FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'schema_migrations'
+          AND column_name IN ('version', 'filename')
+        ORDER BY CASE WHEN column_name = 'version' THEN 0 ELSE 1 END
+        LIMIT 1;
+        """
+    )
+    row = cur.fetchone()
+    return row[0] if row else "version"
+
+
 def main() -> None:
     reapply = "-reapply" in sys.argv or "--reapply" in sys.argv
     dsn = resolve_db_url()
@@ -47,18 +80,35 @@ def main() -> None:
         if reapply:
             print("[DB] Resetting public schema (-reapply)...")
             cur.execute("DROP SCHEMA IF EXISTS public CASCADE; CREATE SCHEMA public;")
-            cur.execute("GRANT ALL ON SCHEMA public TO postgres; GRANT ALL ON SCHEMA public TO public;")
+            cur.execute("GRANT ALL ON SCHEMA public TO postgres, anon, authenticated, service_role;")
 
-        cur.execute(
-            """
-            CREATE TABLE IF NOT EXISTS public.schema_migrations (
-                filename TEXT PRIMARY KEY,
-                applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-            );
-            """
-        )
-        cur.execute("SELECT filename FROM public.schema_migrations;")
+        col = get_tracking_column(cur)
+        cur.execute(f"SELECT {col} FROM public.schema_migrations;")
         applied = {r[0] for r in cur.fetchall()}
+
+        # Reconcile legacy pre-consolidation databases cleanly without re-executing baseline DDL/seeds
+        if not reapply and "001_extensions_schemas_and_storage.sql" not in applied:
+            has_legacy = any(
+                k in applied
+                for k in (
+                    "001_extensions_and_auth.sql",
+                    "012_company_partner_control_plane.sql",
+                    "014_unify_lookups_and_bulk_crud.sql",
+                )
+            )
+            if has_legacy:
+                cur.execute(
+                    "SELECT to_regclass('public.master_users') IS NOT NULL AND to_regclass('public.platform_lookup_keys') IS NOT NULL;"
+                )
+                if cur.fetchone()[0]:
+                    for bname in CONSOLIDATED_BASELINE:
+                        if os.path.isfile(os.path.join(MIGRATIONS_DIR, bname)):
+                            cur.execute(
+                                f"INSERT INTO public.schema_migrations ({col}) VALUES (%s) ON CONFLICT ({col}) DO NOTHING;",
+                                (bname,),
+                            )
+                            applied.add(bname)
+                    print("[DB] Reconciled legacy migration history with consolidated baseline files.")
 
         files = sorted(glob.glob(os.path.join(MIGRATIONS_DIR, "*.sql")))
         for fpath in files:
@@ -70,7 +120,7 @@ def main() -> None:
                 sql = f.read()
             cur.execute(sql)
             cur.execute(
-                "INSERT INTO public.schema_migrations (filename) VALUES (%s) ON CONFLICT (filename) DO NOTHING;",
+                f"INSERT INTO public.schema_migrations ({col}) VALUES (%s) ON CONFLICT ({col}) DO NOTHING;",
                 (fname,),
             )
 

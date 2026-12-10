@@ -18,16 +18,16 @@ done
 docker exec shamiit-master-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
   -c "CREATE TABLE IF NOT EXISTS public.schema_migrations (version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now());"
 
-BASE_DONE=$(docker exec shamiit-master-db psql -U postgres -d postgres -tAc "SELECT CASE WHEN to_regclass('public.master_users') IS NOT NULL THEN 1 ELSE 0 END;" || echo 0)
+BASE_DONE=$(docker exec shamiit-master-db psql -U postgres -d postgres -tAc "SELECT CASE WHEN to_regclass('public.master_users') IS NOT NULL AND to_regclass('public.platform_lookup_keys') IS NOT NULL THEN 1 ELSE 0 END;" || echo 0)
 if [ "$BASE_DONE" = "1" ]; then
   for base_mf in \
-    001_extensions_and_auth.sql \
-    002_system_lookups_vault.sql \
-    003_partners_registry_and_billing.sql \
-    004_workspace_calendar_chat_work.sql \
-    005_leaderboard_xp_and_hr.sql \
-    006_seeds_company_owner_and_defaults.sql \
-    007_supabase_auth_and_storage.sql; do
+    001_extensions_schemas_and_storage.sql \
+    002_company_control_plane_tables.sql \
+    003_workspace_comms_work_hr_and_ops_tables.sql \
+    004_constraints_and_indexes.sql \
+    005_functions_views_and_triggers.sql \
+    006_rls_policies_and_grants.sql \
+    007_system_config_lookups_and_owner_bootstrap.sql; do
     docker exec shamiit-master-db psql -U postgres -d postgres \
       -c "INSERT INTO public.schema_migrations (version) VALUES ('$base_mf') ON CONFLICT (version) DO NOTHING;" >/dev/null
   done
