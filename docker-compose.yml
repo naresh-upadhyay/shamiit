@@ -272,6 +272,7 @@ services:
 
   master-api:
     container_name: shamiit-master-api
+    image: shamiit-master-api:latest
     build:
       context: ./api
       dockerfile: Dockerfile
@@ -297,10 +298,7 @@ services:
       master-redis:
         condition: service_healthy
     volumes:
-      - ./api/app:/app/app
-      - ./api/tests:/app/tests
       - ./volumes/uploads:/app/volumes/uploads
-      - /var/run/docker.sock:/var/run/docker.sock
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
       interval: 10s
