@@ -1,0 +1,23 @@
+name: shamiit_core
+description: Shared theme, HTTP client, auth state, and enterprise UI kit for SHAMIIT Master Control Plane
+version: 1.0.0
+publish_to: "none"
+
+environment:
+  sdk: ">=3.0.0 <4.0.0"
+  flutter: ">=3.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_riverpod: ^2.4.9
+  go_router: ^13.0.0
+  http: ^1.1.0
+  shared_preferences: ^2.2.2
+  google_fonts: ^6.1.0
+  intl: ^0.19.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^3.0.0

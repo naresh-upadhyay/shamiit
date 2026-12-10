@@ -1,0 +1,43 @@
+# Secrets & local environment overrides
+.env
+.env.local
+.env.*.local
+
+# IDE & Editor
+.vscode/
+.idea/
+*.iml
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Flutter / Dart
+.dart_tool/
+.packages
+.flutter-plugins
+.flutter-plugins-dependencies
+**/build/
+**/.dart_tool/
+coverage/
+
+# Runtime volumes & generated artifacts
+volumes/web/
+volumes/uploads/
+volumes/storage/
+volumes/snippets/
+volumes/functions/
+!volumes/db/
+!volumes/api/
+*.log
+scratch/
+nginx/certs/
+*.zip
+*.tar.gz
+
+# OS files
+.DS_Store
+Thumbs.db

@@ -1,0 +1,160 @@
+import 'dart:async';
+import 'dart:convert';
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+import '../config/master_config.dart';
+
+class MasterApiException implements Exception {
+  final int statusCode;
+  final String message;
+  const MasterApiException(this.statusCode, this.message);
+
+  @override
+  String toString() => message;
+}
+
+class MasterApiService {
+  MasterApiService._internal();
+  static final MasterApiService _instance = MasterApiService._internal();
+  factory MasterApiService() => _instance;
+
+  VoidCallback? onUnauthorized;
+
+  Future<Map<String, String>> _headers() async {
+    final prefs = await SharedPreferences.getInstance();
+    final token = prefs.getString(MasterConfig.tokenKey);
+    return {
+      'Content-Type': 'application/json',
+      'Accept': 'application/json',
+      if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
+    };
+  }
+
+  Uri _uri(String path, [Map<String, dynamic>? query]) {
+    final cleanPath = path.startsWith('/') ? path : '/$path';
+    final base = MasterConfig.baseUrl.replaceAll(RegExp(r'/+$'), '');
+    final uri = Uri.parse('$base$cleanPath');
+    if (query == null || query.isEmpty) return uri;
+    final qp = <String, String>{};
+    query.forEach((k, v) {
+      if (v != null) qp[k] = v.toString();
+    });
+    return uri.replace(queryParameters: qp);
+  }
+
+  Map<String, dynamic> _decode(http.Response res) {
+    Map<String, dynamic> decoded = {};
+    if (res.body.isNotEmpty) {
+      final raw = jsonDecode(res.body);
+      if (raw is Map<String, dynamic>) {
+        decoded = raw;
+      } else {
+        decoded = {'data': raw};
+      }
+    }
+    if (res.statusCode == 401) {
+      onUnauthorized?.call();
+      throw MasterApiException(
+        401,
+        decoded['detail']?.toString() ?? 'Session expired',
+      );
+    }
+    if (res.statusCode >= 400) {
+      throw MasterApiException(
+        res.statusCode,
+        decoded['detail']?.toString() ??
+            decoded['message']?.toString() ??
+            'Request failed (${res.statusCode})',
+      );
+    }
+    return decoded;
+  }
+
+  Future<Map<String, dynamic>> get(
+    String path, {
+    Map<String, dynamic>? query,
+  }) async {
+    final res = await http.get(_uri(path, query), headers: await _headers());
+    return _decode(res);
+  }
+
+  Future<Map<String, dynamic>> post(
+    String path,
+    Map<String, dynamic> body,
+  ) async {
+    final res = await http.post(
+      _uri(path),
+      headers: await _headers(),
+      body: jsonEncode(body),
+    );
+    return _decode(res);
+  }
+
+  Future<Map<String, dynamic>> put(
+    String path,
+    Map<String, dynamic> body,
+  ) async {
+    final res = await http.put(
+      _uri(path),
+      headers: await _headers(),
+      body: jsonEncode(body),
+    );
+    return _decode(res);
+  }
+
+  Future<Map<String, dynamic>> patch(
+    String path, {
+    Map<String, dynamic>? query,
+    Map<String, dynamic>? body,
+  }) async {
+    final res = await http.patch(
+      _uri(path, query),
+      headers: await _headers(),
+      body: body != null ? jsonEncode(body) : null,
+    );
+    return _decode(res);
+  }
+
+  Future<Map<String, dynamic>> delete(String path) async {
+    final res = await http.delete(_uri(path), headers: await _headers());
+    return _decode(res);
+  }
+
+  Future<Map<String, dynamic>> uploadBytes(
+    String path, {
+    required List<int> bytes,
+    required String filename,
+    Map<String, String>? fields,
+  }) async {
+    final req = http.MultipartRequest('POST', _uri(path));
+    final prefs = await SharedPreferences.getInstance();
+    final token = prefs.getString(MasterConfig.tokenKey);
+    if (token != null && token.isNotEmpty) {
+      req.headers['Authorization'] = 'Bearer $token';
+    }
+    if (fields != null) {
+      req.fields.addAll(fields);
+    }
+    req.files.add(http.MultipartFile.fromBytes('file', bytes, filename: filename));
+    final streamed = await req.send();
+    final res = await http.Response.fromStream(streamed);
+    return _decode(res);
+  }
+
+  Future<String> postAiStream(String path, Map<String, dynamic> body) async {
+    final res = await http.post(
+      _uri(path),
+      headers: await _headers(),
+      body: jsonEncode(body),
+    );
+    if (res.statusCode == 401) {
+      onUnauthorized?.call();
+      throw const MasterApiException(401, 'Session expired');
+    }
+    if (res.statusCode >= 400) {
+      throw MasterApiException(res.statusCode, 'AI request failed (${res.statusCode})');
+    }
+    return res.body;
+  }
+}

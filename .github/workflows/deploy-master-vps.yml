@@ -1,0 +1,82 @@
+name: Deploy SHAMIIT Master Stack to VPS
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "README.md"
+  workflow_dispatch:
+
+jobs:
+  build-and-deploy:
+    name: Build Web & Deploy Docker Stack
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Guard deployment secrets
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+        run: |
+          if [ -z "$VPS_HOST" ] || [ -z "$VPS_SSH_PRIVATE_KEY" ]; then
+            echo "VPS_HOST or VPS_SSH_PRIVATE_KEY secret not set — skipping VPS deployment."
+            exit 0
+          fi
+          echo "DEPLOY_ENABLED=true" >> "$GITHUB_ENV"
+
+      - name: Set up Flutter
+        if: env.DEPLOY_ENABLED == 'true'
+        uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          cache: true
+
+      - name: Build master_app Web release
+        if: env.DEPLOY_ENABLED == 'true'
+        run: |
+          flutter config --no-analytics
+          (cd ui/shamiit_core && flutter pub get)
+          (cd ui/master_app && flutter pub get && flutter build web --release --base-href=/ --no-tree-shake-icons)
+          mkdir -p volumes/web
+          cp -r ui/master_app/build/web/* volumes/web/
+
+      - name: Package repository bundle
+        if: env.DEPLOY_ENABLED == 'true'
+        run: |
+          zip -q -r master_bundle.zip . -x "*.git*" "*.github*" "ui/master_app/.dart_tool/*" "ui/shamiit_core/.dart_tool/*" "ui/master_app/build/*" "scratch/*" "*.env"
+
+      - name: Start SSH Agent & Configure Known Hosts
+        if: env.DEPLOY_ENABLED == 'true'
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+
+      - name: Upload & Deploy on VPS
+        if: env.DEPLOY_ENABLED == 'true'
+        run: |
+          mkdir -p ~/.ssh
+          ssh-keyscan -H "${{ secrets.VPS_HOST }}" >> ~/.ssh/known_hosts
+          ssh root@${{ secrets.VPS_HOST }} "mkdir -p /root/shamiit-master/volumes/web /root/shamiit-master/volumes/uploads /root/shamiit-master/volumes/snippets /root/shamiit-master/volumes/functions"
+          cat master_bundle.zip | ssh root@${{ secrets.VPS_HOST }} "cat > /root/shamiit-master/master_bundle.zip"
+          ssh root@${{ secrets.VPS_HOST }} '
+            set -e
+            cd /root/shamiit-master
+            unzip -q -o master_bundle.zip
+            rm -f master_bundle.zip
+            find /root/shamiit-master -type f -name "*.sh" -exec chmod +x {} +
+            find /root/shamiit-master -type f \( -name "*.sh" -o -name "*.sql" -o -name "*.conf" -o -name "*.yml" \) -exec sed -i "s/\r$//" {} +
+            if [ ! -f .env ]; then
+              cp .env.example .env
+            fi
+            docker compose up -d --build --remove-orphans
+            for i in $(seq 1 36); do
+              if docker exec shamiit-master-api curl -fsS --max-time 3 http://127.0.0.1:8000/health >/dev/null 2>&1; then
+                echo "shamiit-master-api healthy"
+                break
+              fi
+              sleep 3
+            done
+            docker compose restart master-nginx
+            curl -fsS --max-time 5 http://127.0.0.1:9080/health
+          '

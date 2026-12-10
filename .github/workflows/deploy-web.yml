@@ -1,0 +1,56 @@
+name: Deploy Master Web Bundle
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "ui/**"
+      - ".github/workflows/deploy-web.yml"
+  workflow_dispatch:
+
+jobs:
+  deploy-web:
+    name: Build & Rsync Master Web UI
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Guard deployment secrets
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+        run: |
+          if [ -z "$VPS_HOST" ] || [ -z "$VPS_SSH_PRIVATE_KEY" ]; then
+            echo "VPS secrets not configured — skipping remote rsync."
+            exit 0
+          fi
+          echo "DEPLOY_ENABLED=true" >> "$GITHUB_ENV"
+
+      - name: Set up Flutter
+        if: env.DEPLOY_ENABLED == 'true'
+        uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          cache: true
+
+      - name: Build Master Flutter Web
+        if: env.DEPLOY_ENABLED == 'true'
+        run: |
+          flutter config --no-analytics
+          (cd ui/shamiit_core && flutter pub get)
+          (cd ui/master_app && flutter pub get && flutter build web --release --base-href=/ --no-tree-shake-icons)
+
+      - name: Start SSH Agent
+        if: env.DEPLOY_ENABLED == 'true'
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+
+      - name: Sync Web Assets & Reload Nginx
+        if: env.DEPLOY_ENABLED == 'true'
+        run: |
+          mkdir -p ~/.ssh
+          ssh-keyscan -H "${{ secrets.VPS_HOST }}" >> ~/.ssh/known_hosts
+          ssh root@${{ secrets.VPS_HOST }} "mkdir -p /root/shamiit-master/volumes/web"
+          rsync -avz --delete ui/master_app/build/web/ root@${{ secrets.VPS_HOST }}:/root/shamiit-master/volumes/web/
+          ssh root@${{ secrets.VPS_HOST }} "docker exec shamiit-master-nginx nginx -s reload >/dev/null 2>&1 || true"

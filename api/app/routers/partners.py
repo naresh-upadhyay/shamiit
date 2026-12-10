@@ -1,0 +1,1024 @@
+"""
+SHAMIIT Master Control Plane — Partners Registry, Billing, Domains, Entitlements, Telemetry & Support Sessions.
+"""
+from __future__ import annotations
+
+import csv
+import hashlib
+import io
+import json
+import re
+import secrets
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional
+
+import httpx
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
+
+from app.core.security import get_current_user, record_audit_log, require_permission
+from app.services.db_pool import exec_one, exec_sql
+
+router = APIRouter(prefix="/api/master", tags=["Master Partner Control Plane"])
+
+_DOMAIN_RE = re.compile(
+    r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$"
+)
+
+
+class PartnerCreateRequest(BaseModel):
+    company_name: str
+    legal_name: Optional[str] = None
+    owner_name: str
+    owner_email: str
+    owner_phone: Optional[str] = ""
+    website: Optional[str] = ""
+    primary_domain: Optional[str] = ""
+    api_endpoint_url: Optional[str] = ""
+    plan_code: str = "growth_partner"
+    billing_cycle: str = "monthly"
+    max_schools_quota: Optional[int] = None
+    max_students_quota: Optional[int] = None
+    revenue_share_pct: Optional[float] = None
+    region: str = "IN-NORTH"
+    country: str = "India"
+    gst_number: Optional[str] = ""
+    send_invite: bool = True
+
+
+class PartnerUpdateRequest(BaseModel):
+    company_name: Optional[str] = None
+    legal_name: Optional[str] = None
+    owner_name: Optional[str] = None
+    owner_phone: Optional[str] = None
+    website: Optional[str] = None
+    primary_domain: Optional[str] = None
+    api_endpoint_url: Optional[str] = None
+    plan_code: Optional[str] = None
+    max_schools_quota: Optional[int] = None
+    max_students_quota: Optional[int] = None
+    revenue_share_pct: Optional[float] = None
+    monthly_base_fee: Optional[float] = None
+    region: Optional[str] = None
+    gst_number: Optional[str] = None
+
+
+class PartnerStatusRequest(BaseModel):
+    action: str  # activate | suspend | reactivate
+    reason: Optional[str] = None
+
+
+class PartnerDomainCreateRequest(BaseModel):
+    partner_id: str
+    domain: str
+    is_primary: bool = True
+    enforce_https: bool = True
+
+
+class PartnerTelemetryIngestRequest(BaseModel):
+    schools_count: int = 0
+    students_count: int = 0
+    active_users: int = 0
+    cpu_pct: float = 0.0
+    memory_pct: float = 0.0
+    api_p95_ms: float = 0.0
+    uptime_pct: float = 99.9
+    reported_version: str = "1.0.0"
+
+
+class EntitlementUpdateRequest(BaseModel):
+    entitlements: List[Dict[str, Any]]
+
+
+class SupportSessionCreateRequest(BaseModel):
+    partner_id: str
+    reason: str
+    duration_minutes: int = 30
+    permissions: List[str] = ["partner.read", "schools.telemetry"]
+
+
+class InvoiceCreateRequest(BaseModel):
+    partner_id: str
+    amount: float
+    tax_rate_pct: float = 18.0
+    notes: Optional[str] = None
+
+
+def _normalize_domain(raw: str) -> str:
+    d = (raw or "").strip().lower()
+    d = re.sub(r"^https?://", "", d)
+    d = d.split("/")[0].split(":")[0].strip(".")
+    return d
+
+
+@router.get("/dashboard")
+async def get_master_dashboard(user: dict = Depends(require_permission("master.dashboard.read"))):
+    stats = await exec_one(
+        """
+        SELECT
+            COUNT(*) FILTER (WHERE deleted_at IS NULL) AS total_partners,
+            COUNT(*) FILTER (WHERE deleted_at IS NULL AND status = 'active') AS active_partners,
+            COUNT(*) FILTER (WHERE deleted_at IS NULL AND status = 'trial') AS trial_partners,
+            COUNT(*) FILTER (WHERE deleted_at IS NULL AND status = 'suspended') AS suspended_partners,
+            COALESCE(SUM(schools_count_reported) FILTER (WHERE deleted_at IS NULL), 0) AS total_schools_managed,
+            COALESCE(SUM(students_count_reported) FILTER (WHERE deleted_at IS NULL), 0) AS total_students_managed,
+            COALESCE(SUM(monthly_base_fee) FILTER (WHERE deleted_at IS NULL AND status IN ('active','trial')), 0) AS mrr_inr,
+            COALESCE(ROUND(AVG(health_score) FILTER (WHERE deleted_at IS NULL), 1), 100.0) AS avg_health_score
+        FROM public.master_partners;
+        """
+    )
+    billing_stats = await exec_one(
+        """
+        SELECT
+            COUNT(*) FILTER (WHERE status = 'paid') AS paid_invoices,
+            COUNT(*) FILTER (WHERE status IN ('issued','overdue')) AS pending_invoices,
+            COALESCE(SUM(total_amount) FILTER (WHERE status = 'paid'), 0) AS collected_revenue,
+            COALESCE(SUM(total_amount) FILTER (WHERE status IN ('issued','overdue')), 0) AS outstanding_revenue
+        FROM public.partner_invoices;
+        """
+    )
+    recent_partners = await exec_sql(
+        """
+        SELECT id::text, partner_code, company_name, owner_name, owner_email, primary_domain,
+               status, plan_code, schools_count_reported, max_schools_quota, monthly_base_fee, health_score, created_at
+        FROM public.master_partners
+        WHERE deleted_at IS NULL
+        ORDER BY created_at DESC
+        LIMIT 8;
+        """
+    )
+    recent_audit = await exec_sql(
+        """
+        SELECT id::text, actor_email, action, resource_type, resource_id, severity, created_at
+        FROM public.master_audit_logs
+        ORDER BY created_at DESC
+        LIMIT 8;
+        """
+    )
+    plan_breakdown = await exec_sql(
+        """
+        SELECT plan_code, COUNT(*) AS partners_count,
+               COALESCE(SUM(monthly_base_fee), 0) AS mrr_inr,
+               COALESCE(SUM(schools_count_reported), 0) AS schools_count
+        FROM public.master_partners
+        WHERE deleted_at IS NULL
+        GROUP BY plan_code
+        ORDER BY mrr_inr DESC;
+        """
+    )
+    monthly_series = await exec_sql(
+        """
+        WITH months AS (
+            SELECT generate_series(
+                date_trunc('month', NOW()) - INTERVAL '5 months',
+                date_trunc('month', NOW()),
+                INTERVAL '1 month'
+            ) AS m
+        )
+        SELECT to_char(months.m, 'Mon YY') AS month,
+               (SELECT COUNT(*) FROM public.master_partners p WHERE p.deleted_at IS NULL AND p.created_at <= months.m + INTERVAL '1 month') AS partners,
+               (SELECT COALESCE(SUM(p.schools_count_reported), 0) FROM public.master_partners p WHERE p.deleted_at IS NULL AND p.created_at <= months.m + INTERVAL '1 month') AS schools,
+               (SELECT COALESCE(SUM(i.total_amount), 0) FROM public.partner_invoices i WHERE date_trunc('month', i.created_at) = months.m) AS invoiced,
+               (SELECT COALESCE(SUM(i.total_amount), 0) FROM public.partner_invoices i WHERE i.status = 'paid' AND date_trunc('month', COALESCE(i.paid_at, i.created_at)) = months.m) AS collected
+        FROM months
+        ORDER BY months.m ASC;
+        """
+    )
+    return {
+        "success": True,
+        "data": {
+            "kpis": {**(stats or {}), **(billing_stats or {})},
+            "recent_partners": recent_partners,
+            "recent_audit": recent_audit,
+            "plan_breakdown": plan_breakdown,
+            "growth_chart": monthly_series,
+            "revenue_chart": monthly_series,
+        },
+    }
+
+
+@router.get("/partners")
+async def list_partners(
+    search: Optional[str] = None,
+    status: Optional[str] = None,
+    plan_code: Optional[str] = None,
+    sort_by: str = Query("created_at"),
+    sort_dir: str = Query("DESC"),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(25, ge=1, le=200),
+    user: dict = Depends(require_permission("master.partners.read")),
+):
+    allowed_sort = {"created_at", "company_name", "partner_code", "monthly_base_fee", "schools_count_reported", "health_score", "status"}
+    col = sort_by if sort_by in allowed_sort else "created_at"
+    direction = "ASC" if sort_dir.upper() == "ASC" else "DESC"
+
+    clauses = ["deleted_at IS NULL"]
+    params: List[Any] = []
+    if status and status.lower() != "all":
+        clauses.append("status = %s")
+        params.append(status.lower())
+    if plan_code and plan_code.lower() != "all":
+        clauses.append("plan_code = %s")
+        params.append(plan_code)
+    if search:
+        like = f"%{search.strip()}%"
+        clauses.append("(company_name ILIKE %s OR partner_code ILIKE %s OR owner_email ILIKE %s OR primary_domain ILIKE %s)")
+        params.extend([like, like, like, like])
+
+    where = " AND ".join(clauses)
+    offset = (page - 1) * page_size
+    total_row = await exec_one(f"SELECT COUNT(*) AS cnt FROM public.master_partners WHERE {where};", tuple(params))
+    rows = await exec_sql(
+        f"""
+        SELECT id::text, partner_code, company_name, legal_name, owner_name, owner_email, owner_phone,
+               website, primary_domain, api_endpoint_url, status, plan_code, billing_cycle,
+               max_schools_quota, max_students_quota, revenue_share_pct, monthly_base_fee,
+               region, country, schools_count_reported, students_count_reported, health_score,
+               last_heartbeat_at, created_at
+        FROM public.master_partners
+        WHERE {where}
+        ORDER BY {col} {direction}
+        LIMIT %s OFFSET %s;
+        """,
+        (*params, page_size, offset),
+    )
+    return {
+        "success": True,
+        "data": {
+            "items": rows,
+            "total": int((total_row or {}).get("cnt") or 0),
+            "page": page,
+            "page_size": page_size,
+        },
+    }
+
+
+@router.get("/partners/export")
+async def export_partners_csv(user: dict = Depends(require_permission("master.partners.read"))):
+    rows = await exec_sql(
+        """
+        SELECT partner_code, company_name, owner_name, owner_email, primary_domain, status,
+               plan_code, max_schools_quota, schools_count_reported, revenue_share_pct, monthly_base_fee, region
+        FROM public.master_partners
+        WHERE deleted_at IS NULL
+        ORDER BY partner_code ASC;
+        """
+    )
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["Code", "Company", "Owner", "Email", "Domain", "Status", "Plan", "SchoolQuota", "SchoolsReported", "RevSharePct", "MonthlyFee", "Region"])
+    for r in rows:
+        writer.writerow([
+            r["partner_code"], r["company_name"], r["owner_name"], r["owner_email"],
+            r["primary_domain"], r["status"], r["plan_code"], r["max_schools_quota"],
+            r["schools_count_reported"], r["revenue_share_pct"], r["monthly_base_fee"], r["region"],
+        ])
+    buf.seek(0)
+    return StreamingResponse(
+        iter([buf.getvalue()]),
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=shamiit_partners.csv"},
+    )
+
+
+@router.post("/partners")
+async def create_partner(
+    body: PartnerCreateRequest,
+    request: Request,
+    user: dict = Depends(require_permission("master.partners.write")),
+):
+    owner_email = body.owner_email.strip().lower()
+    dup = await exec_one(
+        "SELECT id FROM public.master_partners WHERE LOWER(owner_email) = %s AND deleted_at IS NULL;",
+        (owner_email,),
+    )
+    if dup:
+        raise HTTPException(status_code=409, detail="A partner with this owner email already exists")
+
+    domain_clean = _normalize_domain(body.primary_domain or "")
+    if domain_clean:
+        if not _DOMAIN_RE.match(domain_clean):
+            raise HTTPException(status_code=400, detail="Invalid primary_domain format")
+        dom_dup = await exec_one(
+            "SELECT id FROM public.partner_domains WHERE LOWER(domain) = %s;",
+            (domain_clean,),
+        )
+        if dom_dup:
+            raise HTTPException(status_code=409, detail=f"Domain '{domain_clean}' is already bound to another partner")
+
+    plan = await exec_one(
+        "SELECT code, monthly_fee, annual_fee, default_revenue_share_pct, max_schools, max_students FROM public.partner_plans WHERE code = %s;",
+        (body.plan_code,),
+    )
+    max_schools = body.max_schools_quota if body.max_schools_quota is not None else int((plan or {}).get("max_schools", 25))
+    max_students = body.max_students_quota if body.max_students_quota is not None else int((plan or {}).get("max_students", 15000))
+    rev_share = body.revenue_share_pct if body.revenue_share_pct is not None else float((plan or {}).get("default_revenue_share_pct", 15.0))
+    monthly_fee = float((plan or {}).get("monthly_fee", 4999.0))
+
+    raw_api_key = f"shmp_{secrets.token_hex(20)}"
+    key_hash = hashlib.sha256(raw_api_key.encode()).hexdigest()
+    key_prefix = raw_api_key[:14]
+    code = f"PRT-{secrets.token_hex(2).upper()}"
+    init_status = "pending_activation" if body.send_invite else ("trial" if body.billing_cycle == "trial" else "active")
+
+    partner = await exec_one(
+        """
+        INSERT INTO public.master_partners (
+            partner_code, company_name, legal_name, owner_name, owner_email, owner_phone,
+            website, primary_domain, api_endpoint_url, status, plan_code, billing_cycle,
+            max_schools_quota, max_students_quota, revenue_share_pct, monthly_base_fee,
+            region, country, gst_number, api_key_prefix, api_key_hash, created_by
+        ) VALUES (
+            %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+            %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::uuid
+        )
+        RETURNING id::text, partner_code, company_name, owner_name, owner_email, primary_domain, status, plan_code, created_at;
+        """,
+        (
+            code,
+            body.company_name.strip(),
+            (body.legal_name or body.company_name).strip(),
+            body.owner_name.strip(),
+            owner_email,
+            (body.owner_phone or "").strip(),
+            (body.website or "").strip(),
+            domain_clean,
+            (body.api_endpoint_url or "").strip(),
+            init_status,
+            body.plan_code,
+            body.billing_cycle,
+            max_schools,
+            max_students,
+            rev_share,
+            monthly_fee,
+            body.region,
+            body.country,
+            (body.gst_number or "").strip(),
+            key_prefix,
+            key_hash,
+            user["id"],
+        ),
+    )
+
+    if domain_clean:
+        await exec_sql(
+            """
+            INSERT INTO public.partner_domains (partner_id, domain, is_primary, verification_token)
+            VALUES (%s::uuid, %s, TRUE, %s)
+            ON CONFLICT (domain) DO NOTHING;
+            """,
+            (partner["id"], domain_clean, f"shamiit-master-verify={secrets.token_hex(8)}"),
+            fetch=False,
+        )
+
+    await exec_sql(
+        """
+        INSERT INTO public.partner_subscriptions (partner_id, plan_code, status, monthly_fee, revenue_share_pct)
+        VALUES (%s::uuid, %s, %s, %s, %s);
+        """,
+        (partner["id"], body.plan_code, "trial" if body.billing_cycle == "trial" else "active", monthly_fee, rev_share),
+        fetch=False,
+    )
+
+    invite_token = None
+    if body.send_invite:
+        invite_token = secrets.token_urlsafe(24)
+        await exec_sql(
+            """
+            INSERT INTO public.partner_invitations (partner_id, email, full_name, phone, token_hash, expires_at)
+            VALUES (%s::uuid, %s, %s, %s, %s, NOW() + INTERVAL '7 days');
+            """,
+            (
+                partner["id"],
+                owner_email,
+                body.owner_name.strip(),
+                (body.owner_phone or "").strip(),
+                hashlib.sha256(invite_token.encode()).hexdigest(),
+            ),
+            fetch=False,
+        )
+
+    await record_audit_log(
+        actor_id=user["id"],
+        actor_email=user["email"],
+        action="partner_created",
+        resource_type="partner",
+        resource_id=partner["id"],
+        metadata={"company_name": body.company_name, "plan": body.plan_code},
+    )
+    return {
+        "success": True,
+        "data": {
+            **partner,
+            "api_key_once": raw_api_key,
+            "invite_token_once": invite_token,
+        },
+    }
+
+
+@router.get("/partners/{partner_id}")
+async def get_partner_detail(
+    partner_id: str,
+    user: dict = Depends(require_permission("master.partners.read")),
+):
+    partner = await exec_one(
+        """
+        SELECT id::text, partner_code, company_name, legal_name, owner_name, owner_email, owner_phone,
+               website, primary_domain, api_endpoint_url, status, suspension_reason, plan_code,
+               billing_cycle, max_schools_quota, max_students_quota, revenue_share_pct, monthly_base_fee,
+               region, country, gst_number, branding_json, api_key_prefix,
+               schools_count_reported, students_count_reported, active_users_reported,
+               health_score, last_heartbeat_at, created_at, updated_at
+        FROM public.master_partners
+        WHERE id = %s::uuid AND deleted_at IS NULL;
+        """,
+        (partner_id,),
+    )
+    if not partner:
+        raise HTTPException(status_code=404, detail="Partner not found")
+
+    domains = await exec_sql(
+        "SELECT id::text, domain, is_primary, is_active, enforce_https, dns_status, tls_status, verification_token, verified_at, created_at FROM public.partner_domains WHERE partner_id = %s::uuid ORDER BY is_primary DESC, created_at DESC;",
+        (partner_id,),
+    )
+    invoices = await exec_sql(
+        "SELECT id::text, invoice_number, amount, tax_amount, total_amount, status, due_date, paid_at, created_at FROM public.partner_invoices WHERE partner_id = %s::uuid ORDER BY created_at DESC LIMIT 20;",
+        (partner_id,),
+    )
+    entitlements = await exec_sql(
+        "SELECT module_key, enabled, max_seats, updated_at FROM public.partner_module_entitlements WHERE partner_id = %s::uuid ORDER BY module_key;",
+        (partner_id,),
+    )
+    tickets = await exec_sql(
+        "SELECT id::text, ticket_number, subject, priority, status, created_at FROM public.support_tickets WHERE partner_id = %s::uuid ORDER BY created_at DESC LIMIT 15;",
+        (partner_id,),
+    )
+    agreements = await exec_sql(
+        "SELECT id::text, document_type, version, status, signed_by_name, signed_at FROM public.partner_agreements WHERE partner_id = %s::uuid ORDER BY signed_at DESC;",
+        (partner_id,),
+    )
+    telemetry = await exec_sql(
+        "SELECT schools_count, students_count, active_users, cpu_pct, memory_pct, api_p95_ms, uptime_pct, reported_version, created_at FROM public.partner_telemetry_logs WHERE partner_id = %s::uuid ORDER BY created_at DESC LIMIT 15;",
+        (partner_id,),
+    )
+    return {
+        "success": True,
+        "data": {
+            "partner": partner,
+            "domains": domains,
+            "invoices": invoices,
+            "entitlements": entitlements,
+            "tickets": tickets,
+            "agreements": agreements,
+            "telemetry": telemetry,
+        },
+    }
+
+
+@router.put("/partners/{partner_id}")
+async def update_partner(
+    partner_id: str,
+    body: PartnerUpdateRequest,
+    user: dict = Depends(require_permission("master.partners.write")),
+):
+    updated = await exec_one(
+        """
+        UPDATE public.master_partners
+        SET company_name = COALESCE(%s, company_name),
+            legal_name = COALESCE(%s, legal_name),
+            owner_name = COALESCE(%s, owner_name),
+            owner_phone = COALESCE(%s, owner_phone),
+            website = COALESCE(%s, website),
+            primary_domain = COALESCE(%s, primary_domain),
+            api_endpoint_url = COALESCE(%s, api_endpoint_url),
+            plan_code = COALESCE(%s, plan_code),
+            max_schools_quota = COALESCE(%s, max_schools_quota),
+            max_students_quota = COALESCE(%s, max_students_quota),
+            revenue_share_pct = COALESCE(%s, revenue_share_pct),
+            monthly_base_fee = COALESCE(%s, monthly_base_fee),
+            region = COALESCE(%s, region),
+            gst_number = COALESCE(%s, gst_number),
+            updated_at = NOW()
+        WHERE id = %s::uuid AND deleted_at IS NULL
+        RETURNING id::text, partner_code, company_name, status, max_schools_quota, monthly_base_fee;
+        """,
+        (
+            body.company_name,
+            body.legal_name,
+            body.owner_name,
+            body.owner_phone,
+            body.website,
+            _normalize_domain(body.primary_domain) if body.primary_domain is not None else None,
+            body.api_endpoint_url,
+            body.plan_code,
+            body.max_schools_quota,
+            body.max_students_quota,
+            body.revenue_share_pct,
+            body.monthly_base_fee,
+            body.region,
+            body.gst_number,
+            partner_id,
+        ),
+    )
+    if not updated:
+        raise HTTPException(status_code=404, detail="Partner not found")
+    await record_audit_log(
+        actor_id=user["id"],
+        actor_email=user["email"],
+        action="partner_updated",
+        resource_type="partner",
+        resource_id=partner_id,
+    )
+    return {"success": True, "data": updated}
+
+
+@router.post("/partners/{partner_id}/status")
+async def transition_partner_status(
+    partner_id: str,
+    body: PartnerStatusRequest,
+    user: dict = Depends(require_permission("master.partners.write")),
+):
+    act = body.action.strip().lower()
+    if act not in ("activate", "suspend", "reactivate"):
+        raise HTTPException(status_code=400, detail="Unsupported action; expected activate, suspend, or reactivate")
+    new_status = "suspended" if act == "suspend" else "active"
+    updated = await exec_one(
+        """
+        UPDATE public.master_partners
+        SET status = %s,
+            suspension_reason = CASE WHEN %s = 'suspended' THEN %s ELSE NULL END,
+            updated_at = NOW()
+        WHERE id = %s::uuid AND deleted_at IS NULL
+        RETURNING id::text, company_name, status, suspension_reason;
+        """,
+        (new_status, new_status, body.reason or "Suspended by SHAMIIT Owner", partner_id),
+    )
+    if not updated:
+        raise HTTPException(status_code=404, detail="Partner not found")
+    await record_audit_log(
+        actor_id=user["id"],
+        actor_email=user["email"],
+        action=f"partner_{act}",
+        resource_type="partner",
+        resource_id=partner_id,
+        severity="warning" if act == "suspend" else "info",
+        metadata={"reason": body.reason},
+    )
+    return {"success": True, "data": updated}
+
+
+@router.post("/partners/{partner_id}/rotate-key")
+async def rotate_partner_api_key(
+    partner_id: str,
+    user: dict = Depends(require_permission("master.partners.write")),
+):
+    raw_key = f"shmp_{secrets.token_hex(20)}"
+    key_hash = hashlib.sha256(raw_key.encode()).hexdigest()
+    res = await exec_one(
+        """
+        UPDATE public.master_partners
+        SET api_key_prefix = %s, api_key_hash = %s, updated_at = NOW()
+        WHERE id = %s::uuid AND deleted_at IS NULL
+        RETURNING id::text, partner_code, api_key_prefix;
+        """,
+        (raw_key[:14], key_hash, partner_id),
+    )
+    if not res:
+        raise HTTPException(status_code=404, detail="Partner not found")
+    await record_audit_log(
+        actor_id=user["id"],
+        actor_email=user["email"],
+        action="partner_api_key_rotated",
+        resource_type="partner",
+        resource_id=partner_id,
+        severity="warning",
+    )
+    return {"success": True, "data": {**res, "api_key_once": raw_key}}
+
+
+@router.post("/partners/{partner_id}/entitlements")
+async def update_partner_entitlements(
+    partner_id: str,
+    body: EntitlementUpdateRequest,
+    user: dict = Depends(require_permission("master.partners.write")),
+):
+    for item in body.entitlements:
+        mkey = str(item.get("module_key") or "").strip()
+        if not mkey:
+            continue
+        await exec_sql(
+            """
+            INSERT INTO public.partner_module_entitlements (partner_id, module_key, enabled, max_seats, updated_at)
+            VALUES (%s::uuid, %s, %s, %s, NOW())
+            ON CONFLICT (partner_id, module_key) DO UPDATE SET
+                enabled = EXCLUDED.enabled,
+                max_seats = EXCLUDED.max_seats,
+                updated_at = NOW();
+            """,
+            (partner_id, mkey, bool(item.get("enabled", True)), item.get("max_seats")),
+            fetch=False,
+        )
+    return {"success": True, "message": "Partner entitlements saved"}
+
+
+@router.post("/partners/telemetry")
+async def ingest_partner_telemetry(
+    body: PartnerTelemetryIngestRequest,
+    x_partner_key: Optional[str] = Header(None, alias="X-Partner-Key"),
+):
+    if not x_partner_key:
+        raise HTTPException(status_code=401, detail="X-Partner-Key header required")
+    key_hash = hashlib.sha256(x_partner_key.strip().encode()).hexdigest()
+    partner = await exec_one(
+        "SELECT id::text, status, max_schools_quota, max_students_quota FROM public.master_partners WHERE api_key_hash = %s AND deleted_at IS NULL;",
+        (key_hash,),
+    )
+    if not partner:
+        raise HTTPException(status_code=401, detail="Invalid partner API key")
+    if partner["status"] == "suspended":
+        raise HTTPException(status_code=403, detail="Partner is suspended; telemetry intake rejected")
+
+    await exec_sql(
+        """
+        INSERT INTO public.partner_telemetry_logs
+            (partner_id, schools_count, students_count, active_users, cpu_pct, memory_pct, api_p95_ms, uptime_pct, reported_version)
+        VALUES (%s::uuid, %s, %s, %s, %s, %s, %s, %s, %s);
+        """,
+        (
+            partner["id"],
+            body.schools_count,
+            body.students_count,
+            body.active_users,
+            body.cpu_pct,
+            body.memory_pct,
+            body.api_p95_ms,
+            body.uptime_pct,
+            body.reported_version,
+        ),
+        fetch=False,
+    )
+    health = max(40, min(100, int(100 - max(0, body.cpu_pct - 75) - max(0, body.memory_pct - 80))))
+    await exec_sql(
+        """
+        UPDATE public.master_partners
+        SET schools_count_reported = %s,
+            students_count_reported = %s,
+            active_users_reported = %s,
+            health_score = %s,
+            last_heartbeat_at = NOW(),
+            updated_at = NOW()
+        WHERE id = %s::uuid;
+        """,
+        (body.schools_count, body.students_count, body.active_users, health, partner["id"]),
+        fetch=False,
+    )
+    return {
+        "success": True,
+        "data": {
+            "partner_id": partner["id"],
+            "quota_schools_remaining": max(0, partner["max_schools_quota"] - body.schools_count),
+            "quota_students_remaining": max(0, partner["max_students_quota"] - body.students_count),
+            "health_score": health,
+        },
+    }
+
+
+@router.get("/domains")
+async def list_partner_domains(
+    partner_id: Optional[str] = None,
+    user: dict = Depends(require_permission("master.domains.manage")),
+):
+    where = "WHERE d.partner_id = %s::uuid" if partner_id else ""
+    params = (partner_id,) if partner_id else ()
+    domains = await exec_sql(
+        f"""
+        SELECT d.id::text, d.partner_id::text, p.company_name AS partner_name, p.partner_code,
+               d.domain, d.portal_role, d.is_primary, d.is_active, d.enforce_https,
+               d.dns_status, d.tls_status, d.verification_token, d.verified_at, d.created_at
+        FROM public.partner_domains d
+        JOIN public.master_partners p ON p.id = d.partner_id
+        {where}
+        ORDER BY d.created_at DESC;
+        """,
+        params,
+    )
+    partners = await exec_sql(
+        "SELECT id::text, company_name, partner_code, status FROM public.master_partners WHERE deleted_at IS NULL ORDER BY company_name;"
+    )
+    return {"success": True, "data": {"domains": domains, "partners": partners}}
+
+
+@router.post("/domains")
+async def bind_partner_domain(
+    body: PartnerDomainCreateRequest,
+    user: dict = Depends(require_permission("master.domains.manage")),
+):
+    dom = _normalize_domain(body.domain)
+    if not dom or not _DOMAIN_RE.match(dom):
+        raise HTTPException(status_code=400, detail="Valid hostname required (e.g. partners.acme.com)")
+    if dom in ("shamiit.com", "www.shamiit.com", "master.shamiit.com", "localhost"):
+        raise HTTPException(status_code=400, detail="Reserved SHAMIIT Master domain cannot be bound to a partner")
+    dup = await exec_one("SELECT id FROM public.partner_domains WHERE LOWER(domain) = %s;", (dom,))
+    if dup:
+        raise HTTPException(status_code=409, detail="Domain is already bound")
+
+    vtoken = f"shamiit-master-verify={secrets.token_hex(8)}"
+    is_apex = dom.count(".") == 1
+    instructions = {
+        "is_apex": is_apex,
+        "records": [
+            {"type": "A" if is_apex else "CNAME", "name": "@" if is_apex else dom.split(".")[0], "value": "edge.shamiit.com" if not is_apex else "187.127.158.6", "ttl": "300"},
+            {"type": "TXT", "name": f"_shamiit-verify.{dom}", "value": vtoken, "ttl": "300"},
+        ],
+    }
+    row = await exec_one(
+        """
+        INSERT INTO public.partner_domains (partner_id, domain, is_primary, enforce_https, verification_token, dns_instructions)
+        VALUES (%s::uuid, %s, %s, %s, %s, %s::jsonb)
+        RETURNING id::text, partner_id::text, domain, dns_status, tls_status, verification_token, dns_instructions;
+        """,
+        (body.partner_id, dom, body.is_primary, body.enforce_https, vtoken, json.dumps(instructions)),
+    )
+    return {"success": True, "data": row}
+
+
+@router.delete("/domains/{domain_id}")
+async def delete_partner_domain(
+    domain_id: str,
+    user: dict = Depends(require_permission("master.domains.manage")),
+):
+    await exec_sql("DELETE FROM public.partner_domains WHERE id = %s::uuid;", (domain_id,), fetch=False)
+    return {"success": True}
+
+
+@router.get("/billing")
+async def get_partner_billing(user: dict = Depends(require_permission("master.billing.read"))):
+    plans = await exec_sql("SELECT id::text, code, name, description, monthly_fee, annual_fee, default_revenue_share_pct, max_schools, max_students, features, is_active FROM public.partner_plans ORDER BY monthly_fee ASC;")
+    subs = await exec_sql(
+        """
+        SELECT s.id::text, s.partner_id::text, p.company_name AS partner_name, p.partner_code,
+               s.plan_code, s.status, s.monthly_fee, s.revenue_share_pct, s.current_period_end, s.auto_renew
+        FROM public.partner_subscriptions s
+        JOIN public.master_partners p ON p.id = s.partner_id
+        ORDER BY s.created_at DESC;
+        """
+    )
+    invoices = await exec_sql(
+        """
+        SELECT i.id::text, i.invoice_number, i.partner_id::text, p.company_name AS partner_name,
+               i.amount, i.tax_amount, i.total_amount, i.currency, i.status, i.due_date, i.paid_at, i.created_at
+        FROM public.partner_invoices i
+        JOIN public.master_partners p ON p.id = i.partner_id
+        ORDER BY i.created_at DESC;
+        """
+    )
+    return {"success": True, "data": {"plans": plans, "subscriptions": subs, "invoices": invoices}}
+
+
+@router.post("/billing/invoices")
+async def issue_partner_invoice(
+    body: InvoiceCreateRequest,
+    user: dict = Depends(require_permission("master.billing.write")),
+):
+    if body.amount <= 0:
+        raise HTTPException(status_code=400, detail="Invoice amount must be positive")
+    tax = round(body.amount * (body.tax_rate_pct / 100.0), 2)
+    total = round(body.amount + tax, 2)
+    inv_no = f"SHM-INV-{datetime.now(timezone.utc).strftime('%Y%m%d')}-{secrets.token_hex(2).upper()}"
+    row = await exec_one(
+        """
+        INSERT INTO public.partner_invoices (invoice_number, partner_id, amount, tax_amount, total_amount, status, line_items)
+        VALUES (%s, %s::uuid, %s, %s, %s, 'issued', %s::jsonb)
+        RETURNING id::text, invoice_number, amount, tax_amount, total_amount, status, due_date;
+        """,
+        (inv_no, body.partner_id, body.amount, tax, total, json.dumps([{"title": body.notes or "Partner Platform License", "amount": body.amount}])),
+    )
+    return {"success": True, "data": row}
+
+
+@router.post("/billing/invoices/{invoice_id}/mark-paid")
+async def mark_invoice_paid(
+    invoice_id: str,
+    user: dict = Depends(require_permission("master.billing.write")),
+):
+    row = await exec_one(
+        """
+        UPDATE public.partner_invoices
+        SET status = 'paid', paid_at = NOW(), payment_reference = COALESCE(payment_reference, %s)
+        WHERE id = %s::uuid
+        RETURNING id::text, invoice_number, status, paid_at;
+        """,
+        (f"TXN-{secrets.token_hex(4).upper()}", invoice_id),
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Invoice not found")
+    return {"success": True, "data": row}
+
+
+@router.get("/support-sessions")
+async def list_support_sessions(user: dict = Depends(require_permission("master.partners.read"))):
+    rows = await exec_sql(
+        """
+        SELECT s.id::text, s.session_code, s.partner_id::text, p.company_name AS partner_name,
+               u.full_name AS actor_name, s.reason, s.status, s.expires_at, s.created_at
+        FROM public.partner_support_sessions s
+        JOIN public.master_partners p ON p.id = s.partner_id
+        JOIN public.master_users u ON u.id = s.actor_id
+        ORDER BY s.created_at DESC
+        LIMIT 50;
+        """
+    )
+    return {"success": True, "data": rows}
+
+
+@router.post("/support-sessions")
+async def create_support_session(
+    body: SupportSessionCreateRequest,
+    user: dict = Depends(require_permission("master.partners.write")),
+):
+    code = f"MSUP-{secrets.token_hex(3).upper()}"
+    row = await exec_one(
+        """
+        INSERT INTO public.partner_support_sessions (session_code, partner_id, actor_id, reason, permissions, expires_at)
+        VALUES (%s, %s::uuid, %s::uuid, %s, %s::jsonb, NOW() + (%s || ' minutes')::interval)
+        RETURNING id::text, session_code, partner_id::text, status, expires_at;
+        """,
+        (code, body.partner_id, user["id"], body.reason.strip(), json.dumps(body.permissions), max(5, min(180, body.duration_minutes))),
+    )
+    await record_audit_log(
+        actor_id=user["id"],
+        actor_email=user["email"],
+        action="support_session_started",
+        resource_type="partner_support_session",
+        resource_id=row["id"],
+        metadata={"partner_id": body.partner_id, "reason": body.reason},
+    )
+    return {"success": True, "data": row}
+
+
+@router.post("/support-sessions/{session_id}/end")
+async def end_support_session(
+    session_id: str,
+    user: dict = Depends(require_permission("master.partners.write")),
+):
+    await exec_sql(
+        "UPDATE public.partner_support_sessions SET status = 'ended', ended_at = NOW() WHERE id = %s::uuid;",
+        (session_id,),
+        fetch=False,
+    )
+    return {"success": True}
+
+
+@router.get("/analytics")
+async def get_master_analytics(
+    days: int = Query(90, ge=7, le=365),
+    user: dict = Depends(require_permission("master.dashboard.read")),
+):
+    kpis = await exec_one(
+        """
+        SELECT
+            COUNT(*) FILTER (WHERE deleted_at IS NULL) AS total_partners,
+            COUNT(*) FILTER (WHERE deleted_at IS NULL AND status = 'active') AS active_partners,
+            COUNT(*) FILTER (WHERE deleted_at IS NULL AND status = 'trial') AS trial_partners,
+            COALESCE(SUM(monthly_base_fee) FILTER (WHERE deleted_at IS NULL AND status IN ('active','trial')), 0) AS mrr_inr,
+            COALESCE(ROUND(AVG(monthly_base_fee) FILTER (WHERE deleted_at IS NULL AND status = 'active'), 2), 0) AS arpu_inr,
+            COALESCE(SUM(schools_count_reported) FILTER (WHERE deleted_at IS NULL), 0) AS total_schools,
+            COALESCE(SUM(students_count_reported) FILTER (WHERE deleted_at IS NULL), 0) AS total_students,
+            COALESCE(ROUND(AVG(health_score) FILTER (WHERE deleted_at IS NULL), 1), 100.0) AS avg_health_score
+        FROM public.master_partners;
+        """
+    )
+    monthly = await exec_sql(
+        """
+        WITH months AS (
+            SELECT generate_series(
+                date_trunc('month', NOW()) - INTERVAL '5 months',
+                date_trunc('month', NOW()),
+                INTERVAL '1 month'
+            ) AS m
+        )
+        SELECT to_char(months.m, 'Mon YY') AS month,
+               (SELECT COALESCE(SUM(p.monthly_base_fee), 0) FROM public.master_partners p WHERE p.deleted_at IS NULL AND p.status IN ('active','trial') AND p.created_at <= months.m + INTERVAL '1 month') AS mrr_run_rate,
+               (SELECT COALESCE(SUM(i.total_amount), 0) FROM public.partner_invoices i WHERE i.status = 'paid' AND date_trunc('month', COALESCE(i.paid_at, i.created_at)) = months.m) AS collected_cash,
+               (SELECT COUNT(*) FROM public.master_partners p WHERE p.deleted_at IS NULL AND p.created_at <= months.m + INTERVAL '1 month') AS partners,
+               (SELECT COALESCE(SUM(p.schools_count_reported), 0) FROM public.master_partners p WHERE p.deleted_at IS NULL AND p.created_at <= months.m + INTERVAL '1 month') AS schools
+        FROM months
+        ORDER BY months.m ASC;
+        """
+    )
+    plan_mix = await exec_sql(
+        """
+        SELECT plan_code, COUNT(*) AS partners,
+               COALESCE(SUM(monthly_base_fee), 0) AS mrr_inr,
+               COALESCE(SUM(schools_count_reported), 0) AS schools
+        FROM public.master_partners
+        WHERE deleted_at IS NULL
+        GROUP BY plan_code ORDER BY mrr_inr DESC;
+        """
+    )
+    regional = await exec_sql(
+        """
+        SELECT region, COUNT(*) AS partners,
+               COALESCE(SUM(schools_count_reported), 0) AS schools,
+               COALESCE(SUM(students_count_reported), 0) AS students,
+               COALESCE(SUM(monthly_base_fee), 0) AS mrr_inr
+        FROM public.master_partners
+        WHERE deleted_at IS NULL
+        GROUP BY region ORDER BY schools DESC;
+        """
+    )
+    entitlements = await exec_sql(
+        """
+        SELECT module_key,
+               COUNT(*) FILTER (WHERE enabled = TRUE) AS enabled_partners,
+               COUNT(*) AS total_rows
+        FROM public.partner_module_entitlements
+        GROUP BY module_key ORDER BY enabled_partners DESC;
+        """
+    )
+    top_partners = await exec_sql(
+        """
+        SELECT id::text, partner_code, company_name, plan_code, status, region,
+               schools_count_reported, max_schools_quota, students_count_reported,
+               monthly_base_fee, revenue_share_pct, health_score
+        FROM public.master_partners
+        WHERE deleted_at IS NULL
+        ORDER BY schools_count_reported DESC, monthly_base_fee DESC
+        LIMIT 20;
+        """
+    )
+    return {
+        "success": True,
+        "data": {
+            "window_days": days,
+            "kpis": kpis or {},
+            "monthly_series": monthly,
+            "plan_mix": plan_mix,
+            "regional_distribution": regional,
+            "entitlement_adoption": entitlements,
+            "top_partners": top_partners,
+        },
+    }
+
+
+@router.get("/compliance")
+async def get_master_compliance(user: dict = Depends(require_permission("master.partners.read"))):
+    agreements = await exec_sql(
+        """
+        SELECT a.id::text, a.partner_id::text, p.company_name AS partner_name, p.partner_code,
+               a.document_type, a.version, a.status, a.signed_by_name, a.signed_at
+        FROM public.partner_agreements a
+        JOIN public.master_partners p ON p.id = a.partner_id
+        ORDER BY a.signed_at DESC;
+        """
+    )
+    partners_status = await exec_sql(
+        """
+        SELECT p.id::text, p.partner_code, p.company_name, p.country, p.region, p.gst_number, p.status,
+               COUNT(a.id) AS signed_agreements
+        FROM public.master_partners p
+        LEFT JOIN public.partner_agreements a ON a.partner_id = p.id
+        WHERE p.deleted_at IS NULL
+        GROUP BY p.id
+        ORDER BY p.company_name;
+        """
+    )
+    return {
+        "success": True,
+        "data": {
+            "agreements": agreements,
+            "partner_compliance": partners_status,
+            "policies": [
+                {"code": "DPDP-2023", "title": "DPDP Act India Partner Data Processing Policy", "status": "enforced", "retention_days": 2555},
+                {"code": "SOC2-AUDIT", "title": "Immutable Owner & API Key Audit Trail", "status": "enforced", "retention_days": 1825},
+                {"code": "TLS-STRICT", "title": "Mandatory HTTPS & HSTS on Custom Partner Domains", "status": "enforced", "retention_days": 365},
+            ],
+        },
+    }
+
+
+@router.get("/backups")
+async def get_master_backups(user: dict = Depends(require_permission("master.infra.read"))):
+    db_info = await exec_one(
+        "SELECT pg_size_pretty(pg_database_size(current_database())) AS db_size, pg_database_size(current_database()) AS db_bytes;"
+    )
+    table_stats = await exec_sql(
+        """
+        SELECT relname AS table_name,
+               n_live_tup AS row_count,
+               pg_size_pretty(pg_total_relation_size(relid)) AS table_size
+        FROM pg_stat_user_tables
+        WHERE schemaname = 'public'
+        ORDER BY n_live_tup DESC, relname ASC
+        LIMIT 20;
+        """
+    )
+    return {
+        "success": True,
+        "data": {
+            "database": db_info or {},
+            "tables": table_stats,
+            "storage_backend": "Supabase PostgreSQL 15 + Supabase Storage API",
+        },
+    }

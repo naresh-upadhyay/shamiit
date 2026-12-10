@@ -1,0 +1,119 @@
+"""
+My Profile, Appearance Preferences (Light/Dark Theme & Accent Color) & Password Change.
+"""
+from __future__ import annotations
+
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+
+from app.core.security import get_current_user, record_audit_log
+from app.services.db_pool import exec_one, exec_sql
+from app.services.supabase_service import gotrue_update_password
+
+router = APIRouter(prefix="/api/profile", tags=["Profile"])
+
+
+class ProfileUpdateRequest(BaseModel):
+    full_name: Optional[str] = None
+    phone: Optional[str] = None
+    department: Optional[str] = None
+    designation: Optional[str] = None
+    bio: Optional[str] = None
+    timezone: Optional[str] = None
+    language: Optional[str] = None
+    preferred_theme: Optional[str] = None
+    preferred_primary_color: Optional[str] = None
+    city: Optional[str] = None
+    country: Optional[str] = None
+
+
+class PasswordChangeRequest(BaseModel):
+    current_password: str
+    new_password: str
+
+
+@router.get("")
+async def get_profile(user: dict = Depends(get_current_user)):
+    xp = await exec_one(
+        "SELECT total_xp, current_level, streak_days, monthly_xp FROM public.team_xp_profiles WHERE user_id = %s::uuid;",
+        (user["id"],),
+    )
+    return {"success": True, "data": {**user, "xp": xp or {"total_xp": 0, "current_level": 1, "streak_days": 0}}}
+
+
+@router.put("")
+async def update_profile(body: ProfileUpdateRequest, user: dict = Depends(get_current_user)):
+    updated = await exec_one(
+        """
+        UPDATE public.master_users
+        SET full_name = COALESCE(%s, full_name),
+            phone = COALESCE(%s, phone),
+            department = COALESCE(%s, department),
+            designation = COALESCE(%s, designation),
+            bio = COALESCE(%s, bio),
+            timezone = COALESCE(%s, timezone),
+            language = COALESCE(%s, language),
+            preferred_theme = COALESCE(%s, preferred_theme),
+            preferred_primary_color = COALESCE(%s, preferred_primary_color),
+            city = COALESCE(%s, city),
+            country = COALESCE(%s, country),
+            updated_at = NOW()
+        WHERE id = %s::uuid
+        RETURNING id::text, email, full_name, phone, department, designation, bio,
+                  timezone, language, preferred_theme, preferred_primary_color, city, country;
+        """,
+        (
+            body.full_name,
+            body.phone,
+            body.department,
+            body.designation,
+            body.bio,
+            body.timezone,
+            body.language,
+            body.preferred_theme,
+            body.preferred_primary_color,
+            body.city,
+            body.country,
+            user["id"],
+        ),
+    )
+    await record_audit_log(
+        actor_id=user["id"],
+        actor_email=user["email"],
+        action="profile_updated",
+        resource_type="user",
+        resource_id=user["id"],
+    )
+    return {"success": True, "data": updated}
+
+
+@router.post("/password")
+async def change_password(body: PasswordChangeRequest, user: dict = Depends(get_current_user)):
+    if len(body.new_password) < 8:
+        raise HTTPException(status_code=400, detail="New password must be at least 8 characters")
+    chk = await exec_one(
+        "SELECT (password_hash = crypt(%s, password_hash)) AS ok FROM public.master_users WHERE id = %s::uuid;",
+        (body.current_password, user["id"]),
+    )
+    if not chk or not chk["ok"]:
+        raise HTTPException(status_code=400, detail="Current password is incorrect")
+
+    await exec_sql(
+        "UPDATE public.master_users SET password_hash = crypt(%s, gen_salt('bf')), updated_at = NOW() WHERE id = %s::uuid;",
+        (body.new_password, user["id"]),
+        fetch=False,
+    )
+    u_row = await exec_one("SELECT auth_user_id::text FROM public.master_users WHERE id = %s::uuid;", (user["id"],))
+    if u_row and u_row.get("auth_user_id"):
+        await gotrue_update_password(u_row["auth_user_id"], body.new_password)
+    await record_audit_log(
+        actor_id=user["id"],
+        actor_email=user["email"],
+        action="password_changed",
+        resource_type="user",
+        resource_id=user["id"],
+        severity="warning",
+    )
+    return {"success": True, "message": "Password updated"}

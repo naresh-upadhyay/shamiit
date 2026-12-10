@@ -1,0 +1,380 @@
+import base64
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import struct
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+os.environ["TESTING"] = "1"
+from app.main import app  # noqa: E402
+
+
+def _totp_now(secret: str) -> str:
+    padded = secret.strip().upper()
+    padded += "=" * ((8 - len(padded) % 8) % 8)
+    key = base64.b32decode(padded)
+    counter = int(time.time() // 30)
+    msg = struct.pack(">Q", counter)
+    digest = hmac.new(key, msg, hashlib.sha1).digest()
+    pos = digest[-1] & 0x0F
+    truncated = struct.unpack(">I", digest[pos : pos + 4])[0] & 0x7FFFFFFF
+    return f"{truncated % 1000000:06d}"
+
+
+def _login(client: TestClient, email: str, password: str) -> dict:
+    r = client.post("/api/auth/login", json={"email": email, "password": password})
+    assert r.status_code == 200, r.text
+    return r.json()["data"]
+
+
+def test_public_endpoints_and_security_boundaries():
+    with TestClient(app) as client:
+        assert client.get("/health").json()["status"] == "healthy"
+        pub = client.get("/api/public/overview")
+        assert pub.status_code == 200 and len(pub.json()["data"]["plans"]) >= 3
+
+        # Unauthenticated blocked
+        assert client.get("/api/master/partners").status_code == 401
+        # Bad password
+        assert (
+            client.post(
+                "/api/auth/login",
+                json={"email": "owner@shamiit.com", "password": "WrongPassword!"},
+            ).status_code
+            == 401
+        )
+
+        # Contact + Public Live Chat
+        c = client.post(
+            "/api/public/contact",
+            json={
+                "full_name": "E2E Inquiry",
+                "email": f"inq_{secrets.token_hex(3)}@example.com",
+                "company_name": "Horizon Ed",
+                "message": "Interested in Enterprise Partner plan",
+            },
+        )
+        assert c.status_code == 200
+        chat = client.post(
+            "/api/public/live-chat",
+            json={"visitor_name": "Maya", "message": "Tell me about partner pricing"},
+        )
+        assert chat.status_code == 200 and chat.json()["data"]["conversation_id"]
+
+
+def test_rbac_isolation_and_mfa_flow():
+    with TestClient(app) as client:
+        ops_auth = _login(client, "ops@shamiit.com", "ShamiitOps#2026!")
+        ops_hdr = {"Authorization": f"Bearer {ops_auth['token']}"}
+        # Partner Success Manager can read partners, but CANNOT manage Vault / Roles / Config
+        assert client.get("/api/master/partners", headers=ops_hdr).status_code == 200
+        assert client.get("/api/vault", headers=ops_hdr).status_code == 403
+        assert client.get("/api/roles", headers=ops_hdr).status_code == 403
+        assert (
+            client.put("/api/config", headers=ops_hdr, json={"maintenance_mode": True}).status_code
+            == 403
+        )
+
+        # Owner MFA setup -> enforce -> TOTP challenge -> verify -> disable
+        owner_auth = _login(client, "owner@shamiit.com", "ShamiitOwner#2026!")
+        owner_hdr = {"Authorization": f"Bearer {owner_auth['token']}"}
+        setup = client.post("/api/auth/mfa/setup", headers=owner_hdr).json()["data"]
+        secret = setup["secret"]
+        conf = client.post(
+            "/api/auth/mfa/confirm",
+            headers=owner_hdr,
+            json={"secret": secret, "code": _totp_now(secret)},
+        )
+        assert conf.status_code == 200 and len(conf.json()["data"]["backup_codes"]) == 6
+
+        chal = _login(client, "owner@shamiit.com", "ShamiitOwner#2026!")
+        assert chal["mfa_required"] is True
+        verified = client.post(
+            "/api/auth/mfa-verify",
+            json={"mfa_token": chal["mfa_token"], "code": _totp_now(secret)},
+        )
+        assert verified.status_code == 200 and verified.json()["data"]["token"]
+
+        assert client.post("/api/auth/mfa/disable", headers=owner_hdr).status_code == 200
+
+
+def test_partner_lifecycle_domains_billing_and_telemetry_e2e():
+    with TestClient(app) as client:
+        owner = _login(client, "owner@shamiit.com", "ShamiitOwner#2026!")
+        hdr = {"Authorization": f"Bearer {owner['token']}"}
+        slug = secrets.token_hex(3)
+        dom = f"partners.{slug}.org"
+        email = f"owner.{slug}@partner-e2e.org"
+
+        created = client.post(
+            "/api/master/partners",
+            headers=hdr,
+            json={
+                "company_name": f"E2E Partner {slug}",
+                "owner_name": "E2E Director",
+                "owner_email": email,
+                "primary_domain": dom,
+                "plan_code": "growth_partner",
+                "max_schools_quota": 30,
+                "send_invite": True,
+            },
+        )
+        assert created.status_code == 200, created.text
+        pdata = created.json()["data"]
+        pid = pdata["id"]
+        api_key = pdata["api_key_once"]
+        inv_tok = pdata["invite_token_once"]
+        assert pdata["status"] == "pending_activation"
+
+        # Duplicate email -> 409; Reserved domain -> 400; Duplicate domain -> 409
+        assert (
+            client.post(
+                "/api/master/partners",
+                headers=hdr,
+                json={"company_name": "Dup", "owner_name": "X", "owner_email": email},
+            ).status_code
+            == 409
+        )
+        assert (
+            client.post(
+                "/api/master/domains",
+                headers=hdr,
+                json={"partner_id": pid, "domain": "shamiit.com"},
+            ).status_code
+            == 400
+        )
+        assert (
+            client.post(
+                "/api/master/domains",
+                headers=hdr,
+                json={"partner_id": pid, "domain": dom},
+            ).status_code
+            == 409
+        )
+
+        # Invite lookup & activation
+        assert client.get(f"/api/auth/activate-partner/{inv_tok}").status_code == 200
+        acc = client.post("/api/auth/activate-partner", json={"token": inv_tok})
+        assert acc.status_code == 200
+
+        # Telemetry with bad key -> 401; valid key -> 200 updates counts
+        assert (
+            client.post(
+                "/api/master/partners/telemetry",
+                headers={"X-Partner-Key": "invalid_key"},
+                json={"schools_count": 5},
+            ).status_code
+            == 401
+        )
+        tel = client.post(
+            "/api/master/partners/telemetry",
+            headers={"X-Partner-Key": api_key},
+            json={"schools_count": 7, "students_count": 1400, "active_users": 210, "cpu_pct": 24.5},
+        )
+        assert tel.status_code == 200 and tel.json()["data"]["quota_schools_remaining"] == 23
+
+        # Suspend blocks telemetry -> 403; Reactivate restores -> 200
+        assert (
+            client.post(
+                f"/api/master/partners/{pid}/status",
+                headers=hdr,
+                json={"action": "suspend", "reason": "E2E Hold"},
+            ).status_code
+            == 200
+        )
+        assert (
+            client.post(
+                "/api/master/partners/telemetry",
+                headers={"X-Partner-Key": api_key},
+                json={"schools_count": 8},
+            ).status_code
+            == 403
+        )
+        assert (
+            client.post(
+                f"/api/master/partners/{pid}/status",
+                headers=hdr,
+                json={"action": "reactivate"},
+            ).status_code
+            == 200
+        )
+
+        # Rotate API key invalidates old key
+        rot = client.post(f"/api/master/partners/{pid}/rotate-key", headers=hdr)
+        assert rot.status_code == 200
+        new_key = rot.json()["data"]["api_key_once"]
+        assert (
+            client.post(
+                "/api/master/partners/telemetry",
+                headers={"X-Partner-Key": api_key},
+                json={"schools_count": 8},
+            ).status_code
+            == 401
+        )
+        assert (
+            client.post(
+                "/api/master/partners/telemetry",
+                headers={"X-Partner-Key": new_key},
+                json={"schools_count": 8},
+            ).status_code
+            == 200
+        )
+
+        # Billing invoice issue -> mark paid & CSV export
+        inv = client.post(
+            "/api/master/billing/invoices",
+            headers=hdr,
+            json={"partner_id": pid, "amount": 10000.0},
+        )
+        assert inv.status_code == 200 and inv.json()["data"]["total_amount"] == 11800.0
+        inv_id = inv.json()["data"]["id"]
+        assert client.post(f"/api/master/billing/invoices/{inv_id}/mark-paid", headers=hdr).status_code == 200
+        exp = client.get("/api/master/partners/export", headers=hdr)
+        assert exp.status_code == 200 and "shamiit_partners.csv" in exp.headers.get("content-disposition", "")
+
+
+def test_non_academic_workspace_and_governance_modules():
+    with TestClient(app) as client:
+        owner = _login(client, "owner@shamiit.com", "ShamiitOwner#2026!")
+        hdr = {"Authorization": f"Bearer {owner['token']}"}
+
+        # Profile
+        assert client.put("/api/profile", headers=hdr, json={"preferred_theme": "Light", "bio": "Founder"}).status_code == 200
+
+        # Calendar create & delete
+        ev = client.post(
+            "/api/calendar/events",
+            headers=hdr,
+            json={
+                "title": "E2E Sync",
+                "start_at": "2026-12-15T10:00:00Z",
+                "end_at": "2026-12-15T11:00:00Z",
+            },
+        )
+        assert ev.status_code == 200
+        eid = ev.json()["data"]["id"]
+        assert client.delete(f"/api/calendar/events/{eid}", headers=hdr).status_code == 200
+
+        # Messaging thread & send
+        th = client.post(
+            "/api/messages/threads",
+            headers=hdr,
+            json={"participant_ids": ["20000000-0000-0000-0000-000000000002"], "title": "E2E Chat", "initial_message": "Hello"},
+        )
+        assert th.status_code == 200
+        tid = th.json()["data"]["id"]
+        assert client.post(f"/api/messages/threads/{tid}/send", headers=hdr, json={"content": "Ping"}).status_code == 200
+        assert len(client.get(f"/api/messages/threads/{tid}", headers=hdr).json()["data"]) >= 2
+
+        # AI Chat SSE stream
+        ai = client.post("/api/ai-chat/stream", headers=hdr, json={"prompt": "Give me my partner summary"})
+        assert ai.status_code == 200 and "Partner" in ai.text
+
+        # Work Management & Self-link rejection
+        wi = client.post("/api/work/items", headers=hdr, json={"title": "Verify SSL", "priority": "high"})
+        assert wi.status_code == 200
+        wid = wi.json()["data"]["id"]
+        assert client.patch(f"/api/work/items/{wid}/status?status=in_progress", headers=hdr).status_code == 200
+        assert (
+            client.post(f"/api/work/items/{wid}/links", headers=hdr, json={"target_item_id": wid}).status_code
+            == 400
+        )
+
+        # Leaderboard XP
+        lb = client.get("/api/leaderboard/overview", headers=hdr)
+        assert lb.status_code == 200 and len(lb.json()["data"]["rankings"]) >= 2
+        assert (
+            client.post(
+                "/api/leaderboard/award-xp",
+                headers=hdr,
+                json={"user_id": "20000000-0000-0000-0000-000000000002", "title": "Closed SLA", "xp_delta": 0},
+            ).status_code
+            == 400
+        )
+        assert (
+            client.post(
+                "/api/leaderboard/award-xp",
+                headers=hdr,
+                json={"user_id": "20000000-0000-0000-0000-000000000002", "title": "Closed SLA", "xp_delta": 100},
+            ).status_code
+            == 200
+        )
+
+        # Tickets, Lookups, Vault, Infra, HR
+        assert client.post("/api/tickets", headers=hdr, json={"subject": "Domain check"}).status_code == 200
+        assert client.get("/api/lookups", headers=hdr).status_code == 200
+        v = client.post(
+            "/api/vault",
+            headers=hdr,
+            json={"secret_name": f"RESEND_KEY_{secrets.token_hex(2)}", "secret_value": "re_test_1234567890"},
+        )
+        assert v.status_code == 200 and "re_test_1234567890" not in json.dumps(v.json())
+        infra = client.get("/api/infra/overview", headers=hdr)
+        assert infra.status_code == 200 and infra.json()["data"]["redis"]["healthy"] is True
+        assert client.get("/api/hr/overview", headers=hdr).status_code == 200
+
+
+def test_supabase_auth_db_and_storage_e2e():
+    import httpx
+    from app.config import settings
+
+    with TestClient(app) as client:
+        owner = _login(client, "owner@shamiit.com", "ShamiitOwner#2026!")
+        assert owner.get("auth_provider") == "supabase_gotrue"
+        assert owner.get("supabase_access_token"), "GoTrue access token missing"
+        hdr = {"Authorization": f"Bearer {owner['token']}"}
+
+        # 1. Infra Monitor verifies live Supabase Auth, DB (PostgREST), and Storage containers
+        infra = client.get("/api/infra/overview", headers=hdr).json()["data"]
+        assert infra["supabase"]["auth_healthy"] is True
+        assert infra["supabase"]["rest_healthy"] is True
+        assert infra["supabase"]["storage_healthy"] is True
+
+        # 2. Direct PostgREST DB query through Kong gateway
+        rest_res = httpx.get(
+            f"{settings.SUPABASE_URL.rstrip('/')}/rest/v1/master_partners?select=partner_code,company_name",
+            headers={
+                "apikey": settings.SUPABASE_SERVICE_ROLE_KEY,
+                "Authorization": f"Bearer {settings.SUPABASE_SERVICE_ROLE_KEY}",
+            },
+            timeout=5.0,
+        )
+        assert rest_res.status_code == 200 and len(rest_res.json()) >= 2
+
+        # 3. Supabase File Storage upload -> list -> public URL download -> delete
+        buckets = client.get("/api/storage/buckets", headers=hdr)
+        assert buckets.status_code == 200
+        bucket_names = {b["name"] for b in buckets.json()["data"]}
+        assert {"master-assets", "partner-agreements", "avatars"}.issubset(bucket_names)
+
+        sample_bytes = b"SHAMIIT Master Agreement E2E Test Content"
+        up = client.post(
+            "/api/storage/upload",
+            headers=hdr,
+            data={"bucket": "partner-agreements", "category": "agreement"},
+            files={"file": ("e2e_sla_test.txt", sample_bytes, "text/plain")},
+        )
+        assert up.status_code == 200, up.text
+        file_rec = up.json()["data"]
+        pub_url = file_rec["public_url"]
+
+        dl = httpx.get(f"{settings.SUPABASE_URL.rstrip('/')}{pub_url}", timeout=5.0)
+        assert dl.status_code == 200 and dl.content == sample_bytes
+
+        files_list = client.get("/api/storage/files", headers=hdr)
+        assert any(f["id"] == file_rec["id"] for f in files_list.json()["data"])
+
+        rm = client.delete(f"/api/storage/files/{file_rec['id']}", headers=hdr)
+        assert rm.status_code == 200
+
+        # 4. Advanced Analytics, API Gateway, Compliance & Backups endpoints
+        assert client.get("/api/master/analytics?days=90", headers=hdr).status_code == 200
+        assert client.get("/api/master/api-logs", headers=hdr).status_code == 200
+        assert client.get("/api/master/compliance", headers=hdr).status_code == 200
+        assert client.get("/api/master/backups", headers=hdr).status_code == 200
+

@@ -1,0 +1,365 @@
+"""
+Company Owner & Staff Authentication, TOTP MFA Verification, Session Management & Partner Invitation Activation.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import secrets
+from datetime import datetime, timedelta, timezone
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel
+
+from app.config import settings
+from app.core.security import (
+    create_access_token,
+    decode_token,
+    generate_totp_secret,
+    get_current_user,
+    load_user_permissions,
+    record_audit_log,
+    verify_totp,
+)
+from app.services.db_pool import exec_one, exec_sql
+from app.services.supabase_service import ensure_gotrue_user, gotrue_sign_in
+
+router = APIRouter(prefix="/api/auth", tags=["Authentication"])
+
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+    totp_code: Optional[str] = None
+
+
+class MfaVerifyRequest(BaseModel):
+    mfa_token: str
+    code: str
+
+
+class MfaConfirmRequest(BaseModel):
+    secret: str
+    code: str
+
+
+class PartnerAcceptInviteRequest(BaseModel):
+    token: str
+    owner_name: Optional[str] = None
+    owner_phone: Optional[str] = None
+    primary_domain: Optional[str] = None
+
+
+def _client_ip(request: Request) -> str:
+    fwd = request.headers.get("x-forwarded-for")
+    if fwd:
+        return fwd.split(",")[0].strip()
+    return request.client.host if request.client else "127.0.0.1"
+
+
+async def _issue_session_response(user_row: dict, request: Request, supabase_session: Optional[dict] = None) -> dict:
+    expires_at = datetime.now(timezone.utc) + timedelta(
+        minutes=settings.JWT_EXPIRY_MINUTES
+    )
+    sess = await exec_one(
+        """
+        INSERT INTO public.master_sessions (user_id, user_agent, ip_address, expires_at)
+        VALUES (%s::uuid, %s, %s, %s)
+        RETURNING id::text;
+        """,
+        (
+            user_row["id"],
+            (request.headers.get("user-agent") or "")[:250],
+            _client_ip(request),
+            expires_at,
+        ),
+    )
+    await exec_sql(
+        """
+        UPDATE public.master_users
+        SET last_login_at = NOW(), last_login_ip = %s
+        WHERE id = %s::uuid;
+        """,
+        (_client_ip(request), user_row["id"]),
+        fetch=False,
+    )
+    perms = await load_user_permissions(
+        user_row["id"], user_row.get("role_id"), bool(user_row.get("is_company_owner"))
+    )
+    token = create_access_token(
+        {
+            "sub": user_row["id"],
+            "sid": sess["id"],
+            "email": user_row["email"],
+            "is_company_owner": bool(user_row.get("is_company_owner")),
+        }
+    )
+    await record_audit_log(
+        actor_id=user_row["id"],
+        actor_email=user_row["email"],
+        action="login_success",
+        resource_type="session",
+        resource_id=sess["id"],
+        ip_address=_client_ip(request),
+    )
+    clean_user = {
+        k: v
+        for k, v in user_row.items()
+        if k not in ("password_hash", "mfa_secret", "mfa_backup_codes")
+    }
+    clean_user["session_id"] = sess["id"]
+    clean_user["permissions"] = sorted(perms)
+    return {
+        "success": True,
+        "data": {
+            "token": token,
+            "session_id": sess["id"],
+            "user": clean_user,
+            "permissions": sorted(perms),
+            "is_company_owner": bool(user_row.get("is_company_owner")),
+            "auth_provider": "supabase_gotrue",
+            "supabase_access_token": (supabase_session or {}).get("access_token"),
+        },
+    }
+
+
+@router.post("/login")
+async def login(body: LoginRequest, request: Request):
+    email = body.email.strip().lower()
+    row = await exec_one(
+        """
+        SELECT u.id::text, u.employee_code, u.email, u.password_hash, u.full_name, u.phone,
+               u.avatar_url, u.department, u.designation, u.role_id::text, u.is_company_owner,
+               u.status, u.mfa_enabled, u.mfa_secret, u.mfa_backup_codes,
+               u.bio, u.timezone, u.language, u.preferred_theme, u.preferred_primary_color,
+               r.name AS role_name, r.code AS role_code
+        FROM public.master_users u
+        LEFT JOIN public.master_roles r ON r.id = u.role_id
+        WHERE LOWER(u.email) = %s AND u.deleted_at IS NULL;
+        """,
+        (email,),
+    )
+    if not row:
+        await exec_sql(
+            "INSERT INTO public.master_login_history (email, success, ip_address, user_agent, failure_reason) VALUES (%s, FALSE, %s, %s, %s);",
+            (email, _client_ip(request), (request.headers.get("user-agent") or "")[:200], "user_not_found"),
+            fetch=False,
+        )
+        raise HTTPException(status_code=401, detail="Invalid email or password")
+
+    if row["status"] != "active":
+        raise HTTPException(status_code=403, detail="Account is suspended or inactive")
+
+    # 1. Authenticate against Supabase GoTrue Auth (auto-provisioning GoTrue identity on first login if matched in pgcrypto)
+    supabase_session = await gotrue_sign_in(email, body.password)
+    if not supabase_session:
+        pwd_ok = await exec_one(
+            "SELECT (password_hash = crypt(%s, password_hash)) AS ok FROM public.master_users WHERE id = %s::uuid;",
+            (body.password, row["id"]),
+        )
+        if not pwd_ok or not pwd_ok["ok"]:
+            await exec_sql(
+                "INSERT INTO public.master_login_history (user_id, email, success, ip_address, user_agent, failure_reason) VALUES (%s::uuid, %s, FALSE, %s, %s, %s);",
+                (row["id"], email, _client_ip(request), (request.headers.get("user-agent") or "")[:200], "bad_password"),
+                fetch=False,
+            )
+            raise HTTPException(status_code=401, detail="Invalid email or password")
+        await ensure_gotrue_user(email=email, password=body.password, full_name=row.get("full_name") or "")
+        supabase_session = await gotrue_sign_in(email, body.password)
+        if not supabase_session and os.environ.get("TESTING") != "1":
+            raise HTTPException(status_code=502, detail="Supabase Auth (GoTrue) verification failed")
+
+    if row.get("mfa_enabled") and row.get("mfa_secret"):
+        if not body.totp_code:
+            mfa_token = create_access_token(
+                {"sub": row["id"], "mfa_pending": True}, expires_minutes=10
+            )
+            return {
+                "success": True,
+                "data": {"mfa_required": True, "mfa_token": mfa_token},
+            }
+        if not verify_totp(row["mfa_secret"], body.totp_code):
+            raise HTTPException(status_code=401, detail="Invalid TOTP verification code")
+
+    await exec_sql(
+        "INSERT INTO public.master_login_history (user_id, email, success, ip_address, user_agent) VALUES (%s::uuid, %s, TRUE, %s, %s);",
+        (row["id"], email, _client_ip(request), (request.headers.get("user-agent") or "")[:200]),
+        fetch=False,
+    )
+    return await _issue_session_response(row, request, supabase_session=supabase_session)
+
+
+@router.post("/mfa-verify")
+async def mfa_verify(body: MfaVerifyRequest, request: Request):
+    claims = decode_token(body.mfa_token)
+    if not claims.get("mfa_pending") or not claims.get("sub"):
+        raise HTTPException(status_code=401, detail="Invalid MFA challenge token")
+
+    row = await exec_one(
+        """
+        SELECT u.id::text, u.employee_code, u.email, u.full_name, u.phone, u.avatar_url,
+               u.department, u.designation, u.role_id::text, u.is_company_owner, u.status,
+               u.mfa_enabled, u.mfa_secret, u.mfa_backup_codes,
+               u.preferred_theme, u.preferred_primary_color,
+               r.name AS role_name, r.code AS role_code
+        FROM public.master_users u
+        LEFT JOIN public.master_roles r ON r.id = u.role_id
+        WHERE u.id = %s::uuid AND u.deleted_at IS NULL;
+        """,
+        (claims["sub"],),
+    )
+    if not row or not row.get("mfa_secret"):
+        raise HTTPException(status_code=401, detail="MFA not configured")
+
+    code = body.code.strip()
+    backups = list(row.get("mfa_backup_codes") or [])
+    if verify_totp(row["mfa_secret"], code):
+        return await _issue_session_response(row, request)
+    if code in backups:
+        backups.remove(code)
+        await exec_sql(
+            "UPDATE public.master_users SET mfa_backup_codes = %s::jsonb WHERE id = %s::uuid;",
+            (json.dumps(backups), row["id"]),
+            fetch=False,
+        )
+        return await _issue_session_response(row, request)
+    raise HTTPException(status_code=401, detail="Invalid authenticator or backup code")
+
+
+@router.get("/me")
+async def get_me(user: dict = Depends(get_current_user)):
+    return {"success": True, "data": user}
+
+
+@router.post("/logout")
+async def logout(user: dict = Depends(get_current_user)):
+    await exec_sql(
+        "UPDATE public.master_sessions SET is_revoked = TRUE WHERE id = %s::uuid;",
+        (user["session_id"],),
+        fetch=False,
+    )
+    return {"success": True, "message": "Signed out cleanly"}
+
+
+@router.get("/sessions")
+async def list_sessions(user: dict = Depends(get_current_user)):
+    rows = await exec_sql(
+        """
+        SELECT id::text, user_agent, ip_address, is_revoked, expires_at, last_seen_at, created_at
+        FROM public.master_sessions
+        WHERE user_id = %s::uuid AND is_revoked = FALSE AND expires_at > NOW()
+        ORDER BY last_seen_at DESC;
+        """,
+        (user["id"],),
+    )
+    return {"success": True, "data": rows}
+
+
+@router.delete("/sessions/{session_id}")
+async def revoke_session(session_id: str, user: dict = Depends(get_current_user)):
+    await exec_sql(
+        "UPDATE public.master_sessions SET is_revoked = TRUE WHERE id = %s::uuid AND user_id = %s::uuid;",
+        (session_id, user["id"]),
+        fetch=False,
+    )
+    return {"success": True, "message": "Session revoked"}
+
+
+@router.post("/mfa/setup")
+async def setup_mfa(user: dict = Depends(get_current_user)):
+    secret = generate_totp_secret()
+    uri = f"otpauth://totp/SHAMIIT%20Master:{user['email']}?secret={secret}&issuer=SHAMIIT%20Master"
+    return {"success": True, "data": {"secret": secret, "otpauth_uri": uri}}
+
+
+@router.post("/mfa/confirm")
+async def confirm_mfa(body: MfaConfirmRequest, user: dict = Depends(get_current_user)):
+    if not verify_totp(body.secret, body.code):
+        raise HTTPException(status_code=400, detail="Verification code did not match secret")
+    backups = [secrets.token_hex(4).upper() for _ in range(6)]
+    await exec_sql(
+        """
+        UPDATE public.master_users
+        SET mfa_enabled = TRUE, mfa_secret = %s, mfa_backup_codes = %s::jsonb, updated_at = NOW()
+        WHERE id = %s::uuid;
+        """,
+        (body.secret, json.dumps(backups), user["id"]),
+        fetch=False,
+    )
+    await record_audit_log(
+        actor_id=user["id"],
+        actor_email=user["email"],
+        action="mfa_enabled",
+        resource_type="user",
+        resource_id=user["id"],
+    )
+    return {"success": True, "data": {"backup_codes": backups}}
+
+
+@router.post("/mfa/disable")
+async def disable_mfa(user: dict = Depends(get_current_user)):
+    await exec_sql(
+        "UPDATE public.master_users SET mfa_enabled = FALSE, mfa_secret = NULL, updated_at = NOW() WHERE id = %s::uuid;",
+        (user["id"],),
+        fetch=False,
+    )
+    return {"success": True}
+
+
+@router.get("/activate-partner/{token}")
+async def lookup_partner_invite(token: str):
+    th = hashlib.sha256(token.strip().encode()).hexdigest()
+    row = await exec_one(
+        """
+        SELECT i.id::text, i.email, i.full_name, i.expires_at, i.accepted_at,
+               p.id::text AS partner_id, p.partner_code, p.company_name, p.plan_code, p.primary_domain
+        FROM public.partner_invitations i
+        JOIN public.master_partners p ON p.id = i.partner_id
+        WHERE i.token_hash = %s;
+        """,
+        (th,),
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Invitation token not found")
+    if row["accepted_at"] is not None:
+        raise HTTPException(status_code=400, detail="Invitation already accepted")
+    if row["expires_at"] < datetime.now(timezone.utc):
+        raise HTTPException(status_code=400, detail="Invitation token expired")
+    return {"success": True, "data": row}
+
+
+@router.post("/activate-partner")
+async def accept_partner_invite(body: PartnerAcceptInviteRequest):
+    th = hashlib.sha256(body.token.strip().encode()).hexdigest()
+    row = await exec_one(
+        """
+        SELECT i.id::text, i.partner_id::text, i.expires_at, i.accepted_at
+        FROM public.partner_invitations i
+        WHERE i.token_hash = %s;
+        """,
+        (th,),
+    )
+    if not row or row["accepted_at"] is not None or row["expires_at"] < datetime.now(timezone.utc):
+        raise HTTPException(status_code=400, detail="Invalid or expired invitation token")
+
+    await exec_sql(
+        "UPDATE public.partner_invitations SET accepted_at = NOW() WHERE id = %s::uuid;",
+        (row["id"],),
+        fetch=False,
+    )
+    await exec_sql(
+        """
+        UPDATE public.master_partners
+        SET status = 'active',
+            owner_name = COALESCE(NULLIF(%s, ''), owner_name),
+            owner_phone = COALESCE(NULLIF(%s, ''), owner_phone),
+            primary_domain = COALESCE(NULLIF(%s, ''), primary_domain),
+            updated_at = NOW()
+        WHERE id = %s::uuid;
+        """,
+        (body.owner_name or "", body.owner_phone or "", body.primary_domain or "", row["partner_id"]),
+        fetch=False,
+    )
+    return {"success": True, "message": "Partner activated successfully", "partner_id": row["partner_id"]}

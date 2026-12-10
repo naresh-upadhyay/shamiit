@@ -1,0 +1,215 @@
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../config/master_config.dart';
+import '../services/master_api_service.dart';
+
+class MasterAuthState {
+  final bool isLoading;
+  final bool isAuthenticated;
+  final bool mfaRequired;
+  final String? mfaToken;
+  final String? token;
+  final Map<String, dynamic>? user;
+  final Set<String> permissions;
+  final bool isCompanyOwner;
+  final String? error;
+
+  const MasterAuthState({
+    this.isLoading = false,
+    this.isAuthenticated = false,
+    this.mfaRequired = false,
+    this.mfaToken,
+    this.token,
+    this.user,
+    this.permissions = const {},
+    this.isCompanyOwner = false,
+    this.error,
+  });
+
+  bool hasPermission(String key) {
+    if (isCompanyOwner || permissions.contains('*')) return true;
+    return permissions.contains(key);
+  }
+
+  String get fullName => (user?['full_name'] ?? 'SHAMIIT Owner').toString();
+  String get email => (user?['email'] ?? '').toString();
+  String get designation =>
+      (user?['designation'] ?? (isCompanyOwner ? 'Company Owner' : 'Company Staff'))
+          .toString();
+}
+
+class MasterAuthNotifier extends StateNotifier<MasterAuthState> {
+  MasterAuthNotifier() : super(const MasterAuthState());
+
+  Future<void> restore() async {
+    final prefs = await SharedPreferences.getInstance();
+    final token = prefs.getString(MasterConfig.tokenKey);
+    if (token == null || token.isEmpty) return;
+    try {
+      final res = await MasterApiService().get('/api/auth/me');
+      final u = Map<String, dynamic>.from(res['data'] as Map);
+      final perms = (u['permissions'] as List<dynamic>? ?? [])
+          .map((e) => e.toString())
+          .toSet();
+      state = MasterAuthState(
+        isAuthenticated: true,
+        token: token,
+        user: u,
+        permissions: perms,
+        isCompanyOwner: u['is_company_owner'] == true,
+      );
+    } catch (_) {
+      await prefs.remove(MasterConfig.tokenKey);
+      await prefs.remove(MasterConfig.userKey);
+      state = const MasterAuthState();
+    }
+  }
+
+  Future<bool> login(String email, String password) async {
+    state = const MasterAuthState(isLoading: true);
+    try {
+      final res = await MasterApiService().post('/api/auth/login', {
+        'email': email.trim(),
+        'password': password,
+      });
+      final data = Map<String, dynamic>.from(res['data'] as Map);
+      if (data['mfa_required'] == true) {
+        state = MasterAuthState(
+          mfaRequired: true,
+          mfaToken: data['mfa_token']?.toString(),
+        );
+        return false;
+      }
+      await _persistLogin(data);
+      return true;
+    } catch (e) {
+      state = MasterAuthState(error: e.toString());
+      return false;
+    }
+  }
+
+  Future<bool> verifyMfa(String code) async {
+    final mfaToken = state.mfaToken;
+    if (mfaToken == null) return false;
+    state = MasterAuthState(isLoading: true, mfaRequired: true, mfaToken: mfaToken);
+    try {
+      final res = await MasterApiService().post('/api/auth/mfa-verify', {
+        'mfa_token': mfaToken,
+        'code': code.trim(),
+      });
+      final data = Map<String, dynamic>.from(res['data'] as Map);
+      await _persistLogin(data);
+      return true;
+    } catch (e) {
+      state = MasterAuthState(
+        mfaRequired: true,
+        mfaToken: mfaToken,
+        error: e.toString(),
+      );
+      return false;
+    }
+  }
+
+  void cancelMfa() => state = const MasterAuthState();
+
+  Future<void> _persistLogin(Map<String, dynamic> data) async {
+    final token = data['token']?.toString() ?? '';
+    final user = Map<String, dynamic>.from(data['user'] as Map? ?? {});
+    final perms = (data['permissions'] as List<dynamic>? ?? [])
+        .map((e) => e.toString())
+        .toSet();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(MasterConfig.tokenKey, token);
+    await prefs.setString(MasterConfig.userKey, jsonEncode(user));
+    state = MasterAuthState(
+      isAuthenticated: true,
+      token: token,
+      user: user,
+      permissions: perms,
+      isCompanyOwner: data['is_company_owner'] == true,
+    );
+  }
+
+  void updateUserLocal(Map<String, dynamic> patch) {
+    if (state.user == null) return;
+    final next = {...state.user!, ...patch};
+    state = MasterAuthState(
+      isAuthenticated: state.isAuthenticated,
+      token: state.token,
+      user: next,
+      permissions: state.permissions,
+      isCompanyOwner: state.isCompanyOwner,
+    );
+  }
+
+  Future<void> logout() async {
+    try {
+      if (state.isAuthenticated) {
+        await MasterApiService().post('/api/auth/logout', {});
+      }
+    } catch (_) {}
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(MasterConfig.tokenKey);
+    await prefs.remove(MasterConfig.userKey);
+    state = const MasterAuthState();
+  }
+}
+
+final masterAuthProvider =
+    StateNotifierProvider<MasterAuthNotifier, MasterAuthState>(
+  (_) => MasterAuthNotifier(),
+);
+
+class MasterAppearanceState {
+  final ThemeMode themeMode;
+  final Color primaryColor;
+  const MasterAppearanceState({
+    this.themeMode = ThemeMode.light,
+    this.primaryColor = const Color(0xFF10B981),
+  });
+}
+
+class MasterAppearanceNotifier extends StateNotifier<MasterAppearanceState> {
+  MasterAppearanceNotifier() : super(const MasterAppearanceState());
+
+  Future<void> initialize() async {
+    final prefs = await SharedPreferences.getInstance();
+    final t = prefs.getString(MasterConfig.themeModeKey) ?? 'Light';
+    final hex = prefs.getString(MasterConfig.accentHexKey) ?? '#10B981';
+    state = MasterAppearanceState(
+      themeMode: t.toLowerCase() == 'dark' ? ThemeMode.dark : ThemeMode.light,
+      primaryColor: _parseHex(hex),
+    );
+  }
+
+  Future<void> setAppearance({String? theme, String? colorHex}) async {
+    final prefs = await SharedPreferences.getInstance();
+    var mode = state.themeMode;
+    var color = state.primaryColor;
+    if (theme != null) {
+      await prefs.setString(MasterConfig.themeModeKey, theme);
+      mode = theme.toLowerCase() == 'dark' ? ThemeMode.dark : ThemeMode.light;
+    }
+    if (colorHex != null) {
+      await prefs.setString(MasterConfig.accentHexKey, colorHex);
+      color = _parseHex(colorHex);
+    }
+    state = MasterAppearanceState(themeMode: mode, primaryColor: color);
+  }
+
+  static Color _parseHex(String hex) {
+    final cleaned = hex.replaceAll('#', '').trim();
+    if (cleaned.length == 6) {
+      final val = int.tryParse('FF$cleaned', radix: 16);
+      if (val != null) return Color(val);
+    }
+    return const Color(0xFF10B981);
+  }
+}
+
+final masterAppearanceProvider =
+    StateNotifierProvider<MasterAppearanceNotifier, MasterAppearanceState>(
+  (_) => MasterAppearanceNotifier(),
+);
