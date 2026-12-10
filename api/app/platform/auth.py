@@ -287,6 +287,14 @@ async def platform_logout(request: Request, platform_user: Dict[str, Any] = Depe
                 "%s::UUID, %s::UUID, %s",
                 (str(rows[0]["id"]), platform_user["id"], "User logged out"),
             )
+        try:
+            await exec_sql(
+                "UPDATE public.master_sessions SET is_revoked = TRUE WHERE id = %s::uuid;",
+                (str(jti),),
+                fetch=False,
+            )
+        except Exception:
+            pass
     await record_platform_audit(platform_user, "PLATFORM_LOGOUT", "platform_auth", platform_user["id"], request=request)
     return {"success": True, "message": "Logged out successfully"}
 

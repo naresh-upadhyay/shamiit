@@ -575,9 +575,39 @@ async def compat_announcements_delete(
 # ============================================================================
 # 6. LOOKUP MANAGEMENT COMPAT (LookupManagementScreen + /v1/lookups)
 # ============================================================================
+@router.get("/lookups/code/{key_code}")
 @router.get("/v1-lookups/code/{key_code}")
-async def compat_v1_lookup_code(key_code: str, _: dict = Depends(get_platform_user)):
-    res = await call_sp("fn_platform_get_lookups", "%s, %s::BOOLEAN", (key_code, False)) or {}
+async def compat_v1_lookup_code(
+    key_code: str,
+    include_inactive: bool = Query(False),
+    _: dict = Depends(get_platform_user),
+):
+    from app.services.db_pool import exec_sql
+
+    status_clause = "" if include_inactive else "AND UPPER(COALESCE(lv.status, 'ACTIVE')) = 'ACTIVE'"
+    rows = await exec_sql(
+        f"""
+        SELECT lv.id::text AS id,
+               lv.value_name,
+               lv.value_code,
+               COALESCE(lv.description, '') AS description,
+               COALESCE(lv.sort_order, 0) AS sort_order,
+               COALESCE(lv.status, 'ACTIVE') AS status
+        FROM public.lookup_values lv
+        JOIN public.lookup_keys lk ON lk.id = lv.lookup_key_id
+        WHERE UPPER(lk.key_code) = UPPER(%s)
+          AND lk.deleted_at IS NULL
+          AND lv.deleted_at IS NULL
+          AND (lk.school_id = '00000000-0000-0000-0000-000000000001'::uuid OR lk.school_id IS NULL)
+          {status_clause}
+        ORDER BY COALESCE(lv.sort_order, 0) ASC, lv.value_name ASC;
+        """,
+        (key_code.strip(),),
+    )
+    if rows:
+        return {"success": True, "data": rows}
+
+    res = await call_sp("fn_platform_get_lookups", "%s, %s::BOOLEAN", (key_code, include_inactive)) or {}
     vals = []
     for v in res.get("values") or []:
         vals.append({

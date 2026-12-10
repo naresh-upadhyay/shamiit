@@ -145,12 +145,13 @@ class MasterAuthNotifier extends StateNotifier<MasterAuthState> {
   }
 
   Future<void> logout() async {
+    final prefs = await SharedPreferences.getInstance();
+    final existingToken = prefs.getString(MasterConfig.tokenKey);
     try {
-      if (state.isAuthenticated) {
+      if (state.isAuthenticated && existingToken != null && existingToken.isNotEmpty) {
         await MasterApiService().post('/api/auth/logout', {});
       }
     } catch (_) {}
-    final prefs = await SharedPreferences.getInstance();
     await prefs.remove(MasterConfig.tokenKey);
     await prefs.remove(MasterConfig.userKey);
     state = const MasterAuthState();
