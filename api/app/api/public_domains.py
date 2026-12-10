@@ -1,12 +1,11 @@
 """
-Public Domain Context & Caddy On-Demand TLS Verification Endpoints
-==================================================================
+Public Domain Context, Partner Federation & Caddy On-Demand TLS Endpoints
+=========================================================================
 - GET /api/public/tenant-by-host : Returns branding/context when a request arrives
-  from a registered institute custom domain (used prior to login to brand the portal
-  and enforce school-only login scope).
-- GET /api/public/tls-check : Internal/edge ask endpoint for Caddy `on_demand_tls`
-  to permit TLS certificate issuance ONLY for active registered school domains and
-  configured platform hosts.
+  from a registered Partner or Institute custom domain.
+- GET /api/public/partner-by-host : Partner-specific alias for edu_shamiit_partners.
+- GET /api/public/partner-domains-manifest : Federated manifest for Edge Nginx/Caddy nodes.
+- GET /api/public/tls-check : Caddy `on_demand_tls` ask validation endpoint.
 """
 
 from __future__ import annotations
@@ -16,6 +15,7 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import PlainTextResponse
 
+from app.services.db_pool import call_sp
 from app.services.domain_service import (
     extract_request_hostname,
     is_local_or_ip_host,
@@ -28,6 +28,7 @@ router = APIRouter(prefix="/public", tags=["Public Tenant Domains"])
 
 
 @router.get("/tenant-by-host")
+@router.get("/partner-by-host")
 async def get_tenant_by_host(
     request: Request,
     host: Optional[str] = Query(None, description="Optional explicit hostname override when calling cross-origin"),
@@ -38,6 +39,7 @@ async def get_tenant_by_host(
             "success": True,
             "data": {
                 "is_tenant_domain": False,
+                "is_partner_domain": False,
                 "is_platform_host": True,
                 "host": resolved_host,
                 "source": source,
@@ -50,25 +52,36 @@ async def get_tenant_by_host(
             "success": True,
             "data": {
                 "is_tenant_domain": False,
+                "is_partner_domain": False,
                 "is_platform_host": True,
                 "host": resolved_host,
                 "source": source,
             },
         }
 
+    ptype = tenant.get("portal_type") or "partner"
+    is_partner = bool(tenant.get("is_partner_domain") or ptype in ("partner", "partners_console"))
     return {
         "success": True,
         "data": {
             "is_tenant_domain": True,
+            "is_partner_domain": is_partner,
             "is_platform_host": False,
             "host": tenant.get("domain") or resolved_host,
             "source": source,
             "domain_id": tenant.get("domain_id"),
-            "portal_type": tenant.get("portal_type") or "admin",
+            "portal_type": "partner" if is_partner else ptype,
             "enforce_https": bool(tenant.get("enforce_https", True)),
             "is_active": bool(tenant.get("is_active", True)),
             "dns_status": tenant.get("dns_status") or "pending",
             "tls_status": tenant.get("tls_status") or "pending",
+            "partner_id": tenant.get("partner_id") or tenant.get("school_id"),
+            "partner_code": tenant.get("partner_code") or tenant.get("school_code"),
+            "company_name": tenant.get("company_name") or tenant.get("school_name"),
+            "max_schools_quota": tenant.get("max_schools_quota"),
+            "max_students_quota": tenant.get("max_students_quota"),
+            "revenue_share_pct": tenant.get("revenue_share_pct"),
+            "region": tenant.get("region"),
             "school_id": tenant.get("school_id"),
             "school_name": tenant.get("school_name"),
             "school_code": tenant.get("school_code"),
@@ -83,19 +96,51 @@ async def get_tenant_by_host(
     }
 
 
+@router.get("/partner-domains-manifest")
+async def get_partner_domains_manifest():
+    """
+    Lightweight microservice feed consumed by Edge Proxy / EduSHAMIIT Partner Portal
+    so custom domains registered on shamiit.com activate immediately across nodes.
+    """
+    data = await call_sp("fn_platform_domains_list", "NULL, NULL, NULL", ())
+    domains = []
+    for item in (data or {}).get("domains") or []:
+        if not item.get("is_active", True):
+            continue
+        domains.append({
+            "domain": item.get("domain"),
+            "portal_type": item.get("portal_type") or "partner",
+            "partner_id": item.get("partner_id") or item.get("school_id"),
+            "partner_code": item.get("partner_code") or item.get("school_code"),
+            "company_name": item.get("company_name") or item.get("school_name"),
+            "status": item.get("subscription_status") or "active",
+            "dns_status": item.get("dns_status") or "pending",
+            "tls_status": item.get("tls_status") or "pending",
+            "enforce_https": bool(item.get("enforce_https", True)),
+            "max_schools_quota": item.get("max_schools_quota"),
+        })
+    return {"success": True, "data": {"domains": domains}}
+
+
 @router.get("/tls-check", response_class=PlainTextResponse)
 async def caddy_tls_ask(domain: str = Query(...)):
     """
     Caddy `on_demand_tls` validation endpoint.
-    Returns 200 OK if `domain` is an authorized EduSHAMIIT platform host or active school domain,
-    preventing unauthorized wildcard ACME rate-limit abuse.
+    Returns 200 OK if `domain` is a SHAMIIT host or active registered Partner/School domain.
     """
     clean = normalize_hostname(domain)
     if not clean or is_local_or_ip_host(clean):
         raise HTTPException(status_code=403, detail="TLS disallowed for local/IP host")
 
-    # Always allow configured platform/API hosts & shamiit platform subdomains
-    if is_reserved_platform_host(clean) or clean in ("edu.shamiit.com", "academic.shamiit.com", "eduapi.shamiit.com"):
+    if is_reserved_platform_host(clean) or clean in (
+        "shamiit.com",
+        "www.shamiit.com",
+        "master.shamiit.com",
+        "partners.shamiit.com",
+        "edu.shamiit.com",
+        "academic.shamiit.com",
+        "eduapi.shamiit.com",
+    ):
         return PlainTextResponse("OK", status_code=200)
 
     tenant = await resolve_tenant_by_host(clean)

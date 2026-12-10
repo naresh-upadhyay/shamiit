@@ -315,10 +315,10 @@ class _PlatformDataBackupsScreenState
       onRetry: _load,
       headerWidgets: [
                 PlatformPageHeader(
-                  eyebrow: 'Infrastructure & Governance',
-                  title: 'Data, Storage & Backup Operations',
+                  eyebrow: 'Partner Telemetry & Recovery',
+                  title: 'Partner Data, Storage & Backup Operations',
                   subtitle:
-                      'Quota governance, RPO/RTO disaster recovery drills, DPDP erasure sagas, and multi-tenant RLS isolation.',
+                      'Partner storage quota governance, RPO/RTO disaster recovery drills, DPDP erasure workflows, and multi-tenant RLS isolation.',
                   icon: Icons.storage_rounded,
                   isLoading: _loading || _busyAction,
                   onRefresh: _load,

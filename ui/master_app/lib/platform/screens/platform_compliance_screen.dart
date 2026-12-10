@@ -249,10 +249,10 @@ class _PlatformComplianceScreenState
       onRetry: _load,
       headerWidgets: [
                 PlatformPageHeader(
-                  eyebrow: 'INDIA DPDP ACT 2023 & SAAS GOVERNANCE',
-                  title: 'Legal, Agreements & DPDP Compliance',
+                  eyebrow: 'INDIA DPDP ACT 2023 & PARTNER GOVERNANCE',
+                  title: 'Partner Legal, Agreements & DPDP Compliance',
                   subtitle:
-                      'Clickwrap legal versioning, school compliance coverage, DPDP data rights & verifiable guardian consent, 72-hr DPBI breach SLA, retention, RoPA & sub-processors.',
+                      'Reseller clickwrap versioning, partner compliance coverage, DPDP data rights & verifiable consent, 72-hr DPBI breach SLA, retention, RoPA & sub-processors.',
                   icon: Icons.gavel_rounded,
                   onRefresh: _load,
                   isLoading: _loading,
@@ -337,7 +337,7 @@ class _PlatformComplianceScreenState
         },
         tabs: const [
           PlatformTabItem('Legal Documents & Versions'),
-          PlatformTabItem('School Acceptances'),
+          PlatformTabItem('Partner Acceptances'),
           PlatformTabItem('DPDP & Data Rights'),
           PlatformTabItem('Retention & 72h Breaches'),
           PlatformTabItem('Sub-processors, RoPA & DPO'),

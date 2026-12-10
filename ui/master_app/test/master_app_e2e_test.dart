@@ -15,6 +15,11 @@ import 'package:master_shamiit_com/platform/screens/platform_analytics_screen.da
 import 'package:master_shamiit_com/platform/screens/platform_compliance_screen.dart';
 import 'package:master_shamiit_com/platform/screens/platform_dashboard_screen.dart';
 import 'package:master_shamiit_com/platform/screens/platform_data_backups_screen.dart';
+import 'package:master_shamiit_com/platform/screens/platform_domains_screen.dart';
+import 'package:master_shamiit_com/platform/screens/platform_school_register_screen.dart';
+import 'package:master_shamiit_com/platform/screens/platform_schools_screen.dart';
+import 'package:master_shamiit_com/platform/screens/platform_subscriptions_screen.dart';
+import 'package:master_shamiit_com/platform/screens/platform_support_sessions_screen.dart';
 import 'package:master_shamiit_com/platform/screens/platform_tickets_screen.dart';
 import 'package:master_shamiit_com/admin/tickets/contact_queries_screen.dart';
 import 'package:master_shamiit_com/screens/public/company_home_screen.dart';
@@ -445,6 +450,11 @@ void main() {
     AppConfig.configureForTesting(useLiveApi: false, webSameOrigin: 'http://localhost:9080');
     final screens = <Widget>[
       const PlatformDashboardScreen(),
+      const PlatformSchoolsScreen(),
+      const PlatformSchoolRegisterScreen(),
+      const PlatformDomainsScreen(),
+      const PlatformSubscriptionsScreen(),
+      const PlatformSupportSessionsScreen(),
       const AdminSchoolsScreen(),
       const WorkManagementScreen(initialTabIndex: 0),
       const LeaderboardXpScreen(),

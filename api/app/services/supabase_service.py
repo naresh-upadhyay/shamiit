@@ -182,10 +182,12 @@ async def probe_supabase_health() -> Dict[str, Any]:
         "kong_url": settings.SUPABASE_PUBLIC_URL,
     }
     try:
-        async with httpx.AsyncClient(timeout=3.0) as client:
+        async with httpx.AsyncClient(timeout=6.0) as client:
             r_auth = await client.get(f"{base}/auth/v1/health", headers=_anon_headers())
             result["auth_healthy"] = r_auth.status_code == 200
-            r_rest = await client.get(f"{base}/rest/v1/", headers=_anon_headers())
+            r_rest = await client.get(f"{base}/rest/v1/master_partners?select=id&limit=1", headers=_service_headers())
+            if r_rest.status_code >= 500:
+                r_rest = await client.get(f"{base}/rest/v1/", headers=_anon_headers())
             result["rest_healthy"] = r_rest.status_code in (200, 204)
             r_stor = await client.get(f"{base}/storage/v1/status", headers=_anon_headers())
             result["storage_healthy"] = r_stor.status_code == 200

@@ -153,10 +153,10 @@ class _PlatformUsersScreenState extends ConsumerState<PlatformUsersScreen> {
                     contentPadding: EdgeInsets.zero,
                     value: allSchools,
                     onChanged: (v) => setS(() => allSchools = v),
-                    title: const Text('Unrestricted Access to All Schools'),
+                    title: const Text('Unrestricted Access to All Partners'),
                   ),
                   if (!allSchools) ...[
-                    const Text('Restrict to Selected Schools:', style: TextStyle(fontWeight: FontWeight.w700)),
+                    const Text('Restrict to Selected Partners:', style: TextStyle(fontWeight: FontWeight.w700)),
                     const SizedBox(height: 6),
                     Wrap(
                       spacing: 6,
@@ -221,9 +221,9 @@ class _PlatformUsersScreenState extends ConsumerState<PlatformUsersScreen> {
       child: Column(
         children: [
           PlatformPageHeader(
-            eyebrow: 'Governance & Identity',
-            title: 'Platform Staff Management',
-            subtitle: 'Manage internal SaaS staff, least-privilege platform roles, school-scope restrictions, and MFA.',
+            eyebrow: 'Company Team & Identity',
+            title: 'Company Team Users & Access',
+            subtitle: 'Manage internal SHAMIIT employees, least-privilege corporate roles, partner-scope restrictions, and MFA.',
             icon: Icons.badge_rounded,
             isLoading: _loading,
             onRefresh: _load,

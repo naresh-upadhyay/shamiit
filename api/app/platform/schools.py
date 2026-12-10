@@ -96,6 +96,7 @@ class TrialExtendRequest(BaseModel):
     reason: Optional[str] = None
 
 
+@router.get("/partners/availability")
 @router.get("/schools/availability")
 async def check_school_availability(
     name: Optional[str] = Query(None),
@@ -111,6 +112,7 @@ async def check_school_availability(
     return {"success": True, "data": data or {}}
 
 
+@router.get("/partners")
 @router.get("/schools")
 async def list_platform_schools(
     search: Optional[str] = Query(None),
@@ -145,6 +147,7 @@ async def list_platform_schools(
     return {"success": True, "data": data or {"items": [], "total": 0, "page": page, "page_size": page_size}}
 
 
+@router.get("/partners/export")
 @router.get("/schools/export")
 async def export_platform_schools(
     request: Request,
@@ -160,22 +163,24 @@ async def export_platform_schools(
     items = (data or {}).get("items") or []
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(["School ID", "School Code", "Name", "Board", "Status", "Plan", "Students", "Teachers", "Total Users", "Owner Email", "Created At"])
+    w.writerow(["Partner ID", "Partner Code", "Organization", "Region", "Status", "Plan", "Schools Managed", "Max Schools Quota", "Students Managed", "Monthly Base Fee", "Owner Email", "Primary Domain", "Created At"])
     for s in items:
         w.writerow([
-            s.get("id"), s.get("school_code"), s.get("name"), s.get("board"),
-            s.get("status"), s.get("plan_code"), s.get("students_count"),
-            s.get("teachers_count"), s.get("total_users_count"), s.get("owner_email"), s.get("created_at"),
+            s.get("id"), s.get("partner_code") or s.get("school_code"), s.get("company_name") or s.get("name"), s.get("region") or s.get("board"),
+            s.get("status"), s.get("plan_code"), s.get("schools_count_reported") or 0, s.get("max_schools_quota") or 25,
+            s.get("students_count_reported") or s.get("students_count") or 0, s.get("monthly_base_fee") or 0,
+            s.get("owner_email"), s.get("primary_domain") or s.get("custom_domain") or "", s.get("created_at"),
         ])
-    await record_platform_audit(actor, "SCHOOLS_EXPORT_CSV", "schools", None, request=request)
+    await record_platform_audit(actor, "PARTNERS_EXPORT_CSV", "master_partners", None, request=request)
     buf.seek(0)
     return StreamingResponse(
         iter([buf.getvalue()]),
         media_type="text/csv",
-        headers={"Content-Disposition": "attachment; filename=platform_schools_directory.csv"},
+        headers={"Content-Disposition": "attachment; filename=shamiit_partners_directory.csv"},
     )
 
 
+@router.post("/partners/register")
 @router.post("/schools/register")
 async def register_school_and_invite(
     body: SchoolRegisterRequest,
@@ -252,13 +257,22 @@ async def register_school_and_invite(
         metadata={"school_code": res.get("school_code"), "plan": body.plan_code, "admin_email": body.admin_email},
     )
 
+    try:
+        from app.services.domain_service import invalidate_domain_cache, sync_nginx_portal_map
+        invalidate_domain_cache()
+        if body.custom_domain:
+            await sync_nginx_portal_map()
+    except Exception:
+        pass
+
     return {
         "success": True,
-        "message": f"School '{body.name}' registered and invitation issued to {body.admin_email}.",
+        "message": f"Partner '{body.name}' onboarded and activation invite issued to {body.admin_email}.",
         "data": {**res, "activation_token": raw_token},
     }
 
 
+@router.get("/partners/{school_id}")
 @router.get("/schools/{school_id}")
 async def get_school_detail(
     school_id: str,
@@ -271,6 +285,7 @@ async def get_school_detail(
     return {"success": True, "data": data}
 
 
+@router.put("/partners/{school_id}/profile")
 @router.put("/schools/{school_id}/profile")
 async def update_school_profile(
     school_id: str,
@@ -399,6 +414,7 @@ async def update_school_configuration(
     return {"success": True, "data": res}
 
 
+@router.post("/partners/{school_id}/trial-extend")
 @router.post("/schools/{school_id}/trial-extend")
 async def extend_school_trial_period(
     school_id: str,
@@ -418,6 +434,7 @@ async def extend_school_trial_period(
     return {"success": True, "data": res}
 
 
+@router.post("/partners/{school_id}/status")
 @router.post("/schools/{school_id}/status")
 async def transition_school_status(
     school_id: str,
@@ -447,6 +464,7 @@ async def transition_school_status(
     return {"success": True, "data": res}
 
 
+@router.post("/partners/bulk-status")
 @router.post("/schools/bulk-status")
 async def bulk_transition_school_status(
     body: BulkSchoolStatusRequest,
@@ -476,6 +494,7 @@ async def bulk_transition_school_status(
     return {"success": True, "data": {"results": results}}
 
 
+@router.get("/partner-users")
 @router.get("/school-users")
 async def list_school_users_overview(
     school_id: Optional[str] = Query(None),

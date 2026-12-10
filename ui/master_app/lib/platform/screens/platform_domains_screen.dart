@@ -65,7 +65,7 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
             .whereType<Map>()
             .map((e) => Map<String, dynamic>.from(e))
             .toList();
-        final schoolsList = (d['schools'] as List<dynamic>? ?? [])
+        final schoolsList = ((d['partners'] ?? d['schools']) as List<dynamic>? ?? [])
             .whereType<Map>()
             .map((e) => Map<String, dynamic>.from(e))
             .toList();
@@ -172,9 +172,9 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
     if (id == null) return;
     final ok = await showPlatformConfirmDialog(
       context,
-      title: 'Remove Custom Domain',
+      title: 'Remove Partner Domain',
       message:
-          'Unbind "$dom" from ${item['school_name']}? Users will no longer be able to access or log in through $dom.',
+          'Unbind "$dom" from ${item['company_name'] ?? item['school_name']}? Partner users will no longer be able to access or sign in through $dom.',
       confirmLabel: 'Remove Domain',
       confirmColor: const Color(0xFFEF4444),
     );
@@ -191,17 +191,19 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
 
   Future<void> _showBindDialog({Map<String, dynamic>? existing}) async {
     if (_schools.isEmpty) {
-      showPlatformToast(context, 'No active schools available.', isError: true);
+      showPlatformToast(context, 'No active partners available.', isError: true);
       return;
     }
-    String selectedSchoolId = existing?['school_id']?.toString() ??
+    String selectedSchoolId = existing?['partner_id']?.toString() ??
+        existing?['school_id']?.toString() ??
         (_schoolFilter != 'all' &&
                 _schools.any((s) => s['id']?.toString() == _schoolFilter)
             ? _schoolFilter
             : _schools.first['id'].toString());
     final domainCtrl =
         TextEditingController(text: existing?['domain']?.toString() ?? '');
-    String portalType = existing?['portal_type']?.toString() ?? 'admin';
+    String portalType = existing?['portal_type']?.toString() ?? 'partner';
+    if (portalType == 'partners_console') portalType = 'partner';
     bool enforceHttps = existing?['enforce_https'] ?? true;
     bool isPrimary = existing?['is_primary'] ?? true;
     bool saving = false;
@@ -214,7 +216,7 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
           return AlertDialog(
             insetPadding: const ResponsiveInsetPadding(maxWidth: 540),
             title: Text(
-              isEdit ? 'Edit Custom Domain' : 'Bind School Custom Domain',
+              isEdit ? 'Edit Partner Custom Domain' : 'Bind Partner Custom Domain',
               style: GoogleFonts.outfit(fontWeight: FontWeight.w700),
             ),
             content: SizedBox(
@@ -227,12 +229,12 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
                     if (!isEdit)
                       AppSearchableDropdownFormField<String>.fromMenuItems(
                         value: selectedSchoolId,
-                        labelText: 'Select Institution',
+                        labelText: 'Select Partner Organization',
                         items: _schools
                             .map((s) => DropdownMenuItem<String>(
                                   value: s['id'].toString(),
                                   child: Text(
-                                      '${s['name']} (${s['school_code'] ?? ''})'),
+                                      '${s['company_name'] ?? s['name']} (${s['partner_code'] ?? s['school_code'] ?? ''})'),
                                 ))
                             .toList(),
                         onChanged: (v) {
@@ -244,21 +246,21 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
                       controller: domainCtrl,
                       decoration: _domainInputDecoration(
                         context,
-                        'Domain Name',
-                        hint: 'e.g. mips.edu.shamiit.com or portal.school.edu',
+                        'Custom Domain Hostname',
+                        hint: 'e.g. partners.zenithcampus.org or portal.acme.com',
                       ),
                     ),
                     const SizedBox(height: 14),
                     AppSearchableDropdownFormField<String>.fromMenuItems(
-                      value: portalType,
-                      labelText: 'Portal Mode',
+                      value: ['partner', 'admin'].contains(portalType) ? portalType : 'partner',
+                      labelText: 'Portal Routing Mode',
                       items: const [
                         DropdownMenuItem(
-                            value: 'admin',
-                            child: Text('Unified School Portal (Admin, Staff, Students & Parents)')),
+                            value: 'partner',
+                            child: Text('White-Label Partner Portal (Manages Multiple Schools)')),
                         DropdownMenuItem(
-                            value: 'academic',
-                            child: Text('Student / Secondary Alias Domain (Unified Portal)')),
+                            value: 'admin',
+                            child: Text('Direct Enterprise Console Alias')),
                       ],
                       onChanged: (v) {
                         if (v != null) setS(() => portalType = v);
@@ -269,9 +271,9 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
                       value: isPrimary,
                       onChanged: (v) => setS(() => isPrimary = v),
                       contentPadding: EdgeInsets.zero,
-                      title: const Text('Primary Portal Domain'),
+                      title: const Text('Primary Partner Portal Domain'),
                       subtitle: const Text(
-                          'Sets this domain as the school default link'),
+                          'Sets this custom hostname as the partner default portal URL'),
                     ),
                     SwitchListTile(
                       value: enforceHttps,
@@ -365,10 +367,10 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           PlatformPageHeader(
-            eyebrow: 'White-Label Multi-Tenant Edge',
-            title: 'Custom Domains & Instant SSL',
+            eyebrow: 'White-Label Partner Edge',
+            title: 'Partner Custom Domains & Instant SSL',
             subtitle:
-                'Configure custom institute websites across all schools from one console with live hosting detection, DNS guidance, and automatic HTTPS.',
+                'Configure custom Partner Portal domains from SHAMIIT HQ with dynamic server DNS guidance, automatic HTTPS certificates, and active partner portal isolation.',
             icon: Icons.language_rounded,
             isLoading: _loading,
             onRefresh: _load,
@@ -376,7 +378,7 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
               PlatformPageHeader.primaryButton(
                 onPressed: () => _showBindDialog(),
                 icon: Icons.add_link_rounded,
-                label: 'Bind School Domain',
+                label: 'Bind Partner Domain',
               ),
             ],
           ),
@@ -456,8 +458,8 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
                   color: const Color(0xFFF59E0B),
                 ),
                 PlatformKpiCard(
-                  label: 'Schools Connected',
-                  value: '${_stats['schools_with_domains'] ?? 0}',
+                  label: 'Partners Connected',
+                  value: '${_stats['partners_with_domains'] ?? _stats['schools_with_domains'] ?? 0}',
                   icon: Icons.apartment_rounded,
                   color: const Color(0xFF8B5CF6),
                 ),
@@ -548,8 +550,8 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
 
   Widget _buildDomainsDirectory(bool isDark, Color primary) {
     return PlatformSectionCard(
-      title: 'Registered School Domains (${_domains.length})',
-      subtitle: 'Select any domain to view live DNS records and HTTPS status',
+      title: 'Registered Partner Domains (${_domains.length})',
+      subtitle: 'Select any domain to view live DNS records, HTTPS status, and partner portal routing',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -563,8 +565,8 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
                   controller: _searchCtrl,
                   decoration: _domainInputDecoration(
                     context,
-                    'Search domain or school',
-                    hint: 'e.g. mips or Greenfield',
+                    'Search domain or partner',
+                    hint: 'e.g. zenith or partners.acme.com',
                   ),
                   onChanged: (v) {
                     _search = v;
@@ -578,13 +580,13 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
                   value: _schools.any((s) => s['id']?.toString() == _schoolFilter)
                       ? _schoolFilter
                       : 'all',
-                  labelText: 'Institution Filter',
+                  labelText: 'Partner Filter',
                   items: [
                     const DropdownMenuItem(
-                        value: 'all', child: Text('All Institutions')),
+                        value: 'all', child: Text('All Partners')),
                     ..._schools.map((s) => DropdownMenuItem(
                           value: s['id'].toString(),
-                          child: Text(s['name']?.toString() ?? 'School'),
+                          child: Text((s['company_name'] ?? s['name'])?.toString() ?? 'Partner'),
                         )),
                   ],
                   onChanged: (v) {
@@ -650,7 +652,7 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    'Click "Bind School Domain" to map an institution portal to its own domain.',
+                    'Bind a domain for any Partner Organization to generate dynamic CNAME / A / TXT records and activate their white-label Partner Portal.',
                     textAlign: TextAlign.center,
                     style: GoogleFonts.dmSans(
                         fontSize: 12.5,
@@ -841,13 +843,13 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
     final sel = _selected;
     if (sel == null) {
       return PlatformSectionCard(
-        title: 'DNS & HTTPS Setup Guide',
-        subtitle: 'Select a school domain on the left to inspect DNS records',
+        title: 'Partner DNS & HTTPS Setup Guide',
+        subtitle: 'Select a partner custom domain on the left to inspect DNS records',
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 28),
           child: Center(
             child: Text(
-              'Bind a domain for any institution to get dynamic CNAME / A / TXT records automatically.',
+              'Bind a domain for any Partner Organization to generate dynamic CNAME / A / TXT records automatically.',
               textAlign: TextAlign.center,
               style: GoogleFonts.dmSans(
                 fontSize: 13,
@@ -887,14 +889,14 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
 
     return PlatformSectionCard(
       title: dom,
-      subtitle: 'Bound to ${sel['school_name'] ?? 'Institution'}',
+      subtitle: 'Partner Portal • Bound to ${sel['company_name'] ?? sel['school_name'] ?? 'Partner'}',
       trailing: [
         OutlinedButton.icon(
           onPressed: schoolId.isEmpty
               ? null
               : () => context.go('/platform/schools/$schoolId'),
           icon: const Icon(Icons.open_in_new_rounded, size: 15),
-          label: const Text('School 360'),
+          label: const Text('Partner 360'),
         ),
       ],
       child: Column(
@@ -992,7 +994,7 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
                   }
                 },
                 icon: const Icon(Icons.launch_rounded, size: 15),
-                label: const Text('Visit Portal'),
+                label: const Text('Visit Partner Portal'),
               ),
             ],
           ),
@@ -1016,18 +1018,18 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
             value: isActive,
             onChanged: (v) => _toggleDomainFlag(sel, isActive: v),
             contentPadding: EdgeInsets.zero,
-            title: Text('Domain Enabled (Tenant Login Gate)',
+            title: Text('Domain Enabled (Partner Login Gate)',
                 style: GoogleFonts.dmSans(
                     fontWeight: FontWeight.w600, fontSize: 13)),
             subtitle: Text(
-              'Only users belonging to ${sel['school_name']} can sign in via $dom',
+              'Only Partner Admins belonging to ${sel['company_name'] ?? sel['school_name']} can sign in via $dom',
               style: GoogleFonts.dmSans(fontSize: 11.5),
             ),
           ),
           const Divider(height: 22),
 
           Text(
-            'Required DNS Records (Configure at School Registrar)',
+            'Required DNS Records (Configure at Partner Domain Registrar)',
             style: GoogleFonts.outfit(
               fontSize: 14,
               fontWeight: FontWeight.w700,

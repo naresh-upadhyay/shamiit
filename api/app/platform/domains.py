@@ -31,9 +31,10 @@ router = APIRouter(prefix="/domains", tags=["Platform Custom Domains"])
 
 
 class DomainUpsertRequest(BaseModel):
-    school_id: str
+    school_id: Optional[str] = None
+    partner_id: Optional[str] = None
     domain: str
-    portal_type: str = "admin"
+    portal_type: str = "partner"
     is_primary: bool = True
     enforce_https: bool = True
     is_active: bool = True
@@ -69,18 +70,20 @@ async def get_hosting_info(
 async def list_all_domains(
     request: Request,
     school_id: Optional[str] = Query(None),
+    partner_id: Optional[str] = Query(None),
     search: Optional[str] = Query(None),
     status: Optional[str] = Query(None),
     actor: dict = Depends(require_platform_permission("platform.domains.read")),
 ):
-    """List custom domains across all schools along with dynamic DNS instructions."""
+    """List Partner custom domains along with dynamically detected DNS instructions."""
     hosting_info = get_dynamic_hosting_info(request)
+    target_id = partner_id or school_id
     res = await call_sp(
         "fn_platform_domains_list",
         "%s::UUID, %s, %s",
-        (school_id or None, search or None, status or None),
+        (target_id or None, search or None, status or None),
     )
-    data = res or {"domains": [], "schools": [], "stats": {}}
+    data = res or {"domains": [], "schools": [], "partners": [], "stats": {}}
     domains = [_enrich_domain_item(d, hosting_info) for d in (data.get("domains") or [])]
     return {
         "success": True,
@@ -88,6 +91,7 @@ async def list_all_domains(
             "hosting_info": hosting_info,
             "stats": data.get("stats") or {},
             "schools": data.get("schools") or [],
+            "partners": data.get("partners") or data.get("schools") or [],
             "domains": domains,
         },
     }
@@ -107,13 +111,16 @@ async def bind_school_domain(
             detail=f"Host '{clean_dom or body.domain}' is reserved for the platform gateway and cannot be bound to a single institute.",
         )
 
+    target_id = body.partner_id or body.school_id
+    if not target_id:
+        raise HTTPException(status_code=400, detail="partner_id (or school_id) is required")
     res = await call_sp(
         "fn_platform_domain_upsert",
         "%s::UUID, %s, %s, %s::BOOLEAN, %s::BOOLEAN, %s::BOOLEAN, %s::UUID, NULL",
         (
-            body.school_id,
+            target_id,
             clean_dom,
-            body.portal_type,
+            body.portal_type or "partner",
             body.is_primary,
             body.enforce_https,
             body.is_active,
@@ -140,12 +147,12 @@ async def bind_school_domain(
 
     await record_platform_audit(
         actor,
-        "SCHOOL_DOMAIN_BOUND",
-        "school_domains",
+        "PARTNER_DOMAIN_BOUND",
+        "partner_domains",
         str(domain_row.get("id") or ""),
-        target_school_id=body.school_id,
+        target_school_id=target_id,
         request=request,
-        metadata={"domain": clean_dom, "portal_type": body.portal_type},
+        metadata={"domain": clean_dom, "portal_type": body.portal_type or "partner"},
     )
     return {
         "success": True,
@@ -221,6 +228,7 @@ async def verify_school_domain(
 
     hosting_info = get_dynamic_hosting_info(request)
     probe = await verify_domain_dns_and_tls(match, hosting_info)
+    await sync_nginx_portal_map()
     updated = {**match, **probe}
     return {
         "success": True,

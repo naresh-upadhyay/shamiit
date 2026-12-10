@@ -173,7 +173,7 @@ class _PlatformSchoolDetailScreenState
           'billing_email': _billingEmailCtrl.text.trim(),
         },
       });
-      if (mounted) showPlatformToast(context, 'School profile & branding updated.');
+      if (mounted) showPlatformToast(context, 'Partner profile & branding updated.');
       await _load();
     } catch (e) {
       if (mounted) showPlatformToast(context, e.toString(), isError: true);
@@ -191,7 +191,7 @@ class _PlatformSchoolDetailScreenState
         'custom_domain': _domainCtrl.text.trim(),
         'auto_logout_minutes': int.tryParse(_autoLogoutCtrl.text.trim()) ?? 30,
       });
-      if (mounted) showPlatformToast(context, 'Tenant configuration & security settings saved.');
+      if (mounted) showPlatformToast(context, 'Partner portal configuration & security settings saved.');
       await _load();
     } catch (e) {
       if (mounted) showPlatformToast(context, e.toString(), isError: true);
@@ -204,7 +204,7 @@ class _PlatformSchoolDetailScreenState
         'feature_key': feat['feature_key'],
         'is_enabled': newVal,
         'limit_override': feat['effective_limit'],
-        'reason': 'Updated from School Tenant 360 Features console',
+        'reason': 'Updated from Partner 360 Entitlements console',
       });
       if (mounted) showPlatformToast(context, 'Feature entitlement updated.');
       await _load();
@@ -226,8 +226,8 @@ class _PlatformSchoolDetailScreenState
   Future<void> _triggerSchoolBackup(String schoolName) async {
     final ok = await showPlatformConfirmDialog(
       context,
-      title: 'Trigger Tenant Backup ($schoolName)',
-      message: 'Create an encrypted tenant backup snapshot for $schoolName now?',
+      title: 'Trigger Partner Snapshot ($schoolName)',
+      message: 'Create an encrypted metadata & telemetry snapshot for partner $schoolName now?',
       confirmLabel: 'Start Backup',
       confirmColor: Theme.of(context).colorScheme.primary,
     );
@@ -238,9 +238,9 @@ class _PlatformSchoolDetailScreenState
         'school_id': widget.schoolId,
         'backup_type': 'manual',
         'retention_days': 30,
-        'notes': 'Triggered from School Tenant 360 console',
+        'notes': 'Triggered from Partner 360 console',
       });
-      if (mounted) showPlatformToast(context, 'Tenant backup initiated.');
+      if (mounted) showPlatformToast(context, 'Partner backup initiated.');
       await _load();
     } catch (e) {
       if (mounted) showPlatformToast(context, e.toString(), isError: true);
@@ -271,16 +271,17 @@ class _PlatformSchoolDetailScreenState
 
   void _exportTenantReport(Map<String, dynamic> school, Map<String, dynamic> usage, Map<String, dynamic> plan) {
     final buf = StringBuffer();
-    buf.writeln('EduSHAMIIT Tenant 360 Executive Report');
-    buf.writeln('School,${school['name']}');
-    buf.writeln('Code,${school['school_code']}');
+    buf.writeln('SHAMIIT Partner 360 Executive Report');
+    buf.writeln('Partner Organization,${school['company_name'] ?? school['name']}');
+    buf.writeln('Partner Code,${school['partner_code'] ?? school['school_code']}');
     buf.writeln('Status,${school['subscription_status']}');
     buf.writeln('Plan,${plan['name'] ?? '-'}');
-    buf.writeln('Students,${usage['students'] ?? 0}');
-    buf.writeln('Teachers,${usage['teachers'] ?? 0}');
+    buf.writeln('Schools Managed,${usage['schools_managed'] ?? school['schools_count_reported'] ?? 0}');
+    buf.writeln('Max Schools Quota,${usage['max_schools_quota'] ?? school['max_schools_quota'] ?? 25}');
+    buf.writeln('Students Managed,${usage['students'] ?? 0}');
     buf.writeln('Storage Used MB,${((usage['storage']?['file_storage_mb'] as num?) ?? 0) + ((usage['storage']?['db_size_mb'] as num?) ?? 0)}');
-    downloadFile(buf.toString(), 'tenant_${school['school_code'] ?? widget.schoolId}_360.csv');
-    showPlatformToast(context, 'Tenant 360 report exported.');
+    downloadFile(buf.toString(), 'partner_${school['partner_code'] ?? school['school_code'] ?? widget.schoolId}_360.csv');
+    showPlatformToast(context, 'Partner 360 report exported.');
   }
 
   Future<void> _transitionStatus(String action) async {
@@ -289,7 +290,7 @@ class _PlatformSchoolDetailScreenState
       context: context,
       builder: (ctx) => AlertDialog(
         insetPadding: const ResponsiveInsetPadding(),
-        title: Text('${action.toUpperCase()} School Tenant', style: GoogleFonts.outfit(fontWeight: FontWeight.w700)),
+        title: Text('${action.toUpperCase()} Partner Organization', style: GoogleFonts.outfit(fontWeight: FontWeight.w700)),
         content: SizedBox(
           width: 440,
           child: SingleChildScrollView(
@@ -353,7 +354,7 @@ class _PlatformSchoolDetailScreenState
     final onboarding = Map<String, dynamic>.from(_detail['onboarding_summary'] as Map? ?? {});
 
     final isSuspended = '${school['subscription_status']}'.toLowerCase() == 'suspended';
-    final schoolName = '${school['name'] ?? 'Loading School...'}';
+    final schoolName = '${school['company_name'] ?? school['name'] ?? 'Loading Partner...'}';
     final brandColor = _tenantBrandColor(school, primary);
     final healthScore = (onboarding['health_score'] as num?)?.toInt() ?? 0;
 
@@ -402,9 +403,9 @@ class _PlatformSchoolDetailScreenState
     Color primary,
     bool isDark,
   ) {
-    final schoolName = '${school['name'] ?? 'Loading School...'}';
+    final schoolName = '${school['company_name'] ?? school['name'] ?? 'Loading Partner...'}';
     final initials = schoolName.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).take(2).map((w) => w[0].toUpperCase()).join();
-    final code = '${school['school_code'] ?? widget.schoolId}';
+    final code = '${school['partner_code'] ?? school['school_code'] ?? widget.schoolId}';
     final status = '${school['subscription_status'] ?? 'active'}';
 
     return Container(
@@ -441,15 +442,15 @@ class _PlatformSchoolDetailScreenState
                       runSpacing: 4,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        Text('TENANT 360', style: GoogleFonts.dmSans(fontSize: 10.5, fontWeight: FontWeight.w800, color: primary, letterSpacing: 1.1)),
+                        Text('PARTNER 360', style: GoogleFonts.dmSans(fontSize: 10.5, fontWeight: FontWeight.w800, color: primary, letterSpacing: 1.1)),
                         InkWell(
                           onTap: () {
                             Clipboard.setData(ClipboardData(text: widget.schoolId));
-                            showPlatformToast(context, 'Tenant UUID copied.');
+                            showPlatformToast(context, 'Partner UUID copied.');
                           },
                           child: _miniPill('$code (Copy ID)', const Color(0xFF64748B)),
                         ),
-                        if ('${school['board'] ?? ''}'.isNotEmpty) _miniPill('${school['board']}', const Color(0xFF3B82F6)),
+                        if ('${school['region'] ?? school['board'] ?? ''}'.isNotEmpty) _miniPill('${school['region'] ?? school['board']}', const Color(0xFF3B82F6)),
                         PlatformStatusBadge(status),
                         _miniPill('Health: $healthScore%', healthScore >= 80 ? const Color(0xFF10B981) : const Color(0xFFF59E0B)),
                       ],
@@ -462,7 +463,7 @@ class _PlatformSchoolDetailScreenState
                       style: GoogleFonts.outfit(fontSize: 22, fontWeight: FontWeight.w700),
                     ),
                     Text(
-                      'Plan: ${plan['name'] ?? sub['plan_code'] ?? '-'} (${sub['billing_cycle'] ?? '-'}) • Owner: ${school['owner_email'] ?? '-'} • Domain: ${school['custom_domain'] ?? 'Not configured'}',
+                      'Plan: ${plan['name'] ?? sub['plan_code'] ?? '-'} • Rev Share: ${school['revenue_share_pct'] ?? 15}% • Owner: ${school['owner_email'] ?? '-'} • Domain: ${school['primary_domain'] ?? school['custom_domain'] ?? 'Not configured'}',
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: GoogleFonts.dmSans(fontSize: 12.5, color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569)),
@@ -479,14 +480,20 @@ class _PlatformSchoolDetailScreenState
             alignment: WrapAlignment.end,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              PlatformPageHeader.secondaryButton(context: ctx, onPressed: () => context.go('/platform/schools'), icon: Icons.arrow_back_rounded, label: 'Directory'),
+              PlatformPageHeader.secondaryButton(context: ctx, onPressed: () => context.go('/platform/schools'), icon: Icons.arrow_back_rounded, label: 'Partners'),
+              PlatformPageHeader.secondaryButton(
+                context: ctx,
+                onPressed: () => context.go('/platform/domains?school_id=${widget.schoolId}'),
+                icon: Icons.language_rounded,
+                label: 'Custom Domain',
+              ),
               PlatformPageHeader.secondaryButton(
                 context: ctx,
                 onPressed: () async {
                   if (await showInviteSchoolAdminDialog(context, schoolId: widget.schoolId, schoolName: schoolName)) await _load();
                 },
                 icon: Icons.person_add_outlined,
-                label: 'Invite Admin',
+                label: 'Invite Partner Admin',
               ),
               PlatformPageHeader.secondaryButton(
                 context: ctx,
@@ -501,7 +508,7 @@ class _PlatformSchoolDetailScreenState
                 color: isSuspended ? const Color(0xFF10B981) : const Color(0xFFEF4444),
               ),
               IconButton(
-                tooltip: 'Refresh Tenant 360',
+                tooltip: 'Refresh Partner 360',
                 onPressed: _loading ? null : _load,
                 icon: const Icon(Icons.refresh_rounded, size: 19),
               ),
@@ -533,14 +540,14 @@ class _PlatformSchoolDetailScreenState
     Color primary,
     bool isDark,
   ) {
-    final stu = (usage['students'] as num?)?.toInt() ?? 0;
-    final maxStu = (plan['max_students'] as num?)?.toInt() ?? (school['max_students'] as num?)?.toInt() ?? 500;
-    final tea = (usage['teachers'] as num?)?.toInt() ?? 0;
-    final maxTea = (plan['max_teachers'] as num?)?.toInt() ?? 50;
+    final stu = (usage['students'] as num?)?.toInt() ?? (school['students_count_reported'] as num?)?.toInt() ?? 0;
+    final maxStu = (school['max_students_quota'] as num?)?.toInt() ?? (plan['max_students'] as num?)?.toInt() ?? (school['max_students'] as num?)?.toInt() ?? 15000;
+    final tea = (usage['schools_managed'] as num?)?.toInt() ?? (school['schools_count_reported'] as num?)?.toInt() ?? (usage['teachers'] as num?)?.toInt() ?? 0;
+    final maxTea = (school['max_schools_quota'] as num?)?.toInt() ?? (plan['max_schools'] as num?)?.toInt() ?? 25;
     final stgMap = Map<String, dynamic>.from(usage['storage'] as Map? ?? {});
     final usedMb = ((stgMap['file_storage_mb'] as num?) ?? 0).toDouble() + ((stgMap['db_size_mb'] as num?) ?? 0).toDouble();
-    final quotaMb = ((stgMap['quota_mb'] as num?) ?? 5120).toDouble();
-    final health = (onboarding['health_score'] as num?)?.toInt() ?? 0;
+    final quotaMb = ((stgMap['quota_mb'] as num?) ?? 25600).toDouble();
+    final health = (onboarding['health_score'] as num?)?.toInt() ?? (school['health_score'] as num?)?.toInt() ?? 0;
     final openTickets = tickets.where((t) => '${t['status']}'.toLowerCase() != 'closed').length;
     final signedMand = (dpdpSum['mandatory_signed'] as num?)?.toInt() ?? 0;
     final totalMand = (dpdpSum['mandatory_total'] as num?)?.toInt() ?? 4;
@@ -557,11 +564,11 @@ class _PlatformSchoolDetailScreenState
                 spacing: 12,
                 runSpacing: 12,
                 children: [
-                  SizedBox(width: w, child: PlatformKpiCard(label: 'Students Enrolled', value: '$stu / $maxStu', sublabel: '${((stu / (maxStu > 0 ? maxStu : 1)) * 100).toStringAsFixed(1)}% capacity', icon: Icons.school_rounded, color: primary)),
-                  SizedBox(width: w, child: PlatformKpiCard(label: 'Faculty & Staff', value: '${tea + ((usage['staff'] as num?)?.toInt() ?? 0)}', sublabel: '$tea teachers • ${usage['parents'] ?? 0} parents', icon: Icons.groups_rounded, color: const Color(0xFF06B6D4))),
+                  SizedBox(width: w, child: PlatformKpiCard(label: 'Schools Under Partner', value: '$tea / $maxTea', sublabel: '${((tea / (maxTea > 0 ? maxTea : 1)) * 100).toStringAsFixed(1)}% school quota used', icon: Icons.apartment_rounded, color: primary)),
+                  SizedBox(width: w, child: PlatformKpiCard(label: 'Managed Students', value: '$stu / $maxStu', sublabel: '${school['active_users_reported'] ?? usage['staff'] ?? 0} active portal users', icon: Icons.groups_rounded, color: const Color(0xFF06B6D4))),
                   SizedBox(width: w, child: PlatformKpiCard(label: 'Storage Footprint', value: '${usedMb.toStringAsFixed(0)} MB', sublabel: 'of ${quotaMb.toStringAsFixed(0)} MB quota', icon: Icons.storage_rounded, color: const Color(0xFF8B5CF6))),
-                  SizedBox(width: w, child: PlatformKpiCard(label: 'DPDP Compliance', value: '$signedMand / $totalMand', sublabel: '${dpdpSum['open_dsar'] ?? 0} open DSARs', icon: Icons.gavel_rounded, color: signedMand >= totalMand ? const Color(0xFF10B981) : const Color(0xFFF59E0B))),
-                  SizedBox(width: w, child: PlatformKpiCard(label: 'Health & Support', value: '$health / 100', sublabel: '$openTickets open ticket(s)', icon: Icons.monitor_heart_rounded, color: openTickets > 0 ? const Color(0xFFF59E0B) : const Color(0xFF10B981))),
+                  SizedBox(width: w, child: PlatformKpiCard(label: 'Agreements & DPDP', value: '$signedMand / $totalMand', sublabel: '${dpdpSum['open_dsar'] ?? 0} open DSARs', icon: Icons.gavel_rounded, color: signedMand >= totalMand ? const Color(0xFF10B981) : const Color(0xFFF59E0B))),
+                  SizedBox(width: w, child: PlatformKpiCard(label: 'Partner Health & SLA', value: '$health / 100', sublabel: '$openTickets open escalation(s)', icon: Icons.monitor_heart_rounded, color: openTickets > 0 ? const Color(0xFFF59E0B) : const Color(0xFF10B981))),
                 ],
               );
             },
@@ -570,18 +577,18 @@ class _PlatformSchoolDetailScreenState
           LayoutBuilder(
             builder: (ctx, c) {
               final quotaCard = PlatformSectionCard(
-                title: 'Quota Utilization & Go-Live Checklist',
-                subtitle: 'Real-time consumption vs contracted SaaS plan bounds',
+                title: 'Partner Quota Utilization & Go-Live Checklist',
+                subtitle: 'Real-time consumption vs contracted B2B Partner license bounds',
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    _quotaMeter('Student Seat Quota', stu.toDouble(), maxStu.toDouble(), '$stu / $maxStu seats', primary),
+                    _quotaMeter('Managed Schools Quota', tea.toDouble(), maxTea.toDouble(), '$tea / $maxTea schools', primary),
                     const SizedBox(height: 10),
-                    _quotaMeter('Teacher License Cap', tea.toDouble(), maxTea.toDouble(), '$tea / $maxTea faculty', const Color(0xFF06B6D4)),
+                    _quotaMeter('Managed Student Seats', stu.toDouble(), maxStu.toDouble(), '$stu / $maxStu students', const Color(0xFF06B6D4)),
                     const SizedBox(height: 10),
-                    _quotaMeter('Tenant Storage Vault', usedMb, quotaMb, '${usedMb.toStringAsFixed(1)} / ${quotaMb.toStringAsFixed(0)} MB', const Color(0xFF8B5CF6)),
+                    _quotaMeter('Partner Storage Pool', usedMb, quotaMb, '${usedMb.toStringAsFixed(1)} / ${quotaMb.toStringAsFixed(0)} MB', const Color(0xFF8B5CF6)),
                     const Divider(height: 22),
-                    Text('Tenant Onboarding Milestones', style: GoogleFonts.dmSans(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                    Text('Partner Onboarding Milestones', style: GoogleFonts.dmSans(fontSize: 12.5, fontWeight: FontWeight.w700)),
                     const SizedBox(height: 8),
                     Wrap(
                       spacing: 10,
@@ -755,18 +762,18 @@ class _PlatformSchoolDetailScreenState
 
     return SingleChildScrollView(
       child: PlatformSectionCard(
-        title: 'Institutional Profile, Board Affiliation, Contacts & Branding',
-        subtitle: 'Tenant UUID: ${widget.schoolId} • School Code: ${school['school_code'] ?? '-'}',
+        title: 'Partner Organization Profile, Region, Contacts & White-Label Branding',
+        subtitle: 'Partner UUID: ${widget.schoolId} • Partner Code: ${school['partner_code'] ?? school['school_code'] ?? '-'}',
         trailing: [
-          PlatformPageHeader.primaryButton(onPressed: _saveProfile, icon: Icons.save_rounded, label: 'Save School Profile'),
+          PlatformPageHeader.primaryButton(onPressed: _saveProfile, icon: Icons.save_rounded, label: 'Save Partner Profile'),
         ],
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _rowWrap([
-              _box(300, TextField(controller: _nameCtrl, decoration: complianceInputDecoration(context, 'School Name *'))),
+              _box(300, TextField(controller: _nameCtrl, decoration: complianceInputDecoration(context, 'Partner Organization Name *'))),
               _box(210, AppSearchableDropdown<String>(
-                label: 'Education Board',
+                label: 'Operating Region',
                 value: boardOpts.any((b) => b['code'] == _board) ? _board : boardOpts.first['code'],
                 items: boardOpts.map((b) => b['code']!).toList(),
                 itemLabel: (c) => labelForCode(boardOpts, c),
@@ -775,7 +782,7 @@ class _PlatformSchoolDetailScreenState
                 onChanged: (v) => setState(() => _board = v ?? _board),
               )),
               _box(200, AppSearchableDropdown<String>(
-                label: 'Academic Year',
+                label: 'Fiscal Cycle',
                 value: yearOpts.any((y) => y['code'] == _academicYear) ? _academicYear : yearOpts.first['code'],
                 items: yearOpts.map((y) => y['code']!).toList(),
                 itemLabel: (c) => labelForCode(yearOpts, c),
@@ -783,15 +790,15 @@ class _PlatformSchoolDetailScreenState
                 pinAllOption: false,
                 onChanged: (v) => setState(() => _academicYear = v ?? _academicYear),
               )),
-              _box(220, TextField(controller: _udiseCtrl, decoration: complianceInputDecoration(context, 'Affiliation / UDISE Code'))),
-              _box(260, TextField(controller: _emailCtrl, decoration: complianceInputDecoration(context, 'Official School Email'))),
-              _box(210, TextField(controller: _phoneCtrl, decoration: complianceInputDecoration(context, 'Campus Phone'))),
-              _box(260, TextField(controller: _domainCtrl, decoration: complianceInputDecoration(context, 'Custom Domain / Subdomain'))),
-              _box(240, TextField(controller: _ownerNameCtrl, decoration: complianceInputDecoration(context, 'Primary Owner Name'))),
-              _box(260, TextField(controller: _ownerEmailCtrl, decoration: complianceInputDecoration(context, 'Primary Owner Email'))),
+              _box(220, TextField(controller: _udiseCtrl, decoration: complianceInputDecoration(context, 'GSTIN / Corporate ID'))),
+              _box(260, TextField(controller: _emailCtrl, decoration: complianceInputDecoration(context, 'Official Partner Email'))),
+              _box(210, TextField(controller: _phoneCtrl, decoration: complianceInputDecoration(context, 'Corporate Phone'))),
+              _box(260, TextField(controller: _domainCtrl, decoration: complianceInputDecoration(context, 'Custom Partner Portal Domain'))),
+              _box(240, TextField(controller: _ownerNameCtrl, decoration: complianceInputDecoration(context, 'Partner Owner Name'))),
+              _box(260, TextField(controller: _ownerEmailCtrl, decoration: complianceInputDecoration(context, 'Partner Owner Email'))),
               _box(260, TextField(controller: _billingEmailCtrl, decoration: complianceInputDecoration(context, 'Finance / Billing Contact Email'))),
               _box(190, TextField(controller: _primaryColorCtrl, decoration: complianceInputDecoration(context, 'Brand Color Hex'))),
-              _box(400, TextField(controller: _addressCtrl, decoration: complianceInputDecoration(context, 'Campus Address'))),
+              _box(400, TextField(controller: _addressCtrl, decoration: complianceInputDecoration(context, 'Corporate Office Address'))),
             ]),
           ],
         ),
@@ -800,11 +807,11 @@ class _PlatformSchoolDetailScreenState
   }
 
   // --------------------------------------------------------------------------
-  // TAB 2: School Users Directory (AzureGrid)
+  // TAB 2: Partner Portal Users & Admins (AzureGrid)
   // --------------------------------------------------------------------------
   Widget _buildUsersTab(String schoolName) {
     return AzureGrid<Map<String, dynamic>>(
-      title: 'School Users & Administrators ($schoolName)',
+      title: 'Partner Portal Users & Admins ($schoolName)',
       items: _schoolUsers,
       onRefresh: _load,
       searchMatcher: (u) => '${u['full_name']} ${u['email']} ${u['role']} ${u['status']}',
@@ -814,7 +821,7 @@ class _PlatformSchoolDetailScreenState
             if (await showInviteSchoolAdminDialog(context, schoolId: widget.schoolId, schoolName: schoolName)) await _load();
           },
           icon: Icons.person_add_rounded,
-          label: 'Invite School Admin',
+          label: 'Invite Partner Admin',
         ),
       ],
       filters: [

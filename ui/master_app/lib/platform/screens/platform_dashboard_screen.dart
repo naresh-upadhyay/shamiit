@@ -18,7 +18,7 @@ class _PlatformDashboardScreenState extends ConsumerState<PlatformDashboardScree
   String? _error;
   Map<String, dynamic> _data = {};
   int _days = 30;
-  String _sortBy = 'students';
+  String _sortBy = 'schools_managed';
   String _sortOrder = 'DESC';
   int? _sortColumnIndex = 4;
 
@@ -74,10 +74,11 @@ class _PlatformDashboardScreenState extends ConsumerState<PlatformDashboardScree
   @override
   Widget build(BuildContext context) {
     final kpis = Map<String, dynamic>.from(_data['kpis'] as Map? ?? {});
+    final companyOps = Map<String, dynamic>.from(_data['company_ops'] as Map? ?? {});
     final growthChart = (_data['growth_chart'] as List<dynamic>? ?? []).whereType<Map>().toList();
     final revenueChart = (_data['revenue_chart'] as List<dynamic>? ?? []).whereType<Map>().toList();
     final subBreakdown = (_data['subscription_breakdown'] as List<dynamic>? ?? []).whereType<Map>().toList();
-    final schoolComparison = (_data['school_comparison'] as List<dynamic>? ?? []).whereType<Map>().toList();
+    final schoolComparison = (_data['partner_comparison'] as List<dynamic>? ?? _data['school_comparison'] as List<dynamic>? ?? []).whereType<Map>().toList();
     final recentRegs = (_data['recent_registrations'] as List<dynamic>? ?? []).whereType<Map>().toList();
     final recentActivity = (_data['recent_activity'] as List<dynamic>? ?? []).whereType<Map>().toList();
     final health = (_data['system_health'] as List<dynamic>? ?? []).whereType<Map>().toList();
@@ -88,9 +89,9 @@ class _PlatformDashboardScreenState extends ConsumerState<PlatformDashboardScree
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           PlatformPageHeader(
-            eyebrow: 'SaaS Command Center',
-            title: 'Platform Owner Dashboard',
-            subtitle: 'Live cross-tenant metrics, recurring revenue, subscription health, and operational telemetry.',
+            eyebrow: 'SHAMIIT CORPORATE HQ',
+            title: 'Company Executive Command Center',
+            subtitle: 'Manage Shami Innovation & Technologies LLP operations — CRM, HR, Sprints, Infrastructure — alongside the EduSHAMIIT B2B Partner Network.',
             icon: Icons.space_dashboard_rounded,
             isLoading: _loading,
             onRefresh: _load,
@@ -112,13 +113,13 @@ class _PlatformDashboardScreenState extends ConsumerState<PlatformDashboardScree
               PlatformPageHeader.primaryButton(
                 onPressed: () => context.go('/platform/schools/register'),
                 icon: Icons.add_business_rounded,
-                label: 'Register School',
+                label: 'Onboard Partner',
               ),
               PlatformPageHeader.secondaryButton(
                 context: context,
-                onPressed: () => context.go('/platform/support-sessions'),
-                icon: Icons.admin_panel_settings_outlined,
-                label: 'Support Access',
+                onPressed: () => context.go('/platform/domains'),
+                icon: Icons.language_rounded,
+                label: 'Partner Domains',
               ),
             ],
           ),
@@ -128,64 +129,64 @@ class _PlatformDashboardScreenState extends ConsumerState<PlatformDashboardScree
           else if (_error != null && _data.isEmpty)
             PlatformErrorState(message: _error!, onRetry: _load)
           else ...[
-            // Primary SaaS KPI Grid
+            // Primary Company & Partner Ecosystem KPI Grid
             LayoutBuilder(builder: (ctx, c) {
               final cols = c.maxWidth >= 1200 ? 4 : (c.maxWidth >= 700 ? 2 : 1);
               final w = (c.maxWidth - (cols - 1) * 14) / cols;
               final cards = [
                 PlatformKpiCard(
-                  label: 'Registered Schools',
-                  value: '${kpis['total_schools'] ?? 0}',
-                  sublabel: '${kpis['active_schools'] ?? 0} active • ${kpis['trial_schools'] ?? 0} trial • ${kpis['suspended_schools'] ?? 0} suspended',
+                  label: 'Partner Organizations',
+                  value: '${kpis['total_partners'] ?? kpis['total_schools'] ?? 0}',
+                  sublabel: '${kpis['active_partners'] ?? kpis['active_schools'] ?? 0} active • ${kpis['trial_partners'] ?? kpis['trial_schools'] ?? 0} trial • ${kpis['verified_domains_count'] ?? 0} verified domains',
                   icon: Icons.apartment_rounded,
                   color: Theme.of(context).colorScheme.primary,
                 ),
                 PlatformKpiCard(
-                  label: 'Monthly Recurring Revenue',
+                  label: 'Partner Recurring Revenue',
                   value: formatInr(kpis['mrr'] as num?),
-                  sublabel: 'ARR: ${formatInr(kpis['arr'] as num?)} • ${kpis['active_subscriptions'] ?? 0} active subs',
+                  sublabel: 'ARR: ${formatInr(kpis['arr'] as num?)} • ${kpis['active_subscriptions'] ?? 0} active licenses',
                   icon: Icons.currency_rupee_rounded,
                   color: const Color(0xFF10B981),
                 ),
                 PlatformKpiCard(
-                  label: 'Ecosystem Users',
-                  value: '${kpis['total_students'] ?? 0} Students',
-                  sublabel: '${kpis['total_teachers'] ?? 0} teachers • ${kpis['total_parents'] ?? 0} parents',
-                  icon: Icons.groups_rounded,
+                  label: 'Partner School Footprint',
+                  value: '${kpis['total_schools_managed'] ?? 0} / ${kpis['total_schools_quota'] ?? 0} Schools',
+                  sublabel: '${kpis['total_students_managed'] ?? kpis['total_students'] ?? 0} students • ${kpis['avg_partner_health'] ?? 100}% avg partner health',
+                  icon: Icons.hub_rounded,
                   color: const Color(0xFF06B6D4),
                 ),
                 PlatformKpiCard(
-                  label: 'Expiring & Payment Alerts',
-                  value: '${kpis['expiring_subscriptions'] ?? 0} Expiring',
-                  sublabel: '${kpis['pending_payments_count'] ?? 0} pending • ${kpis['failed_payments_count'] ?? 0} failed payments',
-                  icon: Icons.warning_amber_rounded,
+                  label: 'CRM Inquiries & Live Chat',
+                  value: '${companyOps['website_inquiries_open'] ?? 0} Open Leads',
+                  sublabel: '${companyOps['website_inquiries_total'] ?? 0} inquiries • ${companyOps['live_chats_active'] ?? 0} active visitor chats',
+                  icon: Icons.contact_mail_rounded,
                   color: const Color(0xFFF59E0B),
                 ),
                 PlatformKpiCard(
-                  label: 'Inactive / Grace Schools',
-                  value: '${(kpis['inactive_schools'] ?? 0) + (kpis['grace_schools'] ?? 0)}',
-                  sublabel: '${kpis['grace_schools'] ?? 0} in grace • ${kpis['inactive_schools'] ?? 0} inactive',
-                  icon: Icons.pause_circle_outline_rounded,
+                  label: 'Work Sprints & Delivery',
+                  value: '${companyOps['work_items_open'] ?? 0} Open Tasks',
+                  sublabel: '${companyOps['work_items_done'] ?? 0} shipped • ${companyOps['active_sprints_count'] ?? 0} active sprints',
+                  icon: Icons.view_kanban_rounded,
                   color: const Color(0xFF8B5CF6),
                 ),
                 PlatformKpiCard(
-                  label: 'Storage Utilization',
-                  value: '${kpis['storage_used_mb'] ?? 0} MB',
-                  sublabel: '${kpis['storage_utilization_pct'] ?? 0}% of ${kpis['storage_quota_mb'] ?? 0} MB quota',
-                  icon: Icons.cloud_queue_rounded,
+                  label: 'Company Team & Hiring',
+                  value: '${companyOps['team_users_count'] ?? 0} Staff Accounts',
+                  sublabel: '${companyOps['hr_employees_count'] ?? 0} HR profiles • ${companyOps['open_jobs_count'] ?? 0} open job roles',
+                  icon: Icons.groups_rounded,
                   color: const Color(0xFF3B82F6),
                 ),
                 PlatformKpiCard(
-                  label: 'API Calls ($_days d)',
-                  value: '${kpis['api_calls_period'] ?? 0}',
-                  sublabel: '${kpis['api_errors_period'] ?? 0} 5xx responses',
-                  icon: Icons.api_rounded,
+                  label: 'Infra & API Gateway ($_days d)',
+                  value: '${kpis['api_calls_period'] ?? 0} Requests',
+                  sublabel: '${companyOps['active_api_routes_count'] ?? 0} routes • ${companyOps['vault_secrets_count'] ?? 0} vault secrets',
+                  icon: Icons.dns_rounded,
                   color: const Color(0xFFEC4899),
                 ),
                 PlatformKpiCard(
-                  label: 'Support & Tickets',
-                  value: '${kpis['open_tickets'] ?? 0} Open Tickets',
-                  sublabel: '${kpis['active_support_sessions'] ?? 0} active support sessions',
+                  label: 'Partner SLA & Support',
+                  value: '${kpis['open_tickets'] ?? 0} Escalations',
+                  sublabel: '${kpis['active_support_sessions'] ?? 0} support sessions • ${kpis['pending_payments_count'] ?? 0} open invoices',
                   icon: Icons.support_agent_rounded,
                   color: const Color(0xFF14B8A6),
                 ),
@@ -196,14 +197,52 @@ class _PlatformDashboardScreenState extends ConsumerState<PlatformDashboardScree
                 children: cards.map((card) => SizedBox(width: w, child: card)).toList(),
               );
             }),
+            const SizedBox(height: 16),
+            // Quick Company Command Center Links
+            Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              children: [
+                ActionChip(
+                  avatar: const Icon(Icons.contact_mail_outlined, size: 16),
+                  label: Text('Website Leads (${companyOps['website_inquiries_open'] ?? 0})'),
+                  onPressed: () => context.go('/platform/contact-queries'),
+                ),
+                ActionChip(
+                  avatar: const Icon(Icons.view_kanban_outlined, size: 16),
+                  label: Text('Sprint Board (${companyOps['work_items_open'] ?? 0})'),
+                  onPressed: () => context.go('/platform/work/board'),
+                ),
+                ActionChip(
+                  avatar: const Icon(Icons.groups_outlined, size: 16),
+                  label: Text('HR & Recruitment (${companyOps['hr_employees_count'] ?? 0})'),
+                  onPressed: () => context.go('/platform/hr/overview'),
+                ),
+                ActionChip(
+                  avatar: const Icon(Icons.language_outlined, size: 16),
+                  label: Text('Partner Custom Domains (${kpis['verified_domains_count'] ?? 0} active)'),
+                  onPressed: () => context.go('/platform/domains'),
+                ),
+                ActionChip(
+                  avatar: const Icon(Icons.dns_outlined, size: 16),
+                  label: const Text('Infra & Containers'),
+                  onPressed: () => context.go('/platform/infra'),
+                ),
+                ActionChip(
+                  avatar: const Icon(Icons.smart_toy_outlined, size: 16),
+                  label: const Text('AI Copilot'),
+                  onPressed: () => context.go('/platform/ai-chat'),
+                ),
+              ],
+            ),
             const SizedBox(height: 18),
 
-            // Charts Row: School Growth & Revenue Trend
+            // Charts Row: Partner & Managed School Growth & Revenue Trend
             LayoutBuilder(builder: (ctx, c) {
               final twoCol = c.maxWidth >= 980;
               final child1 = PlatformSectionCard(
-                title: 'Tenant & Student Growth (6 Months)',
-                subtitle: 'Cumulative school registrations across the SaaS network',
+                title: 'Partner & Managed School Growth (6 Months)',
+                subtitle: 'Cumulative B2B partners and schools deployed on custom domains',
                 child: SizedBox(
                   height: 220,
                   child: growthChart.isEmpty
@@ -356,23 +395,23 @@ class _PlatformDashboardScreenState extends ConsumerState<PlatformDashboardScree
             LayoutBuilder(builder: (ctx, c) {
               final twoCol = c.maxWidth >= 980;
               final left = PlatformSectionCard(
-                title: 'Recent School Registrations',
+                title: 'Recent Partner Onboarding',
                 trailing: [
                   TextButton(
                     onPressed: () => context.go('/platform/schools'),
-                    child: const Text('View All'),
+                    child: const Text('All Partners'),
                   ),
                 ],
                 child: Column(
                   children: recentRegs.isEmpty
-                      ? [const Text('No school registrations recorded')]
+                      ? [const Text('No partners onboarded yet')]
                       : recentRegs.map((s) {
                           return ListTile(
                             dense: true,
                             contentPadding: EdgeInsets.zero,
-                            leading: const CircleAvatar(child: Icon(Icons.school_outlined, size: 18)),
-                            title: Text('${s['name']}', style: GoogleFonts.dmSans(fontWeight: FontWeight.w600)),
-                            subtitle: Text('${s['school_code'] ?? ''} • ${s['students_count'] ?? 0} students • ${s['owner_email'] ?? ''}'),
+                            leading: const CircleAvatar(child: Icon(Icons.apartment_rounded, size: 18)),
+                            title: Text('${s['company_name'] ?? s['name']}', style: GoogleFonts.dmSans(fontWeight: FontWeight.w600)),
+                            subtitle: Text('${s['partner_code'] ?? s['school_code'] ?? ''} • ${s['schools_count_reported'] ?? 0}/${s['max_schools_quota'] ?? 25} schools • ${s['owner_email'] ?? ''}'),
                             trailing: PlatformStatusBadge('${s['subscription_status'] ?? 'active'}'),
                             onTap: () => context.go('/platform/schools/${s['id']}'),
                           );
@@ -383,7 +422,7 @@ class _PlatformDashboardScreenState extends ConsumerState<PlatformDashboardScree
               final right = Column(
                 children: [
                   PlatformSectionCard(
-                    title: 'Subscription Tier Distribution',
+                    title: 'Partner Licensing Distribution',
                     child: Wrap(
                       spacing: 10,
                       runSpacing: 10,
@@ -427,10 +466,10 @@ class _PlatformDashboardScreenState extends ConsumerState<PlatformDashboardScree
             }),
             const SizedBox(height: 18),
 
-            // School Comparison + Recent Platform Activity
+            // Partner Ecosystem Portfolio + Recent Activity
             PlatformSectionCard(
-              title: 'Top Schools Comparison',
-              subtitle: 'Real student, teacher, parent, and storage distribution (aggregate counts only)',
+              title: 'Partner Ecosystem Portfolio',
+              subtitle: 'Managed institutes quota utilization, student seats, monthly fee, and health across all B2B partners',
               child: SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: DataTable(
@@ -438,26 +477,26 @@ class _PlatformDashboardScreenState extends ConsumerState<PlatformDashboardScree
                   sortColumnIndex: _sortColumnIndex,
                   sortAscending: _sortOrder == 'ASC',
                   columns: [
-                    DataColumn(label: const Text('School'), onSort: (i, asc) => _onSortSchools('name', i, asc)),
-                    DataColumn(label: const Text('Code'), onSort: (i, asc) => _onSortSchools('school_code', i, asc)),
+                    DataColumn(label: const Text('Partner Organization'), onSort: (i, asc) => _onSortSchools('name', i, asc)),
+                    DataColumn(label: const Text('Code'), onSort: (i, asc) => _onSortSchools('partner_code', i, asc)),
                     DataColumn(label: const Text('Status'), onSort: (i, asc) => _onSortSchools('subscription_status', i, asc)),
                     DataColumn(label: const Text('Plan'), onSort: (i, asc) => _onSortSchools('subscription_tier', i, asc)),
+                    DataColumn(label: const Text('Schools / Quota'), numeric: true, onSort: (i, asc) => _onSortSchools('schools_managed', i, asc)),
                     DataColumn(label: const Text('Students'), numeric: true, onSort: (i, asc) => _onSortSchools('students', i, asc)),
-                    DataColumn(label: const Text('Teachers'), numeric: true, onSort: (i, asc) => _onSortSchools('teachers', i, asc)),
-                    DataColumn(label: const Text('Parents'), numeric: true, onSort: (i, asc) => _onSortSchools('parents', i, asc)),
+                    DataColumn(label: const Text('Base MRR'), numeric: true, onSort: (i, asc) => _onSortSchools('monthly_base_fee', i, asc)),
                     DataColumn(label: const Text('Storage (MB)'), numeric: true, onSort: (i, asc) => _onSortSchools('storage_mb', i, asc)),
                   ],
                   rows: schoolComparison.map((s) {
                     return DataRow(
                       onSelectChanged: (_) => context.go('/platform/schools/${s['id']}'),
                       cells: [
-                        DataCell(Text('${s['name']}', style: const TextStyle(fontWeight: FontWeight.w600))),
-                        DataCell(Text('${s['school_code'] ?? '-'}')),
+                        DataCell(Text('${s['company_name'] ?? s['name']}', style: const TextStyle(fontWeight: FontWeight.w600))),
+                        DataCell(Text('${s['partner_code'] ?? s['school_code'] ?? '-'}')),
                         DataCell(PlatformStatusBadge('${s['subscription_status'] ?? 'active'}')),
-                        DataCell(Text('${s['subscription_tier'] ?? '-'}'.toUpperCase())),
+                        DataCell(Text('${s['subscription_tier'] ?? '-'}'.replaceAll('_', ' ').toUpperCase())),
+                        DataCell(Text('${s['schools_managed'] ?? s['teachers'] ?? 0} / ${s['max_schools_quota'] ?? 25}')),
                         DataCell(Text('${s['students'] ?? 0}')),
-                        DataCell(Text('${s['teachers'] ?? 0}')),
-                        DataCell(Text('${s['parents'] ?? 0}')),
+                        DataCell(Text(formatInr(s['monthly_base_fee'] as num?))),
                         DataCell(Text('${s['storage_mb'] ?? 0}')),
                       ],
                     );
@@ -467,7 +506,7 @@ class _PlatformDashboardScreenState extends ConsumerState<PlatformDashboardScree
             ),
             const SizedBox(height: 18),
             PlatformSectionCard(
-              title: 'Recent Platform Activity Timeline',
+              title: 'Recent Company & Partner Audit Timeline',
               trailing: [
                 TextButton(onPressed: () => context.go('/platform/audit-logs'), child: const Text('Full Audit Logs')),
               ],

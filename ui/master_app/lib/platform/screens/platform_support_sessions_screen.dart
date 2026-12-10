@@ -98,11 +98,11 @@ class _PlatformSupportSessionsScreenState
           (s) => s['id']?.toString() == schoolId,
           orElse: () => const <String, dynamic>{},
         );
-        final customDomain = (matchedSchool['custom_domain'] ?? vData['school_domain'] ?? '').toString().trim();
-        final portalHint = customDomain.isNotEmpty ? 'https://$customDomain' : 'the school portal';
+        final customDomain = (matchedSchool['primary_domain'] ?? matchedSchool['custom_domain'] ?? vData['school_domain'] ?? '').toString().trim();
+        final portalHint = customDomain.isNotEmpty ? 'https://$customDomain' : 'the partner portal';
         showPlatformToast(
           context,
-          'Support session verified (${session['session_code'] ?? session['id']}). Open $portalHint to inspect tenant diagnostics.',
+          'Support session verified (${session['session_code'] ?? session['id']}). Open $portalHint to inspect partner diagnostics.',
         );
       }
     } catch (e) {
@@ -118,7 +118,7 @@ class _PlatformSupportSessionsScreenState
 
     String schoolId = initialSchoolId ?? _schools.first['id'].toString();
     final lookups = ref.read(platformLookupsProvider).optionsFor('SUPPORT_REASON');
-    String presetReason = lookups.isNotEmpty ? lookups.first.label : 'Investigating School Support Ticket';
+    String presetReason = lookups.isNotEmpty ? lookups.first.label : 'Investigating Partner Support Escalation';
     final reasonCtrl = TextEditingController();
     int duration = 30;
     final selectedPerms = <String>{'school.profile.read', 'students.read'};
@@ -129,7 +129,7 @@ class _PlatformSupportSessionsScreenState
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setS) => AlertDialog(
           insetPadding: const ResponsiveInsetPadding(maxWidth: 540),
-          title: const Text('Start Controlled School Support Session'),
+          title: const Text('Start Controlled Partner Support Session'),
           content: SizedBox(
             width: 540,
             child: SingleChildScrollView(
@@ -138,17 +138,17 @@ class _PlatformSupportSessionsScreenState
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text(
-                    'Zero password impersonation: your actual Platform identity is preserved and every ERP action is audited.',
+                    'Zero password impersonation: your SHAMIIT Company identity is preserved and every partner action is audited.',
                     style: TextStyle(fontSize: 12, color: Color(0xFFF59E0B), fontWeight: FontWeight.w600),
                   ),
                   const SizedBox(height: 12),
                   AppSearchableDropdownFormField<String>(
                     value: _schools.any((s) => s['id'].toString() == schoolId) ? schoolId : _schools.first['id'].toString(),
-                    labelText: 'Target School *',
+                    labelText: 'Target Partner Organization *',
                     items: _schools.map((s) => s['id'].toString()).toList(),
                     itemLabel: (id) {
                       final m = _schools.firstWhere((s) => s['id'].toString() == id, orElse: () => {});
-                      return '${m['name'] ?? ''} (${m['school_code'] ?? ''})';
+                      return '${m['company_name'] ?? m['name'] ?? ''} (${m['partner_code'] ?? m['school_code'] ?? ''})';
                     },
                     onChanged: (v) {
                       if (v != null) setS(() => schoolId = v);
@@ -239,7 +239,7 @@ class _PlatformSupportSessionsScreenState
 
     if (created != null) {
       if (created['status'] == 'active') {
-        if (mounted) showPlatformToast(context, 'Support session active. Launching School ERP...');
+        if (mounted) showPlatformToast(context, 'Support session active. Opening Partner Portal...');
         await _launchIntoErp(created);
       } else {
         if (mounted) showPlatformToast(context, 'Sensitive access requested — awaiting approval.');
@@ -294,7 +294,7 @@ class _PlatformSupportSessionsScreenState
                   PlatformPageHeader.primaryButton(
                     onPressed: () => _launchIntoErp(sess),
                     icon: Icons.open_in_new,
-                    label: 'Enter School ERP',
+                    label: 'Open Partner Portal',
                   ),
               ],
             ),
@@ -332,8 +332,8 @@ class _PlatformSupportSessionsScreenState
         children: [
           PlatformPageHeader(
             eyebrow: 'Zero-Impersonation Troubleshooting',
-            title: 'Controlled School Support Sessions',
-            subtitle: 'Time-bound, permission-scoped, approval-gated support access into any school ERP.',
+            title: 'Controlled Partner Support Sessions',
+            subtitle: 'Time-bound, permission-scoped, approval-gated support access into any EduSHAMIIT Partner Portal.',
             icon: Icons.admin_panel_settings_rounded,
             isLoading: _loading,
             onRefresh: _load,
@@ -379,7 +379,7 @@ class _PlatformSupportSessionsScreenState
               ],
               columns: [
                 AzureGridColumn(label: 'Code', sortKey: 'session_code', width: 120, cellBuilder: (s) => Text('${s['session_code']}', style: const TextStyle(fontWeight: FontWeight.w700))),
-                AzureGridColumn(label: 'School', sortKey: 'school_name', width: 200, cellBuilder: (s) => Text('${s['school_name']}')),
+                AzureGridColumn(label: 'Partner Org', sortKey: 'school_name', width: 200, cellBuilder: (s) => Text('${s['school_name']}')),
                 AzureGridColumn(label: 'Actor', sortKey: 'actor_name', width: 180, cellBuilder: (s) => Text('${s['actor_name']}')),
                 AzureGridColumn(label: 'Reason', sortKey: 'reason', width: 220, cellBuilder: (s) => Text('${s['reason']}', maxLines: 1, overflow: TextOverflow.ellipsis)),
                 AzureGridColumn(label: 'Status', sortKey: 'status', width: 140, cellBuilder: (s) => PlatformStatusBadge('${s['status']}')),
@@ -398,7 +398,7 @@ class _PlatformSupportSessionsScreenState
                       if (s['status'] == 'active') ...[
                         TextButton(
                           onPressed: () => _launchIntoErp(s),
-                          child: const Text('Enter ERP'),
+                          child: const Text('Open Portal'),
                         ),
                         IconButton(
                           tooltip: 'Revoke Immediately',

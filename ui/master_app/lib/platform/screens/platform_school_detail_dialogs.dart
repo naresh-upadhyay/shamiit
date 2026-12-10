@@ -15,7 +15,7 @@ Future<bool> showInviteSchoolAdminDialog(
   final nameCtrl = TextEditingController(text: prefillName ?? '');
   final emailCtrl = TextEditingController(text: prefillEmail ?? '');
   final phoneCtrl = TextEditingController();
-  String roleName = 'admin';
+  String roleName = 'partner_owner';
   String? issuedToken;
   bool saving = false;
 
@@ -25,7 +25,7 @@ Future<bool> showInviteSchoolAdminDialog(
       builder: (ctx, setS) => AlertDialog(
         insetPadding: const ResponsiveInsetPadding(),
         title: Text(
-          issuedToken == null ? 'Invite School Administrator • $schoolName' : 'Activation Invitation Ready',
+          issuedToken == null ? 'Invite Partner Administrator • $schoolName' : 'Activation Invitation Ready',
           style: GoogleFonts.outfit(fontWeight: FontWeight.w700),
         ),
         content: SizedBox(
@@ -62,9 +62,9 @@ Future<bool> showInviteSchoolAdminDialog(
                           const SizedBox(width: 12),
                           Expanded(
                             child: AppSearchableDropdown<String>(
-                              label: 'Role',
+                              label: 'Partner Role',
                               value: roleName,
-                              items: const ['admin', 'principal', 'accountant', 'it_coordinator'],
+                              items: const ['partner_owner', 'partner_admin', 'partner_billing', 'partner_support'],
                               itemLabel: (r) => r.replaceAll('_', ' ').toUpperCase(),
                               compact: false,
                               pinAllOption: false,

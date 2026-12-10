@@ -54,11 +54,11 @@ async def export_platform_analytics_csv(
     writer = csv.writer(buf)
     writer.writerow(["Section", "Label", "Metric 1", "Metric 2", "Metric 3", "Metric 4"])
     for m in data.get("monthly_trends") or []:
-        writer.writerow(["Monthly Trend", m.get("month"), f"Schools={m.get('total_schools')}", f"New={m.get('new_schools')}", f"Students={m.get('students')}", f"Revenue={m.get('revenue')}"])
+        writer.writerow(["Monthly Trend", m.get("month"), f"Partners={m.get('total_schools')}", f"NewPartners={m.get('new_schools')}", f"ManagedSchools={m.get('teachers')}", f"Students={m.get('students')}", f"Revenue={m.get('revenue')}"])
     for fa in data.get("feature_adoption") or []:
-        writer.writerow(["Feature Adoption", fa.get("module_name"), f"Global={fa.get('globally_enabled')}", f"Schools={fa.get('enabled_schools')}", "", ""])
+        writer.writerow(["Entitlement Adoption", fa.get("module_name"), f"Global={fa.get('globally_enabled')}", f"Partners={fa.get('enabled_schools')}", "", "", ""])
     for st in data.get("storage_top_schools") or []:
-        writer.writerow(["Storage", st.get("school_name"), f"FilesMB={st.get('file_storage_mb')}", f"DBMB={st.get('db_size_mb')}", f"QuotaMB={st.get('quota_mb')}", f"Util%={st.get('utilization_pct')}"])
+        writer.writerow(["Partner Storage", st.get("school_name"), f"FilesMB={st.get('file_storage_mb')}", f"DBMB={st.get('db_size_mb')}", f"QuotaMB={st.get('quota_mb')}", f"Util%={st.get('utilization_pct')}", ""])
 
     await record_platform_audit(actor, "ANALYTICS_EXPORT_CSV", "platform_analytics", None, request=request)
     buf.seek(0)

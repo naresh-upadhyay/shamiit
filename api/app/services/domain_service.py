@@ -104,7 +104,7 @@ def get_partner_portal_hosts() -> List[str]:
 
 
 def is_reserved_platform_host(host: str) -> bool:
-    """Block binding localhost, raw IPs, API hostnames, or configured primary/partner platform hosts to a single school."""
+    """Block binding localhost, raw IPs, API hostnames, or SHAMIIT Company Control Plane hosts to a single Partner."""
     h = normalize_hostname(host)
     if not h or is_local_or_ip_host(h):
         return True
@@ -112,17 +112,18 @@ def is_reserved_platform_host(host: str) -> bool:
         h.startswith("eduapi.")
         or h.startswith("api.")
         or h.startswith("panel.")
-        or h.startswith("partners.")
-        or h.startswith("platform.")
+        or h.startswith("master.")
     ):
         return True
     explicit_platform_hosts = {
+        "shamiit.com",
+        "www.shamiit.com",
+        "master.shamiit.com",
         "edu.shamiit.com",
         "academic.shamiit.com",
         "eduapi.shamiit.com",
-        *get_partner_portal_hosts(),
     }
-    for env_key in ("PARTNER_PORTAL_HOSTS", "PLATFORM_HOSTNAMES", "PLATFORM_UI_HOSTS", "PLATFORM_PUBLIC_DOMAIN"):
+    for env_key in ("PLATFORM_HOSTNAMES", "PLATFORM_UI_HOSTS", "PLATFORM_PUBLIC_DOMAIN"):
         for x in (os.environ.get(env_key, "")).split(","):
             nx = normalize_hostname(x)
             if nx:
@@ -437,15 +438,16 @@ def build_dns_instructions(
             })
 
     if verification_token:
-        txt_name = "_edushamiit-verify" if is_apex else f"_edushamiit-verify.{record_host}"
+        clean_tok = verification_token.replace("shamiit-master-verify=", "").replace("shamiit-verify=", "")
+        txt_name = "_shamiit-verify" if is_apex else f"_shamiit-verify.{record_host}"
         records.append({
             "role": "ownership_txt",
             "type": "TXT",
             "name": txt_name,
-            "fqdn": f"_edushamiit-verify.{clean}",
-            "value": f"edushamiit-verify={verification_token}",
+            "fqdn": f"_shamiit-verify.{clean}",
+            "value": f"shamiit-verify={clean_tok}",
             "ttl": "300 / Auto",
-            "note": "Verifies domain ownership even when proxied behind Cloudflare/CDN.",
+            "note": "Verifies partner organization domain ownership even behind Cloudflare/CDN proxy.",
         })
 
     return {
@@ -481,8 +483,19 @@ async def verify_domain_dns_and_tls(
                 ips.append(ip)
         cnames = [normalize_hostname(c) for c in _doh_lookup_sync(domain, "CNAME") if normalize_hostname(c)]
         resolved_cname = cnames[0] if cnames else None
-        txts = _doh_lookup_sync(f"_edushamiit-verify.{domain}", "TXT")
-        txt_matched = bool(token and any(f"edushamiit-verify={token}" in t for t in txts))
+        clean_tok = token.replace("shamiit-master-verify=", "").replace("shamiit-verify=", "")
+        txts_shamiit = _doh_lookup_sync(f"_shamiit-verify.{domain}", "TXT")
+        txts_legacy = _doh_lookup_sync(f"_edushamiit-verify.{domain}", "TXT")
+        txts = [*txts_shamiit, *txts_legacy]
+        txt_matched = bool(
+            clean_tok
+            and any(
+                (f"shamiit-verify={clean_tok}" in t)
+                or (f"shamiit-master-verify={clean_tok}" in t)
+                or (f"edushamiit-verify={clean_tok}" in t)
+                for t in txts
+            )
+        )
 
         dns_points_here = bool(
             (server_ip and server_ip in ips)
@@ -655,16 +668,23 @@ def assert_domain_tenant_match(
 def sync_nginx_portal_map_sync() -> bool:
     """
     Generate dynamic Nginx map file (`/app/assets/nginx_domains/portal_map.conf`)
-    mapping custom domains to `/usr/share/nginx/html/admin` vs `/academic`,
-    and reload edushamiit-nginx cleanly if running via Docker socket.
+    mapping Partner custom domains to `/usr/share/nginx/html/partners` &
+    school domains to `/admin`, reload nginx, and push manifest to any federated
+    EduSHAMIIT Partner Edge node if configured.
     """
     try:
         rows = exec_sql_sync(
             """
-            SELECT LOWER(TRIM(d.domain)) AS domain, d.portal_type
+            SELECT LOWER(TRIM(d.domain)) AS domain, d.portal_type,
+                   COALESCE(mp.company_name, s.name) AS partner_name,
+                   d.school_id::text AS partner_id,
+                   d.is_active, d.enforce_https, d.dns_status, d.tls_status
             FROM public.school_domains d
             JOIN public.schools s ON s.id = d.school_id
-            WHERE d.is_active = TRUE AND s.deleted_at IS NULL
+            LEFT JOIN public.master_partners mp ON mp.id = d.school_id AND mp.deleted_at IS NULL
+            WHERE d.is_active = TRUE
+              AND s.deleted_at IS NULL
+              AND s.id <> '00000000-0000-0000-0000-000000000001'::uuid
             ORDER BY d.domain ASC
             """,
             (),
@@ -682,20 +702,44 @@ def sync_nginx_portal_map_sync() -> bool:
             if _DOMAIN_RE.match(p_dom)
         ]
         domain_entries: List[str] = []
+        partner_manifest: List[Dict[str, Any]] = []
         for r in (rows or []):
             dom = normalize_hostname(r.get("domain"))
             if not dom or not _DOMAIN_RE.match(dom):
                 continue
-            domain_entries.append(f"    {dom} /usr/share/nginx/html/admin;")
+            ptype = str(r.get("portal_type") or "partner").lower()
+            root_path = "/usr/share/nginx/html/partners" if ptype in ("partner", "partners_console") else "/usr/share/nginx/html/admin"
+            domain_entries.append(f"    {dom} {root_path};")
+            partner_manifest.append({
+                "domain": dom,
+                "portal_type": "partner" if ptype in ("partner", "partners_console") else ptype,
+                "partner_id": r.get("partner_id"),
+                "partner_name": r.get("partner_name"),
+                "enforce_https": bool(r.get("enforce_https", True)),
+            })
 
         content_lines = [
-            "# Auto-generated by domain_service — routes Partner Portal hosts to /partners & Institute domains to /admin",
+            "# Auto-generated by domain_service — routes Partner custom domains to /partners & Institute domains to /admin",
             "~^(partners|platform)\\. /usr/share/nginx/html/partners;",
             *partner_entries,
             *domain_entries,
             "",
         ]
         _PORTAL_MAP_PATH.write_text("\n".join(content_lines), encoding="utf-8")
+
+        # Federated microservice push to EduSHAMIIT Edge API (non-blocking)
+        edge_sync_url = (os.environ.get("EDUSHAMIIT_EDGE_SYNC_URL") or "").strip()
+        if edge_sync_url and os.environ.get("TESTING") != "1":
+            sync_secret = os.environ.get("MASTER_SYNC_SECRET") or os.environ.get("JWT_SECRET") or ""
+            try:
+                with httpx.Client(timeout=2.5) as client:
+                    client.post(
+                        edge_sync_url,
+                        json={"domains": partner_manifest},
+                        headers={"X-Master-Sync-Secret": sync_secret},
+                    )
+            except Exception:
+                pass
     except Exception:
         return False
 

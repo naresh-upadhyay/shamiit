@@ -494,10 +494,10 @@ class _PlatformSubscriptionsScreenState
       onRetry: _load,
       headerWidgets: [
                 PlatformPageHeader(
-                  eyebrow: 'SAAS COMMERCIALS, BILLING & DUNNING',
-                  title: 'Subscriptions, Plans & Billing',
+                  eyebrow: 'PARTNER COMMERCIALS, LICENSING & REVENUE SHARE',
+                  title: 'Partner Plans, Subscriptions & Billing',
                   subtitle:
-                      'Configure SaaS pricing tiers, track MRR/ARR & seat utilization, automate trial/grace dunning, and reconcile GST invoices & Razorpay webhooks.',
+                      'Configure B2B Partner licensing tiers, track MRR/ARR & school quotas, automate renewal dunning, and reconcile GST invoices.',
                   icon: Icons.workspace_premium_rounded,
                   isLoading: _loading,
                   onRefresh: _load,
@@ -506,7 +506,7 @@ class _PlatformSubscriptionsScreenState
                       context: context,
                       onPressed: () => context.go('/platform/schools'),
                       icon: Icons.apartment_rounded,
-                      label: 'School Directory',
+                      label: 'Partner Directory',
                     ),
                     PlatformPageHeader.secondaryButton(
                       context: context,
@@ -545,7 +545,7 @@ class _PlatformSubscriptionsScreenState
                       children: [
                         Icon(Icons.filter_alt_rounded, size: 17, color: primary),
                         if (_schoolFilterId != null)
-                          Text('Scoped to School: ${filteredSchoolName ?? _schoolFilterId}',
+                          Text('Scoped to Partner: ${filteredSchoolName ?? _schoolFilterId}',
                               style: GoogleFonts.dmSans(fontWeight: FontWeight.w700, fontSize: 12.5)),
                         if (_planFilterCode != null)
                           Text('Plan Filter: ${_planFilterCode!.toUpperCase()}',
@@ -553,7 +553,7 @@ class _PlatformSubscriptionsScreenState
                         if (_schoolFilterId != null)
                           TextButton(
                             onPressed: () => context.go('/platform/schools/$_schoolFilterId'),
-                            child: const Text('Open School Tenant 360 →'),
+                            child: const Text('Open Partner 360 →'),
                           ),
                         TextButton(
                           onPressed: () {
@@ -585,9 +585,9 @@ class _PlatformSubscriptionsScreenState
           }
         },
         tabs: const [
-          PlatformTabItem('Subscription Plans'),
-          PlatformTabItem('School Subscriptions'),
-          PlatformTabItem('Invoices & Payments'),
+          PlatformTabItem('Partner Licensing Plans'),
+          PlatformTabItem('Partner Subscriptions'),
+          PlatformTabItem('Invoices & Revenue Share'),
         ],
       ),
       body: TabBarView(
@@ -761,10 +761,10 @@ class _PlatformSubscriptionsScreenState
               spacing: 6,
               runSpacing: 6,
               children: [
-                _tag('${p['schools_count'] ?? 0} Schools →', primary),
-                _tag('${p['max_students'] ?? 500} Stu', const Color(0xFF3B82F6)),
-                _tag('${p['max_storage_mb'] ?? 5120} MB', const Color(0xFF8B5CF6)),
-                _tag('${p['trial_days'] ?? 14}d Trial', const Color(0xFF10B981)),
+                _tag('${p['schools_count'] ?? 0} Partners →', primary),
+                _tag('${p['max_schools'] ?? 25} Schools', const Color(0xFF06B6D4)),
+                _tag('${p['max_students'] ?? 15000} Seats', const Color(0xFF3B82F6)),
+                _tag('${p['default_revenue_share_pct'] ?? 15}% RevShare', const Color(0xFF10B981)),
               ],
             ),
           ),
@@ -862,7 +862,7 @@ class _PlatformSubscriptionsScreenState
 
   Widget _buildSchoolSubscriptionsTab(List<Map<String, dynamic>> filteredSubs, bool isDark, Color primary) {
     return AzureGrid<Map<String, dynamic>>(
-      title: 'School Subscriptions & Contract Health (${filteredSubs.length})',
+      title: 'Partner Subscriptions & License Health (${filteredSubs.length})',
       items: filteredSubs,
       onRefresh: _load,
       onSortChanged: (colIdx, sortKey, asc) {
@@ -890,7 +890,7 @@ class _PlatformSubscriptionsScreenState
       ],
       columns: [
         AzureGridColumn(
-          label: 'School (Click for 360)',
+          label: 'Partner (Click for 360)',
           sortKey: 'school_name',
           width: 230,
           cellBuilder: (s) => InkWell(
@@ -899,28 +899,28 @@ class _PlatformSubscriptionsScreenState
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text('${s['school_name']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w700, color: primary)),
-                Text('${s['school_code'] ?? '-'} • ${s['owner_email'] ?? '-'}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, color: Colors.grey)),
+                Text('${s['partner_name'] ?? s['school_name']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w700, color: primary)),
+                Text('${s['partner_code'] ?? s['school_code'] ?? '-'} • ${s['owner_email'] ?? '-'}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, color: Colors.grey)),
               ],
             ),
           ),
         ),
-        AzureGridColumn(label: 'Plan', sortKey: 'plan_name', width: 135, cellBuilder: (s) => Text('${s['plan_name'] ?? s['plan_code']}', style: const TextStyle(fontWeight: FontWeight.w600))),
+        AzureGridColumn(label: 'Plan', sortKey: 'plan_name', width: 145, cellBuilder: (s) => Text('${s['plan_name'] ?? s['plan_code']}', style: const TextStyle(fontWeight: FontWeight.w600))),
         AzureGridColumn(label: 'Cycle', sortKey: 'billing_cycle', width: 95, cellBuilder: (s) => _tag('${s['billing_cycle']}'.toUpperCase(), const Color(0xFF3B82F6))),
         AzureGridColumn(label: 'Status', sortKey: 'status', width: 120, cellBuilder: (s) => PlatformStatusBadge('${s['status']}')),
         AzureGridColumn(
-          label: 'Seat Usage',
+          label: 'School Quota Usage',
           sortKey: 'students_count',
-          width: 150,
+          width: 155,
           cellBuilder: (s) {
-            final cur = (s['students_count'] as num?)?.toInt() ?? 0;
-            final max = (s['max_students'] as num?)?.toInt() ?? 500;
+            final cur = (s['schools_count_reported'] as num?)?.toInt() ?? 0;
+            final max = (s['max_schools_quota'] as num?)?.toInt() ?? 25;
             final ratio = max > 0 ? (cur / max).clamp(0.0, 1.0) : 0.0;
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text('$cur / $max stu', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+                Text('$cur / $max schools', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
                 const SizedBox(height: 3),
                 LinearProgressIndicator(value: ratio, minHeight: 4, color: ratio >= 0.9 ? const Color(0xFFEF4444) : primary),
               ],

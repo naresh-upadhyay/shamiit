@@ -114,7 +114,7 @@ class _PlatformLoginScreenState extends ConsumerState<PlatformLoginScreen> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  'EDUSHAMIIT PARTNERS CONSOLE',
+                                  'SHAMIIT CORPORATE CONTROL PLANE',
                                   style: GoogleFonts.dmSans(
                                     fontSize: 10.5,
                                     fontWeight: FontWeight.w700,
@@ -123,7 +123,7 @@ class _PlatformLoginScreenState extends ConsumerState<PlatformLoginScreen> {
                                   ),
                                 ),
                                 Text(
-                                  'EduSHAMIIT Partners',
+                                  'SHAMIIT Company Console',
                                   style: GoogleFonts.outfit(fontSize: 20, fontWeight: FontWeight.w700),
                                 ),
                               ],
@@ -135,7 +135,7 @@ class _PlatformLoginScreenState extends ConsumerState<PlatformLoginScreen> {
                       Text(
                         pAuth.mfaRequired
                             ? 'Enter the 6-digit TOTP verification code from your authenticator app.'
-                            : 'Private SaaS operations portal for Platform Owners and authorized internal staff.',
+                            : 'Executive control plane for SHAMIIT company leadership, operations teams, and B2B Partner licensing.',
                         style: GoogleFonts.dmSans(
                           fontSize: 13,
                           color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569),
@@ -163,7 +163,7 @@ class _PlatformLoginScreenState extends ConsumerState<PlatformLoginScreen> {
                           controller: _emailCtrl,
                           keyboardType: TextInputType.emailAddress,
                           decoration: const InputDecoration(
-                            labelText: 'Platform Staff Email',
+                            labelText: 'Company Team Email',
                             prefixIcon: Icon(Icons.alternate_email_rounded),
                           ),
                           validator: (v) => (v == null || !v.contains('@')) ? 'Enter a valid email' : null,

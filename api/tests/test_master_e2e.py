@@ -415,3 +415,66 @@ def test_edushamiit_platform_and_enterprise_parity_e2e():
             assert resp.status_code == 200, f"{path} failed: {resp.status_code} {resp.text}"
 
 
+def test_company_partner_control_plane_and_custom_domain_portal_e2e():
+    with TestClient(app) as client:
+        owner = _login(client, "owner@shamiit.com", "ShamiitOwner#2026!")
+        hdr = {"Authorization": f"Bearer {owner['token']}"}
+
+        # 1. Company Dashboard must return company_ops + partner metrics & exclude HQ
+        dash = client.get("/api/platform/dashboard", headers=hdr).json()["data"]
+        assert "company_ops" in dash and "website_inquiries_total" in dash["company_ops"]
+        assert dash["kpis"]["total_partners"] >= 2
+        assert dash["kpis"]["total_schools_managed"] >= 23
+
+        partners_dir = client.get("/api/platform/partners", headers=hdr).json()["data"]["items"]
+        assert len(partners_dir) >= 2
+        assert all(p["id"] != "00000000-0000-0000-0000-000000000001" for p in partners_dir)
+
+        # 2. Onboard Partner via /api/platform/partners/register + bind partners.* custom domain
+        slug = secrets.token_hex(3)
+        dom = f"partners.{slug}-campus.org"
+        reg = client.post(
+            "/api/platform/partners/register",
+            headers=hdr,
+            json={
+                "name": f"Zenith Test Partner {slug}",
+                "board": "IN-SOUTH",
+                "admin_name": "Priya Owner",
+                "admin_email": f"priya.{slug}@zenith-test.org",
+                "plan_code": "growth_partner",
+                "billing_cycle": "monthly",
+                "custom_domain": dom,
+                "academic_config": {
+                    "max_schools_quota": 40,
+                    "max_students_quota": 20000,
+                    "revenue_share_pct": 12.5,
+                },
+            },
+        )
+        assert reg.status_code == 200, reg.text
+        pid = reg.json()["data"]["partner_id"]
+
+        # 3. Verify domain instructions + public federated partner resolution + TLS gate
+        doms = client.get("/api/platform/domains", params={"partner_id": pid}, headers=hdr).json()["data"]["domains"]
+        assert len(doms) >= 1
+        d_rec = doms[0]
+        assert d_rec["portal_type"] == "partner"
+        txt_recs = [r for r in d_rec["dns_instructions"]["records"] if r["type"] == "TXT"]
+        assert txt_recs and "_shamiit-verify." in txt_recs[0]["fqdn"]
+
+        resolved = client.get("/api/public/partner-by-host", params={"host": dom}).json()["data"]
+        assert resolved["is_tenant_domain"] is True
+        assert resolved["is_partner_domain"] is True
+        assert resolved["portal_type"] == "partner"
+        assert resolved["partner_id"] == pid
+
+        manifest = client.get("/api/public/partner-domains-manifest").json()["data"]["domains"]
+        assert any(m["domain"] == dom for m in manifest)
+
+        tls_ok = client.get("/api/public/tls-check", params={"domain": dom})
+        assert tls_ok.status_code == 200
+
+        # Cleanup domain & verify removal
+        assert client.delete(f"/api/platform/domains/{d_rec['id']}", headers=hdr).status_code == 200
+
+

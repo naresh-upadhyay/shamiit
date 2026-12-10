@@ -166,10 +166,10 @@ class _PlatformAnalyticsScreenState
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           PlatformPageHeader(
-            eyebrow: 'SAAS BUSINESS INTELLIGENCE & TELEMETRY',
-            title: 'SaaS Growth & Tenant Analytics',
+            eyebrow: 'COMPANY & PARTNER SAAS ANALYTICS',
+            title: 'Partner Growth & Revenue Intelligence',
             subtitle:
-                'Unified executive view of recurring revenue, cash collection, module adoption, cohort retention & billing health.',
+                'Unified executive view of SHAMIIT recurring revenue, partner cohorts, managed school rollups, module entitlements & billing health.',
             icon: Icons.trending_up_rounded,
             isLoading: _loading,
             onRefresh: _load,
@@ -208,7 +208,7 @@ class _PlatformAnalyticsScreenState
               const PlatformTabItem('Cohorts & Retention',
                   icon: Icons.grid_view_rounded),
               PlatformTabItem(
-                'Schools & Billing Risk (${topSchools.length})',
+                'Partners & Billing Risk (${topSchools.length})',
                 icon: Icons.apartment_rounded,
               ),
             ],
@@ -298,9 +298,9 @@ class _PlatformAnalyticsScreenState
         color: primary,
       ),
       PlatformKpiCard(
-        label: 'Avg / Paying School',
+        label: 'Avg / Paying Partner',
         value: formatInr(arpu),
-        sublabel: '$activeSchools active paying schools',
+        sublabel: '$activeSchools active paying partners',
         icon: Icons.analytics_outlined,
         color: const Color(0xFF3B82F6),
       ),
@@ -366,16 +366,16 @@ class _PlatformAnalyticsScreenState
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _buildTrajectoryChartCard(
-          title: 'Revenue & Growth Trajectory (${trends.length} Months)',
+          title: 'Partner Revenue & Network Growth (${trends.length} Months)',
           subtitle:
-              'Track contracted MRR vs actual gateway cash collections alongside school & student growth',
+              'Track partner MRR vs cash collections alongside onboarded partners & managed students',
           trends: trends,
           metric: _chartMetric,
           options: const [
             ('mrr_run_rate', 'MRR Run-Rate'),
             ('collected_revenue', 'Collected Cash'),
-            ('total_schools', 'Schools'),
-            ('students', 'Students'),
+            ('total_schools', 'Partners'),
+            ('students', 'Managed Students'),
           ],
           onMetricChanged: (v) => setState(() => _chartMetric = v),
           primary: primary,
@@ -1394,7 +1394,7 @@ class _PlatformAnalyticsScreenState
           height: 450,
           child: AzureGrid<Map<String, dynamic>>(
             title:
-                'Cross-School Telemetry & Revenue Leaderboard (${topSchools.length})',
+                'Partner Ecosystem Telemetry & Revenue Leaderboard (${topSchools.length})',
             items: topSchools,
             onRefresh: _load,
             onRowTap: (s) => context.go('/platform/schools/${s['school_id']}'),

@@ -79,15 +79,15 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
       }
     } catch (e) {
       setState(() => _loading = false);
-      if (mounted) showPlatformToast(context, 'Failed to load schools: $e', isError: true);
+      if (mounted) showPlatformToast(context, 'Failed to load partners: $e', isError: true);
     }
   }
 
   Future<void> _exportCsv() async {
     try {
       final csvText = await ApiService().getString('/platform/schools/export');
-      downloadFile(csvText, 'platform_schools_directory.csv');
-      if (mounted) showPlatformToast(context, 'Schools report exported.');
+      downloadFile(csvText, 'shamiit_partners_directory.csv');
+      if (mounted) showPlatformToast(context, 'Partners report exported.');
     } catch (e) {
       if (mounted) showPlatformToast(context, 'Export failed: $e', isError: true);
     }
@@ -104,7 +104,7 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setS) => AlertDialog(
           insetPadding: const ResponsiveInsetPadding(),
-          title: Text(isSuspended ? 'Reactivate School' : 'Suspend School'),
+          title: Text(isSuspended ? 'Reactivate Partner' : 'Suspend Partner'),
           content: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 440),
             child: SingleChildScrollView(
@@ -161,7 +161,7 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
         'action': isSuspended ? 'reactivate' : 'suspend',
         'reason': reason,
       });
-      if (mounted) showPlatformToast(context, isSuspended ? 'School reactivated.' : 'School suspended.');
+      if (mounted) showPlatformToast(context, isSuspended ? 'Partner reactivated.' : 'Partner suspended.');
       _load();
     } catch (e) {
       if (mounted) showPlatformToast(context, e.toString(), isError: true);
@@ -171,8 +171,8 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
   Future<void> _bulkStatus(List<Map<String, dynamic>> selected, String action) async {
     final confirm = await showPlatformConfirmDialog(
       context,
-      title: '${action == 'suspend' ? 'Suspend' : 'Activate'} ${selected.length} Schools?',
-      message: 'This will update tenant access for all selected schools and record an audit entry.',
+      title: '${action == 'suspend' ? 'Suspend' : 'Activate'} ${selected.length} Partners?',
+      message: 'This will update partner portal access for all selected partners and record an audit entry.',
       confirmLabel: action == 'suspend' ? 'Suspend Selected' : 'Activate Selected',
       confirmColor: action == 'suspend' ? const Color(0xFFEF4444) : const Color(0xFF10B981),
     );
@@ -181,9 +181,9 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
       await ApiService().post('/platform/schools/bulk-status', {
         'school_ids': selected.map((e) => e['id']).toList(),
         'action': action,
-        'reason': 'Bulk $action from School Directory',
+        'reason': 'Bulk $action from Partner Directory',
       });
-      if (mounted) showPlatformToast(context, 'Updated ${selected.length} schools.');
+      if (mounted) showPlatformToast(context, 'Updated ${selected.length} partners.');
       _load();
     } catch (e) {
       if (mounted) showPlatformToast(context, e.toString(), isError: true);
@@ -203,18 +203,18 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
       child: Column(
         children: [
           PlatformPageHeader(
-            eyebrow: 'Tenant Ecosystem',
-            title: 'School Directory',
-            subtitle: 'Manage multi-tenant schools, subscription states, quotas, and audited support access.',
+            eyebrow: 'Partner Ecosystem',
+            title: 'Partner Directory',
+            subtitle: 'Manage EduSHAMIIT B2B Partners, school licensing quotas, student capacity, revenue share terms, and custom domains.',
             icon: Icons.apartment_rounded,
             isLoading: _loading,
             onRefresh: _load,
             actions: [
               PlatformPageHeader.secondaryButton(
                 context: context,
-                onPressed: () => context.go('/platform/subscriptions'),
-                icon: Icons.workspace_premium_outlined,
-                label: 'Subscriptions & Billing',
+                onPressed: () => context.go('/platform/domains'),
+                icon: Icons.language_outlined,
+                label: 'Custom Domains',
               ),
               PlatformPageHeader.secondaryButton(
                 context: context,
@@ -225,14 +225,14 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
               PlatformPageHeader.primaryButton(
                 onPressed: () => context.go('/platform/schools/register'),
                 icon: Icons.add_business_rounded,
-                label: 'Register School',
+                label: 'Onboard Partner',
               ),
             ],
           ),
           const SizedBox(height: 16),
           Expanded(
             child: AzureGrid<Map<String, dynamic>>(
-              title: 'Registered Schools',
+              title: 'Registered B2B Partners',
               items: _schools,
               loading: _loading,
               enableSelection: true,
@@ -330,8 +330,8 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
               ],
               columns: [
                 AzureGridColumn(
-                  label: 'School',
-                  width: 230,
+                  label: 'Partner Organization',
+                  width: 240,
                   sortKey: 'name',
                   cellBuilder: (s) => InkWell(
                     onTap: () => context.go('/platform/schools/${s['id']}'),
@@ -339,8 +339,8 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Text('${s['name']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w700, color: Theme.of(context).colorScheme.primary)),
-                        Text('${s['school_code'] ?? ''} • ${s['board'] ?? 'CBSE'}', style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+                        Text('${s['company_name'] ?? s['name']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w700, color: Theme.of(context).colorScheme.primary)),
+                        Text('${s['partner_code'] ?? s['school_code'] ?? ''} • ${s['region'] ?? s['board'] ?? 'IN-NORTH'} • ${s['primary_domain'] ?? s['custom_domain'] ?? 'No custom domain'}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
                       ],
                     ),
                   ),
@@ -352,8 +352,8 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
                   cellBuilder: (s) => PlatformStatusBadge('${s['status'] ?? 'active'}'),
                 ),
                 AzureGridColumn(
-                  label: 'Plan & Billing',
-                  width: 165,
+                  label: 'License & Billing',
+                  width: 175,
                   cellBuilder: (s) => InkWell(
                     onTap: () => context.go('/platform/billing?school_id=${s['id']}'),
                     child: Container(
@@ -364,7 +364,7 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
                         border: Border.all(color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.3)),
                       ),
                       child: Text(
-                        '${s['plan_name'] ?? s['plan_code'] ?? 'Premium'} →',
+                        '${s['plan_name'] ?? s['plan_code'] ?? 'Growth Partner'} →',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Theme.of(context).colorScheme.primary),
@@ -373,18 +373,18 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
                   ),
                 ),
                 AzureGridColumn(
+                  label: 'Schools / Quota',
+                  width: 120,
+                  sortKey: 'schools_managed',
+                  cellBuilder: (s) => Text('${s['schools_count_reported'] ?? s['schools_managed'] ?? 0} / ${s['max_schools_quota'] ?? 25}'),
+                ),
+                AzureGridColumn(
                   label: 'Students',
-                  width: 100,
-                  sortKey: 'students_count',
-                  cellBuilder: (s) => Text('${s['students_count'] ?? 0} / ${s['max_students'] ?? 500}'),
+                  width: 95,
+                  cellBuilder: (s) => Text('${s['students_count_reported'] ?? s['students_count'] ?? 0}'),
                 ),
                 AzureGridColumn(
-                  label: 'Teachers',
-                  width: 90,
-                  cellBuilder: (s) => Text('${s['teachers_count'] ?? 0}'),
-                ),
-                AzureGridColumn(
-                  label: 'Primary Admin',
+                  label: 'Partner Owner',
                   width: 200,
                   cellBuilder: (s) => Text('${s['owner_email'] ?? '-'}', maxLines: 1, overflow: TextOverflow.ellipsis),
                 ),
@@ -395,28 +395,28 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       IconButton(
-                        tooltip: 'Open School Tenant 360',
+                        tooltip: 'Open Partner 360',
                         icon: const Icon(Icons.visibility_outlined, size: 18),
                         onPressed: () => context.go('/platform/schools/${s['id']}'),
                       ),
                       IconButton(
-                        tooltip: 'Change Subscription Plan',
+                        tooltip: 'Change Partner License',
                         icon: Icon(Icons.workspace_premium_outlined, size: 18, color: Theme.of(context).colorScheme.primary),
                         onPressed: () async {
                           if (await showChangeSubscriptionPlanDialog(
                             context,
                             schoolId: '${s['id']}',
-                            currentPlanCode: '${s['plan_code'] ?? 'premium'}',
-                            currentCycle: '${s['billing_cycle'] ?? 'yearly'}',
+                            currentPlanCode: '${s['plan_code'] ?? 'growth_partner'}',
+                            currentCycle: '${s['billing_cycle'] ?? 'monthly'}',
                           )) {
                             await _load();
                           }
                         },
                       ),
                       IconButton(
-                        tooltip: 'View Billing & Invoices',
-                        icon: const Icon(Icons.receipt_long_outlined, size: 18, color: Color(0xFF3B82F6)),
-                        onPressed: () => context.go('/platform/billing?school_id=${s['id']}'),
+                        tooltip: 'Custom Domain Setup',
+                        icon: const Icon(Icons.language_rounded, size: 18, color: Color(0xFF06B6D4)),
+                        onPressed: () => context.go('/platform/domains?school_id=${s['id']}'),
                       ),
                       IconButton(
                         tooltip: 'Start Support Session',
@@ -424,7 +424,7 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
                         onPressed: () => context.go('/platform/support-sessions?school_id=${s['id']}'),
                       ),
                       IconButton(
-                        tooltip: '${s['status']}'.toLowerCase() == 'suspended' ? 'Reactivate' : 'Suspend',
+                        tooltip: '${s['status']}'.toLowerCase() == 'suspended' ? 'Reactivate Partner' : 'Suspend Partner',
                         icon: Icon(
                           '${s['status']}'.toLowerCase() == 'suspended' ? Icons.play_circle_outline : Icons.pause_circle_outline,
                           size: 18,
@@ -439,8 +439,8 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
               mobileCardBuilder: (ctx, s) => Card(
                 margin: const EdgeInsets.only(bottom: 10),
                 child: ListTile(
-                  title: Text('${s['name']}', style: GoogleFonts.outfit(fontWeight: FontWeight.w700)),
-                  subtitle: Text('${s['school_code'] ?? ''} • ${s['plan_name'] ?? ''} • ${s['students_count'] ?? 0} students'),
+                  title: Text('${s['company_name'] ?? s['name']}', style: GoogleFonts.outfit(fontWeight: FontWeight.w700)),
+                  subtitle: Text('${s['partner_code'] ?? s['school_code'] ?? ''} • ${s['plan_name'] ?? ''} • ${s['schools_count_reported'] ?? 0}/${s['max_schools_quota'] ?? 25} schools'),
                   trailing: PlatformStatusBadge('${s['status'] ?? 'active'}'),
                   onTap: () => context.go('/platform/schools/${s['id']}'),
                 ),
