@@ -477,4 +477,10 @@ def test_company_partner_control_plane_and_custom_domain_portal_e2e():
         # Cleanup domain & verify removal
         assert client.delete(f"/api/platform/domains/{d_rec['id']}", headers=hdr).status_code == 200
 
+        # 4. Partner Support Sessions endpoint + permission catalog regression
+        sess = client.get("/api/platform/support-sessions?sort_by=created_at&sort_dir=DESC", headers=hdr)
+        assert sess.status_code == 200, sess.text
+        assert len(sess.json()["data"]["permission_definitions"]) >= 10
+
+
 
