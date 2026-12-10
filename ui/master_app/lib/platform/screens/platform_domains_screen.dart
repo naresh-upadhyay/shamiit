@@ -804,8 +804,8 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
         return Card(
           margin: const EdgeInsets.only(bottom: 8),
           child: ListTile(
-            title: Text(dom, style: GoogleFonts.outfit(fontWeight: FontWeight.w700)),
-            subtitle: Text(schoolName),
+            title: Text(dom, maxLines: 1, overflow: TextOverflow.ellipsis, style: GoogleFonts.outfit(fontWeight: FontWeight.w700)),
+            subtitle: Text(schoolName, maxLines: 1, overflow: TextOverflow.ellipsis),
             trailing: PlatformStatusBadge(dnsStatus),
             onTap: () => setState(() => _selected = item),
           ),

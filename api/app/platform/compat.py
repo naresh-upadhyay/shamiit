@@ -762,8 +762,36 @@ async def compat_lookup_detail(lookup_id: str, actor: dict = Depends(get_platfor
 
 
 @router.get("/lookups/{lookup_id}/values")
-async def compat_lookup_values(lookup_id: str, search: str = Query(""), status: str = Query(""), _: dict = Depends(get_platform_user)):
-    return await call_sp("fn_platform_compat_get_lookup_values", "%s::UUID, %s, %s", (lookup_id, search, status))
+async def compat_lookup_values(
+    lookup_id: str,
+    search: str = Query(""),
+    status: str = Query(""),
+    sort_by: str = Query("sort_order"),
+    sort_order: str = Query("ASC"),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=200),
+    _: dict = Depends(get_platform_user),
+):
+    res = await call_sp("fn_platform_compat_get_lookup_values", "%s::UUID, %s, %s", (lookup_id, search, status)) or {}
+    items = list(res.get("data") or [])
+    rev = sort_order.strip().upper() == "DESC"
+    if sort_by in ("value_name", "value_code", "status"):
+        items.sort(key=lambda x: str(x.get(sort_by) or "").lower(), reverse=rev)
+    else:
+        items.sort(key=lambda x: (int(x.get("sort_order") or 0), str(x.get("value_name") or "").lower()), reverse=rev)
+    total = len(items)
+    start = max(page - 1, 0) * page_size
+    paged = items[start : start + page_size]
+    total_pages = max((total + page_size - 1) // page_size, 1)
+    return {
+        "success": True,
+        "is_owner": True,
+        "page": page,
+        "page_size": page_size,
+        "total_records": total,
+        "total_pages": total_pages,
+        "data": paged,
+    }
 
 
 @router.post("/lookups")

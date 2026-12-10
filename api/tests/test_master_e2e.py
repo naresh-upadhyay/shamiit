@@ -500,6 +500,12 @@ def test_unified_lookups_and_bulk_crud_endpoints():
             r = client.get(f"/api/platform/compat/lookups/code/{code}", headers=hdr)
             assert r.status_code == 200 and len(r.json()["data"]) >= 2, f"Missing lookup {code}: {r.text}"
 
+        # Lookup Management list + values is_owner & pagination check
+        lk_list = client.get("/api/platform/compat/lookups", params={"search": "PARTNER_REGION"}, headers=hdr).json()
+        assert lk_list["total_records"] >= 1 and lk_list["data"][0]["key_code"] == "PARTNER_REGION"
+        lk_vals = client.get(f"/api/platform/compat/lookups/{lk_list['data'][0]['id']}/values", headers=hdr).json()
+        assert lk_vals["is_owner"] is True and lk_vals["total_records"] >= 5
+
         # 3. Create temp partner, bulk-plan, bulk-status, soft-delete, clean up
         slug = secrets.token_hex(3)
         reg = client.post(

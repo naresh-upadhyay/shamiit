@@ -1748,6 +1748,17 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
                   cardBg,
                   textSecondary,
                 ),
+                _buildFilterDropdown(
+                  'Scope',
+                  _scopeFilter,
+                  ['All Scopes', ..._secretScopeOptions],
+                  (val) => setState(() {
+                    _scopeFilter = val!;
+                    _currentPage = 1;
+                  }),
+                  cardBg,
+                  textSecondary,
+                ),
                 OutlinedButton.icon(
                   onPressed: () {
                     setState(() {
@@ -1756,6 +1767,7 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
                       _pathFilter = "All Paths";
                       _typeFilter = "All Types";
                       _statusFilter = "All Status";
+                      _scopeFilter = "All Scopes";
                       _currentPage = 1;
                     });
                   },

@@ -402,38 +402,38 @@ class _AzureGridState<T> extends State<AzureGrid<T>> {
                   ),
                   if (_selectedKeys.isNotEmpty) ...[
                     const SizedBox(width: 10),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.primary.withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(
-                            color: theme.colorScheme.primary
-                                .withValues(alpha: 0.35)),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            '${_selectedKeys.length} selected',
-                            style: GoogleFonts.dmSans(
-                              fontSize: 11,
-                              fontWeight: FontWeight.bold,
-                              color: theme.colorScheme.primary,
+                    InkWell(
+                      onTap: () => setState(_clearSelection),
+                      borderRadius: BorderRadius.circular(6),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: theme.colorScheme.primary.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(
+                              color: theme.colorScheme.primary
+                                  .withValues(alpha: 0.35)),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              '${_selectedKeys.length} selected • Clear',
+                              style: GoogleFonts.dmSans(
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                                color: theme.colorScheme.primary,
+                              ),
                             ),
-                          ),
-                          const SizedBox(width: 6),
-                          InkWell(
-                            onTap: () => setState(_clearSelection),
-                            borderRadius: BorderRadius.circular(4),
-                            child: Icon(
+                            const SizedBox(width: 4),
+                            Icon(
                               Icons.close_rounded,
                               size: 13,
                               color: theme.colorScheme.primary,
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   ],
@@ -539,77 +539,73 @@ class _AzureGridState<T> extends State<AzureGrid<T>> {
               ),
               const SizedBox(height: 8),
             ],
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  if (widget.extraCommandFilters != null) ...[
-                    ...widget.extraCommandFilters!.map((f) => Padding(
-                          padding: const EdgeInsets.only(right: 8.0),
-                          child: f,
-                        )),
-                  ],
-                  if (widget.filters != null) ...[
-                    ...widget.filters!.map((filter) {
-                      final currentVal = _activeFilters[filter.label] ?? 'All';
-                      return Container(
-                        height: 32,
-                        margin: const EdgeInsets.only(right: 8.0),
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        decoration: BoxDecoration(
-                          color: isDark ? const Color(0xFF262633) : Colors.white,
-                          borderRadius: BorderRadius.circular(4),
-                          border: Border.all(
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (widget.extraCommandFilters != null) ...[
+                  ...widget.extraCommandFilters!.map((f) => Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: f,
+                      )),
+                ],
+                if (widget.filters != null) ...[
+                  ...widget.filters!.map((filter) {
+                    final currentVal = _activeFilters[filter.label] ?? 'All';
+                    return Container(
+                      height: 32,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      decoration: BoxDecoration(
+                        color: isDark ? const Color(0xFF262633) : Colors.white,
+                        borderRadius: BorderRadius.circular(4),
+                        border: Border.all(
+                          color: currentVal != 'All'
+                              ? theme.colorScheme.primary
+                              : (isDark ? const Color(0xFF3A3A4A) : Colors.grey.shade300),
+                        ),
+                      ),
+                      child: DropdownButtonHideUnderline(
+                        child: AppSearchableDropdown<String>.fromMenuItems(
+                          value: currentVal,
+                          dropdownWidth: 230,
+                          style: GoogleFonts.dmSans(
+                            fontSize: 12,
                             color: currentVal != 'All'
                                 ? theme.colorScheme.primary
-                                : (isDark ? const Color(0xFF3A3A4A) : Colors.grey.shade300),
+                                : (isDark ? Colors.white : Colors.black87),
+                            fontWeight: currentVal != 'All' ? FontWeight.bold : FontWeight.normal,
                           ),
-                        ),
-                        child: DropdownButtonHideUnderline(
-                          child: AppSearchableDropdown<String>.fromMenuItems(
-                            value: currentVal,
-                            dropdownWidth: 230,
-                            style: GoogleFonts.dmSans(
-                              fontSize: 12,
-                              color: currentVal != 'All'
-                                  ? theme.colorScheme.primary
-                                  : (isDark ? Colors.white : Colors.black87),
-                              fontWeight: currentVal != 'All' ? FontWeight.bold : FontWeight.normal,
-                            ),
-                            dropdownColor: isDark ? const Color(0xFF262633) : Colors.white,
-                            items: ['All', ...filter.options].map((opt) {
-                              return DropdownMenuItem<String>(
-                                value: opt,
-                                child: Text(opt == 'All' ? '${filter.label}: All' : opt),
-                              );
-                            }).toList(),
-                            onChanged: (val) {
-                              if (val != null) {
-                                setState(() {
-                                  _activeFilters[filter.label] = val;
-                                  _currentPage = 0;
-                                });
-                                if (widget.onFilterChanged != null) {
-                                  widget.onFilterChanged!(filter.label, val);
-                                }
+                          dropdownColor: isDark ? const Color(0xFF262633) : Colors.white,
+                          items: ['All', ...filter.options].map((opt) {
+                            return DropdownMenuItem<String>(
+                              value: opt,
+                              child: Text(opt == 'All' ? '${filter.label}: All' : opt),
+                            );
+                          }).toList(),
+                          onChanged: (val) {
+                            if (val != null) {
+                              setState(() {
+                                _activeFilters[filter.label] = val;
+                                _currentPage = 0;
+                              });
+                              if (widget.onFilterChanged != null) {
+                                widget.onFilterChanged!(filter.label, val);
                               }
-                            },
-                          ),
+                            }
+                          },
                         ),
-                      );
-                    }),
-                  ],
-                  if (_selectedKeys.isNotEmpty && widget.bulkActions != null) ...[
-                    ...widget.bulkActions!(context, _selectedItems).map((action) => Padding(
-                          padding: const EdgeInsets.only(right: 8.0),
-                          child: SizedBox(
-                            height: 32,
-                            child: action,
-                          ),
-                        )),
-                  ],
+                      ),
+                    );
+                  }),
                 ],
-              ),
+                if (_selectedKeys.isNotEmpty && widget.bulkActions != null) ...[
+                  ...widget.bulkActions!(context, _selectedItems).map((action) => SizedBox(
+                        height: 32,
+                        child: action,
+                      )),
+                ],
+              ],
             ),
           ] else ...[
             Wrap(
@@ -1078,24 +1074,23 @@ class _AzureGridState<T> extends State<AzureGrid<T>> {
             Widget mobileCard = widget.mobileCardBuilder(context, item);
 
             if (widget.enableSelection) {
-              mobileCard = Stack(
+              mobileCard = Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  mobileCard,
-                  Positioned(
-                    top: 4,
-                    left: 4,
-                    child: Transform.scale(
-                      scale: 0.8,
-                      child: Checkbox(
-                        value: isSelected,
-                        onChanged: (val) {
-                          setState(() {
-                            _toggleItemSelection(item, val == true);
-                          });
-                        },
-                      ),
+                  SizedBox(
+                    width: 34,
+                    child: Checkbox(
+                      value: isSelected,
+                      visualDensity: VisualDensity.compact,
+                      onChanged: (val) {
+                        setState(() {
+                          _toggleItemSelection(item, val == true);
+                        });
+                      },
                     ),
                   ),
+                  const SizedBox(width: 4),
+                  Expanded(child: mobileCard),
                 ],
               );
             }
@@ -1130,24 +1125,23 @@ class _AzureGridState<T> extends State<AzureGrid<T>> {
         Widget mobileCard = widget.mobileCardBuilder(context, item);
 
         if (widget.enableSelection) {
-          mobileCard = Stack(
+          mobileCard = Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              mobileCard,
-              Positioned(
-                top: 4,
-                left: 4,
-                child: Transform.scale(
-                  scale: 0.8,
-                  child: Checkbox(
-                    value: isSelected,
-                    onChanged: (val) {
-                      setState(() {
-                        _toggleItemSelection(item, val == true);
-                      });
-                    },
-                  ),
+              SizedBox(
+                width: 34,
+                child: Checkbox(
+                  value: isSelected,
+                  visualDensity: VisualDensity.compact,
+                  onChanged: (val) {
+                    setState(() {
+                      _toggleItemSelection(item, val == true);
+                    });
+                  },
                 ),
               ),
+              const SizedBox(width: 4),
+              Expanded(child: mobileCard),
             ],
           );
         }
