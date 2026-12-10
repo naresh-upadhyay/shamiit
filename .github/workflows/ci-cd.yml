@@ -62,10 +62,11 @@ jobs:
 
       - name: Package lightweight infra manifests
         run: |
-          mkdir -p infra_pkg/volumes infra_pkg/nginx infra_pkg/database
+          mkdir -p infra_pkg/volumes infra_pkg/nginx infra_pkg/database infra_pkg/scripts
           cp docker-compose.yml .env.example infra_pkg/
           cp -r nginx/* infra_pkg/nginx/
           cp -r database/* infra_pkg/database/
+          cp -r scripts/* infra_pkg/scripts/
           cp -r volumes/db volumes/api infra_pkg/volumes/
           tar -czf infra-manifests.tar.gz -C infra_pkg .
           ls -lh infra-manifests.tar.gz
@@ -189,40 +190,7 @@ jobs:
             find /root/shamiit-master -type f \( -name "*.sh" -o -name "*.sql" -o -name "*.conf" -o -name "*.yml" -o -name "*.yaml" \) -exec sed -i "s/\r$//" {} +
             if [ ! -f .env ]; then
               echo ">>> Bootstrapping production .env with unique secrets & signed Supabase JWT keys..."
-              cp .env.example .env
-              python3 - << "PYEOF"
-import base64, hashlib, hmac, json, os, secrets
-with open(".env", "r") as f:
-    env_text = f.read()
-pg_pw = secrets.token_hex(16)
-rd_pw = secrets.token_hex(16)
-jwt_sec = secrets.token_urlsafe(40)
-app_sec = secrets.token_hex(32)
-meta_key = secrets.token_hex(16)
-stud_pw = secrets.token_hex(12)
-def sign_jwt(role: str) -> str:
-    b64 = lambda d: base64.urlsafe_b64encode(json.dumps(d, separators=(",", ":")).encode()).rstrip(b"=").decode()
-    h = b64({"alg": "HS256", "typ": "JWT"})
-    p = b64({"role": role, "iss": "supabase", "iat": 1700000000, "exp": 2100000000})
-    msg = f"{h}.{p}"
-    sig = base64.urlsafe_b64encode(hmac.new(jwt_sec.encode(), msg.encode(), hashlib.sha256).digest()).rstrip(b"=").decode()
-    return f"{msg}.{sig}"
-repls = {
-    "change_me_postgres_password": pg_pw,
-    "change_me_redis_password": rd_pw,
-    "change-me-supabase-jwt-secret-minimum-32-chars": jwt_sec,
-    "change-me-app-secret-key-minimum-32-characters": app_sec,
-    "change-me-meta-crypto-key-32-chars!": meta_key,
-    "change_me_studio_password": stud_pw,
-    "replace-with-signed-anon-jwt": sign_jwt("anon"),
-    "replace-with-signed-service-role-jwt": sign_jwt("service_role"),
-}
-for k, v in repls.items():
-    env_text = env_text.replace(k, v)
-with open(".env", "w") as f:
-    f.write(env_text)
-os.chmod(".env", 0o600)
-PYEOF
+              python3 scripts/bootstrap_env.py
             fi
           '
 
