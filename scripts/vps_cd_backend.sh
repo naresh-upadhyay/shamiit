@@ -7,7 +7,7 @@ docker compose up -d --no-build --remove-orphans \
   master-meta master-kong master-redis
 
 echo ">>> Applying pending database migrations idempotently..."
-PG_PW=$(grep "^POSTGRES_PASSWORD=" .env | head -n1 | cut -d= -f2- | tr -d "\r")
+PG_PW=$(grep "^POSTGRES_PASSWORD=" .env | head -n1 | cut -d= -f2- | tr -d "\r\n")
 for i in $(seq 1 30); do
   if docker exec shamiit-master-db pg_isready -U postgres >/dev/null 2>&1; then
     break
@@ -60,7 +60,7 @@ if [ "$READY" != "1" ]; then
   docker logs --tail 80 shamiit-master-api || true
   exit 1
 fi
-docker compose exec -T master-nginx nginx -s reload >/dev/null 2>&1 || true
+docker compose up -d --force-recreate --no-deps master-nginx >/dev/null 2>&1 || true
 
 echo ">>> Running live Backend E2E smoke checks (/api/public/overview & GoTrue auth)..."
 curl -fsS --max-time 5 http://127.0.0.1:9000/api/public/overview | grep -q "growth_partner"
