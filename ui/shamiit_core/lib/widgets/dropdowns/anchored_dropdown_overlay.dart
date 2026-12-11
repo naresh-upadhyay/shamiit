@@ -226,25 +226,25 @@ class _AnchoredDropdownHostState extends State<_AnchoredDropdownHost>
         Overlay.maybeOf(widget.anchorContext, rootOverlay: true);
     final overlayBox =
         overlayState?.context.findRenderObject() as RenderBox?;
+    final hasOverlaySize = overlayBox != null && overlayBox.hasSize;
     final view = View.of(context);
     final dpr = view.devicePixelRatio;
-    final screenSize = (overlayBox != null && overlayBox.hasSize)
+    final screenSize = hasOverlaySize
         ? overlayBox.size
         : MediaQuery.maybeSizeOf(widget.anchorContext) ??
             Size(view.physicalSize.width / dpr, view.physicalSize.height / dpr);
     final mq = MediaQuery.maybeOf(widget.anchorContext);
     final rootMq = MediaQuery.maybeOf(context);
+    // Keep bounds in the same coordinate space as overlayBox (which may be
+    // scaled by DesktopViewportScale). Only fall back to View physical metrics
+    // when overlayBox is unavailable or has not been laid out yet.
     final overlayTopGlobal =
-        overlayBox != null ? overlayBox.localToGlobal(Offset.zero).dy : 0.0;
-    final windowPadTop = view.padding.top / dpr;
-    final windowVisibleBottom = (view.physicalSize.height -
-            math.max(view.viewInsets.bottom, view.padding.bottom)) /
-        dpr;
-    final padTop = math.max(
-      math.max(mq?.padding.top ?? 0.0, rootMq?.viewPadding.top ?? 0.0),
-      windowPadTop,
+        hasOverlaySize ? overlayBox.localToGlobal(Offset.zero).dy : 0.0;
+    final double padTop = math.max(
+      mq?.padding.top ?? 0.0,
+      rootMq?.viewPadding.top ?? 0.0,
     );
-    final mqInsetBottom =
+    final double mqInsetBottom =
         math.max(mq?.viewInsets.bottom ?? 0.0, mq?.padding.bottom ?? 0.0);
 
     Offset anchorOffset = Offset(12, screenSize.height * 0.25);
@@ -252,7 +252,9 @@ class _AnchoredDropdownHostState extends State<_AnchoredDropdownHost>
     if (widget.anchorContext.mounted) {
       final box = widget.anchorContext.findRenderObject() as RenderBox?;
       if (box != null && box.hasSize) {
-        anchorOffset = box.localToGlobal(Offset.zero, ancestor: overlayBox);
+        anchorOffset = hasOverlaySize
+            ? box.localToGlobal(Offset.zero, ancestor: overlayBox)
+            : box.localToGlobal(Offset.zero);
         anchorSize = box.size;
         _lastAnchorRect = box.localToGlobal(Offset.zero) & box.size;
       }
@@ -267,12 +269,11 @@ class _AnchoredDropdownHostState extends State<_AnchoredDropdownHost>
         .clamp(120.0, widget.desiredMaxHeight)
         .toDouble();
 
-    final visibleTop = math.max(0.0, padTop - overlayTopGlobal) + 8.0;
-    final visibleBottom = math.min(
-          screenSize.height - mqInsetBottom,
-          windowVisibleBottom - overlayTopGlobal,
-        ) -
-        8.0;
+    final visibleTop =
+        (hasOverlaySize ? 0.0 : math.max(0.0, padTop - overlayTopGlobal)) +
+            padTop +
+            8.0;
+    final visibleBottom = (screenSize.height - mqInsetBottom) - 8.0;
     final spaceBelow =
         math.max(0.0, visibleBottom - (anchorOffset.dy + anchorSize.height));
     final spaceAbove = math.max(0.0, anchorOffset.dy - visibleTop);
@@ -294,7 +295,17 @@ class _AnchoredDropdownHostState extends State<_AnchoredDropdownHost>
           math.max(12.0, screenSize.width - menuWidth - 12.0),
         )
         .toDouble();
-    final double dxShift = clampedLeft - anchorOffset.dx;
+
+    final double? positionedTop = openUpwards
+        ? null
+        : (anchorOffset.dy + anchorSize.height + 4.0)
+            .clamp(8.0, math.max(8.0, screenSize.height - 64.0))
+            .toDouble();
+    final double? positionedBottom = openUpwards
+        ? (screenSize.height - (anchorOffset.dy - 4.0))
+            .clamp(8.0, math.max(8.0, screenSize.height - 64.0))
+            .toDouble()
+        : null;
 
     return CallbackShortcuts(
       bindings: {
@@ -308,16 +319,14 @@ class _AnchoredDropdownHostState extends State<_AnchoredDropdownHost>
               onTap: widget.onDismiss,
             ),
           ),
-          CompositedTransformFollower(
-            link: widget.layerLink,
-            showWhenUnlinked: false,
-            targetAnchor:
-                openUpwards ? Alignment.topLeft : Alignment.bottomLeft,
-            followerAnchor:
-                openUpwards ? Alignment.bottomLeft : Alignment.topLeft,
-            offset: Offset(dxShift, openUpwards ? -4.0 : 4.0),
+          Positioned(
+            left: clampedLeft,
+            top: positionedTop,
+            bottom: positionedBottom,
+            width: menuWidth,
             child: Align(
-              alignment: Alignment.topLeft,
+              alignment:
+                  openUpwards ? Alignment.bottomLeft : Alignment.topLeft,
               widthFactor: 1.0,
               heightFactor: 1.0,
               child: SizedBox(
