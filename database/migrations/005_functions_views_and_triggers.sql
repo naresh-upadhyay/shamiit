@@ -21723,7 +21723,7 @@ BEGIN
 
     IF p_custom_domain IS NOT NULL AND NULLIF(TRIM(p_custom_domain), '') IS NOT NULL THEN
         v_clean_domain := LOWER(REGEXP_REPLACE(SPLIT_PART(REGEXP_REPLACE(TRIM(p_custom_domain), '^https?://', '', 'i'), '/', 1), ':\d+$', ''));
-        v_domain_res := public.fn_platform_domain_upsert(p_school_id, v_clean_domain, 'admin', TRUE, TRUE, TRUE, NULL, NULL);
+        v_domain_res := public.fn_platform_domain_upsert(p_school_id, v_clean_domain, 'partner', TRUE, TRUE, TRUE, NULL, NULL);
         IF COALESCE((v_domain_res->>'success')::BOOLEAN, FALSE) IS FALSE THEN
             RETURN v_domain_res;
         END IF;
@@ -21768,10 +21768,20 @@ CREATE FUNCTION public.fn_platform_update_school_profile(p_school_id uuid, p_nam
     AS $$
 DECLARE
     v_profile_id UUID;
+    v_clean_domain TEXT;
+    v_domain_res JSONB;
 BEGIN
     SELECT id INTO v_profile_id FROM public.profiles WHERE id = p_actor_id OR user_id = p_actor_id::text LIMIT 1;
     IF NOT EXISTS (SELECT 1 FROM public.schools WHERE id = p_school_id AND deleted_at IS NULL) THEN
         RETURN jsonb_build_object('success', FALSE, 'error', 'Partner not found');
+    END IF;
+
+    IF p_custom_domain IS NOT NULL AND NULLIF(TRIM(p_custom_domain), '') IS NOT NULL THEN
+        v_clean_domain := LOWER(REGEXP_REPLACE(REGEXP_REPLACE(SPLIT_PART(SPLIT_PART(REGEXP_REPLACE(TRIM(p_custom_domain), '^https?://', '', 'i'), '/', 1), '?', 1), ':\d+$', ''), '\.+$', ''));
+        v_domain_res := public.fn_platform_domain_upsert(p_school_id, v_clean_domain, 'partner', TRUE, TRUE, TRUE, COALESCE(v_profile_id, p_actor_id), NULL);
+        IF COALESCE((v_domain_res->>'success')::BOOLEAN, FALSE) IS FALSE THEN
+            RETURN v_domain_res;
+        END IF;
     END IF;
 
     UPDATE public.schools
@@ -21780,7 +21790,7 @@ BEGIN
         phone = COALESCE(p_phone, phone),
         address = COALESCE(p_address, address),
         board = COALESCE(NULLIF(TRIM(p_board), ''), board),
-        custom_domain = COALESCE(p_custom_domain, custom_domain),
+        custom_domain = COALESCE(NULLIF(TRIM(v_clean_domain), ''), custom_domain),
         owner_name = COALESCE(NULLIF(TRIM(p_owner_name), ''), owner_name),
         owner_email = COALESCE(NULLIF(TRIM(p_owner_email), ''), owner_email),
         branding = COALESCE(p_branding, branding),
@@ -21796,7 +21806,7 @@ BEGIN
         owner_phone = COALESCE(p_phone, owner_phone),
         owner_name = COALESCE(NULLIF(TRIM(p_owner_name), ''), owner_name),
         region = COALESCE(NULLIF(TRIM(p_board), ''), region),
-        primary_domain = COALESCE(p_custom_domain, primary_domain),
+        primary_domain = COALESCE(NULLIF(TRIM(v_clean_domain), ''), primary_domain),
         branding_json = COALESCE(p_branding, branding_json),
         max_schools_quota = COALESCE(NULLIF((p_academic_config->>'max_schools_quota'), '')::int, max_schools_quota),
         max_students_quota = COALESCE(NULLIF((p_academic_config->>'max_students_quota'), '')::int, max_students_quota),
@@ -21806,7 +21816,7 @@ BEGIN
         updated_at = NOW()
     WHERE id = p_school_id;
 
-    RETURN jsonb_build_object('success', TRUE, 'school_id', p_school_id, 'partner_id', p_school_id);
+    RETURN jsonb_build_object('success', TRUE, 'school_id', p_school_id, 'partner_id', p_school_id, 'custom_domain', v_clean_domain);
 END;
 $$;
 

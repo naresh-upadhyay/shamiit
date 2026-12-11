@@ -288,6 +288,9 @@ services:
       REDIS_HOST: master-redis
       REDIS_PORT: 6379
       SUPABASE_URL: http://master-kong:8000
+      SSL_AGENT_URL: ${SSL_AGENT_URL:-http://host.docker.internal:8899}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       master-db:
         condition: service_healthy
