@@ -170,7 +170,13 @@ jobs:
             exit 1
           fi
           mkdir -p ~/.ssh
-          ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts
+          for attempt in 1 2 3 4 5 6; do
+            ssh-keyscan -T 15 -t ed25519 -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
+            if [ -s ~/.ssh/known_hosts ]; then break; fi
+            echo "Waiting to retry ssh-keyscan ($attempt/6)..."
+            sleep 4
+          done
+          SSH_OPTS="-o BatchMode=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=15"
 
           echo ">>> Preparing VPS directory & taking pre-deploy rollback snapshot..."
           ssh "root@$VPS_HOST" '
@@ -229,8 +235,8 @@ jobs:
         run: |
           set -e
           mkdir -p ~/.ssh
-          ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts
-          ssh "root@$VPS_HOST" '
+          ssh-keyscan -T 15 -t ed25519 -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
+          ssh -o BatchMode=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=accept-new "root@$VPS_HOST" '
             set -e
             cd /root/shamiit-master
             if ! docker image inspect shamiit-master-api:previous >/dev/null 2>&1; then
@@ -281,31 +287,47 @@ jobs:
         run: |
           set -e
           mkdir -p ~/.ssh
-          ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts
+          for attempt in 1 2 3 4 5 6; do
+            ssh-keyscan -T 15 -t ed25519 -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
+            if [ -s ~/.ssh/known_hosts ]; then break; fi
+            sleep 4
+          done
+          SSH_OPTS="-o BatchMode=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=15"
+          ls -lh master-web-dist.tar.gz
+          test -s master-web-dist.tar.gz
 
           echo ">>> Streaming master-web-dist into web_next & syncing into mounted volumes/web..."
-          cat master-web-dist.tar.gz | ssh "root@$VPS_HOST" '
-            set -e
-            cd /root/shamiit-master/volumes
-            rm -rf web_next
-            mkdir -p web_next web web_previous
-            tar -xzf - -C web_next
-            test -s web_next/index.html
-            test -s web_next/main.dart.js
-            test -s web_next/flutter_bootstrap.js
-            if [ -f web/index.html ]; then
-              rm -rf web_previous/*
-              cp -a web/. web_previous/
+          SWAP_OK=0
+          for attempt in 1 2 3; do
+            if cat master-web-dist.tar.gz | ssh $SSH_OPTS "root@$VPS_HOST" '
+              set -e
+              cd /root/shamiit-master/volumes
+              rm -rf web_next
+              mkdir -p web_next web web_previous
+              tar -xzf - -C web_next
+              test -s web_next/index.html
+              test -s web_next/main.dart.js
+              test -s web_next/flutter_bootstrap.js
+              if [ -f web/index.html ]; then
+                rm -rf web_previous/*
+                cp -a web/. web_previous/
+              fi
+              rm -rf web/*
+              cp -a web_next/. web/
+              rm -rf web_next
+              cd /root/shamiit-master
+              docker compose up -d --force-recreate --no-deps master-nginx
+            '; then
+              SWAP_OK=1
+              break
             fi
-            rm -rf web/*
-            cp -a web_next/. web/
-            rm -rf web_next
-            cd /root/shamiit-master
-            docker compose up -d --force-recreate --no-deps master-nginx
-          '
+            echo "Retrying UI atomic swap SSH session ($attempt/3)..."
+            sleep 5
+          done
+          [ "$SWAP_OK" = "1" ]
 
           echo ">>> Verifying UI HTML, JS bundle, API proxy & Supabase Edge routes..."
-          ssh "root@$VPS_HOST" '
+          ssh $SSH_OPTS "root@$VPS_HOST" '
             set -e
             cd /root/shamiit-master
             ANON=$(grep "^ANON_KEY=" .env | head -n1 | cut -d= -f2- | tr -d "\r\n")
@@ -363,8 +385,8 @@ jobs:
         run: |
           set -e
           mkdir -p ~/.ssh
-          ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts
-          ssh "root@$VPS_HOST" '
+          ssh-keyscan -T 15 -t ed25519 -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
+          ssh -o BatchMode=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=accept-new "root@$VPS_HOST" '
             set -e
             cd /root/shamiit-master/volumes
             if [ ! -f web_previous/index.html ]; then
