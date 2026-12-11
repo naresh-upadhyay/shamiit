@@ -94,6 +94,20 @@ class ApiService {
     };
   }
 
+  /// Public helper for feature-specific API clients (LMS, Whiteboards, Devices)
+  /// to obtain active platform/master/institute headers without duplicating token lookup.
+  Future<Map<String, String>> getAuthHeaders() => _headers;
+
+  /// Returns the effective bearer token across platform/master/tenant modes.
+  static Future<String?> getEffectiveToken() async {
+    if (_overrideToken != null && _overrideToken!.isNotEmpty) return _overrideToken;
+    final prefs = await SharedPreferences.getInstance();
+    final platformToken = prefs.getString('platform_auth_token') ?? prefs.getString('shamiit_master_token');
+    return isPlatformMode
+        ? (platformToken ?? prefs.getString('auth_token'))
+        : (prefs.getString('auth_token') ?? prefs.getString('shamiit_master_token') ?? platformToken);
+  }
+
   final Map<String, dynamic> _cache = {};
   final Map<String, Future<Map<String, dynamic>>> _inFlightGets = {};
   

@@ -34,7 +34,7 @@ class _LeaderboardTabState extends ConsumerState<LeaderboardTab> {
     final items = (data['items'] as List?) ?? [];
     final total = (data['total_records'] as num?)?.toInt() ?? 0;
     final rType = (data['recipient_type']?.toString() ?? state.recipientSubTab).toUpperCase();
-    final isStaffContext = rType == 'TEACHER' || rType == 'NON_TEACHING_STAFF' || rType == 'STAFF_ALL';
+    final isStaffContext = true;
     if (state.searchQuery.isEmpty && _searchCtrl.text.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && state.searchQuery.isEmpty && _searchCtrl.text.isNotEmpty) {
@@ -69,9 +69,9 @@ class _LeaderboardTabState extends ConsumerState<LeaderboardTab> {
             cardHeight: 80,
             children: [
               XpRankSpotlightCard(
-                badge: isStaffContext ? '#1 Staff Rank' : '#1 Student',
+                badge: '#1 Workforce Rank',
                 name: topRec?['full_name']?.toString() ?? topRec?['name']?.toString() ?? 'Top Leader',
-                meta: topRec?['class']?.toString() ?? topRec?['department']?.toString() ?? 'Leader',
+                meta: topRec?['designation']?.toString() ?? topRec?['department']?.toString() ?? 'Team Leader',
                 xpText: '${formatXpNumber(topRec?['total_xp'] as num?)} XP',
                 onTap: topRec != null
                     ? () => _openInspector(context, topRec['id'].toString())
@@ -136,11 +136,12 @@ class _LeaderboardTabState extends ConsumerState<LeaderboardTab> {
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           const Icon(Icons.balance_rounded, color: XpPalette.primary, size: 18),
-                          Text('Role-Scoped Staff Ranking (Separate Evaluation Rules):',
+                          Text('Workforce Scope Filter:',
                               style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: c.textPrimary)),
-                          XpPillToggle(label: 'Teachers & Academic', selected: rType == 'TEACHER', onTap: () => notifier.setRecipientSubTab('TEACHER')),
-                          XpPillToggle(label: 'Non-Teaching & Ops Staff', selected: rType == 'NON_TEACHING_STAFF', onTap: () => notifier.setRecipientSubTab('NON_TEACHING_STAFF')),
-                          XpPillToggle(label: 'Combined Staff Directory', selected: rType == 'STAFF_ALL', onTap: () => notifier.setRecipientSubTab('STAFF_ALL')),
+                          XpPillToggle(label: 'All Workforce', selected: rType == 'ALL', onTap: () => notifier.setRecipientSubTab('ALL')),
+                          XpPillToggle(label: 'Company Staff (HQ)', selected: rType == 'COMPANY_STAFF', onTap: () => notifier.setRecipientSubTab('COMPANY_STAFF')),
+                          XpPillToggle(label: 'Partner Teams', selected: rType == 'PARTNER_TEAM', onTap: () => notifier.setRecipientSubTab('PARTNER_TEAM')),
+                          XpPillToggle(label: 'Leadership', selected: rType == 'LEADERSHIP', onTap: () => notifier.setRecipientSubTab('LEADERSHIP')),
                         ],
                       ),
                     ),
@@ -166,7 +167,7 @@ class _LeaderboardTabState extends ConsumerState<LeaderboardTab> {
                               items: const [
                                 DropdownMenuItem(value: 'rank', child: Text('Rank')),
                                 DropdownMenuItem(value: 'name', child: Text('Participant Name')),
-                                DropdownMenuItem(value: 'class', child: Text('Class / Dept')),
+                                DropdownMenuItem(value: 'department', child: Text('Department / Role')),
                                 DropdownMenuItem(value: 'level', child: Text('Level Tier')),
                                 DropdownMenuItem(value: 'badges', child: Text('Badges / Comp')),
                                 DropdownMenuItem(value: 'work_xp', child: Text('Work Item XP')),
@@ -214,18 +215,7 @@ class _LeaderboardTabState extends ConsumerState<LeaderboardTab> {
                           runSpacing: 8,
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
-                            if (rType == 'STUDENT' && state.options.classes.isNotEmpty)
-                              XpFilterDropdown<String>(
-                                label: 'Class',
-                                icon: Icons.class_outlined,
-                                value: state.className,
-                                items: [
-                                  const DropdownMenuItem(value: null, child: Text('All Classes')),
-                                  ...state.options.classes.map((cl) => DropdownMenuItem(value: cl['name']?.toString(), child: Text(cl['name']?.toString() ?? ''))),
-                                ],
-                                onChanged: (v) => notifier.updateFilters(className: v, clearClass: v == null),
-                              ),
-                            if (rType != 'STUDENT' && depts.isNotEmpty)
+                            if (depts.isNotEmpty)
                               XpFilterDropdown<String>(
                                 label: 'Department',
                                 icon: Icons.apartment_rounded,
@@ -375,11 +365,11 @@ class _LeaderboardTabState extends ConsumerState<LeaderboardTab> {
                         titleIcon: Icons.radar_rounded,
                         child: XpRadarInsightsChart(
                           metrics: [
-                            (label: 'Academic', primary: (topRec?['cat1_xp'] as num?)?.toDouble().clamp(20, 96) ?? 78, benchmark: 64),
-                            (label: 'Assignments', primary: (topRec?['cat2_xp'] as num?)?.toDouble().clamp(20, 95) ?? 72, benchmark: 60),
+                            (label: 'Sprints & Delivery', primary: (topRec?['cat1_xp'] as num?)?.toDouble().clamp(20, 96) ?? 78, benchmark: 64),
+                            (label: 'Attendance', primary: (topRec?['cat2_xp'] as num?)?.toDouble().clamp(20, 95) ?? 72, benchmark: 60),
                             (label: 'Consistency', primary: ((topRec?['learning_streak'] as num?)?.toDouble() ?? 5) * 10 + 40, benchmark: 58),
                             (label: 'Competitions', primary: ((topRec?['competitions_count'] as num?)?.toDouble() ?? 2) * 15 + 45, benchmark: 55),
-                            (label: 'Badges', primary: ((topRec?['achievements_count'] as num?)?.toDouble() ?? 3) * 14 + 42, benchmark: 52),
+                            (label: 'LMS & Badges', primary: ((topRec?['achievements_count'] as num?)?.toDouble() ?? 3) * 14 + 42, benchmark: 52),
                           ],
                         ),
                       );
@@ -518,7 +508,7 @@ class _LeaderboardTabState extends ConsumerState<LeaderboardTab> {
       columns: [
         DataColumn(label: XpSortableHeader(label: 'Rank', sortKey: 'rank', activeSortBy: state.sortBy, sortOrder: state.sortOrder, onTap: () => notifier.toggleSort('rank', defaultOrder: 'ASC'))),
         DataColumn(label: XpSortableHeader(label: 'Participant', sortKey: 'name', activeSortBy: state.sortBy, sortOrder: state.sortOrder, onTap: () => notifier.toggleSort('name', defaultOrder: 'ASC'))),
-        DataColumn(label: XpSortableHeader(label: 'Class / Dept', sortKey: 'class', activeSortBy: state.sortBy, sortOrder: state.sortOrder, onTap: () => notifier.toggleSort('class', defaultOrder: 'ASC'))),
+        DataColumn(label: XpSortableHeader(label: 'Department / Role', sortKey: 'department', activeSortBy: state.sortBy, sortOrder: state.sortOrder, onTap: () => notifier.toggleSort('department', defaultOrder: 'ASC'))),
         DataColumn(label: XpSortableHeader(label: 'Level', sortKey: 'level', activeSortBy: state.sortBy, sortOrder: state.sortOrder, onTap: () => notifier.toggleSort('level', defaultOrder: 'DESC'))),
         DataColumn(label: Text('XP Breakdown', style: hdrStyle)),
         DataColumn(label: XpSortableHeader(label: 'Badges / Comp', sortKey: 'badges', activeSortBy: state.sortBy, sortOrder: state.sortOrder, onTap: () => notifier.toggleSort('badges', defaultOrder: 'DESC'))),
@@ -566,18 +556,18 @@ class _LeaderboardTabState extends ConsumerState<LeaderboardTab> {
               ),
             ],
           )),
-          DataCell(Text(r['class']?.toString() ?? r['department']?.toString() ?? r['designation']?.toString() ?? 'General', style: TextStyle(fontSize: 12, color: c.textPrimary))),
+          DataCell(Text(r['department']?.toString() ?? r['designation']?.toString() ?? 'Operations', style: TextStyle(fontSize: 12, color: c.textPrimary))),
           DataCell(XpLevelPill(
-            levelName: r['level_name']?.toString() ?? 'Bronze',
+            levelName: r['level_name']?.toString() ?? 'Associate',
             badgeIcon: r['level_icon']?.toString(),
             badgeColor: r['level_color']?.toString(),
           )),
           DataCell(
             Tooltip(
               message:
-                  'Academic/Ops: ${r['cat1_xp'] ?? 0} XP\nWork Items: ${r['work_xp'] ?? 0} XP (${r['work_completed_count'] ?? 0} done)\nAssignments/Dev: ${r['cat2_xp'] ?? 0} XP\nAttendance/Innovation: ${r['cat3_xp'] ?? 0} XP\nComp/Goals/Collab: ${r['cat4_xp'] ?? 0} XP',
+                  'Delivery/Sprints: ${r['cat1_xp'] ?? 0} XP\nWork Items: ${r['work_xp'] ?? 0} XP (${r['work_completed_count'] ?? 0} done)\nAttendance/Streak: ${r['cat2_xp'] ?? 0} XP\nLMS/Training: ${r['cat3_xp'] ?? 0} XP\nPartner/SLA: ${r['cat4_xp'] ?? 0} XP',
               child: Text(
-                'Acad:${r['cat1_xp'] ?? 0} | Work:${r['work_xp'] ?? 0} | Comp:${(r['cat4_xp'] as num? ?? 0) + (r['cat2_xp'] as num? ?? 0)}',
+                'Sprints:${r['cat1_xp'] ?? 0} | Work:${r['work_xp'] ?? 0} | LMS:${r['cat3_xp'] ?? 0}',
                 style: TextStyle(fontSize: 11, color: c.textSecondary),
               ),
             ),

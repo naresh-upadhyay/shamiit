@@ -3,8 +3,8 @@ import '../models/leaderboard_xp_models.dart';
 import '../services/leaderboard_xp_api_service.dart';
 
 class LeaderboardXpState {
-  final int activeTab; // 0..7
-  final String recipientSubTab; // ALL, STUDENT, TEACHER, NON_TEACHING_STAFF, STAFF_ALL
+  final int activeTab; // 0..8
+  final String recipientSubTab; // ALL, COMPANY_STAFF, PARTNER_TEAM, LEADERSHIP
   final bool isLoadingOptions;
   final bool isLoadingTab;
   final String? errorMessage;
@@ -64,6 +64,8 @@ class LeaderboardXpState {
         return analyticsData.isNotEmpty;
       case 7:
         return settingsData.isNotEmpty;
+      case 8:
+        return appraisalKpiConfig.isNotEmpty;
       default:
         return overviewData.isNotEmpty;
     }
@@ -89,7 +91,7 @@ class LeaderboardXpState {
 
   const LeaderboardXpState({
     this.activeTab = 0,
-    this.recipientSubTab = 'STUDENT',
+    this.recipientSubTab = 'ALL',
     this.isLoadingOptions = false,
     this.isLoadingTab = false,
     this.errorMessage,
@@ -125,7 +127,14 @@ class LeaderboardXpState {
     this.approvalsData = const {},
     this.appealsList = const [],
     this.redemptionsList = const [],
+    this.appraisalKpiConfig = const {},
+    this.appraisalCycles = const [],
+    this.activeCycleDetail = const {},
   });
+
+  final Map<String, dynamic> appraisalKpiConfig;
+  final List<Map<String, dynamic>> appraisalCycles;
+  final Map<String, dynamic> activeCycleDetail;
 
   LeaderboardXpState copyWith({
     int? activeTab,
@@ -175,6 +184,9 @@ class LeaderboardXpState {
     Map<String, dynamic>? approvalsData,
     List<Map<String, dynamic>>? appealsList,
     List<Map<String, dynamic>>? redemptionsList,
+    Map<String, dynamic>? appraisalKpiConfig,
+    List<Map<String, dynamic>>? appraisalCycles,
+    Map<String, dynamic>? activeCycleDetail,
   }) {
     return LeaderboardXpState(
       activeTab: activeTab ?? this.activeTab,
@@ -214,6 +226,9 @@ class LeaderboardXpState {
       approvalsData: approvalsData ?? this.approvalsData,
       appealsList: appealsList ?? this.appealsList,
       redemptionsList: redemptionsList ?? this.redemptionsList,
+      appraisalKpiConfig: appraisalKpiConfig ?? this.appraisalKpiConfig,
+      appraisalCycles: appraisalCycles ?? this.appraisalCycles,
+      activeCycleDetail: activeCycleDetail ?? this.activeCycleDetail,
     );
   }
 }
@@ -226,17 +241,17 @@ class LeaderboardXpNotifier extends StateNotifier<LeaderboardXpState> {
 
   String _sanitizeRecipient(String? raw, {required int forTab}) {
     final upper = (raw ?? '').trim().toUpperCase();
-    if (upper.isEmpty || upper == 'INSTITUTION') {
-      return (forTab == 1 || forTab == 2) ? 'STUDENT' : 'ALL';
+    if (upper.isEmpty || upper == 'INSTITUTION' || upper == 'STUDENT') {
+      return 'ALL';
     }
-    if ((forTab == 1 || forTab == 2) && upper == 'ALL') {
-      return 'STUDENT';
+    if (upper == 'TEACHER' || upper == 'NON_TEACHING_STAFF' || upper == 'STAFF_ALL') {
+      return 'COMPANY_STAFF';
     }
     return upper;
   }
 
   Future<void> initialize({int initialTab = 0, String? initialRecipient, String? userId}) async {
-    final tab = initialTab.clamp(0, 7);
+    final tab = initialTab.clamp(0, 8);
     final nextSub = _sanitizeRecipient(initialRecipient, forTab: tab);
     state = state.copyWith(
       activeTab: tab,
@@ -267,7 +282,7 @@ class LeaderboardXpNotifier extends StateNotifier<LeaderboardXpState> {
   }
 
   Future<void> setTab(int index, {String? recipientOverride, String? userId}) async {
-    final clamped = index.clamp(0, 7);
+    final clamped = index.clamp(0, 8);
     final nextSub = _sanitizeRecipient(recipientOverride ?? state.recipientSubTab, forTab: clamped);
     state = state.copyWith(
       activeTab: clamped,
@@ -499,7 +514,7 @@ class LeaderboardXpNotifier extends StateNotifier<LeaderboardXpState> {
               financialYear: state.financialYear,
             ).catchError((_) => <String, dynamic>{}),
             _api.getLeaderboard(
-              recipientType: state.recipientSubTab == 'ALL' ? 'STUDENT' : state.recipientSubTab,
+              recipientType: state.recipientSubTab,
               financialYear: state.financialYear,
               pageSize: 5,
             ).catchError((_) => <String, dynamic>{}),
@@ -529,7 +544,7 @@ class LeaderboardXpNotifier extends StateNotifier<LeaderboardXpState> {
               financialYear: state.financialYear,
             ).catchError((_) => <String, dynamic>{}),
             _api.getLeaderboard(
-              recipientType: state.recipientSubTab == 'ALL' ? 'STUDENT' : state.recipientSubTab,
+              recipientType: state.recipientSubTab,
               financialYear: state.financialYear,
               pageSize: 5,
             ).catchError((_) => <String, dynamic>{}),
@@ -600,6 +615,29 @@ class LeaderboardXpNotifier extends StateNotifier<LeaderboardXpState> {
             isLoadingTab: false,
           );
           break;
+
+        case 8:
+          final futures = await Future.wait([
+            _api.getWorkforceKpiConfig(),
+            _api.listWorkforceCycles(),
+          ]);
+          if (reqId != _requestSeq) return;
+          final kpiCfg = futures[0] as Map<String, dynamic>;
+          final cycles = futures[1] as List<Map<String, dynamic>>;
+          Map<String, dynamic> detail = {};
+          if (cycles.isNotEmpty) {
+            detail = await _api
+                .getWorkforceCycleDetail(cycles.first['id'].toString())
+                .catchError((_) => <String, dynamic>{});
+          }
+          if (reqId != _requestSeq) return;
+          state = state.copyWith(
+            appraisalKpiConfig: kpiCfg,
+            appraisalCycles: cycles,
+            activeCycleDetail: detail,
+            isLoadingTab: false,
+          );
+          break;
       }
     } catch (e) {
       if (reqId != _requestSeq) return;
@@ -608,6 +646,56 @@ class LeaderboardXpNotifier extends StateNotifier<LeaderboardXpState> {
         errorMessage: e.toString().replaceAll('Exception: ', ''),
       );
     }
+  }
+
+  Future<void> saveAppraisalKpiConfig(Map<String, dynamic> payload) async {
+    final saved = await _api.saveWorkforceKpiConfig(payload);
+    state = state.copyWith(appraisalKpiConfig: saved);
+  }
+
+  Future<void> simulateAppraisalCycle({
+    required String cycleName,
+    required String financialYear,
+    String scopeFilter = 'ALL',
+  }) async {
+    final detail = await _api.simulateWorkforceCycle({
+      'cycle_name': cycleName,
+      'financial_year': financialYear,
+      'scope_filter': scopeFilter,
+    });
+    final cycles = await _api.listWorkforceCycles();
+    state = state.copyWith(appraisalCycles: cycles, activeCycleDetail: detail);
+  }
+
+  Future<void> loadAppraisalCycleDetail(String cycleId) async {
+    final detail = await _api.getWorkforceCycleDetail(cycleId);
+    state = state.copyWith(activeCycleDetail: detail);
+  }
+
+  Future<void> updateAppraisalProposal({
+    required String proposalId,
+    double? approvedIncrementPct,
+    String? status,
+    String? notes,
+  }) async {
+    await _api.updateWorkforceProposal(proposalId, {
+      if (approvedIncrementPct != null) 'approved_increment_pct': approvedIncrementPct,
+      if (status != null) 'status': status,
+      if (notes != null) 'notes': notes,
+    });
+    final cycleId = state.activeCycleDetail['cycle']?['id']?.toString();
+    if (cycleId != null) {
+      final detail = await _api.getWorkforceCycleDetail(cycleId);
+      final cycles = await _api.listWorkforceCycles();
+      state = state.copyWith(appraisalCycles: cycles, activeCycleDetail: detail);
+    }
+  }
+
+  Future<Map<String, dynamic>> approveAndApplyCycle(String cycleId) async {
+    final res = await _api.approveAndApplyWorkforceCycle(cycleId, applyPayroll: true);
+    final cycles = await _api.listWorkforceCycles();
+    state = state.copyWith(appraisalCycles: cycles, activeCycleDetail: res);
+    return res;
   }
 }
 

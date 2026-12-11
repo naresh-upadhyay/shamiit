@@ -18,7 +18,7 @@ class OverviewTab extends ConsumerWidget {
     final notifier = ref.read(leaderboardXpProvider.notifier);
     final data = state.overviewData;
     final kpis = Map<String, dynamic>.from((data['kpis'] as Map?) ?? {});
-    final rec = Map<String, dynamic>.from((data['recipient_overview'] as Map?) ?? {});
+    final rec = Map<String, dynamic>.from(((data['recipient_overview'] ?? data['recipient_breakdown']) as Map?) ?? {});
     final dist = Map<String, dynamic>.from((data['distributions'] as Map?) ?? {});
     final top = Map<String, dynamic>.from((data['top_performers'] as Map?) ?? {});
     final activeComps = (data['active_competitions'] as List?) ?? [];
@@ -27,8 +27,12 @@ class OverviewTab extends ConsumerWidget {
 
     final growthPct = kpis['xp_growth_pct'];
     final growthText = growthPct != null ? '${(growthPct as num) >= 0 ? '▲ +' : '▼ '}$growthPct% vs prior 30d' : null;
-    final topStudents = (top['students'] as List?) ?? [];
-    final leaderStudent = topStudents.isNotEmpty ? Map<String, dynamic>.from(topStudents.first as Map) : null;
+    final topCompany = (top['company_staff'] as List?) ?? (top['staff'] as List?) ?? [];
+    final topPartners = (top['partner_teams'] as List?) ?? [];
+    final topLeadership = (top['leadership'] as List?) ?? [];
+    final leaderStaff = topCompany.isNotEmpty
+        ? Map<String, dynamic>.from(topCompany.first as Map)
+        : (topPartners.isNotEmpty ? Map<String, dynamic>.from(topPartners.first as Map) : null);
 
     final pad = MediaQuery.sizeOf(context).width < 680 ? 12.0 : 18.0;
     return SingleChildScrollView(
@@ -48,10 +52,10 @@ class OverviewTab extends ConsumerWidget {
             children: [
               XpRankSpotlightCard(
                 badge: '#1 Top Performer',
-                name: leaderStudent?['full_name']?.toString() ?? 'Top Earner',
-                meta: leaderStudent?['class']?.toString() ?? 'All Classes',
-                xpText: '${formatXpNumber(leaderStudent?['total_xp'] as num?)} XP',
-                onTap: () => notifier.setTab(1, recipientOverride: 'STUDENT'),
+                name: leaderStaff?['full_name']?.toString() ?? 'Top Earner',
+                meta: leaderStaff?['department']?.toString() ?? leaderStaff?['designation']?.toString() ?? 'All Departments',
+                xpText: '${formatXpNumber(leaderStaff?['total_xp'] as num?)} XP',
+                onTap: () => notifier.setTab(1, recipientOverride: 'ALL'),
               ),
               XpKpiCard(
                 label: 'Total XP Issued',
@@ -67,7 +71,7 @@ class OverviewTab extends ConsumerWidget {
                 subText: '${kpis['participation_rate'] ?? 0}% active',
                 icon: Icons.groups_rounded,
                 accentColor: XpPalette.indigo,
-                onTap: () => notifier.setTab(1, recipientOverride: 'STUDENT'),
+                onTap: () => notifier.setTab(1, recipientOverride: 'ALL'),
               ),
               XpKpiCard(
                 label: 'Total Competitions',
@@ -124,16 +128,16 @@ class OverviewTab extends ConsumerWidget {
           ),
           const SizedBox(height: 14),
 
-          // Recipient Overview 3-Panel Row (Students, Teachers, Non-Teaching Staff — isolated per institute)
+          // Corporate Workforce Breakdown 3-Panel Row (Company Staff, Partner Teams, Leadership)
           XpResponsiveKpiGrid(
             desktopCols: 3,
             tabletCols: 3,
             mobileCols: 1,
             cardHeight: 94,
             children: [
-              _recipientPanel(c, 'Students', Icons.school_rounded, XpPalette.primary, rec['students'], () => notifier.setTab(1, recipientOverride: 'STUDENT')),
-              _recipientPanel(c, 'Teachers', Icons.cast_for_education_rounded, XpPalette.purple, rec['teachers'], () => notifier.setTab(1, recipientOverride: 'TEACHER')),
-              _recipientPanel(c, 'Non-Teaching Staff', Icons.badge_rounded, XpPalette.emerald, rec['non_teaching_staff'], () => notifier.setTab(1, recipientOverride: 'NON_TEACHING_STAFF')),
+              _recipientPanel(c, 'Company Staff (SHAMIIT HQ)', Icons.apartment_rounded, XpPalette.primary, rec['company_staff'], () => notifier.setTab(1, recipientOverride: 'COMPANY_STAFF')),
+              _recipientPanel(c, 'Partner Teams & Orgs', Icons.hub_rounded, XpPalette.purple, rec['partner_teams'], () => notifier.setTab(1, recipientOverride: 'PARTNER_TEAM')),
+              _recipientPanel(c, 'Department Heads & Leads', Icons.military_tech_rounded, XpPalette.emerald, rec['leadership'], () => notifier.setTab(1, recipientOverride: 'LEADERSHIP')),
             ],
           ),
           const SizedBox(height: 14),
@@ -145,7 +149,7 @@ class OverviewTab extends ConsumerWidget {
               final byCat = (dist['by_category'] as List?) ?? [];
               final monthly = (dist['monthly_growth'] as List?) ?? [];
               final byDept = (dist['by_department'] as List?) ?? [];
-              final byClass = (dist['by_class'] as List?) ?? [];
+              final byRoleTier = (dist['by_role_tier'] as List?) ?? [];
 
               final leftCol = Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -158,15 +162,15 @@ class OverviewTab extends ConsumerWidget {
                         titleIcon: Icons.apartment_rounded,
                         child: _barBreakdown(c, byDept, 'department', 'total_xp', XpPalette.purple),
                       );
-                      final clsCard = XpSectionCard(
-                        title: 'XP by Class',
-                        titleIcon: Icons.class_rounded,
-                        child: _barBreakdown(c, byClass, 'class_name', 'total_xp', XpPalette.emerald),
+                      final roleCard = XpSectionCard(
+                        title: 'XP by Role & Designation',
+                        titleIcon: Icons.badge_rounded,
+                        child: _barBreakdown(c, byRoleTier, 'role_name', 'total_xp', XpPalette.emerald),
                       );
-                      if (!sideBySide) return Column(children: [deptCard, const SizedBox(height: 12), clsCard]);
+                      if (!sideBySide) return Column(children: [deptCard, const SizedBox(height: 12), roleCard]);
                       return Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [Expanded(child: deptCard), const SizedBox(width: 14), Expanded(child: clsCard)],
+                        children: [Expanded(child: deptCard), const SizedBox(width: 14), Expanded(child: roleCard)],
                       );
                     },
                   ),
@@ -208,14 +212,14 @@ class OverviewTab extends ConsumerWidget {
                           ),
                   ),
                   const SizedBox(height: 16),
-                  // Top Performers Preview Strip (Students, Teachers, Non-Teaching Staff only)
+                  // Top Performers Preview Strip (Company Staff, Partner Teams, Leadership)
                   LayoutBuilder(
                     builder: (ctx2, cons2) {
                       final cols2 = cons2.maxWidth >= 700 ? 2 : 1;
                       final cards = [
-                        _topListCard(context, c, 'Top Students', topStudents, 'STUDENT', notifier),
-                        _topListCard(context, c, 'Top Teachers', top['teachers'] as List? ?? [], 'TEACHER', notifier),
-                        _topListCard(context, c, 'Top Staff', top['staff'] as List? ?? [], 'NON_TEACHING_STAFF', notifier),
+                        _topListCard(context, c, 'Top Company Staff', topCompany, 'COMPANY_STAFF', notifier),
+                        _topListCard(context, c, 'Top Partner Leads', topPartners, 'PARTNER_TEAM', notifier),
+                        _topListCard(context, c, 'Top Department Heads', topLeadership, 'LEADERSHIP', notifier),
                       ];
                       if (cols2 == 1) {
                         return Column(children: cards.map((x) => Padding(padding: const EdgeInsets.only(bottom: 12), child: x)).toList());
@@ -483,27 +487,20 @@ class _GlobalFilterBar extends StatelessWidget {
             ],
           ),
           XpFilterDropdown<String>(
-            label: 'Recipient',
+            label: 'Workforce Scope',
             icon: Icons.people_outline_rounded,
             value: state.recipientSubTab,
             items: [
-              const DropdownMenuItem(value: 'ALL', child: Text('All (Students & Staff)')),
-              const DropdownMenuItem(value: 'STAFF_ALL', child: Text('Teachers & Staff')),
+              if (!recTypes.any((r) => r.code == 'ALL'))
+                const DropdownMenuItem(value: 'ALL', child: Text('All Workforce & Partners')),
+              if (!recTypes.any((r) => r.code == 'COMPANY_STAFF'))
+                const DropdownMenuItem(value: 'COMPANY_STAFF', child: Text('Company Staff (HQ)')),
+              if (!recTypes.any((r) => r.code == 'PARTNER_TEAM'))
+                const DropdownMenuItem(value: 'PARTNER_TEAM', child: Text('Partner Organizations')),
               ...recTypes.map((r) => DropdownMenuItem(value: r.code, child: Text(r.label))),
             ],
             onChanged: (v) => notifier.setRecipientSubTab(v ?? 'ALL'),
           ),
-          if (state.options.classes.isNotEmpty)
-            XpFilterDropdown<String>(
-              label: 'Class',
-              icon: Icons.class_outlined,
-              value: state.className,
-              items: [
-                const DropdownMenuItem(value: null, child: Text('All Classes')),
-                ...state.options.classes.map((cl) => DropdownMenuItem(value: cl['name']?.toString(), child: Text(cl['name']?.toString() ?? ''))),
-              ],
-              onChanged: (v) => notifier.updateFilters(className: v, clearClass: v == null),
-            ),
           if (cats.isNotEmpty)
             XpFilterDropdown<String>(
               label: 'XP Category',

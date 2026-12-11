@@ -250,7 +250,7 @@ class _GoalsOkrsTabState extends ConsumerState<GoalsOkrsTab> {
                                               context: context,
                                               builder: (_) => CreateGoalDialog(
                                                 options: state.options,
-                                                initialRecipientType: goal['recipient_type_code']?.toString() ?? 'STUDENT',
+                                                initialRecipientType: goal['recipient_type_code']?.toString() ?? 'COMPANY_STAFF',
                                                 existingGoal: Map<String, dynamic>.from(goal),
                                                 onCreated: widget.onChanged,
                                               ),

@@ -120,6 +120,9 @@ export 'screens/lookups/services/lookup_api_service.dart';
 // Shared Academic Class Management Module
 
 // Shared Attendance Management Module
+export 'screens/attendance/attendance_management_screen.dart';
+export 'screens/attendance/providers/attendance_provider.dart';
+export 'screens/attendance/models/attendance_models.dart';
 
 // Shared Library Management Module
 
@@ -139,12 +142,17 @@ export 'screens/profile/my_profile_screen.dart';
 
 // Exams Module
 
-// Live Classes
+// Live Classes (Meetings & Townhalls)
+export 'screens/live_classes/live_class_management_screen.dart';
+export 'screens/live_classes/meeting_room_screen.dart';
+export 'screens/live_classes/providers/live_class_management_provider.dart';
 export 'screens/live_classes/utils/meeting_link_helper.dart';
 
 // Hostel Module
 
-// Campus Module
+// Campus Module (Offices & Facilities)
+export 'screens/campus/campus_management_screen.dart';
+export 'screens/campus/providers/campus_provider.dart';
 
 // Visitors Module
 
@@ -153,7 +161,9 @@ export 'screens/work_management/work_management_screen.dart';
 
 // Inventory Module
 
-// Payment / Finance Module
+// Payment / Finance Module (Corporate Payroll)
+export 'screens/payment_management/staff_salary_management_screen.dart';
+export 'screens/payment_management/providers/staff_salary_provider.dart';
 
 // Calls & Overlay
 export 'services/call_service.dart';
@@ -173,6 +183,10 @@ export 'screens/leaderboard_xp/leaderboard_xp_screen.dart';
 
 // Enterprise Learning Management System (LMS)
 export 'screens/lms/widgets/lms_palette.dart';
+export 'screens/lms/services/lms_api_service.dart';
+export 'screens/lms/screens/lms_home_screen.dart';
+export 'screens/lms/screens/lms_teacher_studio_screen.dart';
+export 'screens/lms/screens/lms_course_detail_screen.dart';
 
 // Enterprise Public Contact Us & Contact Management
 export 'screens/contact_management/models/contact_models.dart';

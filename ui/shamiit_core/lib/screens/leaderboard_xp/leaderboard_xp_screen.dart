@@ -4,10 +4,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shamiit_core/providers/permission_provider.dart';
 import '../../utils/download_helper.dart';
 import '../../utils/tab_url_sync.dart';
+import '../../services/api_service.dart';
 import 'providers/leaderboard_xp_provider.dart';
 import 'services/leaderboard_xp_api_service.dart';
 import 'tabs/achievements_tab.dart';
 import 'tabs/analytics_tab.dart';
+import 'tabs/appraisals_increment_tab.dart';
 import 'tabs/competitions_tab.dart';
 import 'tabs/goals_okrs_tab.dart';
 import 'tabs/leaderboard_tab.dart';
@@ -21,7 +23,7 @@ import 'widgets/xp_theme_and_header.dart';
 int parseXpTabIndex(String? raw) {
   if (raw == null || raw.isEmpty) return 0;
   final asInt = int.tryParse(raw);
-  if (asInt != null) return asInt.clamp(0, 7);
+  if (asInt != null) return asInt.clamp(0, 8);
   switch (raw.toLowerCase().trim()) {
     case 'overview':
       return 0;
@@ -43,6 +45,10 @@ int parseXpTabIndex(String? raw) {
       return 6;
     case 'settings':
       return 7;
+    case 'appraisals':
+    case 'increment':
+    case 'increments':
+      return 8;
     default:
       return 0;
   }
@@ -75,6 +81,9 @@ class _LeaderboardXpScreenState extends ConsumerState<LeaderboardXpScreen> {
     'superadmin',
     'admin',
     'institute_admin',
+    'company_owner',
+    'platform_owner',
+    'owner',
     'director',
     'principal',
     'department_head',
@@ -130,6 +139,12 @@ class _LeaderboardXpScreenState extends ConsumerState<LeaderboardXpScreen> {
   }
 
   bool get _canManage {
+    if (ApiService.isPlatformMode) return true;
+    final effectiveRole = (widget.currentUserRole ??
+            ApiService.platformUser?['role']?.toString() ??
+            '')
+        .toLowerCase();
+    if (_adminRoles.contains(effectiveRole)) return true;
     final perm = ref.watch(permissionProvider);
     if (perm.isLoaded) {
       return perm.isSystemRoot ||
@@ -138,13 +153,20 @@ class _LeaderboardXpScreenState extends ConsumerState<LeaderboardXpScreen> {
             'leaderboard_xp.screen.main.create',
             'leaderboard_xp.screen.main.update',
             'academic_teacher_portal.feature.award_xp',
+            'platform.configuration.read',
+            'platform.analytics.read',
           ]);
     }
-    final role = (widget.currentUserRole ?? '').toLowerCase();
-    return _adminRoles.contains(role) || role == 'teacher';
+    return effectiveRole == 'teacher';
   }
 
   bool get _canManageSettings {
+    if (ApiService.isPlatformMode) return true;
+    final effectiveRole = (widget.currentUserRole ??
+            ApiService.platformUser?['role']?.toString() ??
+            '')
+        .toLowerCase();
+    if (_adminRoles.contains(effectiveRole)) return true;
     final perm = ref.watch(permissionProvider);
     if (perm.isLoaded) {
       return perm.isSystemRoot ||
@@ -152,20 +174,20 @@ class _LeaderboardXpScreenState extends ConsumerState<LeaderboardXpScreen> {
             'leaderboard_xp.feature.manage_rules',
             'leaderboard_xp.feature.approve_rewards',
             'leaderboard_xp.screen.main.tab.settings.view',
+            'platform.configuration.read',
           ]);
     }
-    final role = (widget.currentUserRole ?? '').toLowerCase();
-    return _adminRoles.contains(role);
+    return false;
   }
 
   Future<void> _handleExport(String format) async {
     final state = ref.read(leaderboardXpProvider);
-    final rType = (state.recipientSubTab == 'ALL' || state.recipientSubTab == 'STAFF_ALL')
-        ? 'STUDENT'
+    final rType = (state.recipientSubTab == 'STAFF_ALL')
+        ? 'COMPANY_STAFF'
         : state.recipientSubTab;
     try {
       final bytes = await LeaderboardXpApiService.instance.exportReportBytes(format, recipientType: rType);
-      await getDownloadHelper().downloadBytes(bytes, 'edushamiit_xp_report_${rType.toLowerCase()}.$format');
+      await getDownloadHelper().downloadBytes(bytes, 'shamiit_workforce_xp_report_${rType.toLowerCase()}.$format');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Exported $format report (${bytes.length} bytes).')),
@@ -294,6 +316,11 @@ class _LeaderboardXpScreenState extends ConsumerState<LeaderboardXpScreen> {
           canManageSettings: _canManageSettings,
           canApprove: _canManageSettings,
           onChanged: () => ref.read(leaderboardXpProvider.notifier).refreshOptionsAndTab(userId: widget.currentUserId),
+        );
+      case 8:
+        return AppraisalsIncrementTab(
+          canManage: _canManageSettings,
+          onChanged: _reloadCurrent,
         );
       default:
         return OverviewTab(canManage: _canManage, onChanged: _reloadCurrent);

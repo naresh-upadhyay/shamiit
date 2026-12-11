@@ -23,15 +23,17 @@ from app.services.xp_engine import (
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
-ADMIN_ROLES = {"super_admin", "superadmin", "admin", "institute_admin", "director", "principal", "campus_administrator", "hr"}
+ADMIN_ROLES = {"company_owner", "platform_owner", "super_admin", "superadmin", "admin", "institute_admin", "director", "principal", "campus_administrator", "hr"}
 
 
 async def _has_permission(user: dict, perm: str) -> bool:
     from app.services.rbac_service import has_permission
 
-    if user.get("is_system_root") or has_permission(user, perm):
+    if user.get("is_system_root") or user.get("is_company_owner") or user.get("is_platform_owner") or has_permission(user, perm):
         return True
     role = (user.get("role") or "").strip().lower()
+    if role in ADMIN_ROLES:
+        return True
     allowed = await call_proc("fn_xp_has_permission", ["%s::TEXT", "%s::TEXT"], (role, perm))
     return bool(allowed)
 
@@ -51,10 +53,12 @@ def _resolve_target_institute(user: dict, header_institute_id: str, requested_in
     return header_institute_id
 
 
-def _sanitize_recipient_type(raw: Optional[str], default: str = "STUDENT") -> str:
+def _sanitize_recipient_type(raw: Optional[str], default: str = "ALL") -> str:
     val = (raw or "").strip().upper()
-    if not val or val == "INSTITUTION":
+    if not val or val in ("INSTITUTION", "STUDENT"):
         return default
+    if val in ("TEACHER", "NON_TEACHING_STAFF", "STAFF_ALL"):
+        return "COMPANY_STAFF"
     return val
 
 
@@ -85,8 +89,8 @@ class XPRulePayload(BaseModel):
     rule_code: Optional[str] = None
     activity_name: str = Field(..., min_length=2, max_length=200)
     description: Optional[str] = ""
-    activity_category_code: str = "ACADEMIC"
-    recipient_type_code: str = "STUDENT"
+    activity_category_code: str = "DELIVERY_SPRINTS"
+    recipient_type_code: str = "ALL"
     xp_amount: int = Field(..., ge=-5000, le=50000)
     calculation_mode: str = "FIXED"
     conditions: Optional[Dict[str, Any]] = None
@@ -139,7 +143,7 @@ async def get_xp_overview(
 
 @router.get("/leaderboard")
 async def get_unified_leaderboard(
-    recipient_type: str = Query("STUDENT"),
+    recipient_type: str = Query("ALL"),
     institution_id: Optional[str] = Query(None),
     campus_id: Optional[str] = Query(None),
     class_name: Optional[str] = Query(None),
@@ -162,7 +166,7 @@ async def get_unified_leaderboard(
 ):
     await _require_permission(user, "xp.view")
     eff_institute = _resolve_target_institute(user, institute_id, institution_id)
-    eff_rtype = _sanitize_recipient_type(recipient_type, "STUDENT")
+    eff_rtype = _sanitize_recipient_type(recipient_type, "ALL")
     eff_fy = financial_year or academic_year
     try:
         data = await call_proc(
@@ -353,3 +357,142 @@ async def delete_xp_rule(
     if not deleted:
         raise HTTPException(status_code=404, detail="XP rule not found")
     return {"success": True, "message": "XP rule deleted"}
+
+
+# ----------------------------------------------------------------------------
+# Corporate Merit Appraisal & Automated Salary Increment Endpoints
+# ----------------------------------------------------------------------------
+
+class WorkforceKpiWeightsPayload(BaseModel):
+    xp_weight_pct: float = Field(35.0, ge=0, le=100)
+    work_delivery_weight_pct: float = Field(25.0, ge=0, le=100)
+    attendance_weight_pct: float = Field(20.0, ge=0, le=100)
+    lms_training_weight_pct: float = Field(15.0, ge=0, le=100)
+    sla_weight_pct: float = Field(5.0, ge=0, le=100)
+    tier_s_min_score: float = Field(90.0, ge=1, le=100)
+    tier_s_increment_pct: float = Field(18.0, ge=0, le=100)
+    tier_a_min_score: float = Field(75.0, ge=1, le=100)
+    tier_a_increment_pct: float = Field(12.0, ge=0, le=100)
+    tier_b_min_score: float = Field(55.0, ge=1, le=100)
+    tier_b_increment_pct: float = Field(7.0, ge=0, le=100)
+    tier_c_increment_pct: float = Field(2.5, ge=0, le=100)
+    auto_apply_on_approval: bool = True
+
+
+class SimulateCycleRequest(BaseModel):
+    cycle_name: str = Field(..., min_length=2, max_length=160)
+    financial_year: str = "2026-27"
+    period_start: Optional[str] = None
+    period_end: Optional[str] = None
+    scope_filter: str = "ALL"
+
+
+class UpdateProposalRequest(BaseModel):
+    approved_increment_pct: Optional[float] = Field(None, ge=0, le=100)
+    status: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class ApproveCycleRequest(BaseModel):
+    apply_payroll: bool = True
+
+
+@router.get("/appraisals/kpi-config")
+async def get_workforce_kpi_config(
+    institute_id: str = Depends(require_institute_id),
+    user: dict = Depends(get_current_user),
+):
+    await _require_permission(user, "xp.view")
+    data = await call_proc("fn_workforce_get_kpi_config", ["%s::UUID"], (institute_id,))
+    return {"success": True, "data": serialize_val(data or {})}
+
+
+@router.put("/appraisals/kpi-config")
+async def update_workforce_kpi_config(
+    req: WorkforceKpiWeightsPayload,
+    institute_id: str = Depends(require_institute_id),
+    user: dict = Depends(get_current_user),
+):
+    await _require_permission(user, "xp.settings.manage")
+    data = await call_proc(
+        "fn_workforce_upsert_kpi_config",
+        ["%s::UUID", "%s::JSONB", "%s::UUID"],
+        (institute_id, json.dumps(req.model_dump()), user.get("id")),
+    )
+    return {"success": True, "data": serialize_val(data or {})}
+
+
+@router.get("/appraisals/cycles")
+async def list_workforce_cycles(
+    institute_id: str = Depends(require_institute_id),
+    user: dict = Depends(get_current_user),
+):
+    await _require_permission(user, "xp.view")
+    data = await call_proc("fn_workforce_list_cycles", ["%s::UUID"], (institute_id,))
+    return {"success": True, "data": serialize_val(data or [])}
+
+
+@router.post("/appraisals/cycles/simulate")
+async def simulate_workforce_cycle(
+    req: SimulateCycleRequest,
+    institute_id: str = Depends(require_institute_id),
+    user: dict = Depends(get_current_user),
+):
+    await _require_permission(user, "xp.settings.manage")
+    data = await call_proc(
+        "fn_workforce_simulate_increment_cycle",
+        ["%s::UUID", "%s::TEXT", "%s::TEXT", "%s::UUID", "%s::DATE", "%s::DATE", "%s::TEXT"],
+        (
+            institute_id,
+            req.cycle_name,
+            req.financial_year,
+            user.get("id"),
+            req.period_start,
+            req.period_end,
+            _sanitize_recipient_type(req.scope_filter, "ALL"),
+        ),
+    )
+    return {"success": True, "data": serialize_val(data or {})}
+
+
+@router.get("/appraisals/cycles/{cycle_id}")
+async def get_workforce_cycle_detail(
+    cycle_id: str,
+    institute_id: str = Depends(require_institute_id),
+    user: dict = Depends(get_current_user),
+):
+    await _require_permission(user, "xp.view")
+    data = await call_proc("fn_workforce_get_cycle_detail", ["%s::UUID", "%s::UUID"], (institute_id, cycle_id))
+    return {"success": True, "data": serialize_val(data or {})}
+
+
+@router.patch("/appraisals/proposals/{proposal_id}")
+async def update_workforce_proposal(
+    proposal_id: str,
+    req: UpdateProposalRequest,
+    institute_id: str = Depends(require_institute_id),
+    user: dict = Depends(get_current_user),
+):
+    await _require_permission(user, "xp.settings.manage")
+    data = await call_proc(
+        "fn_workforce_update_proposal",
+        ["%s::UUID", "%s::UUID", "%s::NUMERIC", "%s::TEXT", "%s::TEXT", "%s::UUID"],
+        (institute_id, proposal_id, req.approved_increment_pct, req.status, req.notes, user.get("id")),
+    )
+    return {"success": True, "data": serialize_val(data or {})}
+
+
+@router.post("/appraisals/cycles/{cycle_id}/approve-apply")
+async def approve_apply_workforce_cycle(
+    cycle_id: str,
+    req: ApproveCycleRequest = ApproveCycleRequest(),
+    institute_id: str = Depends(require_institute_id),
+    user: dict = Depends(get_current_user),
+):
+    await _require_permission(user, "xp.settings.manage")
+    data = await call_proc(
+        "fn_workforce_approve_and_apply_cycle",
+        ["%s::UUID", "%s::UUID", "%s::UUID", "%s::BOOLEAN"],
+        (institute_id, cycle_id, user.get("id"), req.apply_payroll),
+    )
+    return {"success": True, "data": serialize_val(data or {})}

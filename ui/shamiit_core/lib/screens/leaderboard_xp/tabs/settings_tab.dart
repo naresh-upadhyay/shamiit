@@ -83,8 +83,8 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
     final dailyCapCtrl = TextEditingController(text: existing?['max_per_day']?.toString() ?? '100');
     final cats = state.options.lookup('XP_ACTIVITY_CATEGORY');
     final rTypes = state.options.lookup('RECIPIENT_TYPE').where((r) => r.code.toUpperCase() != 'INSTITUTION').toList();
-    String cat = existing?['activity_category_code']?.toString() ?? (cats.isNotEmpty ? cats.first.code : 'ACADEMIC');
-    String rType = existing?['recipient_type_code']?.toString() ?? (rTypes.isNotEmpty ? rTypes.first.code : 'STUDENT');
+    String cat = existing?['activity_category_code']?.toString() ?? (cats.isNotEmpty ? cats.first.code : 'DELIVERY_SPRINTS');
+    String rType = existing?['recipient_type_code']?.toString() ?? (rTypes.isNotEmpty ? rTypes.first.code : 'ALL');
 
     final ok = await showDialog<bool>(
       context: context,
@@ -181,9 +181,9 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
     final rTypes = rawRTypes.isNotEmpty
         ? rawRTypes
         : const [
-            LookupOptionItem(id: 'STUDENT', code: 'STUDENT', label: 'Students'),
-            LookupOptionItem(id: 'TEACHER', code: 'TEACHER', label: 'Teachers'),
-            LookupOptionItem(id: 'NON_TEACHING_STAFF', code: 'NON_TEACHING_STAFF', label: 'Non-Teaching Staff'),
+            LookupOptionItem(id: 'COMPANY_STAFF', code: 'COMPANY_STAFF', label: 'Company Staff (HQ)'),
+            LookupOptionItem(id: 'PARTNER_TEAM', code: 'PARTNER_TEAM', label: 'Partner Teams'),
+            LookupOptionItem(id: 'LEADERSHIP', code: 'LEADERSHIP', label: 'Department Heads'),
           ];
     final numCtrl = TextEditingController(text: (existing?['level_number'] ?? 7).toString());
     final nameCtrl = TextEditingController(text: existing?['level_name']?.toString() ?? '');
@@ -404,8 +404,8 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                     _toggle(c, 'okrs_enabled', 'Enable Goals & OKRs'),
                     _toggle(c, 'achievements_enabled', 'Enable Achievements'),
                     _toggle(c, 'rewards_enabled', 'Enable Rewards Store'),
-                    _toggle(c, 'public_student_ranking', 'Public Student Rankings'),
-                    _toggle(c, 'show_full_names_public', 'Show Full Names to Students'),
+                    _toggle(c, 'public_student_ranking', 'Public Workforce Rankings'),
+                    _toggle(c, 'show_full_names_public', 'Show Full Names on Board'),
                                   _toggle(c, 'allow_appeals', 'Allow XP Appeals'),
                   ],
                 ),
@@ -654,8 +654,8 @@ class _SettingsTabState extends ConsumerState<SettingsTab> {
                                         'rule_code': r['rule_code'],
                                         'activity_name': r['activity_name'] ?? 'XP Rule',
                                         'description': r['description'] ?? '',
-                                        'activity_category_code': r['activity_category_code'] ?? 'ACADEMIC',
-                                        'recipient_type_code': r['recipient_type_code'] ?? 'STUDENT',
+                                        'activity_category_code': r['activity_category_code'] ?? 'DELIVERY_SPRINTS',
+                                        'recipient_type_code': r['recipient_type_code'] ?? 'ALL',
                                         'xp_amount': r['xp_amount'] ?? 10,
                                         'calculation_mode': r['calculation_mode'] ?? 'FIXED',
                                         'max_per_day': r['max_per_day'],

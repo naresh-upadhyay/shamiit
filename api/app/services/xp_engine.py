@@ -106,14 +106,10 @@ def serialize_val(val: Any) -> Any:
 
 
 def resolve_recipient_type_from_role(role: Optional[str]) -> str:
-    r = (role or "student").strip().lower()
-    if r == "student":
-        return "STUDENT"
-    if r in ("teacher", "department_head", "principal"):
-        return "TEACHER"
-    if r == "institution":
-        return "INSTITUTION"
-    return "NON_TEACHING_STAFF"
+    r = (role or "staff").strip().lower()
+    if r.startswith("partner"):
+        return "PARTNER_TEAM"
+    return "COMPANY_STAFF"
 
 
 def award_xp_sync(

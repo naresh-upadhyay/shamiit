@@ -387,7 +387,7 @@ class _ManualAwardXpDialogState extends State<ManualAwardXpDialog> {
   final _formKey = GlobalKey<FormState>();
   final _xpCtrl = TextEditingController(text: '50');
   final _reasonCtrl = TextEditingController();
-  String _recipientType = 'STUDENT';
+  String _recipientType = 'COMPANY_STAFF';
   String? _selectedRecipientId;
   String? _selectedCategory;
   bool _requiresApproval = false;
@@ -443,9 +443,10 @@ class _ManualAwardXpDialogState extends State<ManualAwardXpDialog> {
               items: (recTypes.isNotEmpty
                       ? recTypes
                       : const [
-                          LookupOptionItem(id: '1', code: 'STUDENT', label: 'Students'),
-                          LookupOptionItem(id: '2', code: 'TEACHER', label: 'Teachers'),
-                          LookupOptionItem(id: '3', code: 'NON_TEACHING_STAFF', label: 'Non-Teaching Staff'),
+                          LookupOptionItem(id: '1', code: 'ALL', label: 'All Workforce & Partners'),
+                          LookupOptionItem(id: '2', code: 'COMPANY_STAFF', label: 'Company Staff (HQ)'),
+                          LookupOptionItem(id: '3', code: 'PARTNER_TEAM', label: 'Partner Teams'),
+                          LookupOptionItem(id: '4', code: 'LEADERSHIP', label: 'Department Heads'),
                         ])
                   .map((r) => DropdownMenuItem(value: r.code, child: Text(r.label)))
                   .toList(),
@@ -595,7 +596,7 @@ class _CreateCompetitionWizardDialogState extends State<CreateCompetitionWizardD
   String _icon = '🚀';
   String _participationMode = 'INDIVIDUAL';
   String _evidenceType = 'NONE';
-  String _approverRole = 'teacher';
+  String _approverRole = 'manager';
   bool _rewardBadge = true;
   bool _rewardCert = true;
   final Set<String> _selectedClasses = {};
@@ -611,7 +612,7 @@ class _CreateCompetitionWizardDialogState extends State<CreateCompetitionWizardD
       _titleCtrl.text = ex['title']?.toString() ?? '';
       _descCtrl.text = ex['description']?.toString() ?? '';
       _rulesCtrl.text = ex['rules_text']?.toString() ?? '';
-      _recipientType = ex['recipient_type_code']?.toString() ?? 'STUDENT';
+      _recipientType = ex['recipient_type_code']?.toString() ?? 'ALL';
       _categoryCode = ex['category_code']?.toString();
       _compTypeCode = ex['competition_type_code']?.toString();
       _icon = xpSafeEmoji(ex['icon']?.toString(), '🚀');
@@ -629,7 +630,7 @@ class _CreateCompetitionWizardDialogState extends State<CreateCompetitionWizardD
       _rewardBadge = rc['badge'] != false;
       _rewardCert = rc['certificate'] != false;
     } else {
-      _recipientType = widget.initialRecipientType == 'ALL' ? 'STUDENT' : (widget.initialRecipientType == 'STAFF_ALL' ? 'TEACHER' : widget.initialRecipientType);
+      _recipientType = widget.initialRecipientType == 'STAFF_ALL' ? 'COMPANY_STAFF' : widget.initialRecipientType;
       final cats = widget.options.lookup('COMPETITION_CATEGORY');
       if (cats.isNotEmpty) _categoryCode = cats.first.code;
       final types = widget.options.lookup('COMPETITION_TYPE');
@@ -649,7 +650,7 @@ class _CreateCompetitionWizardDialogState extends State<CreateCompetitionWizardD
         'title': _titleCtrl.text.trim(),
         'description': _descCtrl.text.trim(),
         'icon': xpSafeEmoji(_icon, '🚀'),
-        'category_code': _categoryCode ?? 'ACADEMIC',
+        'category_code': _categoryCode ?? 'DELIVERY_SPRINTS',
         'competition_type_code': _compTypeCode ?? 'INDIVIDUAL',
         'recipient_type_code': _recipientType,
         'rules_text': _rulesCtrl.text.trim(),
@@ -818,7 +819,7 @@ class _CreateCompetitionWizardDialogState extends State<CreateCompetitionWizardD
                     value: _recipientType,
                     decoration: xpInputDecoration(c, 'Recipient Type'),
                     items: recTypes.map((r) => DropdownMenuItem(value: r.code, child: Text(r.label))).toList(),
-                    onChanged: (v) => setState(() => _recipientType = v ?? 'STUDENT'),
+                    onChanged: (v) => setState(() => _recipientType = v ?? 'ALL'),
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -849,7 +850,7 @@ class _CreateCompetitionWizardDialogState extends State<CreateCompetitionWizardD
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Select Target Classes (optional — leave empty for all):', style: TextStyle(fontWeight: FontWeight.w700, color: c.textPrimary)),
+            Text('Select Target Departments / Teams (optional — leave empty for all):', style: TextStyle(fontWeight: FontWeight.w700, color: c.textPrimary)),
             const SizedBox(height: 8),
             Wrap(
               spacing: 8,
@@ -963,7 +964,7 @@ class _CreateCompetitionWizardDialogState extends State<CreateCompetitionWizardD
               items: widget.options.roles
                   .map((r) => DropdownMenuItem(value: r['name'].toString(), child: Text(r['display_name'].toString())))
                   .toList(),
-              onChanged: (v) => setState(() => _approverRole = v ?? 'teacher'),
+              onChanged: (v) => setState(() => _approverRole = v ?? 'manager'),
             ),
           ],
         );

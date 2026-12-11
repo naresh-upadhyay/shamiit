@@ -169,6 +169,7 @@ class XpHeaderAndTabs extends StatelessWidget {
     (Icons.card_giftcard_rounded, 'Rewards'),
     (Icons.bar_chart_rounded, 'Analytics'),
     (Icons.settings_rounded, 'Settings'),
+    (Icons.trending_up_rounded, 'Increment & Appraisals'),
   ];
 
   @override
@@ -178,8 +179,8 @@ class XpHeaderAndTabs extends StatelessWidget {
     final financialYears = academicYears.isNotEmpty
         ? academicYears
         : options.lookup('FINANCIAL_YEAR');
-    final showAllPill = activeTab == 0 || activeTab >= 3;
-    final showRecipientBar = activeTab <= 6;
+    const showAllPill = true;
+    final showRecipientBar = activeTab <= 6 || activeTab == 8;
     final width = MediaQuery.sizeOf(context).width;
     final isCompact = width < 920;
     final isMobile = width < 640;
@@ -233,32 +234,32 @@ class XpHeaderAndTabs extends StatelessWidget {
                             runSpacing: 4,
                             crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
-                              Text(
-                                'Performance & XP System',
-                                style: TextStyle(
-                                  fontFamily: AppFonts.heading,
-                                  fontSize: isMobile ? 15.5 : 18,
-                                  fontWeight: FontWeight.w800,
-                                  color: c.isDark ? const Color(0xFF93C5FD) : XpPalette.indigo,
-                                ),
-                              ),
-                              if (!isMobile)
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    gradient: XpPalette.heroGradient,
-                                    borderRadius: BorderRadius.circular(20),
-                                  ),
-                                  child: const Text(
-                                    'Students • Teachers • Staff',
-                                    style: TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w700),
+                                Text(
+                                  'Workforce Performance & Merit XP',
+                                  style: TextStyle(
+                                    fontFamily: AppFonts.heading,
+                                    fontSize: isMobile ? 15.5 : 18,
+                                    fontWeight: FontWeight.w800,
+                                    color: c.isDark ? const Color(0xFF93C5FD) : XpPalette.indigo,
                                   ),
                                 ),
-                            ],
-                          ),
-                          const SizedBox(height: 1),
-                          Text(
-                            'Continuous growth, recognition & OKR platform',
+                                if (!isMobile)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      gradient: XpPalette.heroGradient,
+                                      borderRadius: BorderRadius.circular(20),
+                                    ),
+                                    child: const Text(
+                                      'Company Staff • Partner Teams • Leadership',
+                                      style: TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w700),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: 1),
+                            Text(
+                              'Workforce velocity, OKRs & merit salary increment automation',
                             style: TextStyle(fontSize: 11.5, color: c.textSecondary),
                             overflow: TextOverflow.ellipsis,
                           ),
@@ -407,9 +408,10 @@ class XpHeaderAndTabs extends StatelessWidget {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (showAllPill) _subPill(c, 'ALL', isMobile ? 'All' : 'All (Students & Staff)', Icons.groups_rounded),
-                      _subPill(c, 'STUDENT', 'Students', Icons.school_rounded),
-                      _subPill(c, 'STAFF_ALL', isMobile ? 'Staff' : 'Teachers & Staff', Icons.badge_rounded),
+                      if (showAllPill) _subPill(c, 'ALL', isMobile ? 'All Teams' : 'All Workforce & Partners', Icons.groups_rounded),
+                      _subPill(c, 'COMPANY_STAFF', isMobile ? 'Company' : 'Company Staff (HQ)', Icons.apartment_rounded),
+                      _subPill(c, 'PARTNER_TEAM', isMobile ? 'Partners' : 'Partner Teams', Icons.hub_rounded),
+                      _subPill(c, 'LEADERSHIP', 'Leadership', Icons.military_tech_rounded),
                     ],
                   ),
                 )
@@ -512,7 +514,7 @@ class XpHeaderAndTabs extends StatelessWidget {
 
   Widget _subPill(XpThemeColors c, String code, String label, IconData icon) {
     final isSelected = recipientSubTab == code ||
-        (code == 'STAFF_ALL' && (recipientSubTab == 'TEACHER' || recipientSubTab == 'NON_TEACHING_STAFF'));
+        (code == 'COMPANY_STAFF' && (recipientSubTab == 'STAFF_ALL' || recipientSubTab == 'TEACHER' || recipientSubTab == 'NON_TEACHING_STAFF'));
     return Padding(
       padding: const EdgeInsets.only(right: 8),
       child: InkWell(

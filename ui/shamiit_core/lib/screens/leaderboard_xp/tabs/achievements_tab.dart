@@ -103,8 +103,8 @@ class _AchievementsTabState extends ConsumerState<AchievementsTab> {
             cardHeight: 78,
             children: [
               XpKpiCard(label: 'Total Badges Unlocked', value: '${stats['total_unlocked'] ?? 0}', icon: Icons.verified_rounded, accentColor: XpPalette.primary),
-              XpKpiCard(label: 'Student Badges', value: '${stats['student_unlocked'] ?? 0}', icon: Icons.school_rounded, accentColor: XpPalette.indigo),
-              XpKpiCard(label: 'Staff Badges', value: '${stats['staff_unlocked'] ?? 0}', icon: Icons.badge_rounded, accentColor: XpPalette.purple),
+              XpKpiCard(label: 'Company Badges', value: '${stats['company_unlocked'] ?? stats['staff_unlocked'] ?? 0}', icon: Icons.apartment_rounded, accentColor: XpPalette.indigo),
+              XpKpiCard(label: 'Partner Badges', value: '${stats['partner_unlocked'] ?? stats['student_unlocked'] ?? 0}', icon: Icons.hub_rounded, accentColor: XpPalette.purple),
               XpKpiCard(label: 'Active Badge Types', value: '${stats['active_types'] ?? 0}', icon: Icons.workspace_premium_rounded, accentColor: XpPalette.amber),
               XpKpiCard(label: 'XP from Achievements', value: formatXpNumber(stats['xp_from_achievements'] as num?), icon: Icons.bolt_rounded, accentColor: XpPalette.emerald),
             ],
@@ -224,7 +224,7 @@ class _AchievementsTabState extends ConsumerState<AchievementsTab> {
                                       crossAxisAlignment: CrossAxisAlignment.start,
                                       children: [
                                         Text(a['name']?.toString() ?? '', style: TextStyle(fontFamily: AppFonts.heading, fontSize: 14, fontWeight: FontWeight.w800, color: c.textPrimary), overflow: TextOverflow.ellipsis),
-                                        Text('${a['recipient_type'] ?? 'STUDENT'} • ${(a['rarity'] ?? 'common').toString().toUpperCase()}', style: TextStyle(fontSize: 10, color: c.textSecondary)),
+                                        Text('${a['recipient_type'] ?? 'ALL'} • ${(a['rarity'] ?? 'common').toString().toUpperCase()}', style: TextStyle(fontSize: 10, color: c.textSecondary)),
                                       ],
                                     ),
                                   ),
@@ -249,7 +249,7 @@ class _AchievementsTabState extends ConsumerState<AchievementsTab> {
                                         context: context,
                                         builder: (_) => CreateAchievementDialog(
                                           options: state.options,
-                                          initialRecipientType: a['recipient_type']?.toString() ?? 'STUDENT',
+                                          initialRecipientType: a['recipient_type']?.toString() ?? 'ALL',
                                           existingAchievement: Map<String, dynamic>.from(a),
                                           onCreated: widget.onChanged,
                                         ),
@@ -266,7 +266,7 @@ class _AchievementsTabState extends ConsumerState<AchievementsTab> {
                                         builder: (_) => NominateAwardAchievementDialog(
                                           achievementId: a['id'].toString(),
                                           achievementName: a['name']?.toString() ?? '',
-                                          recipientType: a['recipient_type']?.toString() ?? 'STUDENT',
+                                          recipientType: a['recipient_type']?.toString() ?? 'ALL',
                                           onAwarded: widget.onChanged,
                                         ),
                                       ),
@@ -337,7 +337,7 @@ class _AchievementsTabState extends ConsumerState<AchievementsTab> {
                             builder: (_) => NominateAwardAchievementDialog(
                               achievementId: featured['id'].toString(),
                               achievementName: featured['name']?.toString() ?? '',
-                              recipientType: featured['recipient_type']?.toString() ?? 'STUDENT',
+                              recipientType: featured['recipient_type']?.toString() ?? 'ALL',
                               onAwarded: widget.onChanged,
                             ),
                           );

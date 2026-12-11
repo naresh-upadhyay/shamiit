@@ -31,15 +31,19 @@ from app.routers import (
 from app.api import (
     alerts,
     announcements,
+    attendance,
     audit_logs,
     auth_users,
     broadcasts,
     calendar,
     calls,
+    campus,
     chat,
     contact,
     departments,
+    device_management,
     documents,
+    finance,
     hr_documents,
     hr_overview,
     hr_training,
@@ -48,20 +52,29 @@ from app.api import (
     leaderboard_xp,
     leaderboard_xp_modules,
     live_chat,
+    live_classes,
+    lms,
     lookups,
+    maintenance,
     message_queue,
     notices,
     onboarding,
+    payment_bridge,
+    payments,
+    payments_management,
     public_domains,
     rag,
     recruitment,
+    safety_compliance,
     shared,
     sms_gateway,
+    space_booking,
     superadmin,
     system_config,
     system_config_enterprise,
     tickets,
     voice,
+    whiteboards,
     work_management,
 )
 from app.platform.router import router as platform_router
@@ -360,6 +373,35 @@ app.include_router(hr_training.router, prefix="/api/v1/training", tags=["HR Trai
 app.include_router(hr_overview.router, prefix="/api/hr/overview", tags=["HR Overview"])
 app.include_router(hr_overview.router, prefix="/api/v1/hr/overview", tags=["HR Overview v1"])
 app.include_router(work_management.router, prefix="/api/v1/work", tags=["Work Management v1"])
+app.include_router(work_management.router, prefix="/api/work", tags=["Work Management"])
+app.include_router(attendance.router, prefix="/api/attendance", tags=["Staff Attendance & Leave"])
+app.include_router(attendance.router, prefix="/api/v1/attendance", tags=["Staff Attendance & Leave v1"])
+app.include_router(attendance.router, prefix="/api", tags=["Staff Attendance & Leave Core"])
+app.include_router(payments.router, prefix="/api/payments", tags=["Payments"])
+app.include_router(payments.router, prefix="/api/v1/payments", tags=["Payments v1"])
+app.include_router(payments_management.router, prefix="/api/payments-management", tags=["Corporate Payroll & Payments"])
+app.include_router(payments_management.router, prefix="/api/v1/payments-management", tags=["Corporate Payroll & Payments v1"])
+app.include_router(payments_management.router, prefix="/api/payment-management", tags=["Corporate Payroll & Payments Singular"])
+app.include_router(payments_management.router, prefix="/api/v1/payment-management", tags=["Corporate Payroll & Payments Singular v1"])
+app.include_router(payment_bridge.router, prefix="/api/payment-bridge", tags=["Payment Bridge"])
+app.include_router(payment_bridge.router, prefix="/api/v1/payment-bridge", tags=["Payment Bridge v1"])
+app.include_router(finance.router, prefix="/api/finance", tags=["Corporate Finance Suite"])
+app.include_router(finance.router, prefix="/api/v1/finance", tags=["Corporate Finance Suite v1"])
+app.include_router(campus.router, prefix="/api/campus", tags=["Offices & Facilities Management"])
+app.include_router(campus.router, prefix="/api/v1/campus", tags=["Offices & Facilities Management v1"])
+app.include_router(space_booking.router, prefix="/api/space-bookings", tags=["Meeting Room & Space Booking"])
+app.include_router(space_booking.router, prefix="/api/v1/space-bookings", tags=["Meeting Room & Space Booking v1"])
+app.include_router(maintenance.router, prefix="/api/maintenance", tags=["Facility Maintenance & Work Orders"])
+app.include_router(maintenance.router, prefix="/api/v1/maintenance", tags=["Facility Maintenance & Work Orders v1"])
+app.include_router(safety_compliance.router, prefix="/api/safety-compliance", tags=["Workplace Safety & Compliance"])
+app.include_router(safety_compliance.router, prefix="/api/v1/safety-compliance", tags=["Workplace Safety & Compliance v1"])
+app.include_router(device_management.router, prefix="/api/devices", tags=["Smart Office Devices & Control"])
+app.include_router(device_management.router, prefix="/api/v1/devices", tags=["Smart Office Devices & Control v1"])
+app.include_router(live_classes.router, prefix="/api", tags=["Meetings & Video Syncs"])
+app.include_router(whiteboards.router, prefix="/api", tags=["Collaborative Whiteboards"])
+app.include_router(whiteboards.router, prefix="/api/v1", tags=["Collaborative Whiteboards v1"])
+app.include_router(lms.router, prefix="/api/lms", tags=["Corporate LMS & Upskilling"])
+app.include_router(lms.router, prefix="/api/v1/lms", tags=["Corporate LMS & Upskilling v1"])
 app.include_router(departments.router, prefix="/api/departments", tags=["Departments SSOT"])
 app.include_router(departments.router, prefix="/api/v1/departments", tags=["Departments SSOT v1"])
 app.include_router(sms_gateway.router, prefix="/api/v1", tags=["SHAMIIT SMS Gateway v1"])
@@ -376,6 +418,19 @@ app.include_router(platform_router, prefix="/api/v1/platform", tags=["Platform O
 async def ws_documents_proxy(websocket: WebSocket, doc_id: str):
     from app.api.documents import handle_collab_websocket
     await handle_collab_websocket(websocket, doc_id)
+
+
+@app.websocket("/api/ws/lms/{course_id}")
+async def ws_lms_course_stream(websocket: WebSocket, course_id: str):
+    await lms.handle_lms_ws(websocket, course_id)
+
+
+@app.websocket("/ws/whiteboards/{whiteboard_id}")
+@app.websocket("/api/ws/whiteboards/{whiteboard_id}")
+async def ws_whiteboard_collab(websocket: WebSocket, whiteboard_id: str):
+    """Authenticated real-time WebSocket for collaborative meeting whiteboard."""
+    from app.services.whiteboard_ws import whiteboard_ws_manager
+    await whiteboard_ws_manager.handle_connection(websocket, whiteboard_id)
 
 
 @app.get("/health")

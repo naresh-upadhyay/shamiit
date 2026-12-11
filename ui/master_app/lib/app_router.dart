@@ -24,6 +24,7 @@ import 'package:master_shamiit_com/admin/recruit/hr_onboarding_screen.dart';
 import 'package:master_shamiit_com/admin/recruit/hr_training_screen.dart';
 import 'package:master_shamiit_com/admin/recruit/hr_policies_screen.dart';
 import 'package:master_shamiit_com/admin/config/system_config_screen.dart';
+import 'package:master_shamiit_com/screens/finance/finance_suite_screen.dart';
 import 'screens/public/company_home_screen.dart';
 import 'screens/auth/company_login_screen.dart';
 import 'screens/auth/partner_activation_screen.dart';
@@ -285,6 +286,91 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
             pageBuilder: (_, __) => const NoTransitionPage(child: HRPoliciesScreen()),
           ),
           GoRoute(
+            path: '/platform/hr/attendance',
+            pageBuilder: (_, state) {
+              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '1') ?? 1;
+              return NoTransitionPage(
+                key: ValueKey('plat_att_$tab'),
+                child: AttendanceManagementScreen(initialTab: tab),
+              );
+            },
+          ),
+          GoRoute(
+            path: '/platform/hr/payroll',
+            pageBuilder: (_, __) => const NoTransitionPage(child: StaffSalaryManagementScreen()),
+          ),
+          GoRoute(path: '/platform/salary', redirect: (_, __) => '/platform/hr/payroll'),
+          GoRoute(
+            path: '/platform/finance',
+            pageBuilder: (_, state) {
+              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
+              return NoTransitionPage(
+                key: ValueKey('plat_fin_$tab'),
+                child: FinanceSuiteScreen(
+                  initialTab: tab,
+                  instituteId: '00000000-0000-0000-0000-000000000001',
+                ),
+              );
+            },
+          ),
+          GoRoute(
+            path: '/platform/offices',
+            pageBuilder: (_, state) {
+              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
+              return NoTransitionPage(
+                key: ValueKey('plat_off_$tab'),
+                child: CampusManagementScreen(initialTab: tab),
+              );
+            },
+          ),
+          GoRoute(path: '/platform/campus', redirect: (_, __) => '/platform/offices'),
+          GoRoute(
+            path: '/platform/meetings',
+            pageBuilder: (_, state) {
+              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
+              return NoTransitionPage(
+                key: ValueKey('plat_meet_$tab'),
+                child: LiveClassManagementScreen(initialTabIndex: tab),
+              );
+            },
+          ),
+          GoRoute(path: '/platform/live-classes', redirect: (_, __) => '/platform/meetings'),
+          GoRoute(
+            path: '/platform/lms',
+            pageBuilder: (_, __) => const NoTransitionPage(
+              child: LmsHomeScreen(
+                courseRoutePrefix: '/platform/lms/course',
+                studioRoute: '/platform/lms/studio',
+                xpRoute: '/platform/leaderboard',
+                isStaffOverride: true,
+              ),
+            ),
+          ),
+          GoRoute(
+            path: '/platform/lms/studio',
+            pageBuilder: (_, state) {
+              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
+              return NoTransitionPage(
+                key: ValueKey('plat_lms_studio_$tab'),
+                child: LmsTeacherStudioScreen(
+                  courseRoutePrefix: '/platform/lms/course',
+                  discoverRoute: '/platform/lms',
+                  initialMainTab: tab,
+                ),
+              );
+            },
+          ),
+          GoRoute(
+            path: '/platform/lms/course/:courseId',
+            pageBuilder: (_, state) => NoTransitionPage(
+              key: ValueKey('plat_lms_c_${state.pathParameters['courseId']}'),
+              child: LmsCourseDetailScreen(
+                courseId: state.pathParameters['courseId'] ?? '',
+                initialTopicId: state.uri.queryParameters['topic_id'],
+              ),
+            ),
+          ),
+          GoRoute(
             path: '/platform/modules',
             pageBuilder: (_, state) {
               final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
@@ -346,7 +432,22 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/platform/work/backlog', pageBuilder: (_, __) => const NoTransitionPage(child: WorkManagementScreen(initialTabIndex: 2))),
           GoRoute(path: '/platform/work/sprints', pageBuilder: (_, __) => const NoTransitionPage(child: WorkManagementScreen(initialTabIndex: 3))),
           GoRoute(path: '/platform/work/team', pageBuilder: (_, __) => const NoTransitionPage(child: WorkManagementScreen(initialTabIndex: 4))),
-          GoRoute(path: '/platform/leaderboard', pageBuilder: (_, __) => const NoTransitionPage(child: LeaderboardXpScreen())),
+          GoRoute(
+            path: '/platform/leaderboard',
+            pageBuilder: (_, state) {
+              final tab = parseXpTabIndex(state.uri.queryParameters['tab']);
+              final pUser = ref.read(platformAuthProvider).user ?? ref.read(masterAuthProvider).user;
+              return NoTransitionPage(
+                key: ValueKey('plat_xp_$tab'),
+                child: LeaderboardXpScreen(
+                  initialTabIndex: tab,
+                  routeBasePath: '/platform/leaderboard',
+                  currentUserId: pUser?['id']?.toString(),
+                  currentUserRole: pUser?['role']?.toString() ?? 'company_owner',
+                ),
+              );
+            },
+          ),
           GoRoute(path: '/platform/documents', pageBuilder: (_, __) => const NoTransitionPage(child: DocumentsScreen())),
           GoRoute(path: '/platform/vault', pageBuilder: (_, __) => const NoTransitionPage(child: VaultSecretsScreen())),
           GoRoute(path: '/platform/calendar', pageBuilder: (_, __) => const NoTransitionPage(child: UniversalCalendarScreen())),

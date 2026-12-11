@@ -107,11 +107,34 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
       keywords: 'chat direct messaging inbox',
     ),
     _PlatformNavItem(
+      label: 'Meetings & Townhalls',
+      route: '/platform/meetings',
+      icon: Icons.video_call_rounded,
+      section: 'COMPANY COMMAND',
+      keywords: 'meetings video syncs calls whiteboards recordings townhalls',
+    ),
+    _PlatformNavItem(
+      label: 'Corporate LMS',
+      route: '/platform/lms',
+      icon: Icons.workspace_premium_rounded,
+      section: 'COMPANY COMMAND',
+      keywords: 'lms training courses upskilling certification onboarding academy',
+      children: [
+        _PlatformSubNavItem(label: 'Course Catalog', route: '/platform/lms'),
+        _PlatformSubNavItem(label: 'L&D Content Studio', route: '/platform/lms/studio'),
+      ],
+    ),
+    _PlatformNavItem(
       label: 'Leaderboard & XP',
       route: '/platform/leaderboard',
       icon: Icons.emoji_events_rounded,
       section: 'COMPANY COMMAND',
-      keywords: 'xp points rankings badges achievements leaderboard',
+      keywords: 'xp points rankings badges achievements leaderboard increment appraisal',
+      children: [
+        _PlatformSubNavItem(label: 'Performance Overview', route: '/platform/leaderboard?tab=0'),
+        _PlatformSubNavItem(label: 'Workforce Rankings', route: '/platform/leaderboard?tab=1'),
+        _PlatformSubNavItem(label: 'Salary Increment Engine', route: '/platform/leaderboard?tab=8'),
+      ],
     ),
     _PlatformNavItem(
       label: 'Documents',
@@ -137,17 +160,42 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
       keywords: 'live chat visitor concierge handoff support',
     ),
     _PlatformNavItem(
-      label: 'HR & Team Suite',
+      label: 'HR & Workforce Suite',
       route: '/platform/hr/overview',
       icon: Icons.groups_rounded,
       section: 'CRM & PEOPLE',
-      keywords: 'hr employees recruitment onboarding training policies',
+      keywords: 'hr employees recruitment onboarding training policies attendance payroll salary increment',
       children: [
         _PlatformSubNavItem(label: 'HR Overview', route: '/platform/hr/overview'),
+        _PlatformSubNavItem(label: 'Staff Attendance & Leave', route: '/platform/hr/attendance'),
+        _PlatformSubNavItem(label: 'Staff Payroll & Salary', route: '/platform/hr/payroll'),
+        _PlatformSubNavItem(label: 'Merit & Increments', route: '/platform/leaderboard?tab=8'),
         _PlatformSubNavItem(label: 'Recruitment', route: '/platform/hr/recruitment'),
         _PlatformSubNavItem(label: 'Onboarding', route: '/platform/hr/onboarding'),
         _PlatformSubNavItem(label: 'Training & Learning', route: '/platform/hr/training'),
         _PlatformSubNavItem(label: 'Policies & Documents', route: '/platform/hr/policies'),
+      ],
+    ),
+    _PlatformNavItem(
+      label: 'Corporate Finance Suite',
+      route: '/platform/finance',
+      icon: Icons.account_balance_rounded,
+      section: 'CRM & PEOPLE',
+      keywords: 'finance ledger pnl budgets expenses vouchers revenue payroll accounts',
+    ),
+    _PlatformNavItem(
+      label: 'Offices & Facilities',
+      route: '/platform/offices?tab=0',
+      icon: Icons.apartment_rounded,
+      section: 'CRM & PEOPLE',
+      keywords: 'offices branches buildings rooms desk booking maintenance safety devices utilities',
+      children: [
+        _PlatformSubNavItem(label: 'Offices & Workspaces', route: '/platform/offices?tab=0'),
+        _PlatformSubNavItem(label: 'Room & Desk Booking', route: '/platform/offices?tab=2'),
+        _PlatformSubNavItem(label: 'Facility Maintenance', route: '/platform/offices?tab=3'),
+        _PlatformSubNavItem(label: 'Safety & Compliance', route: '/platform/offices?tab=4'),
+        _PlatformSubNavItem(label: 'Smart Office Devices', route: '/platform/offices?tab=5'),
+        _PlatformSubNavItem(label: 'Utilities & Energy', route: '/platform/offices?tab=6'),
       ],
     ),
 
@@ -421,6 +469,12 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
     }
     if (targetRoute == '/platform/tickets' &&
         (location == '/platform/support' || location.startsWith('/platform/tickets'))) {
+      return true;
+    }
+    if (targetRoute == '/platform/lms' && location.startsWith('/platform/lms/course')) {
+      return true;
+    }
+    if (targetRoute == '/platform/leaderboard' && location.startsWith('/platform/leaderboard')) {
       return true;
     }
     if (targetRoute == '/platform/institutes' &&

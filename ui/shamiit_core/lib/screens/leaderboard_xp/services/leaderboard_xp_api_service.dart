@@ -77,7 +77,9 @@ class LeaderboardXpApiService {
     int page = 1,
     int pageSize = 10,
   }) async {
-    final effType = recipientType.toUpperCase() == 'INSTITUTION' ? 'STUDENT' : recipientType;
+    final effType = (recipientType.toUpperCase() == 'INSTITUTION' || recipientType.toUpperCase() == 'STUDENT')
+        ? 'ALL'
+        : recipientType;
     final res = await _api.get(
       '/v1/xp/leaderboard',
       query: {
@@ -486,11 +488,48 @@ class LeaderboardXpApiService {
     return Map<String, dynamic>.from((res['data'] as Map?) ?? {});
   }
 
-  Future<List<int>> exportReportBytes(String format, {String recipientType = 'STUDENT'}) async {
+  Future<List<int>> exportReportBytes(String format, {String recipientType = 'ALL'}) async {
     return await _api.getBytes(
       '/v1/xp/analytics/export',
       query: {'format': format, 'recipient_type': recipientType},
     );
+  }
+
+  // ---- TAB 8 (NEW): WORKFORCE MERIT APPRAISALS & INCREMENT ENGINE ----
+  Future<Map<String, dynamic>> getWorkforceKpiConfig() async {
+    final res = await _api.get('/v1/xp/appraisals/kpi-config', useCache: false);
+    return Map<String, dynamic>.from((res['data'] as Map?) ?? {});
+  }
+
+  Future<Map<String, dynamic>> saveWorkforceKpiConfig(Map<String, dynamic> payload) async {
+    final res = await _api.put('/v1/xp/appraisals/kpi-config', payload);
+    return Map<String, dynamic>.from((res['data'] as Map?) ?? {});
+  }
+
+  Future<List<Map<String, dynamic>>> listWorkforceCycles() async {
+    final res = await _api.get('/v1/xp/appraisals/cycles', useCache: false);
+    final list = res['data'] as List? ?? [];
+    return list.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+  }
+
+  Future<Map<String, dynamic>> simulateWorkforceCycle(Map<String, dynamic> payload) async {
+    final res = await _api.post('/v1/xp/appraisals/cycles/simulate', payload);
+    return Map<String, dynamic>.from((res['data'] as Map?) ?? {});
+  }
+
+  Future<Map<String, dynamic>> getWorkforceCycleDetail(String cycleId) async {
+    final res = await _api.get('/v1/xp/appraisals/cycles/$cycleId', useCache: false);
+    return Map<String, dynamic>.from((res['data'] as Map?) ?? {});
+  }
+
+  Future<Map<String, dynamic>> updateWorkforceProposal(String proposalId, Map<String, dynamic> payload) async {
+    final res = await _api.patch('/v1/xp/appraisals/proposals/$proposalId', payload);
+    return Map<String, dynamic>.from((res['data'] as Map?) ?? {});
+  }
+
+  Future<Map<String, dynamic>> approveAndApplyWorkforceCycle(String cycleId, {bool applyPayroll = true}) async {
+    final res = await _api.post('/v1/xp/appraisals/cycles/$cycleId/approve-apply', {'apply_payroll': applyPayroll});
+    return Map<String, dynamic>.from((res['data'] as Map?) ?? {});
   }
 
   // ---- TAB 8: SETTINGS, LEVELS, APPROVALS, APPEALS & EVIDENCE ----

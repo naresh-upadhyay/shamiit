@@ -73,7 +73,7 @@ class _CreateGoalDialogState extends State<CreateGoalDialog> {
       _targetCtrl.text = (ex['target_value'] ?? 100).toString();
       _unitCtrl.text = ex['measurement_unit']?.toString() ?? '%';
       _xpCtrl.text = (ex['xp_reward'] ?? 300).toString();
-      _recipientType = ex['recipient_type_code']?.toString() ?? 'STUDENT';
+      _recipientType = ex['recipient_type_code']?.toString() ?? 'ALL';
       _categoryCode = ex['category_code']?.toString();
       _financialYear = ex['academic_year']?.toString();
       _icon = xpSafeEmoji(ex['icon']?.toString(), '🎯');
@@ -84,7 +84,7 @@ class _CreateGoalDialogState extends State<CreateGoalDialog> {
     } else {
       _recipientType =
           (widget.initialRecipientType == 'ALL' || widget.initialRecipientType == 'STAFF_ALL')
-              ? 'STUDENT'
+              ? 'COMPANY_STAFF'
               : widget.initialRecipientType;
       final cats = widget.options.lookup('GOAL_CATEGORY');
       if (cats.isNotEmpty) _categoryCode = cats.first.code;
@@ -126,7 +126,7 @@ class _CreateGoalDialogState extends State<CreateGoalDialog> {
         'title': _titleCtrl.text.trim(),
         'description': _descCtrl.text.trim(),
         'icon': xpSafeEmoji(_icon, '🎯'),
-        'category_code': _categoryCode ?? 'ACADEMIC_EXCELLENCE',
+        'category_code': _categoryCode ?? 'GOALS_OKRS',
         'recipient_type_code': _recipientType,
         'academic_year': _financialYear ?? '2026-27',
         'status_code': _statusCode,
@@ -227,7 +227,7 @@ class _CreateGoalDialogState extends State<CreateGoalDialog> {
                     value: rTypes.any((r) => r.code == _recipientType) ? _recipientType : null,
                     decoration: xpInputDecoration(c, 'Target Audience *'),
                     items: rTypes.map((r) => DropdownMenuItem(value: r.code, child: Text(r.label))).toList(),
-                    onChanged: (v) => setState(() => _recipientType = v ?? 'STUDENT'),
+                    onChanged: (v) => setState(() => _recipientType = v ?? 'COMPANY_STAFF'),
                   ),
                 ),
               ],
@@ -1050,7 +1050,7 @@ class _CreateAchievementDialogState extends State<CreateAchievementDialog> {
       _criteriaCtrl.text = ex['criteria']?.toString() ?? '';
       _icon = xpSafeEmoji(ex['icon']?.toString(), '🏅');
       _xpCtrl.text = (ex['xp_reward'] ?? 200).toString();
-      _recipientType = ex['recipient_type']?.toString() ?? 'STUDENT';
+      _recipientType = ex['recipient_type']?.toString() ?? 'ALL';
       _categoryCode = ex['category_code']?.toString();
       _rarity = (ex['rarity']?.toString() ?? 'COMMON').toUpperCase();
       _isAuto = ex['is_automatic'] == true;
@@ -1059,7 +1059,7 @@ class _CreateAchievementDialogState extends State<CreateAchievementDialog> {
     } else {
       _recipientType =
           (widget.initialRecipientType == 'ALL' || widget.initialRecipientType == 'STAFF_ALL')
-              ? 'STUDENT'
+              ? 'COMPANY_STAFF'
               : widget.initialRecipientType;
       final cats = widget.options.lookup('ACHIEVEMENT_CATEGORY');
       if (cats.isNotEmpty) _categoryCode = cats.first.code;
@@ -1134,7 +1134,7 @@ class _CreateAchievementDialogState extends State<CreateAchievementDialog> {
                   value: rTypes.any((r) => r.code == _recipientType) ? _recipientType : null,
                   decoration: xpInputDecoration(c, 'Recipient Group'),
                   items: rTypes.map((r) => DropdownMenuItem(value: r.code, child: Text(r.label))).toList(),
-                  onChanged: (v) => setState(() => _recipientType = v ?? 'STUDENT'),
+                  onChanged: (v) => setState(() => _recipientType = v ?? 'COMPANY_STAFF'),
                 ),
               ),
               const SizedBox(width: 10),
@@ -1170,7 +1170,7 @@ class _CreateAchievementDialogState extends State<CreateAchievementDialog> {
                       'description': _descCtrl.text.trim(),
                       'criteria': _criteriaCtrl.text.trim(),
                       'icon': xpSafeEmoji(_icon, '🏅'),
-                      'category_code': _categoryCode ?? 'ACADEMIC_HONORS',
+                      'category_code': _categoryCode ?? 'DIGITAL_INNOVATION',
                       'rarity': (_rarity ?? 'COMMON').toLowerCase(),
                       'recipient_type': _recipientType,
                       'xp_reward': int.tryParse(_xpCtrl.text.trim()) ?? 200,
@@ -1371,7 +1371,7 @@ class _CreateRewardDialogState extends State<CreateRewardDialog> {
       _icon = xpSafeEmoji(ex['icon']?.toString(), '🎁');
       _costCtrl.text = (ex['xp_cost'] ?? 500).toString();
       _stockCtrl.text = ex['stock_quantity']?.toString() ?? '';
-      _recipientType = ex['recipient_type_code']?.toString() ?? 'STUDENT';
+      _recipientType = ex['recipient_type_code']?.toString() ?? 'ALL';
       _categoryCode = ex['category_code']?.toString();
       _rewardTypeCode = ex['reward_type_code']?.toString();
       _isPhysical = ex['is_physical'] == true;
@@ -1380,7 +1380,7 @@ class _CreateRewardDialogState extends State<CreateRewardDialog> {
     } else {
       _recipientType =
           (widget.initialRecipientType == 'ALL' || widget.initialRecipientType == 'STAFF_ALL')
-              ? 'STUDENT'
+              ? 'COMPANY_STAFF'
               : widget.initialRecipientType;
       final cats = widget.options.lookup('REWARD_CATEGORY');
       if (cats.isNotEmpty) _categoryCode = cats.first.code;
@@ -1452,7 +1452,7 @@ class _CreateRewardDialogState extends State<CreateRewardDialog> {
                   value: rTypes.any((r) => r.code == _recipientType) ? _recipientType : null,
                   decoration: xpInputDecoration(c, 'Eligible Audience'),
                   items: rTypes.map((r) => DropdownMenuItem(value: r.code, child: Text(r.label))).toList(),
-                  onChanged: (v) => setState(() => _recipientType = v ?? 'STUDENT'),
+                  onChanged: (v) => setState(() => _recipientType = v ?? 'COMPANY_STAFF'),
                 ),
               ),
               const SizedBox(width: 10),

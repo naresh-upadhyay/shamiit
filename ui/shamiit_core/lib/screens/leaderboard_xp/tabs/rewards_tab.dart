@@ -296,7 +296,7 @@ class _RewardsTabState extends ConsumerState<RewardsTab> {
                                         context: context,
                                         builder: (_) => CreateRewardDialog(
                                           options: state.options,
-                                          initialRecipientType: rw['recipient_type_code']?.toString() ?? 'STUDENT',
+                                          initialRecipientType: rw['recipient_type_code']?.toString() ?? 'ALL',
                                           existingReward: Map<String, dynamic>.from(rw),
                                           onCreated: widget.onChanged,
                                         ),
@@ -385,8 +385,8 @@ class _RewardsTabState extends ConsumerState<RewardsTab> {
                       centerValue: '${stats['total_issued'] ?? 0}',
                       centerLabel: 'Issued',
                       slices: [
-                        (label: 'Students', value: (stats['student_rewards'] as num?)?.toDouble() ?? 0.0, color: XpPalette.primary),
-                        (label: 'Teachers & Staff', value: (stats['staff_rewards'] as num?)?.toDouble() ?? 0.0, color: XpPalette.purple),
+                        (label: 'Company Staff', value: (stats['staff_rewards'] as num?)?.toDouble() ?? 0.0, color: XpPalette.primary),
+                        (label: 'Partner Teams', value: (stats['partner_rewards'] as num?)?.toDouble() ?? (stats['student_rewards'] as num?)?.toDouble() ?? 0.0, color: XpPalette.purple),
                       ],
                     ),
                   ),

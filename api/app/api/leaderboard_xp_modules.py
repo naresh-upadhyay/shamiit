@@ -35,9 +35,9 @@ class CompetitionPayload(BaseModel):
     description: Optional[str] = ""
     image_url: Optional[str] = None
     icon: str = "🚀"
-    category_code: str = "ACADEMIC"
+    category_code: str = "DELIVERY_SPRINTS"
     competition_type_code: str = "INDIVIDUAL"
-    recipient_type_code: str = "STUDENT"
+    recipient_type_code: str = "ALL"
     visibility: str = "PUBLIC"
     rules_text: Optional[str] = ""
     eligibility_json: Optional[Dict[str, Any]] = None
@@ -93,8 +93,8 @@ class GoalPayload(BaseModel):
     title: str = Field(..., min_length=2, max_length=250)
     description: Optional[str] = ""
     icon: str = "🎯"
-    category_code: str = "ACADEMIC_EXCELLENCE"
-    recipient_type_code: str = "STUDENT"
+    category_code: str = "GOALS_OKRS"
+    recipient_type_code: str = "COMPANY_STAFF"
     campus_id: Optional[str] = None
     academic_year: str = "2026-27"
     term_code: str = "CURRENT_TERM"
@@ -147,8 +147,8 @@ class AchievementPayload(BaseModel):
     name: str = Field(..., min_length=2, max_length=200)
     description: Optional[str] = ""
     icon: str = "🏅"
-    category_code: str = "ACADEMIC_HONORS"
-    recipient_type: str = "STUDENT"
+    category_code: str = "DIGITAL_INNOVATION"
+    recipient_type: str = "ALL"
     criteria: Optional[str] = ""
     xp_reward: int = Field(default=200, ge=0, le=50000)
     rarity: str = "common"
@@ -175,7 +175,7 @@ class RewardPayload(BaseModel):
     description: Optional[str] = ""
     category_code: str = "CERTIFICATES"
     reward_type_code: str = "DIGITAL_BADGE"
-    recipient_type_code: str = "STUDENT"
+    recipient_type_code: str = "ALL"
     icon: str = "🎁"
     xp_cost: int = Field(..., ge=0, le=1000000)
     stock_quantity: Optional[int] = None
@@ -219,7 +219,7 @@ class ModuleSettingsPayload(BaseModel):
 
 class LevelPayload(BaseModel):
     id: Optional[str] = None
-    recipient_type_code: str = "STUDENT"
+    recipient_type_code: str = "COMPANY_STAFF"
     level_number: int = Field(..., ge=1, le=100)
     level_name: str = Field(..., min_length=2, max_length=100)
     min_xp: int = Field(..., ge=0)
@@ -937,15 +937,15 @@ async def get_analytics_summary(
 @router.get("/analytics/export")
 async def export_xp_report(
     format: str = Query("csv"),
-    recipient_type: str = Query("STUDENT"),
+    recipient_type: str = Query("ALL"),
     institute_id: str = Depends(require_institute_id),
     user: dict = Depends(get_current_user),
 ):
     await _require_permission(user, "xp.analytics.export")
     fmt = format.lower().strip()
-    rtype = _sanitize_recipient_type(recipient_type, "STUDENT")
+    rtype = _sanitize_recipient_type(recipient_type, "ALL")
     rows = await call_proc("fn_xp_get_export_rows", ["%s::UUID", "%s::TEXT"], (institute_id, rtype)) or []
-    filename_base = f"edushamiit_xp_{rtype.lower()}_{datetime.now().strftime('%Y%m%d_%H%M')}"
+    filename_base = f"shamiit_workforce_xp_{rtype.lower()}_{datetime.now().strftime('%Y%m%d_%H%M')}"
 
     if fmt == "csv":
         buf = io.StringIO()

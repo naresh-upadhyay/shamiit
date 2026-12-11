@@ -365,7 +365,7 @@ class _CompetitionsTabState extends ConsumerState<CompetitionsTab> {
                   context: context,
                   builder: (_) => CreateCompetitionWizardDialog(
                     options: ref.read(leaderboardXpProvider).options,
-                    initialRecipientType: item['recipient_type_code']?.toString() ?? 'STUDENT',
+                    initialRecipientType: item['recipient_type_code']?.toString() ?? 'ALL',
                     existingCompetition: Map<String, dynamic>.from(item),
                     onCreated: widget.onChanged,
                   ),
@@ -521,7 +521,7 @@ class _CompetitionsTabState extends ConsumerState<CompetitionsTab> {
                     context: context,
                     builder: (_) => CreateCompetitionWizardDialog(
                       options: ref.read(leaderboardXpProvider).options,
-                      initialRecipientType: item['recipient_type_code']?.toString() ?? 'STUDENT',
+                      initialRecipientType: item['recipient_type_code']?.toString() ?? 'ALL',
                       existingCompetition: Map<String, dynamic>.from(item),
                       onCreated: widget.onChanged,
                     ),
