@@ -10,9 +10,9 @@ import 'package:master_shamiit_com/platform/screens/platform_config_screen.dart'
 import 'package:master_shamiit_com/platform/screens/platform_dashboard_screen.dart';
 import 'package:master_shamiit_com/platform/screens/platform_data_backups_screen.dart';
 import 'package:master_shamiit_com/platform/screens/platform_domains_screen.dart';
-import 'package:master_shamiit_com/platform/screens/platform_school_detail_screen.dart';
-import 'package:master_shamiit_com/platform/screens/platform_school_register_screen.dart';
-import 'package:master_shamiit_com/platform/screens/platform_schools_screen.dart';
+import 'package:master_shamiit_com/platform/screens/platform_institute_detail_screen.dart';
+import 'package:master_shamiit_com/platform/screens/platform_institute_register_screen.dart';
+import 'package:master_shamiit_com/platform/screens/platform_institutes_screen.dart';
 import 'package:master_shamiit_com/platform/screens/platform_subscriptions_screen.dart';
 import 'package:master_shamiit_com/platform/screens/platform_support_sessions_screen.dart';
 import 'package:master_shamiit_com/platform/screens/platform_tickets_screen.dart';
@@ -68,7 +68,7 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
 
       // Compat aliases from legacy /console/* routes to exact EduSHAMIIT /platform/* shell routes
       if (path == '/console' || path == '/console/dashboard') return '/platform/dashboard';
-      if (path == '/console/partners') return '/platform/schools';
+      if (path == '/console/partners') return '/platform/institutes';
       if (path == '/console/domains') return '/platform/domains';
       if (path == '/console/billing' || path == '/console/plans') return '/platform/subscriptions';
       if (path == '/console/analytics') return '/platform/analytics';
@@ -121,26 +121,26 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
             pageBuilder: (_, __) => const NoTransitionPage(child: PlatformDashboardScreen()),
           ),
           GoRoute(
-            path: '/platform/schools',
-            pageBuilder: (_, __) => const NoTransitionPage(child: PlatformSchoolsScreen()),
+            path: '/platform/institutes',
+            pageBuilder: (_, __) => const NoTransitionPage(child: PlatformInstitutesScreen()),
           ),
           GoRoute(
-            path: '/platform/schools/register',
-            pageBuilder: (_, __) => const NoTransitionPage(child: PlatformSchoolRegisterScreen()),
+            path: '/platform/institutes/register',
+            pageBuilder: (_, __) => const NoTransitionPage(child: PlatformInstituteRegisterScreen()),
           ),
           GoRoute(
-            path: '/platform/schools/:schoolId',
+            path: '/platform/institutes/:instituteId',
             pageBuilder: (_, state) => NoTransitionPage(
-              key: ValueKey('plat_sch_${state.pathParameters['schoolId']}'),
-              child: PlatformSchoolDetailScreen(schoolId: state.pathParameters['schoolId']!),
+              key: ValueKey('plat_sch_${state.pathParameters['instituteId']}'),
+              child: PlatformInstituteDetailScreen(instituteId: state.pathParameters['instituteId']!),
             ),
           ),
           GoRoute(
-            path: '/platform/schools/:schoolId/users',
+            path: '/platform/institutes/:instituteId/users',
             pageBuilder: (_, state) => NoTransitionPage(
-              key: ValueKey('plat_sch_usr_${state.pathParameters['schoolId']}'),
-              child: PlatformSchoolDetailScreen(
-                schoolId: state.pathParameters['schoolId']!,
+              key: ValueKey('plat_sch_usr_${state.pathParameters['instituteId']}'),
+              child: PlatformInstituteDetailScreen(
+                instituteId: state.pathParameters['instituteId']!,
               ),
             ),
           ),
@@ -161,30 +161,30 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/platform/subscriptions',
             pageBuilder: (_, state) => NoTransitionPage(
-              key: ValueKey('plat_sub_${state.uri.queryParameters['school_id'] ?? ''}'),
+              key: ValueKey('plat_sub_${state.uri.queryParameters['institute_id'] ?? ''}'),
               child: PlatformSubscriptionsScreen(
                 initialTab: 1,
-                initialSchoolId: state.uri.queryParameters['school_id'],
+                initialInstituteId: state.uri.queryParameters['institute_id'],
               ),
             ),
           ),
           GoRoute(
             path: '/platform/subscriptions/plans',
             pageBuilder: (_, state) => NoTransitionPage(
-              key: ValueKey('plat_plans_${state.uri.queryParameters['school_id'] ?? ''}'),
+              key: ValueKey('plat_plans_${state.uri.queryParameters['institute_id'] ?? ''}'),
               child: PlatformSubscriptionsScreen(
                 initialTab: 0,
-                initialSchoolId: state.uri.queryParameters['school_id'],
+                initialInstituteId: state.uri.queryParameters['institute_id'],
               ),
             ),
           ),
           GoRoute(
             path: '/platform/billing',
             pageBuilder: (_, state) => NoTransitionPage(
-              key: ValueKey('plat_bill_${state.uri.queryParameters['school_id'] ?? ''}'),
+              key: ValueKey('plat_bill_${state.uri.queryParameters['institute_id'] ?? ''}'),
               child: PlatformSubscriptionsScreen(
                 initialTab: 2,
-                initialSchoolId: state.uri.queryParameters['school_id'],
+                initialInstituteId: state.uri.queryParameters['institute_id'],
               ),
             ),
           ),
@@ -203,9 +203,9 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/platform/support-sessions',
             pageBuilder: (_, state) => NoTransitionPage(
-              key: ValueKey('plat_ss_${state.uri.queryParameters['school_id'] ?? ''}'),
+              key: ValueKey('plat_ss_${state.uri.queryParameters['institute_id'] ?? ''}'),
               child: PlatformSupportSessionsScreen(
-                preselectedSchoolId: state.uri.queryParameters['school_id'],
+                preselectedInstituteId: state.uri.queryParameters['institute_id'],
               ),
             ),
           ),
@@ -231,8 +231,8 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/platform/domains',
             pageBuilder: (_, state) => NoTransitionPage(
-              key: ValueKey('plat_dom_${state.uri.queryParameters['school_id'] ?? 'all'}'),
-              child: PlatformDomainsScreen(preselectedSchoolId: state.uri.queryParameters['school_id']),
+              key: ValueKey('plat_dom_${state.uri.queryParameters['institute_id'] ?? 'all'}'),
+              child: PlatformDomainsScreen(preselectedInstituteId: state.uri.queryParameters['institute_id']),
             ),
           ),
           GoRoute(

@@ -1,7 +1,7 @@
 """
 Platform Modules Management Endpoints
 =====================================
-Migrated cleanly from School Admin to Platform Users.
+Migrated cleanly from Institute Admin to Platform Users.
 Backed exclusively by PostgreSQL stored procedures & Platform RBAC.
 """
 
@@ -13,7 +13,7 @@ from typing import Any, Dict, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from app.core.platform_security import (
-    enforce_platform_school_scope,
+    enforce_platform_institute_scope,
     record_platform_audit,
     require_platform_permission,
 )
@@ -22,41 +22,41 @@ from app.services.db_pool import call_sp
 router = APIRouter(prefix="/modules", tags=["Platform Modules Management"])
 
 
-@router.get("/schools")
-async def list_module_schools(
+@router.get("/institutes")
+async def list_module_institutes(
     sort_by: str = Query("name"),
     sort_dir: str = Query("ASC"),
     actor: dict = Depends(require_platform_permission("platform.modules.read")),
 ):
     sd = "DESC" if (sort_dir or "ASC").upper() == "DESC" else "ASC"
-    schools = await call_sp("fn_platform_modules_schools_list", "%s::UUID, %s, %s", (actor["id"], sort_by or "name", sd)) or []
-    return {"success": True, "data": {"schools": schools}}
+    institutes = await call_sp("fn_platform_modules_institutes_list", "%s::UUID, %s, %s", (actor["id"], sort_by or "name", sd)) or []
+    return {"success": True, "data": {"institutes": institutes}}
 
 
-@router.put("/schools/{school_id}/toggles")
-async def update_school_module_toggles(
-    school_id: str,
+@router.put("/institutes/{institute_id}/toggles")
+async def update_institute_module_toggles(
+    institute_id: str,
     payload: Dict[str, Any],
     request: Request,
     actor: dict = Depends(require_platform_permission("platform.modules.manage")),
 ):
-    enforce_platform_school_scope(actor, school_id)
+    enforce_platform_institute_scope(actor, institute_id)
     toggles = payload.get("module_toggles")
     if not isinstance(toggles, dict):
         raise HTTPException(status_code=400, detail="module_toggles object is required")
     res = await call_sp(
-        "fn_platform_school_update_modules",
+        "fn_platform_institute_update_modules",
         "%s::UUID, %s::JSONB, %s::UUID",
-        (school_id, json.dumps(toggles), actor["id"]),
+        (institute_id, json.dumps(toggles), actor["id"]),
     ) or {}
     if not res.get("success"):
-        raise HTTPException(status_code=404, detail=res.get("error") or "School not found")
+        raise HTTPException(status_code=404, detail=res.get("error") or "Institute not found")
     await record_platform_audit(
         actor,
-        "SCHOOL_MODULES_UPDATED",
-        "schools",
-        school_id,
-        target_school_id=school_id,
+        "INSTITUTE_MODULES_UPDATED",
+        "institutes",
+        institute_id,
+        target_institute_id=institute_id,
         request=request,
         metadata={"enabled_count": sum(1 for v in toggles.values() if v is True)},
     )
@@ -283,7 +283,7 @@ async def bulk_action_modules(
     from app.services.db_pool import exec_sql
     ids = [str(m) for m in (payload.get("module_ids") or payload.get("ids") or []) if m]
     action = str(payload.get("action") or "").strip().lower()
-    if not ids or action not in ("enable", "disable", "delete", "assign_schools"):
+    if not ids or action not in ("enable", "disable", "delete", "assign_institutes"):
         raise HTTPException(status_code=400, detail="module_ids and valid action required")
     if action in ("enable", "disable"):
         enabled = action == "enable"
@@ -291,13 +291,13 @@ async def bulk_action_modules(
     elif action == "delete":
         for mid in ids:
             await call_sp("fn_platform_module_delete", "%s, %s::UUID", (mid, actor["id"]))
-    elif action == "assign_schools":
-        school_ids = [str(s) for s in (payload.get("school_ids") or []) if s]
+    elif action == "assign_institutes":
+        institute_ids = [str(s) for s in (payload.get("institute_ids") or []) if s]
         mod_rows = await exec_sql("SELECT module_key FROM public.modules WHERE id = ANY(%s::UUID[])", (ids,)) or []
         keys = [r["module_key"] for r in mod_rows if r.get("module_key")]
-        for sid in school_ids:
-            enforce_platform_school_scope(actor, sid)
+        for sid in institute_ids:
+            enforce_platform_institute_scope(actor, sid)
             toggles = {k: True for k in keys}
-            await call_sp("fn_platform_school_update_modules", "%s::UUID, %s::JSONB, %s::UUID", (sid, json.dumps(toggles), actor["id"]))
+            await call_sp("fn_platform_institute_update_modules", "%s::UUID, %s::JSONB, %s::UUID", (sid, json.dumps(toggles), actor["id"]))
     await record_platform_audit(actor, f"MODULES_BULK_{action.upper()}", "modules", None, request=request, metadata={"module_ids": ids})
     return {"success": True, "processed": len(ids)}

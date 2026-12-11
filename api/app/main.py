@@ -119,7 +119,7 @@ app = FastAPI(
 )
 
 _SUPABASE_LOGGING_DISABLED_UNTIL = 0.0
-_MAINT_CACHE = {"ts": 0.0, "global": False, "schools": set()}
+_MAINT_CACHE = {"ts": 0.0, "global": False, "institutes": set()}
 
 
 def invalidate_maintenance_cache():
@@ -324,7 +324,7 @@ app.include_router(image.router, prefix="/api/chat", tags=["Image"])
 app.include_router(rag.router, prefix="/api/rag", tags=["RAG"])
 app.include_router(documents.router, prefix="/api/documents", tags=["Documents"])
 app.include_router(documents.router, prefix="/api/v1/documents", tags=["Documents v1"])
-app.include_router(superadmin.router, prefix="/api/admin/schools", tags=["Schools Admin"])
+app.include_router(superadmin.router, prefix="/api/admin/institutes", tags=["Institutes Admin"])
 app.include_router(superadmin.vault_router, prefix="/api/admin", tags=["Vault Admin"])
 app.include_router(audit_logs.router, prefix="/api/admin", tags=["Audit Logs"])
 app.include_router(tickets.router, prefix="/api/admin", tags=["Tickets"])

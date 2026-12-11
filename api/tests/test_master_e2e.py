@@ -120,7 +120,7 @@ def test_partner_lifecycle_domains_billing_and_telemetry_e2e():
                 "owner_email": email,
                 "primary_domain": dom,
                 "plan_code": "growth_partner",
-                "max_schools_quota": 30,
+                "max_institutes_quota": 30,
                 "send_invite": True,
             },
         )
@@ -167,16 +167,16 @@ def test_partner_lifecycle_domains_billing_and_telemetry_e2e():
             client.post(
                 "/api/master/partners/telemetry",
                 headers={"X-Partner-Key": "invalid_key"},
-                json={"schools_count": 5},
+                json={"institutes_count": 5},
             ).status_code
             == 401
         )
         tel = client.post(
             "/api/master/partners/telemetry",
             headers={"X-Partner-Key": api_key},
-            json={"schools_count": 7, "students_count": 1400, "active_users": 210, "cpu_pct": 24.5},
+            json={"institutes_count": 7, "students_count": 1400, "active_users": 210, "cpu_pct": 24.5},
         )
-        assert tel.status_code == 200 and tel.json()["data"]["quota_schools_remaining"] == 23
+        assert tel.status_code == 200 and tel.json()["data"]["quota_institutes_remaining"] == 23
 
         # Suspend blocks telemetry -> 403; Reactivate restores -> 200
         assert (
@@ -191,7 +191,7 @@ def test_partner_lifecycle_domains_billing_and_telemetry_e2e():
             client.post(
                 "/api/master/partners/telemetry",
                 headers={"X-Partner-Key": api_key},
-                json={"schools_count": 8},
+                json={"institutes_count": 8},
             ).status_code
             == 403
         )
@@ -212,7 +212,7 @@ def test_partner_lifecycle_domains_billing_and_telemetry_e2e():
             client.post(
                 "/api/master/partners/telemetry",
                 headers={"X-Partner-Key": api_key},
-                json={"schools_count": 8},
+                json={"institutes_count": 8},
             ).status_code
             == 401
         )
@@ -220,7 +220,7 @@ def test_partner_lifecycle_domains_billing_and_telemetry_e2e():
             client.post(
                 "/api/master/partners/telemetry",
                 headers={"X-Partner-Key": new_key},
-                json={"schools_count": 8},
+                json={"institutes_count": 8},
             ).status_code
             == 200
         )
@@ -388,7 +388,7 @@ def test_edushamiit_platform_and_enterprise_parity_e2e():
         for path in [
             "/api/platform/auth/me",
             "/api/platform/dashboard",
-            "/api/platform/schools",
+            "/api/platform/institutes",
             "/api/platform/subscriptions",
             "/api/platform/domains",
             "/api/platform/infra",
@@ -401,8 +401,8 @@ def test_edushamiit_platform_and_enterprise_parity_e2e():
             "/api/platform/compat/lookups/code/POLICY_REVIEW_FREQUENCY?include_inactive=false",
             "/api/platform/tickets",
             "/api/admin/tickets",
-            "/api/platform/compat/admin-schools/my-profile",
-            "/api/platform/compat/admin-schools/infra/stats",
+            "/api/platform/compat/admin-institutes/my-profile",
+            "/api/platform/compat/admin-institutes/infra/stats",
             "/api/v1/work/overview",
             "/api/v1/xp/overview",
             "/api/lookups",
@@ -424,7 +424,7 @@ def test_company_partner_control_plane_and_custom_domain_portal_e2e():
         dash = client.get("/api/platform/dashboard", headers=hdr).json()["data"]
         assert "company_ops" in dash and "website_inquiries_total" in dash["company_ops"]
         assert dash["kpis"]["total_partners"] >= 2
-        assert dash["kpis"]["total_schools_managed"] >= 23
+        assert dash["kpis"]["total_institutes_managed"] >= 23
 
         partners_dir = client.get("/api/platform/partners", headers=hdr).json()["data"]["items"]
         assert len(partners_dir) >= 2
@@ -445,7 +445,7 @@ def test_company_partner_control_plane_and_custom_domain_portal_e2e():
                 "billing_cycle": "monthly",
                 "custom_domain": dom,
                 "academic_config": {
-                    "max_schools_quota": 40,
+                    "max_institutes_quota": 40,
                     "max_students_quota": 20000,
                     "revenue_share_pct": 12.5,
                 },
@@ -526,14 +526,14 @@ def test_unified_lookups_and_bulk_crud_endpoints():
         bp = client.post(
             "/api/platform/partners/bulk-plan",
             headers=hdr,
-            json={"school_ids": [pid], "plan_code": "enterprise_partner", "billing_cycle": "yearly"},
+            json={"institute_ids": [pid], "plan_code": "enterprise_partner", "billing_cycle": "yearly"},
         )
         assert bp.status_code == 200, bp.text
 
         bd = client.post(
             "/api/platform/partners/bulk-delete",
             headers=hdr,
-            json={"school_ids": [pid], "reason": "E2E cleanup"},
+            json={"institute_ids": [pid], "reason": "E2E cleanup"},
         )
         assert bd.status_code == 200 and bd.json()["data"]["deleted_count"] == 1, bd.text
 
@@ -577,17 +577,17 @@ def test_unified_lookups_and_bulk_crud_endpoints():
         # Create temp API gateway route -> bulk enable -> delete
         gw_prefix = f"/api/e2e-{slug}"
         assert client.post(
-            "/api/platform/compat/admin-schools/gateway/configs",
+            "/api/platform/compat/admin-institutes/gateway/configs",
             headers=hdr,
             json={"path_prefix": gw_prefix, "api_name": "E2E API", "category": "Others", "version": "v1.0", "is_active": False},
         ).status_code == 200
         assert client.post(
-            "/api/platform/compat/admin-schools/gateway/configs/bulk-action",
+            "/api/platform/compat/admin-institutes/gateway/configs/bulk-action",
             headers=hdr,
             json={"path_prefixes": [gw_prefix], "action": "enable"},
         ).status_code == 200
         assert client.delete(
-            f"/api/platform/compat/admin-schools/gateway/configs/{gw_prefix.lstrip('/')}",
+            f"/api/platform/compat/admin-institutes/gateway/configs/{gw_prefix.lstrip('/')}",
             headers=hdr,
         ).status_code == 200
 

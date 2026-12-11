@@ -2,7 +2,7 @@
 Platform Console Multi-Tenant Custom Domains Router (`/api/platform/domains/*`)
 ===============================================================================
 Single centralized control plane to bind, configure, verify DNS/HTTPS, and remove
-custom domains across all schools with dynamically detected hosting DNS values.
+custom domains across all institutes with dynamically detected hosting DNS values.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ router = APIRouter(prefix="/domains", tags=["Platform Custom Domains"])
 
 
 class DomainUpsertRequest(BaseModel):
-    school_id: Optional[str] = None
+    institute_id: Optional[str] = None
     partner_id: Optional[str] = None
     domain: str
     portal_type: str = "partner"
@@ -74,7 +74,7 @@ async def get_hosting_info(
 @router.get("")
 async def list_all_domains(
     request: Request,
-    school_id: Optional[str] = Query(None),
+    institute_id: Optional[str] = Query(None),
     partner_id: Optional[str] = Query(None),
     search: Optional[str] = Query(None),
     status: Optional[str] = Query(None),
@@ -82,33 +82,33 @@ async def list_all_domains(
 ):
     """List Partner custom domains along with dynamically detected DNS instructions."""
     hosting_info = get_dynamic_hosting_info(request)
-    target_id = partner_id or school_id
+    target_id = partner_id or institute_id
     res = await call_sp(
         "fn_platform_domains_list",
         "%s::UUID, %s, %s",
         (target_id or None, search or None, status or None),
     )
-    data = res or {"domains": [], "schools": [], "partners": [], "stats": {}}
+    data = res or {"domains": [], "institutes": [], "partners": [], "stats": {}}
     domains = [_enrich_domain_item(d, hosting_info) for d in (data.get("domains") or [])]
     return {
         "success": True,
         "data": {
             "hosting_info": hosting_info,
             "stats": data.get("stats") or {},
-            "schools": data.get("schools") or [],
-            "partners": data.get("partners") or data.get("schools") or [],
+            "institutes": data.get("institutes") or [],
+            "partners": data.get("partners") or data.get("institutes") or [],
             "domains": domains,
         },
     }
 
 
 @router.post("")
-async def bind_school_domain(
+async def bind_institute_domain(
     body: DomainUpsertRequest,
     request: Request,
     actor: dict = Depends(require_platform_permission("platform.domains.manage")),
 ):
-    """Bind or update a custom domain for a school and immediately return live DNS instructions."""
+    """Bind or update a custom domain for an institute and immediately return live DNS instructions."""
     clean_dom = normalize_hostname(body.domain)
     if is_reserved_platform_host(clean_dom):
         raise HTTPException(
@@ -116,9 +116,9 @@ async def bind_school_domain(
             detail=f"Host '{clean_dom or body.domain}' is reserved for the platform gateway and cannot be bound to a single institute.",
         )
 
-    target_id = body.partner_id or body.school_id
+    target_id = body.partner_id or body.institute_id
     if not target_id:
-        raise HTTPException(status_code=400, detail="partner_id (or school_id) is required")
+        raise HTTPException(status_code=400, detail="partner_id (or institute_id) is required")
     res = await call_sp(
         "fn_platform_domain_upsert",
         "%s::UUID, %s, %s, %s::BOOLEAN, %s::BOOLEAN, %s::BOOLEAN, %s::UUID, NULL",
@@ -155,7 +155,7 @@ async def bind_school_domain(
         "PARTNER_DOMAIN_BOUND",
         "partner_domains",
         str(domain_row.get("id") or ""),
-        target_school_id=target_id,
+        target_institute_id=target_id,
         request=request,
         metadata={"domain": clean_dom, "portal_type": body.portal_type or "partner"},
     )
@@ -167,7 +167,7 @@ async def bind_school_domain(
 
 
 @router.put("/{domain_id}")
-async def update_school_domain(
+async def update_institute_domain(
     domain_id: str,
     body: DomainUpdateRequest,
     request: Request,
@@ -186,7 +186,7 @@ async def update_school_domain(
         "fn_platform_domain_upsert",
         "%s::UUID, %s, %s, %s::BOOLEAN, %s::BOOLEAN, %s::BOOLEAN, %s::UUID, %s::UUID",
         (
-            match["school_id"],
+            match["institute_id"],
             target_domain,
             body.portal_type or match.get("portal_type") or "admin",
             body.is_primary if body.is_primary is not None else bool(match.get("is_primary", True)),
@@ -215,10 +215,10 @@ async def update_school_domain(
 
     await record_platform_audit(
         actor,
-        "SCHOOL_DOMAIN_UPDATED",
-        "school_domains",
+        "INSTITUTE_DOMAIN_UPDATED",
+        "institute_domains",
         domain_id,
-        target_school_id=str(match["school_id"]),
+        target_institute_id=str(match["institute_id"]),
         request=request,
         metadata={"domain": target_domain},
     )
@@ -240,7 +240,7 @@ async def provision_domain_ssl_endpoint(
 
     if not match.get("enforce_https", True):
         await exec_sql(
-            "UPDATE public.school_domains SET enforce_https = TRUE, updated_at = NOW() WHERE id = %s::UUID; "
+            "UPDATE public.institute_domains SET enforce_https = TRUE, updated_at = NOW() WHERE id = %s::UUID; "
             "UPDATE public.partner_domains SET enforce_https = TRUE WHERE id = %s::UUID;",
             (domain_id, domain_id),
             fetch=False,
@@ -263,7 +263,7 @@ async def provision_domain_ssl_endpoint(
         "PARTNER_DOMAIN_SSL_PROVISIONED",
         "partner_domains",
         domain_id,
-        target_school_id=str(match.get("school_id") or "") or None,
+        target_institute_id=str(match.get("institute_id") or "") or None,
         request=request,
         metadata={"domain": match.get("domain"), "tls_status": probe.get("tls_status"), "dns_status": probe.get("dns_status")},
     )
@@ -275,7 +275,7 @@ async def provision_domain_ssl_endpoint(
 
 
 @router.post("/{domain_id}/verify")
-async def verify_school_domain(
+async def verify_institute_domain(
     domain_id: str,
     request: Request,
     actor: dict = Depends(require_platform_permission("platform.domains.read")),
@@ -298,7 +298,7 @@ async def verify_school_domain(
 
 
 @router.delete("/{domain_id}")
-async def remove_school_domain(
+async def remove_institute_domain(
     domain_id: str,
     request: Request,
     actor: dict = Depends(require_platform_permission("platform.domains.manage")),
@@ -315,10 +315,10 @@ async def remove_school_domain(
     await sync_nginx_portal_map()
     await record_platform_audit(
         actor,
-        "SCHOOL_DOMAIN_DELETED",
-        "school_domains",
+        "INSTITUTE_DOMAIN_DELETED",
+        "institute_domains",
         domain_id,
-        target_school_id=str(res.get("school_id") or "") or None,
+        target_institute_id=str(res.get("institute_id") or "") or None,
         request=request,
         metadata={"domain": res.get("domain")},
     )
@@ -352,7 +352,7 @@ async def bulk_action_domains(
             target = dict(by_id[did])
             if act == "apply_ssl" and not target.get("enforce_https", True):
                 await exec_sql(
-                    "UPDATE public.school_domains SET enforce_https = TRUE, updated_at = NOW() WHERE id = %s::UUID; "
+                    "UPDATE public.institute_domains SET enforce_https = TRUE, updated_at = NOW() WHERE id = %s::UUID; "
                     "UPDATE public.partner_domains SET enforce_https = TRUE WHERE id = %s::UUID;",
                     (did, did),
                     fetch=False,
@@ -363,7 +363,7 @@ async def bulk_action_domains(
         elif act in ("enable_https", "disable_https"):
             val = act == "enable_https"
             await exec_sql(
-                "UPDATE public.school_domains SET enforce_https = %s, updated_at = NOW() WHERE id = %s::UUID; "
+                "UPDATE public.institute_domains SET enforce_https = %s, updated_at = NOW() WHERE id = %s::UUID; "
                 "UPDATE public.partner_domains SET enforce_https = %s WHERE id = %s::UUID;",
                 (val, did, val, did),
                 fetch=False,

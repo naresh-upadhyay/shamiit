@@ -9,26 +9,26 @@ import 'package:shamiit_core/shamiit_core.dart';
 import '../platform_providers.dart';
 
 import 'platform_compliance_dialogs.dart';
-import 'platform_school_detail_dialogs.dart';
+import 'platform_institute_detail_dialogs.dart';
 
-class PlatformSchoolDetailScreen extends ConsumerStatefulWidget {
-  final String schoolId;
-  const PlatformSchoolDetailScreen({super.key, required this.schoolId});
+class PlatformInstituteDetailScreen extends ConsumerStatefulWidget {
+  final String instituteId;
+  const PlatformInstituteDetailScreen({super.key, required this.instituteId});
 
   @override
-  ConsumerState<PlatformSchoolDetailScreen> createState() =>
-      _PlatformSchoolDetailScreenState();
+  ConsumerState<PlatformInstituteDetailScreen> createState() =>
+      _PlatformInstituteDetailScreenState();
 }
 
-class _PlatformSchoolDetailScreenState
-    extends ConsumerState<PlatformSchoolDetailScreen>
+class _PlatformInstituteDetailScreenState
+    extends ConsumerState<PlatformInstituteDetailScreen>
     with SingleTickerProviderStateMixin {
   late final TabController _tabCtrl;
   bool _loading = true;
   String? _error;
   Map<String, dynamic> _detail = {};
-  List<Map<String, dynamic>> _schoolUsers = [];
-  List<Map<String, dynamic>> _schoolDomains = [];
+  List<Map<String, dynamic>> _instituteUsers = [];
+  List<Map<String, dynamic>> _instituteDomains = [];
   bool _provisioningSsl = false;
 
   // Profile controllers
@@ -108,18 +108,18 @@ class _PlatformSchoolDetailScreenState
       _error = null;
     });
     try {
-      final res = await ApiService().get('/platform/schools/${widget.schoolId}', useCache: false);
-      final usersRes = await ApiService().get('/platform/school-users', query: {'school_id': widget.schoolId, 'page_size': 100}, useCache: false);
-      final domainsRes = await ApiService().get('/platform/domains', query: {'school_id': widget.schoolId}, useCache: false);
+      final res = await ApiService().get('/platform/institutes/${widget.instituteId}', useCache: false);
+      final usersRes = await ApiService().get('/platform/institute-users', query: {'institute_id': widget.instituteId, 'page_size': 100}, useCache: false);
+      final domainsRes = await ApiService().get('/platform/domains', query: {'institute_id': widget.instituteId}, useCache: false);
       if (res['success'] == true && res['data'] is Map) {
         final d = Map<String, dynamic>.from(res['data'] as Map);
-        final s = Map<String, dynamic>.from(d['school'] as Map? ?? {});
+        final s = Map<String, dynamic>.from(d['institute'] as Map? ?? {});
         final cfg = Map<String, dynamic>.from(d['configuration'] as Map? ?? {});
         final branding = Map<String, dynamic>.from(s['branding'] as Map? ?? {});
         final acad = Map<String, dynamic>.from(s['academic_config'] as Map? ?? {});
 
         _nameCtrl.text = '${s['name'] ?? ''}';
-        _emailCtrl.text = '${s['school_email'] ?? ''}';
+        _emailCtrl.text = '${s['institute_email'] ?? ''}';
         _phoneCtrl.text = '${s['phone'] ?? ''}';
         _addressCtrl.text = '${s['address'] ?? ''}';
         _domainCtrl.text = '${s['custom_domain'] ?? ''}';
@@ -140,13 +140,13 @@ class _PlatformSchoolDetailScreenState
 
         setState(() {
           _detail = d;
-          _schoolUsers = _mapList(usersRes['data']?['items']);
-          _schoolDomains = _mapList(domainsRes['data']?['domains']);
+          _instituteUsers = _mapList(usersRes['data']?['items']);
+          _instituteDomains = _mapList(domainsRes['data']?['domains']);
           _loading = false;
         });
       } else {
         setState(() {
-          _error = (res['detail'] ?? 'Failed to load school detail').toString();
+          _error = (res['detail'] ?? 'Failed to load institute detail').toString();
           _loading = false;
         });
       }
@@ -161,12 +161,12 @@ class _PlatformSchoolDetailScreenState
   Map<String, dynamic>? _matchedDomainRecord() {
     final host = _domainCtrl.text.trim().toLowerCase();
     if (host.isEmpty) {
-      return _schoolDomains.isNotEmpty ? _schoolDomains.first : null;
+      return _instituteDomains.isNotEmpty ? _instituteDomains.first : null;
     }
-    for (final d in _schoolDomains) {
+    for (final d in _instituteDomains) {
       if ((d['domain']?.toString() ?? '').toLowerCase() == host) return d;
     }
-    return _schoolDomains.isNotEmpty ? _schoolDomains.first : null;
+    return _instituteDomains.isNotEmpty ? _instituteDomains.first : null;
   }
 
   void _showDomainProbeToast(String baseMsg, dynamic rawProbe) {
@@ -195,9 +195,9 @@ class _PlatformSchoolDetailScreenState
 
   Future<void> _saveProfile() async {
     try {
-      final res = await ApiService().put('/platform/schools/${widget.schoolId}/profile', {
+      final res = await ApiService().put('/platform/institutes/${widget.instituteId}/profile', {
         'name': _nameCtrl.text.trim(),
-        'school_email': _emailCtrl.text.trim(),
+        'institute_email': _emailCtrl.text.trim(),
         'phone': _phoneCtrl.text.trim(),
         'address': _addressCtrl.text.trim(),
         'board': _board,
@@ -224,7 +224,7 @@ class _PlatformSchoolDetailScreenState
 
   Future<void> _saveConfiguration() async {
     try {
-      final res = await ApiService().put('/platform/schools/${widget.schoolId}/configuration', {
+      final res = await ApiService().put('/platform/institutes/${widget.instituteId}/configuration', {
         'system_name': _sysNameCtrl.text.trim(),
         'timezone': _timezoneCtrl.text.trim(),
         'date_format': _dateFormatCtrl.text.trim(),
@@ -258,7 +258,7 @@ class _PlatformSchoolDetailScreenState
     try {
       // Ensure the domain is bound on this partner before provisioning SSL.
       Map<String, dynamic>? match;
-      for (final d in _schoolDomains) {
+      for (final d in _instituteDomains) {
         if ((d['domain']?.toString() ?? '').toLowerCase() == host) {
           match = d;
           break;
@@ -266,7 +266,7 @@ class _PlatformSchoolDetailScreenState
       }
       if (match == null) {
         final bindRes = await ApiService().post('/platform/domains', {
-          'school_id': widget.schoolId,
+          'institute_id': widget.instituteId,
           'domain': host,
           'portal_type': 'partner',
           'enforce_https': true,
@@ -351,7 +351,7 @@ class _PlatformSchoolDetailScreenState
                 : (activeSsl ? "Re-apply / Renew SSL" : "Apply Let's Encrypt SSL"),
           ),
           OutlinedButton.icon(
-            onPressed: () => context.go('/platform/domains?school_id=${widget.schoolId}'),
+            onPressed: () => context.go('/platform/domains?institute_id=${widget.instituteId}'),
             icon: const Icon(Icons.dns_outlined, size: 15),
             label: const Text('DNS Instructions & Logs'),
           ),
@@ -362,7 +362,7 @@ class _PlatformSchoolDetailScreenState
 
   Future<void> _toggleFeatureOverride(Map<String, dynamic> feat, bool newVal) async {
     try {
-      await ApiService().post('/platform/subscriptions/${widget.schoolId}/feature-override', {
+      await ApiService().post('/platform/subscriptions/${widget.instituteId}/feature-override', {
         'feature_key': feat['feature_key'],
         'is_enabled': newVal,
         'limit_override': feat['effective_limit'],
@@ -377,7 +377,7 @@ class _PlatformSchoolDetailScreenState
 
   Future<void> _revertFeatureOverride(String featureKey) async {
     try {
-      await ApiService().delete('/platform/subscriptions/${widget.schoolId}/feature-override/$featureKey');
+      await ApiService().delete('/platform/subscriptions/${widget.instituteId}/feature-override/$featureKey');
       if (mounted) showPlatformToast(context, 'Reverted $featureKey to plan default.');
       await _load();
     } catch (e) {
@@ -385,19 +385,19 @@ class _PlatformSchoolDetailScreenState
     }
   }
 
-  Future<void> _triggerSchoolBackup(String schoolName) async {
+  Future<void> _triggerInstituteBackup(String instituteName) async {
     final ok = await showPlatformConfirmDialog(
       context,
-      title: 'Trigger Partner Snapshot ($schoolName)',
-      message: 'Create an encrypted metadata & telemetry snapshot for partner $schoolName now?',
+      title: 'Trigger Partner Snapshot ($instituteName)',
+      message: 'Create an encrypted metadata & telemetry snapshot for partner $instituteName now?',
       confirmLabel: 'Start Backup',
       confirmColor: Theme.of(context).colorScheme.primary,
     );
     if (!ok) return;
     try {
       await ApiService().post('/platform/data-storage/backups', {
-        'scope': 'single_school',
-        'school_id': widget.schoolId,
+        'scope': 'single_institute',
+        'institute_id': widget.instituteId,
         'backup_type': 'manual',
         'retention_days': 30,
         'notes': 'Triggered from Partner 360 console',
@@ -411,7 +411,7 @@ class _PlatformSchoolDetailScreenState
 
   Future<void> _revokeInvite(String invId) async {
     try {
-      await ApiService().post('/platform/schools/${widget.schoolId}/invitations/$invId/revoke', {});
+      await ApiService().post('/platform/institutes/${widget.instituteId}/invitations/$invId/revoke', {});
       if (mounted) showPlatformToast(context, 'Invitation revoked.');
       await _load();
     } catch (e) {
@@ -421,7 +421,7 @@ class _PlatformSchoolDetailScreenState
 
   Future<void> _sendComplianceReminder() async {
     try {
-      final res = await ApiService().post('/platform/compliance/acceptances/remind', {'school_id': widget.schoolId});
+      final res = await ApiService().post('/platform/compliance/acceptances/remind', {'institute_id': widget.instituteId});
       final cnt = res['data']?['missing_count'] ?? 0;
       if (mounted) {
         showPlatformToast(context, cnt == 0 ? 'All mandatory agreements are already signed.' : 'Compliance reminder sent ($cnt pending doc(s)).');
@@ -431,18 +431,18 @@ class _PlatformSchoolDetailScreenState
     }
   }
 
-  void _exportTenantReport(Map<String, dynamic> school, Map<String, dynamic> usage, Map<String, dynamic> plan) {
+  void _exportTenantReport(Map<String, dynamic> institute, Map<String, dynamic> usage, Map<String, dynamic> plan) {
     final buf = StringBuffer();
     buf.writeln('SHAMIIT Partner 360 Executive Report');
-    buf.writeln('Partner Organization,${school['company_name'] ?? school['name']}');
-    buf.writeln('Partner Code,${school['partner_code'] ?? school['school_code']}');
-    buf.writeln('Status,${school['subscription_status']}');
+    buf.writeln('Partner Organization,${institute['company_name'] ?? institute['name']}');
+    buf.writeln('Partner Code,${institute['partner_code'] ?? institute['institute_code']}');
+    buf.writeln('Status,${institute['subscription_status']}');
     buf.writeln('Plan,${plan['name'] ?? '-'}');
-    buf.writeln('Schools Managed,${usage['schools_managed'] ?? school['schools_count_reported'] ?? 0}');
-    buf.writeln('Max Schools Quota,${usage['max_schools_quota'] ?? school['max_schools_quota'] ?? 25}');
+    buf.writeln('Institutes Managed,${usage['institutes_managed'] ?? institute['institutes_count_reported'] ?? 0}');
+    buf.writeln('Max Institutes Quota,${usage['max_institutes_quota'] ?? institute['max_institutes_quota'] ?? 25}');
     buf.writeln('Students Managed,${usage['students'] ?? 0}');
     buf.writeln('Storage Used MB,${((usage['storage']?['file_storage_mb'] as num?) ?? 0) + ((usage['storage']?['db_size_mb'] as num?) ?? 0)}');
-    downloadFile(buf.toString(), 'partner_${school['partner_code'] ?? school['school_code'] ?? widget.schoolId}_360.csv');
+    downloadFile(buf.toString(), 'partner_${institute['partner_code'] ?? institute['institute_code'] ?? widget.instituteId}_360.csv');
     showPlatformToast(context, 'Partner 360 report exported.');
   }
 
@@ -471,19 +471,19 @@ class _PlatformSchoolDetailScreenState
     );
     if (confirm != true) return;
     try {
-      await ApiService().post('/platform/schools/${widget.schoolId}/status', {
+      await ApiService().post('/platform/institutes/${widget.instituteId}/status', {
         'action': action,
         'reason': reasonCtrl.text.trim().isEmpty ? 'Platform admin $action' : reasonCtrl.text.trim(),
       });
-      if (mounted) showPlatformToast(context, 'School status updated.');
+      if (mounted) showPlatformToast(context, 'Institute status updated.');
       await _load();
     } catch (e) {
       if (mounted) showPlatformToast(context, e.toString(), isError: true);
     }
   }
 
-  Color _tenantBrandColor(Map<String, dynamic> school, Color fallback) {
-    final hex = '${(school['branding'] as Map?)?['primary_color'] ?? ''}'.trim().replaceFirst('#', '');
+  Color _tenantBrandColor(Map<String, dynamic> institute, Color fallback) {
+    final hex = '${(institute['branding'] as Map?)?['primary_color'] ?? ''}'.trim().replaceFirst('#', '');
     if (hex.length == 6) {
       final v = int.tryParse('FF$hex', radix: 16);
       if (v != null) return Color(v);
@@ -497,7 +497,7 @@ class _PlatformSchoolDetailScreenState
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final primary = Theme.of(context).colorScheme.primary;
 
-    final school = Map<String, dynamic>.from(_detail['school'] as Map? ?? {});
+    final institute = Map<String, dynamic>.from(_detail['institute'] as Map? ?? {});
     final subBundle = Map<String, dynamic>.from(_detail['subscription_bundle'] as Map? ?? {});
     final sub = Map<String, dynamic>.from(subBundle['subscription'] as Map? ?? {});
     final plan = Map<String, dynamic>.from(subBundle['plan'] as Map? ?? {});
@@ -515,9 +515,9 @@ class _PlatformSchoolDetailScreenState
     final dpdpSum = Map<String, dynamic>.from(_detail['dpdp_summary'] as Map? ?? {});
     final onboarding = Map<String, dynamic>.from(_detail['onboarding_summary'] as Map? ?? {});
 
-    final isSuspended = '${school['subscription_status']}'.toLowerCase() == 'suspended';
-    final schoolName = '${school['company_name'] ?? school['name'] ?? 'Loading Partner...'}';
-    final brandColor = _tenantBrandColor(school, primary);
+    final isSuspended = '${institute['subscription_status']}'.toLowerCase() == 'suspended';
+    final instituteName = '${institute['company_name'] ?? institute['name'] ?? 'Loading Partner...'}';
+    final brandColor = _tenantBrandColor(institute, primary);
     final healthScore = (onboarding['health_score'] as num?)?.toInt() ?? 0;
 
     final isNarrowView = MediaQuery.sizeOf(context).width < 700;
@@ -528,7 +528,7 @@ class _PlatformSchoolDetailScreenState
       error: _detail.isEmpty ? _error : null,
       onRetry: _load,
       headerWidgets: [
-        _buildHeroHeader(context, school, plan, sub, healthScore, isSuspended, brandColor, primary, isDark),
+        _buildHeroHeader(context, institute, plan, sub, healthScore, isSuspended, brandColor, primary, isDark),
         const SizedBox(height: 12),
       ],
       tabBar: PlatformTabBar(
@@ -538,17 +538,17 @@ class _PlatformSchoolDetailScreenState
       body: TabBarView(
         controller: _tabCtrl,
         children: [
-          _buildOverviewTab(school, plan, sub, usage, tickets, invitations, auditLogs, dpdpSum, onboarding, primary, isDark),
-          _buildProfileTab(lookups, school, isDark, primary),
-          _buildUsersTab(schoolName),
-          _buildSubscriptionTab(school, plan, sub, invoices, payments, subEvents, primary, isDark),
+          _buildOverviewTab(institute, plan, sub, usage, tickets, invitations, auditLogs, dpdpSum, onboarding, primary, isDark),
+          _buildProfileTab(lookups, institute, isDark, primary),
+          _buildUsersTab(instituteName),
+          _buildSubscriptionTab(institute, plan, sub, invoices, payments, subEvents, primary, isDark),
           _buildUsageTab(usage, plan, primary, isDark),
           _buildFeaturesTab(features, primary, isDark),
-          _buildConfigTab(school, primary, isDark),
+          _buildConfigTab(institute, primary, isDark),
           _buildSupportTab(tickets),
           _buildAccessHistoryTab(accessHistory),
-          _buildAgreementsTab(school, agreements, dpdpSum, primary),
-          _buildDataManagementTab(schoolName, dataMgmt),
+          _buildAgreementsTab(institute, agreements, dpdpSum, primary),
+          _buildDataManagementTab(instituteName, dataMgmt),
         ],
       ),
     );
@@ -556,7 +556,7 @@ class _PlatformSchoolDetailScreenState
 
   Widget _buildHeroHeader(
     BuildContext context,
-    Map<String, dynamic> school,
+    Map<String, dynamic> institute,
     Map<String, dynamic> plan,
     Map<String, dynamic> sub,
     int healthScore,
@@ -565,10 +565,10 @@ class _PlatformSchoolDetailScreenState
     Color primary,
     bool isDark,
   ) {
-    final schoolName = '${school['company_name'] ?? school['name'] ?? 'Loading Partner...'}';
-    final initials = schoolName.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).take(2).map((w) => w[0].toUpperCase()).join();
-    final code = '${school['partner_code'] ?? school['school_code'] ?? widget.schoolId}';
-    final status = '${school['subscription_status'] ?? 'active'}';
+    final instituteName = '${institute['company_name'] ?? institute['name'] ?? 'Loading Partner...'}';
+    final initials = instituteName.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).take(2).map((w) => w[0].toUpperCase()).join();
+    final code = '${institute['partner_code'] ?? institute['institute_code'] ?? widget.instituteId}';
+    final status = '${institute['subscription_status'] ?? 'active'}';
 
     return Container(
       width: double.infinity,
@@ -607,25 +607,25 @@ class _PlatformSchoolDetailScreenState
                         Text('PARTNER 360', style: GoogleFonts.dmSans(fontSize: 10.5, fontWeight: FontWeight.w800, color: primary, letterSpacing: 1.1)),
                         InkWell(
                           onTap: () {
-                            Clipboard.setData(ClipboardData(text: widget.schoolId));
+                            Clipboard.setData(ClipboardData(text: widget.instituteId));
                             showPlatformToast(context, 'Partner UUID copied.');
                           },
                           child: _miniPill('$code (Copy ID)', const Color(0xFF64748B)),
                         ),
-                        if ('${school['region'] ?? school['board'] ?? ''}'.isNotEmpty) _miniPill('${school['region'] ?? school['board']}', const Color(0xFF3B82F6)),
+                        if ('${institute['region'] ?? institute['board'] ?? ''}'.isNotEmpty) _miniPill('${institute['region'] ?? institute['board']}', const Color(0xFF3B82F6)),
                         PlatformStatusBadge(status),
                         _miniPill('Health: $healthScore%', healthScore >= 80 ? const Color(0xFF10B981) : const Color(0xFFF59E0B)),
                       ],
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      schoolName,
+                      instituteName,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: GoogleFonts.outfit(fontSize: 22, fontWeight: FontWeight.w700),
                     ),
                     Text(
-                      'Plan: ${plan['name'] ?? sub['plan_code'] ?? '-'} • Rev Share: ${school['revenue_share_pct'] ?? 15}% • Owner: ${school['owner_email'] ?? '-'} • Domain: ${school['primary_domain'] ?? school['custom_domain'] ?? 'Not configured'}',
+                      'Plan: ${plan['name'] ?? sub['plan_code'] ?? '-'} • Rev Share: ${institute['revenue_share_pct'] ?? 15}% • Owner: ${institute['owner_email'] ?? '-'} • Domain: ${institute['primary_domain'] ?? institute['custom_domain'] ?? 'Not configured'}',
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: GoogleFonts.dmSans(fontSize: 12.5, color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569)),
@@ -642,24 +642,24 @@ class _PlatformSchoolDetailScreenState
             alignment: WrapAlignment.end,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              PlatformPageHeader.secondaryButton(context: ctx, onPressed: () => context.go('/platform/schools'), icon: Icons.arrow_back_rounded, label: 'Partners'),
+              PlatformPageHeader.secondaryButton(context: ctx, onPressed: () => context.go('/platform/institutes'), icon: Icons.arrow_back_rounded, label: 'Partners'),
               PlatformPageHeader.secondaryButton(
                 context: ctx,
-                onPressed: () => context.go('/platform/domains?school_id=${widget.schoolId}'),
+                onPressed: () => context.go('/platform/domains?institute_id=${widget.instituteId}'),
                 icon: Icons.language_rounded,
                 label: 'Custom Domain',
               ),
               PlatformPageHeader.secondaryButton(
                 context: ctx,
                 onPressed: () async {
-                  if (await showInviteSchoolAdminDialog(context, schoolId: widget.schoolId, schoolName: schoolName)) await _load();
+                  if (await showInviteInstituteAdminDialog(context, instituteId: widget.instituteId, instituteName: instituteName)) await _load();
                 },
                 icon: Icons.person_add_outlined,
                 label: 'Invite Partner Admin',
               ),
               PlatformPageHeader.secondaryButton(
                 context: ctx,
-                onPressed: () => context.go('/platform/support-sessions?school_id=${widget.schoolId}'),
+                onPressed: () => context.go('/platform/support-sessions?institute_id=${widget.instituteId}'),
                 icon: Icons.admin_panel_settings_outlined,
                 label: 'Support Session',
               ),
@@ -690,7 +690,7 @@ class _PlatformSchoolDetailScreenState
   // TAB 0: Tenant 360 Overview
   // --------------------------------------------------------------------------
   Widget _buildOverviewTab(
-    Map<String, dynamic> school,
+    Map<String, dynamic> institute,
     Map<String, dynamic> plan,
     Map<String, dynamic> sub,
     Map<String, dynamic> usage,
@@ -702,14 +702,14 @@ class _PlatformSchoolDetailScreenState
     Color primary,
     bool isDark,
   ) {
-    final stu = (usage['students'] as num?)?.toInt() ?? (school['students_count_reported'] as num?)?.toInt() ?? 0;
-    final maxStu = (school['max_students_quota'] as num?)?.toInt() ?? (plan['max_students'] as num?)?.toInt() ?? (school['max_students'] as num?)?.toInt() ?? 15000;
-    final tea = (usage['schools_managed'] as num?)?.toInt() ?? (school['schools_count_reported'] as num?)?.toInt() ?? (usage['teachers'] as num?)?.toInt() ?? 0;
-    final maxTea = (school['max_schools_quota'] as num?)?.toInt() ?? (plan['max_schools'] as num?)?.toInt() ?? 25;
+    final stu = (usage['students'] as num?)?.toInt() ?? (institute['students_count_reported'] as num?)?.toInt() ?? 0;
+    final maxStu = (institute['max_students_quota'] as num?)?.toInt() ?? (plan['max_students'] as num?)?.toInt() ?? (institute['max_students'] as num?)?.toInt() ?? 15000;
+    final tea = (usage['institutes_managed'] as num?)?.toInt() ?? (institute['institutes_count_reported'] as num?)?.toInt() ?? (usage['teachers'] as num?)?.toInt() ?? 0;
+    final maxTea = (institute['max_institutes_quota'] as num?)?.toInt() ?? (plan['max_institutes'] as num?)?.toInt() ?? 25;
     final stgMap = Map<String, dynamic>.from(usage['storage'] as Map? ?? {});
     final usedMb = ((stgMap['file_storage_mb'] as num?) ?? 0).toDouble() + ((stgMap['db_size_mb'] as num?) ?? 0).toDouble();
     final quotaMb = ((stgMap['quota_mb'] as num?) ?? 25600).toDouble();
-    final health = (onboarding['health_score'] as num?)?.toInt() ?? (school['health_score'] as num?)?.toInt() ?? 0;
+    final health = (onboarding['health_score'] as num?)?.toInt() ?? (institute['health_score'] as num?)?.toInt() ?? 0;
     final openTickets = tickets.where((t) => '${t['status']}'.toLowerCase() != 'closed').length;
     final signedMand = (dpdpSum['mandatory_signed'] as num?)?.toInt() ?? 0;
     final totalMand = (dpdpSum['mandatory_total'] as num?)?.toInt() ?? 4;
@@ -726,8 +726,8 @@ class _PlatformSchoolDetailScreenState
                 spacing: 12,
                 runSpacing: 12,
                 children: [
-                  SizedBox(width: w, child: PlatformKpiCard(label: 'Schools Under Partner', value: '$tea / $maxTea', sublabel: '${((tea / (maxTea > 0 ? maxTea : 1)) * 100).toStringAsFixed(1)}% school quota used', icon: Icons.apartment_rounded, color: primary)),
-                  SizedBox(width: w, child: PlatformKpiCard(label: 'Managed Students', value: '$stu / $maxStu', sublabel: '${school['active_users_reported'] ?? usage['staff'] ?? 0} active portal users', icon: Icons.groups_rounded, color: const Color(0xFF06B6D4))),
+                  SizedBox(width: w, child: PlatformKpiCard(label: 'Institutes Under Partner', value: '$tea / $maxTea', sublabel: '${((tea / (maxTea > 0 ? maxTea : 1)) * 100).toStringAsFixed(1)}% institute quota used', icon: Icons.apartment_rounded, color: primary)),
+                  SizedBox(width: w, child: PlatformKpiCard(label: 'Managed Students', value: '$stu / $maxStu', sublabel: '${institute['active_users_reported'] ?? usage['staff'] ?? 0} active portal users', icon: Icons.groups_rounded, color: const Color(0xFF06B6D4))),
                   SizedBox(width: w, child: PlatformKpiCard(label: 'Storage Footprint', value: '${usedMb.toStringAsFixed(0)} MB', sublabel: 'of ${quotaMb.toStringAsFixed(0)} MB quota', icon: Icons.storage_rounded, color: const Color(0xFF8B5CF6))),
                   SizedBox(width: w, child: PlatformKpiCard(label: 'Agreements & DPDP', value: '$signedMand / $totalMand', sublabel: '${dpdpSum['open_dsar'] ?? 0} open DSARs', icon: Icons.gavel_rounded, color: signedMand >= totalMand ? const Color(0xFF10B981) : const Color(0xFFF59E0B))),
                   SizedBox(width: w, child: PlatformKpiCard(label: 'Partner Health & SLA', value: '$health / 100', sublabel: '$openTickets open escalation(s)', icon: Icons.monitor_heart_rounded, color: openTickets > 0 ? const Color(0xFFF59E0B) : const Color(0xFF10B981))),
@@ -744,7 +744,7 @@ class _PlatformSchoolDetailScreenState
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    _quotaMeter('Managed Schools Quota', tea.toDouble(), maxTea.toDouble(), '$tea / $maxTea schools', primary),
+                    _quotaMeter('Managed Institutes Quota', tea.toDouble(), maxTea.toDouble(), '$tea / $maxTea institutes', primary),
                     const SizedBox(height: 10),
                     _quotaMeter('Managed Student Seats', stu.toDouble(), maxStu.toDouble(), '$stu / $maxStu students', const Color(0xFF06B6D4)),
                     const SizedBox(height: 10),
@@ -769,7 +769,7 @@ class _PlatformSchoolDetailScreenState
 
               final quickOpsCard = PlatformSectionCard(
                 title: 'Tenant Lifecycle Actions & Invitations',
-                subtitle: 'Execute zero-downtime operations for ${school['name']}',
+                subtitle: 'Execute zero-downtime operations for ${institute['name']}',
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -779,7 +779,7 @@ class _PlatformSchoolDetailScreenState
                       children: [
                         PlatformPageHeader.primaryButton(
                           onPressed: () async {
-                            if (await showChangeSubscriptionPlanDialog(context, schoolId: widget.schoolId, currentPlanCode: '${plan['code'] ?? sub['plan_code'] ?? 'premium'}', currentCycle: '${sub['billing_cycle'] ?? 'yearly'}')) {
+                            if (await showChangeSubscriptionPlanDialog(context, instituteId: widget.instituteId, currentPlanCode: '${plan['code'] ?? sub['plan_code'] ?? 'premium'}', currentCycle: '${sub['billing_cycle'] ?? 'yearly'}')) {
                               await _load();
                             }
                           },
@@ -789,7 +789,7 @@ class _PlatformSchoolDetailScreenState
                         PlatformPageHeader.secondaryButton(
                           context: ctx,
                           onPressed: () async {
-                            if (await showExtendTrialDialog(context, schoolId: widget.schoolId, schoolName: '${school['name']}')) {
+                            if (await showExtendTrialDialog(context, instituteId: widget.instituteId, instituteName: '${institute['name']}')) {
                               await _load();
                             }
                           },
@@ -804,13 +804,13 @@ class _PlatformSchoolDetailScreenState
                         ),
                         PlatformPageHeader.secondaryButton(
                           context: ctx,
-                          onPressed: () => _triggerSchoolBackup('${school['name']}'),
+                          onPressed: () => _triggerInstituteBackup('${institute['name']}'),
                           icon: Icons.backup_rounded,
                           label: 'Backup Now',
                         ),
                         PlatformPageHeader.secondaryButton(
                           context: ctx,
-                          onPressed: () => _exportTenantReport(school, usage, plan),
+                          onPressed: () => _exportTenantReport(institute, usage, plan),
                           icon: Icons.download_rounded,
                           label: 'Export CSV',
                         ),
@@ -831,7 +831,7 @@ class _PlatformSchoolDetailScreenState
                         const SizedBox(width: 6),
                         TextButton.icon(
                           onPressed: () async {
-                            if (await showInviteSchoolAdminDialog(context, schoolId: widget.schoolId, schoolName: '${school['name']}', prefillEmail: '${school['owner_email'] ?? ''}', prefillName: '${school['owner_name'] ?? ''}')) {
+                            if (await showInviteInstituteAdminDialog(context, instituteId: widget.instituteId, instituteName: '${institute['name']}', prefillEmail: '${institute['owner_email'] ?? ''}', prefillName: '${institute['owner_name'] ?? ''}')) {
                               await _load();
                             }
                           },
@@ -860,7 +860,7 @@ class _PlatformSchoolDetailScreenState
                                     tooltip: 'Resend Invite',
                                     icon: const Icon(Icons.refresh, size: 16),
                                     onPressed: () async {
-                                      if (await showInviteSchoolAdminDialog(context, schoolId: widget.schoolId, schoolName: '${school['name']}', prefillEmail: '${inv['email']}', prefillName: '${inv['full_name']}')) {
+                                      if (await showInviteInstituteAdminDialog(context, instituteId: widget.instituteId, instituteName: '${institute['name']}', prefillEmail: '${inv['email']}', prefillName: '${inv['full_name']}')) {
                                         await _load();
                                       }
                                     },
@@ -887,7 +887,7 @@ class _PlatformSchoolDetailScreenState
           const SizedBox(height: 14),
           PlatformSectionCard(
             title: 'Recent Tenant Activity Stream (${auditLogs.length})',
-            subtitle: 'Latest immutable actions recorded inside this school partition',
+            subtitle: 'Latest immutable actions recorded inside this institute partition',
             child: auditLogs.isEmpty
                 ? const Text('No tenant audit activity recorded yet.')
                 : Column(
@@ -909,7 +909,7 @@ class _PlatformSchoolDetailScreenState
   // --------------------------------------------------------------------------
   // TAB 1: Profile & Branding Editor
   // --------------------------------------------------------------------------
-  Widget _buildProfileTab(PlatformLookupsState lookups, Map<String, dynamic> school, bool isDark, Color primary) {
+  Widget _buildProfileTab(PlatformLookupsState lookups, Map<String, dynamic> institute, bool isDark, Color primary) {
     final boardOpts = resolveLookupOptions(lookups, 'INSTITUTE_BOARD', const [
       {'code': 'CBSE', 'label': 'CBSE'},
       {'code': 'ICSE', 'label': 'ICSE / ISC'},
@@ -925,7 +925,7 @@ class _PlatformSchoolDetailScreenState
     return SingleChildScrollView(
       child: PlatformSectionCard(
         title: 'Partner Organization Profile, Region, Contacts & White-Label Branding',
-        subtitle: 'Partner UUID: ${widget.schoolId} • Partner Code: ${school['partner_code'] ?? school['school_code'] ?? '-'}',
+        subtitle: 'Partner UUID: ${widget.instituteId} • Partner Code: ${institute['partner_code'] ?? institute['institute_code'] ?? '-'}',
         trailing: [
           PlatformPageHeader.primaryButton(onPressed: _saveProfile, icon: Icons.save_rounded, label: 'Save Partner Profile'),
         ],
@@ -970,32 +970,32 @@ class _PlatformSchoolDetailScreenState
   }
 
   // --------------------------------------------------------------------------
-  // TAB 2: Partner Portal Users & Admins (AzureGrid)
+  // TAB 2: Partner Portal Users & Admins (CommonGrid)
   // --------------------------------------------------------------------------
-  Widget _buildUsersTab(String schoolName) {
-    return AzureGrid<Map<String, dynamic>>(
-      title: 'Partner Portal Users & Admins ($schoolName)',
-      items: _schoolUsers,
+  Widget _buildUsersTab(String instituteName) {
+    return CommonGrid<Map<String, dynamic>>(
+      title: 'Partner Portal Users & Admins ($instituteName)',
+      items: _instituteUsers,
       onRefresh: _load,
       searchMatcher: (u) => '${u['full_name']} ${u['email']} ${u['role']} ${u['status']}',
       extraCommandActions: [
         PlatformPageHeader.primaryButton(
           onPressed: () async {
-            if (await showInviteSchoolAdminDialog(context, schoolId: widget.schoolId, schoolName: schoolName)) await _load();
+            if (await showInviteInstituteAdminDialog(context, instituteId: widget.instituteId, instituteName: instituteName)) await _load();
           },
           icon: Icons.person_add_rounded,
           label: 'Invite Partner Admin',
         ),
       ],
       filters: [
-        AzureGridFilter<Map<String, dynamic>>(
+        CommonGridFilter<Map<String, dynamic>>(
           label: 'Role',
           options: const ['admin', 'teacher', 'student', 'parent'],
           filterFn: (u, opt) => '${u['role']}'.toLowerCase() == opt,
         ),
       ],
       columns: [
-        AzureGridColumn(
+        CommonGridColumn(
           label: 'User',
           width: 240,
           cellBuilder: (u) => Column(
@@ -1007,9 +1007,9 @@ class _PlatformSchoolDetailScreenState
             ],
           ),
         ),
-        AzureGridColumn(label: 'Role', width: 130, cellBuilder: (u) => _miniPill('${u['role']}'.toUpperCase(), const Color(0xFF3B82F6))),
-        AzureGridColumn(label: 'Status', width: 120, cellBuilder: (u) => PlatformStatusBadge('${u['status'] ?? 'active'}')),
-        AzureGridColumn(label: 'User UUID', width: 250, cellBuilder: (u) => Text('${u['user_id'] ?? u['id'] ?? '-'}', style: GoogleFonts.jetBrainsMono(fontSize: 11))),
+        CommonGridColumn(label: 'Role', width: 130, cellBuilder: (u) => _miniPill('${u['role']}'.toUpperCase(), const Color(0xFF3B82F6))),
+        CommonGridColumn(label: 'Status', width: 120, cellBuilder: (u) => PlatformStatusBadge('${u['status'] ?? 'active'}')),
+        CommonGridColumn(label: 'User UUID', width: 250, cellBuilder: (u) => Text('${u['user_id'] ?? u['id'] ?? '-'}', style: GoogleFonts.jetBrainsMono(fontSize: 11))),
       ],
       mobileCardBuilder: (ctx, u) => PlatformSectionCard(
         title: '${u['full_name']}',
@@ -1024,7 +1024,7 @@ class _PlatformSchoolDetailScreenState
   // TAB 3: Subscription, Lifecycle Events, Invoices & Payments
   // --------------------------------------------------------------------------
   Widget _buildSubscriptionTab(
-    Map<String, dynamic> school,
+    Map<String, dynamic> institute,
     Map<String, dynamic> plan,
     Map<String, dynamic> sub,
     List<Map<String, dynamic>> invoices,
@@ -1040,11 +1040,11 @@ class _PlatformSchoolDetailScreenState
           title: 'Active SaaS Contract • ${plan['name'] ?? sub['plan_code'] ?? 'Unassigned'}',
           subtitle: 'Cycle: ${'${sub['billing_cycle'] ?? '-'}'.toUpperCase()} • Unit Price: ${formatInr(sub['unit_price'] as num?)} • Grace Period: ${sub['grace_period_days'] ?? 7}d • Period End: ${'${sub['current_period_end'] ?? '-'}'.split('T').first}',
           trailing: [
-            PlatformStatusBadge('${sub['status'] ?? school['subscription_status'] ?? 'active'}'),
+            PlatformStatusBadge('${sub['status'] ?? institute['subscription_status'] ?? 'active'}'),
             PlatformPageHeader.secondaryButton(
               context: context,
               onPressed: () async {
-                if (await showExtendTrialDialog(context, schoolId: widget.schoolId, schoolName: '${school['name']}')) await _load();
+                if (await showExtendTrialDialog(context, instituteId: widget.instituteId, instituteName: '${institute['name']}')) await _load();
               },
               icon: Icons.more_time_rounded,
               label: 'Extend Period',
@@ -1052,14 +1052,14 @@ class _PlatformSchoolDetailScreenState
             PlatformPageHeader.secondaryButton(
               context: context,
               onPressed: () async {
-                if (await showIssueSchoolInvoiceDialog(context, schoolId: widget.schoolId, schoolName: '${school['name']}', planId: plan['id']?.toString(), defaultSubtotal: ((plan['price_per_year'] as num?) ?? 9999).toDouble())) await _load();
+                if (await showIssueInstituteInvoiceDialog(context, instituteId: widget.instituteId, instituteName: '${institute['name']}', planId: plan['id']?.toString(), defaultSubtotal: ((plan['price_per_year'] as num?) ?? 9999).toDouble())) await _load();
               },
               icon: Icons.receipt_long_rounded,
               label: 'Issue Invoice',
             ),
             PlatformPageHeader.primaryButton(
               onPressed: () async {
-                if (await showChangeSubscriptionPlanDialog(context, schoolId: widget.schoolId, currentPlanCode: '${plan['code'] ?? sub['plan_code'] ?? 'premium'}', currentCycle: '${sub['billing_cycle'] ?? 'yearly'}')) await _load();
+                if (await showChangeSubscriptionPlanDialog(context, instituteId: widget.instituteId, currentPlanCode: '${plan['code'] ?? sub['plan_code'] ?? 'premium'}', currentCycle: '${sub['billing_cycle'] ?? 'yearly'}')) await _load();
               },
               icon: Icons.upgrade_rounded,
               label: 'Change / Renew Plan',
@@ -1075,17 +1075,17 @@ class _PlatformSchoolDetailScreenState
         ),
         const SizedBox(height: 12),
         Expanded(
-          child: AzureGrid<Map<String, dynamic>>(
-            title: 'School Invoices (${invoices.length}) & Payments (${payments.length})',
+          child: CommonGrid<Map<String, dynamic>>(
+            title: 'Institute Invoices (${invoices.length}) & Payments (${payments.length})',
             items: invoices,
             onRefresh: _load,
             searchMatcher: (i) => '${i['invoice_number']} ${i['status']}',
             columns: [
-              AzureGridColumn(label: 'Invoice #', width: 160, cellBuilder: (i) => Text('${i['invoice_number']}', style: GoogleFonts.jetBrainsMono(fontWeight: FontWeight.w700, fontSize: 12))),
-              AzureGridColumn(label: 'Amount', width: 130, cellBuilder: (i) => Text(formatInr(i['total_amount'] as num?), style: const TextStyle(fontWeight: FontWeight.w700))),
-              AzureGridColumn(label: 'Cycle', width: 100, cellBuilder: (i) => Text('${i['billing_cycle'] ?? '-'}'.toUpperCase())),
-              AzureGridColumn(label: 'Due Date', width: 130, cellBuilder: (i) => Text('${i['due_date'] ?? ''}'.split('T').first)),
-              AzureGridColumn(label: 'Status', width: 120, cellBuilder: (i) => PlatformStatusBadge('${i['status']}')),
+              CommonGridColumn(label: 'Invoice #', width: 160, cellBuilder: (i) => Text('${i['invoice_number']}', style: GoogleFonts.jetBrainsMono(fontWeight: FontWeight.w700, fontSize: 12))),
+              CommonGridColumn(label: 'Amount', width: 130, cellBuilder: (i) => Text(formatInr(i['total_amount'] as num?), style: const TextStyle(fontWeight: FontWeight.w700))),
+              CommonGridColumn(label: 'Cycle', width: 100, cellBuilder: (i) => Text('${i['billing_cycle'] ?? '-'}'.toUpperCase())),
+              CommonGridColumn(label: 'Due Date', width: 130, cellBuilder: (i) => Text('${i['due_date'] ?? ''}'.split('T').first)),
+              CommonGridColumn(label: 'Status', width: 120, cellBuilder: (i) => PlatformStatusBadge('${i['status']}')),
             ],
             mobileCardBuilder: (ctx, i) => PlatformSectionCard(
               title: '${i['invoice_number']}',
@@ -1194,7 +1194,7 @@ class _PlatformSchoolDetailScreenState
                         tooltip: 'Configure Limit & Reason',
                         icon: const Icon(Icons.tune_rounded, size: 18),
                         onPressed: () async {
-                          if (await showFeatureOverrideModal(context, schoolId: widget.schoolId, feature: f)) await _load();
+                          if (await showFeatureOverrideModal(context, instituteId: widget.instituteId, feature: f)) await _load();
                         },
                       ),
                       Switch(value: eff, onChanged: (v) => _toggleFeatureOverride(f, v)),
@@ -1212,15 +1212,15 @@ class _PlatformSchoolDetailScreenState
   // --------------------------------------------------------------------------
   // TAB 6: Editable Environment Configuration & Custom Domain
   // --------------------------------------------------------------------------
-  Widget _buildConfigTab(Map<String, dynamic> school, Color primary, bool isDark) {
+  Widget _buildConfigTab(Map<String, dynamic> institute, Color primary, bool isDark) {
     return SingleChildScrollView(
       child: PlatformSectionCard(
         title: 'Tenant Environment, Custom Domain & Security Policy',
-        subtitle: 'Overrides school_id configuration in system_configurations & DNS mapping.',
+        subtitle: 'Overrides institute_id configuration in system_configurations & DNS mapping.',
         trailing: [
           PlatformPageHeader.secondaryButton(
             context: context,
-            onPressed: () => context.go('/platform/domains?school_id=${widget.schoolId}'),
+            onPressed: () => context.go('/platform/domains?institute_id=${widget.instituteId}'),
             icon: Icons.language_rounded,
             label: 'DNS & HTTPS Setup',
           ),
@@ -1242,7 +1242,7 @@ class _PlatformSchoolDetailScreenState
               value: _enable2fa,
               onChanged: (v) => setState(() => _enable2fa = v),
               contentPadding: EdgeInsets.zero,
-              title: const Text('Enforce Two-Factor Authentication for School Admins'),
+              title: const Text('Enforce Two-Factor Authentication for Institute Admins'),
             ),
             SwitchListTile(
               value: _renewalReminders,
@@ -1257,22 +1257,22 @@ class _PlatformSchoolDetailScreenState
   }
 
   // --------------------------------------------------------------------------
-  // TAB 7 & 8: Support & Audited Access History (AzureGrid)
+  // TAB 7 & 8: Support & Audited Access History (CommonGrid)
   // --------------------------------------------------------------------------
   Widget _buildSupportTab(List<Map<String, dynamic>> tickets) {
-    return AzureGrid<Map<String, dynamic>>(
-      title: 'School Support Tickets (${tickets.length})',
+    return CommonGrid<Map<String, dynamic>>(
+      title: 'Institute Support Tickets (${tickets.length})',
       items: tickets,
       onRefresh: _load,
       extraCommandActions: [
         PlatformPageHeader.secondaryButton(context: context, onPressed: () => context.go('/platform/tickets'), icon: Icons.open_in_new_rounded, label: 'Open Tickets Desk'),
       ],
       columns: [
-        AzureGridColumn(label: 'Code', width: 120, cellBuilder: (t) => Text('${t['ticket_code']}', style: GoogleFonts.jetBrainsMono(fontWeight: FontWeight.w700, fontSize: 12))),
-        AzureGridColumn(label: 'Subject', width: 260, cellBuilder: (t) => Text('${t['subject']}', style: const TextStyle(fontWeight: FontWeight.w600))),
-        AzureGridColumn(label: 'Category', width: 130, cellBuilder: (t) => Text('${t['category']}')),
-        AzureGridColumn(label: 'Priority', width: 110, cellBuilder: (t) => PlatformStatusBadge('${t['priority']}')),
-        AzureGridColumn(label: 'Status', width: 120, cellBuilder: (t) => PlatformStatusBadge('${t['status']}')),
+        CommonGridColumn(label: 'Code', width: 120, cellBuilder: (t) => Text('${t['ticket_code']}', style: GoogleFonts.jetBrainsMono(fontWeight: FontWeight.w700, fontSize: 12))),
+        CommonGridColumn(label: 'Subject', width: 260, cellBuilder: (t) => Text('${t['subject']}', style: const TextStyle(fontWeight: FontWeight.w600))),
+        CommonGridColumn(label: 'Category', width: 130, cellBuilder: (t) => Text('${t['category']}')),
+        CommonGridColumn(label: 'Priority', width: 110, cellBuilder: (t) => PlatformStatusBadge('${t['priority']}')),
+        CommonGridColumn(label: 'Status', width: 120, cellBuilder: (t) => PlatformStatusBadge('${t['status']}')),
       ],
       mobileCardBuilder: (ctx, t) => PlatformSectionCard(
         title: '${t['ticket_code']} • ${t['subject']}',
@@ -1284,23 +1284,23 @@ class _PlatformSchoolDetailScreenState
   }
 
   Widget _buildAccessHistoryTab(List<Map<String, dynamic>> accessHistory) {
-    return AzureGrid<Map<String, dynamic>>(
+    return CommonGrid<Map<String, dynamic>>(
       title: 'Audited Platform Engineer Support Sessions (${accessHistory.length})',
       items: accessHistory,
       onRefresh: _load,
       extraCommandActions: [
         PlatformPageHeader.primaryButton(
-          onPressed: () => context.go('/platform/support-sessions?school_id=${widget.schoolId}'),
+          onPressed: () => context.go('/platform/support-sessions?institute_id=${widget.instituteId}'),
           icon: Icons.admin_panel_settings_outlined,
           label: 'Request Support Session',
         ),
       ],
       columns: [
-        AzureGridColumn(label: 'Session', width: 120, cellBuilder: (h) => Text('${h['session_code']}', style: GoogleFonts.jetBrainsMono(fontWeight: FontWeight.w700))),
-        AzureGridColumn(label: 'Engineer', width: 220, cellBuilder: (h) => Text('${h['actor_name']} (${h['actor_email']})')),
-        AzureGridColumn(label: 'Reason', width: 260, cellBuilder: (h) => Text('${h['reason']}')),
-        AzureGridColumn(label: 'Started', width: 140, cellBuilder: (h) => Text('${h['started_at'] ?? '-'}'.split('T').first)),
-        AzureGridColumn(label: 'Status', width: 120, cellBuilder: (h) => PlatformStatusBadge('${h['status']}')),
+        CommonGridColumn(label: 'Session', width: 120, cellBuilder: (h) => Text('${h['session_code']}', style: GoogleFonts.jetBrainsMono(fontWeight: FontWeight.w700))),
+        CommonGridColumn(label: 'Engineer', width: 220, cellBuilder: (h) => Text('${h['actor_name']} (${h['actor_email']})')),
+        CommonGridColumn(label: 'Reason', width: 260, cellBuilder: (h) => Text('${h['reason']}')),
+        CommonGridColumn(label: 'Started', width: 140, cellBuilder: (h) => Text('${h['started_at'] ?? '-'}'.split('T').first)),
+        CommonGridColumn(label: 'Status', width: 120, cellBuilder: (h) => PlatformStatusBadge('${h['status']}')),
       ],
       mobileCardBuilder: (ctx, h) => PlatformSectionCard(
         title: '${h['session_code']} • ${h['actor_name']}',
@@ -1314,9 +1314,9 @@ class _PlatformSchoolDetailScreenState
   // --------------------------------------------------------------------------
   // TAB 9: Legal Agreements & DPDP Readiness
   // --------------------------------------------------------------------------
-  Widget _buildAgreementsTab(Map<String, dynamic> school, List<Map<String, dynamic>> agreements, Map<String, dynamic> dpdpSum, Color primary) {
-    return AzureGrid<Map<String, dynamic>>(
-      title: 'School DPDP Legal Agreements (${dpdpSum['mandatory_signed'] ?? 0}/${dpdpSum['mandatory_total'] ?? 0} Mandatory Signed)',
+  Widget _buildAgreementsTab(Map<String, dynamic> institute, List<Map<String, dynamic>> agreements, Map<String, dynamic> dpdpSum, Color primary) {
+    return CommonGrid<Map<String, dynamic>>(
+      title: 'Institute DPDP Legal Agreements (${dpdpSum['mandatory_signed'] ?? 0}/${dpdpSum['mandatory_total'] ?? 0} Mandatory Signed)',
       items: agreements,
       onRefresh: _load,
       extraCommandActions: [
@@ -1324,15 +1324,15 @@ class _PlatformSchoolDetailScreenState
         PlatformPageHeader.primaryButton(onPressed: () => context.go('/platform/compliance/agreements'), icon: Icons.gavel_rounded, label: 'Open DPDP Console'),
       ],
       columns: [
-        AzureGridColumn(label: 'Document', width: 250, cellBuilder: (a) => Text('${a['title']}', style: const TextStyle(fontWeight: FontWeight.w700))),
-        AzureGridColumn(label: 'Code', width: 170, cellBuilder: (a) => Text('${a['agreement_code'] ?? '-'}', style: GoogleFonts.jetBrainsMono(fontSize: 12))),
-        AzureGridColumn(label: 'Current Ver', width: 105, cellBuilder: (a) => _miniPill('v${a['current_version'] ?? '1.0.0'}', primary)),
-        AzureGridColumn(label: 'Accepted By', width: 210, cellBuilder: (a) => Text(a['accepted'] == true ? '${a['accepted_by_email'] ?? '-'}' : 'Awaiting School Sign-Off')),
-        AzureGridColumn(label: 'Status', width: 120, cellBuilder: (a) => PlatformStatusBadge(a['accepted'] == true ? 'verified' : 'pending')),
+        CommonGridColumn(label: 'Document', width: 250, cellBuilder: (a) => Text('${a['title']}', style: const TextStyle(fontWeight: FontWeight.w700))),
+        CommonGridColumn(label: 'Code', width: 170, cellBuilder: (a) => Text('${a['agreement_code'] ?? '-'}', style: GoogleFonts.jetBrainsMono(fontSize: 12))),
+        CommonGridColumn(label: 'Current Ver', width: 105, cellBuilder: (a) => _miniPill('v${a['current_version'] ?? '1.0.0'}', primary)),
+        CommonGridColumn(label: 'Accepted By', width: 210, cellBuilder: (a) => Text(a['accepted'] == true ? '${a['accepted_by_email'] ?? '-'}' : 'Awaiting Institute Sign-Off')),
+        CommonGridColumn(label: 'Status', width: 120, cellBuilder: (a) => PlatformStatusBadge(a['accepted'] == true ? 'verified' : 'pending')),
       ],
       mobileCardBuilder: (ctx, a) => PlatformSectionCard(
         title: '${a['title']} (v${a['current_version'] ?? '1.0.0'})',
-        subtitle: a['accepted'] == true ? 'Signed by ${a['accepted_by_email']}' : 'Pending school acceptance',
+        subtitle: a['accepted'] == true ? 'Signed by ${a['accepted_by_email']}' : 'Pending institute acceptance',
         trailing: [PlatformStatusBadge(a['accepted'] == true ? 'verified' : 'pending')],
         child: const SizedBox.shrink(),
       ),
@@ -1342,7 +1342,7 @@ class _PlatformSchoolDetailScreenState
   // --------------------------------------------------------------------------
   // TAB 10: Backups & DPDP Data Requests
   // --------------------------------------------------------------------------
-  Widget _buildDataManagementTab(String schoolName, Map<String, dynamic> dataMgmt) {
+  Widget _buildDataManagementTab(String instituteName, Map<String, dynamic> dataMgmt) {
     final backups = _mapList(dataMgmt['backups']);
     final deletions = _mapList(dataMgmt['deletion_requests']);
     final accessReqs = _mapList(dataMgmt['access_requests']);
@@ -1351,11 +1351,11 @@ class _PlatformSchoolDetailScreenState
       child: Column(
         children: [
           PlatformSectionCard(
-            title: 'Backups & DPDP Data Lifecycle • $schoolName',
+            title: 'Backups & DPDP Data Lifecycle • $instituteName',
             subtitle: 'Recent Backups: ${backups.length} • Data Access Requests: ${accessReqs.length} • Erasure Queue: ${deletions.length}',
             trailing: [
               PlatformPageHeader.secondaryButton(context: context, onPressed: () => context.go('/platform/data-management/deletions'), icon: Icons.delete_sweep_outlined, label: 'Erasure Workflows'),
-              PlatformPageHeader.primaryButton(onPressed: () => _triggerSchoolBackup(schoolName), icon: Icons.backup_rounded, label: 'Run Tenant Backup'),
+              PlatformPageHeader.primaryButton(onPressed: () => _triggerInstituteBackup(instituteName), icon: Icons.backup_rounded, label: 'Run Tenant Backup'),
             ],
             child: backups.isEmpty
                 ? const Text('No tenant-specific backups logged yet. Click "Run Tenant Backup" to trigger an on-demand snapshot.')
@@ -1373,7 +1373,7 @@ class _PlatformSchoolDetailScreenState
           PlatformSectionCard(
             title: 'DPDP Access & Erasure Requests (${accessReqs.length + deletions.length})',
             child: (accessReqs.isEmpty && deletions.isEmpty)
-                ? const Text('No data access or erasure requests open for this school.')
+                ? const Text('No data access or erasure requests open for this institute.')
                 : Column(
                     children: [
                       ...accessReqs.map((ar) => ListTile(dense: true, contentPadding: EdgeInsets.zero, title: Text('DSAR • ${ar['request_code']} (${ar['subject_email']})'), trailing: PlatformStatusBadge('${ar['status']}'))),

@@ -403,8 +403,8 @@ async def list_master_api_logs(
 @router.get("/public/overview")
 async def get_public_overview():
     cfg = await exec_one("SELECT system_title, company_name, support_email, primary_color FROM public.system_config WHERE id = 'global';")
-    counts = await exec_one("SELECT COUNT(*) FILTER (WHERE deleted_at IS NULL AND status IN ('active','trial')) AS partners, COALESCE(SUM(schools_count_reported) FILTER (WHERE deleted_at IS NULL), 0) AS schools FROM public.master_partners;")
-    plans = await exec_sql("SELECT code, name, description, monthly_fee, max_schools, features FROM public.partner_plans WHERE is_active = TRUE ORDER BY monthly_fee;")
+    counts = await exec_one("SELECT COUNT(*) FILTER (WHERE deleted_at IS NULL AND status IN ('active','trial')) AS partners, COALESCE(SUM(institutes_count_reported) FILTER (WHERE deleted_at IS NULL), 0) AS institutes FROM public.master_partners;")
+    plans = await exec_sql("SELECT code, name, description, monthly_fee, max_institutes, features FROM public.partner_plans WHERE is_active = TRUE ORDER BY monthly_fee;")
     return {"success": True, "data": {"config": cfg or {}, "stats": counts or {}, "plans": plans}}
 
 
@@ -416,7 +416,7 @@ async def submit_public_contact(body: PublicContactRequest):
     row = await exec_one(
         """
         INSERT INTO public.contact_queries (
-            school_id, reference_number, full_name, email, mobile_number,
+            institute_id, reference_number, full_name, email, mobile_number,
             subject, message, form_type, category_code, source_channel, status, metadata
         )
         VALUES ('00000000-0000-0000-0000-000000000001'::uuid, %s, %s, %s, %s, %s, %s, %s, %s, 'website', 'new', %s::jsonb)
@@ -450,7 +450,7 @@ async def public_live_chat(body: PublicLiveChatRequest):
         meta = json.dumps({"visitor_name": body.visitor_name, "visitor_email": body.visitor_email})
         vis = await exec_one(
             """
-            INSERT INTO public.live_chat_visitors (school_id, session_token, anonymous_code, full_name, email)
+            INSERT INTO public.live_chat_visitors (institute_id, session_token, anonymous_code, full_name, email)
             VALUES (%s::uuid, %s, %s, %s, %s)
             RETURNING id::text;
             """,
@@ -458,7 +458,7 @@ async def public_live_chat(body: PublicLiveChatRequest):
         )
         conv = await exec_one(
             """
-            INSERT INTO public.live_chat_conversations (school_id, visitor_id, reference_number, mode, status, source_channel, metadata)
+            INSERT INTO public.live_chat_conversations (institute_id, visitor_id, reference_number, mode, status, source_channel, metadata)
             VALUES (%s::uuid, %s::uuid, %s, 'ai', 'open', 'website_widget', %s::jsonb)
             RETURNING id::text;
             """,
@@ -466,7 +466,7 @@ async def public_live_chat(body: PublicLiveChatRequest):
         )
         cid = conv["id"]
     await exec_sql(
-        "INSERT INTO public.live_chat_messages (conversation_id, school_id, sender_type, sender_name, body_text) VALUES (%s::uuid, %s::uuid, 'visitor', %s, %s);",
+        "INSERT INTO public.live_chat_messages (conversation_id, institute_id, sender_type, sender_name, body_text) VALUES (%s::uuid, %s::uuid, 'visitor', %s, %s);",
         (cid, hq_id, body.visitor_name, body.message.strip()),
         fetch=False,
     )
@@ -476,7 +476,7 @@ async def public_live_chat(body: PublicLiveChatRequest):
         "Leave your work email or visit our Partner Onboarding form and our team will reach out shortly."
     )
     msg = await exec_one(
-        "INSERT INTO public.live_chat_messages (conversation_id, school_id, sender_type, sender_name, body_text) VALUES (%s::uuid, %s::uuid, 'ai', 'Shami AI Concierge', %s) RETURNING id::text, body_text AS content, created_at;",
+        "INSERT INTO public.live_chat_messages (conversation_id, institute_id, sender_type, sender_name, body_text) VALUES (%s::uuid, %s::uuid, 'ai', 'Shami AI Concierge', %s) RETURNING id::text, body_text AS content, created_at;",
         (cid, hq_id, ai_reply),
     )
     return {"success": True, "data": {"conversation_id": cid, "reply": msg}}

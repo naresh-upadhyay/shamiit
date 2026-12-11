@@ -9,10 +9,10 @@ import 'package:url_launcher/url_launcher.dart';
 import '../platform_providers.dart';
 
 
-/// Centralized Multi-School Custom Domain & Dynamic DNS Control Plane (`/platform/domains`).
+/// Centralized Multi-Institute Custom Domain & Dynamic DNS Control Plane (`/platform/domains`).
 class PlatformDomainsScreen extends ConsumerStatefulWidget {
-  final String? preselectedSchoolId;
-  const PlatformDomainsScreen({super.key, this.preselectedSchoolId});
+  final String? preselectedInstituteId;
+  const PlatformDomainsScreen({super.key, this.preselectedInstituteId});
 
   @override
   ConsumerState<PlatformDomainsScreen> createState() =>
@@ -25,21 +25,21 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
   bool _provisioningSsl = false;
   Map<String, dynamic> _hostingInfo = {};
   Map<String, dynamic> _stats = {};
-  List<Map<String, dynamic>> _schools = [];
+  List<Map<String, dynamic>> _institutes = [];
   List<Map<String, dynamic>> _domains = [];
   Map<String, dynamic>? _selected;
 
   String _search = '';
   String _statusFilter = 'all';
-  String _schoolFilter = 'all';
+  String _instituteFilter = 'all';
   final TextEditingController _searchCtrl = TextEditingController();
 
   @override
   void initState() {
     super.initState();
-    if (widget.preselectedSchoolId != null &&
-        widget.preselectedSchoolId!.isNotEmpty) {
-      _schoolFilter = widget.preselectedSchoolId!;
+    if (widget.preselectedInstituteId != null &&
+        widget.preselectedInstituteId!.isNotEmpty) {
+      _instituteFilter = widget.preselectedInstituteId!;
     }
     _load();
   }
@@ -56,7 +56,7 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
       final res = await ApiService().get(
         '/platform/domains',
         query: {
-          if (_schoolFilter != 'all') 'school_id': _schoolFilter,
+          if (_instituteFilter != 'all') 'institute_id': _instituteFilter,
           if (_statusFilter != 'all') 'status': _statusFilter,
           if (_search.trim().isNotEmpty) 'search': _search.trim(),
         },
@@ -68,7 +68,7 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
             .whereType<Map>()
             .map((e) => Map<String, dynamic>.from(e))
             .toList();
-        final schoolsList = ((d['partners'] ?? d['schools']) as List<dynamic>? ?? [])
+        final institutesList = ((d['partners'] ?? d['institutes']) as List<dynamic>? ?? [])
             .whereType<Map>()
             .map((e) => Map<String, dynamic>.from(e))
             .toList();
@@ -87,7 +87,7 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
             _hostingInfo =
                 Map<String, dynamic>.from(d['hosting_info'] as Map? ?? {});
             _stats = Map<String, dynamic>.from(d['stats'] as Map? ?? {});
-            _schools = schoolsList;
+            _institutes = institutesList;
             _domains = list;
             _selected = nextSel;
             _loading = false;
@@ -216,7 +216,7 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
       context,
       title: 'Remove Partner Domain',
       message:
-          'Unbind "$dom" from ${item['company_name'] ?? item['school_name']}? Partner users will no longer be able to access or sign in through $dom.',
+          'Unbind "$dom" from ${item['company_name'] ?? item['institute_name']}? Partner users will no longer be able to access or sign in through $dom.',
       confirmLabel: 'Remove Domain',
       confirmColor: const Color(0xFFEF4444),
     );
@@ -266,16 +266,16 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
   }
 
   Future<void> _showBindDialog({Map<String, dynamic>? existing}) async {
-    if (_schools.isEmpty) {
+    if (_institutes.isEmpty) {
       showPlatformToast(context, 'No active partners available.', isError: true);
       return;
     }
-    String selectedSchoolId = existing?['partner_id']?.toString() ??
-        existing?['school_id']?.toString() ??
-        (_schoolFilter != 'all' &&
-                _schools.any((s) => s['id']?.toString() == _schoolFilter)
-            ? _schoolFilter
-            : _schools.first['id'].toString());
+    String selectedInstituteId = existing?['partner_id']?.toString() ??
+        existing?['institute_id']?.toString() ??
+        (_instituteFilter != 'all' &&
+                _institutes.any((s) => s['id']?.toString() == _instituteFilter)
+            ? _instituteFilter
+            : _institutes.first['id'].toString());
     final domainCtrl =
         TextEditingController(text: existing?['domain']?.toString() ?? '');
     String portalType = existing?['portal_type']?.toString() ?? 'partner';
@@ -304,17 +304,17 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
                   children: [
                     if (!isEdit)
                       AppSearchableDropdownFormField<String>.fromMenuItems(
-                        value: selectedSchoolId,
+                        value: selectedInstituteId,
                         labelText: 'Select Partner Organization',
-                        items: _schools
+                        items: _institutes
                             .map((s) => DropdownMenuItem<String>(
                                   value: s['id'].toString(),
                                   child: Text(
-                                      '${s['company_name'] ?? s['name']} (${s['partner_code'] ?? s['school_code'] ?? ''})'),
+                                      '${s['company_name'] ?? s['name']} (${s['partner_code'] ?? s['institute_code'] ?? ''})'),
                                 ))
                             .toList(),
                         onChanged: (v) {
-                          if (v != null) setS(() => selectedSchoolId = v);
+                          if (v != null) setS(() => selectedInstituteId = v);
                         },
                       ),
                     const SizedBox(height: 14),
@@ -342,7 +342,7 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
                               DropdownMenuItem(
                                   value: 'partner',
                                   child: Text(
-                                      'White-Label Partner Portal (Manages Multiple Schools)')),
+                                      'White-Label Partner Portal (Manages Multiple Institutes)')),
                               DropdownMenuItem(
                                   value: 'admin',
                                   child: Text('Direct Enterprise Console Alias')),
@@ -410,7 +410,7 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
                             );
                           } else {
                             res = await ApiService().post('/platform/domains', {
-                              'school_id': selectedSchoolId,
+                              'institute_id': selectedInstituteId,
                               'domain': rawDom,
                               'portal_type': portalType,
                               'is_primary': isPrimary,
@@ -552,7 +552,7 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
                 ),
                 PlatformKpiCard(
                   label: 'Partners Connected',
-                  value: '${_stats['partners_with_domains'] ?? _stats['schools_with_domains'] ?? 0}',
+                  value: '${_stats['partners_with_domains'] ?? _stats['institutes_with_domains'] ?? 0}',
                   icon: Icons.apartment_rounded,
                   color: const Color(0xFF8B5CF6),
                 ),
@@ -648,7 +648,7 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
 
     return SizedBox(
       height: 520,
-      child: AzureGrid<Map<String, dynamic>>(
+      child: CommonGrid<Map<String, dynamic>>(
         title: 'Registered Partner Domains (${_domains.length})',
         items: _domains,
       itemKey: (d) => '${d['id'] ?? d['domain']}',
@@ -657,26 +657,26 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
       onRefresh: _load,
       onRowTap: (item) => setState(() => _selected = item),
       searchMatcher: (item) =>
-          '${item['domain']} ${item['company_name'] ?? item['school_name'] ?? ''} ${item['dns_status']} ${item['portal_type']}',
+          '${item['domain']} ${item['company_name'] ?? item['institute_name'] ?? ''} ${item['dns_status']} ${item['portal_type']}',
       extraCommandFilters: [
         SizedBox(
           width: 210,
           child: AppSearchableDropdownFormField<String>.fromMenuItems(
-            value: _schools.any((s) => s['id']?.toString() == _schoolFilter)
-                ? _schoolFilter
+            value: _institutes.any((s) => s['id']?.toString() == _instituteFilter)
+                ? _instituteFilter
                 : 'all',
             labelText: 'Partner Filter',
             items: [
               const DropdownMenuItem(
                   value: 'all', child: Text('All Partners')),
-              ..._schools.map((s) => DropdownMenuItem(
+              ..._institutes.map((s) => DropdownMenuItem(
                     value: s['id'].toString(),
                     child: Text((s['company_name'] ?? s['name'])?.toString() ?? 'Partner'),
                   )),
             ],
             onChanged: (v) {
               if (v != null) {
-                setState(() => _schoolFilter = v);
+                setState(() => _instituteFilter = v);
                 _load();
               }
             },
@@ -684,7 +684,7 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
         ),
       ],
       filters: [
-        AzureGridFilter<Map<String, dynamic>>(
+        CommonGridFilter<Map<String, dynamic>>(
           label: 'DNS Status',
           options: dnsStatusOpts.isNotEmpty
               ? dnsStatusOpts.map((e) => e.code).toList()
@@ -693,7 +693,7 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
               '${d['dns_status'] ?? 'pending'}'.toLowerCase() == opt.toLowerCase(),
         ),
         if (portalTypeOpts.isNotEmpty)
-          AzureGridFilter<Map<String, dynamic>>(
+          CommonGridFilter<Map<String, dynamic>>(
             label: 'Portal Type',
             options: portalTypeOpts.map((e) => e.code).toList(),
             filterFn: (d, opt) =>
@@ -743,14 +743,14 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
         ),
       ],
       columns: [
-        AzureGridColumn(
+        CommonGridColumn(
           label: 'Domain Hostname',
           width: 220,
           compare: (a, b) => '${a['domain']}'.compareTo('${b['domain']}'),
           cellBuilder: (item) {
             final isSel = _selected?['id']?.toString() == item['id']?.toString();
             final dom = item['domain']?.toString() ?? '';
-            final schoolName = (item['company_name'] ?? item['school_name'] ?? '').toString();
+            final instituteName = (item['company_name'] ?? item['institute_name'] ?? '').toString();
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisAlignment: MainAxisAlignment.center,
@@ -766,7 +766,7 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
                   ),
                 ),
                 Text(
-                  schoolName,
+                  instituteName,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: GoogleFonts.dmSans(fontSize: 11, color: const Color(0xFF64748B)),
@@ -775,7 +775,7 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
             );
           },
         ),
-        AzureGridColumn(
+        CommonGridColumn(
           label: 'Portal',
           width: 95,
           cellBuilder: (item) {
@@ -794,12 +794,12 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
             );
           },
         ),
-        AzureGridColumn(
+        CommonGridColumn(
           label: 'DNS',
           width: 110,
           cellBuilder: (item) => PlatformStatusBadge('${item['dns_status'] ?? 'pending'}'),
         ),
-        AzureGridColumn(
+        CommonGridColumn(
           label: 'HTTPS / SSL',
           width: 105,
           cellBuilder: (item) {
@@ -823,7 +823,7 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
             );
           },
         ),
-        AzureGridColumn(
+        CommonGridColumn(
           label: 'Actions',
           width: 185,
           cellBuilder: (item) => Row(
@@ -862,13 +862,13 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
       ],
       mobileCardBuilder: (mCtx, item) {
         final dom = item['domain']?.toString() ?? '';
-        final schoolName = (item['company_name'] ?? item['school_name'] ?? '').toString();
+        final instituteName = (item['company_name'] ?? item['institute_name'] ?? '').toString();
         final dnsStatus = item['dns_status']?.toString() ?? 'pending';
         return Card(
           margin: const EdgeInsets.only(bottom: 8),
           child: ListTile(
             title: Text(dom, maxLines: 1, overflow: TextOverflow.ellipsis, style: GoogleFonts.outfit(fontWeight: FontWeight.w700)),
-            subtitle: Text(schoolName, maxLines: 1, overflow: TextOverflow.ellipsis),
+            subtitle: Text(instituteName, maxLines: 1, overflow: TextOverflow.ellipsis),
             trailing: PlatformStatusBadge(dnsStatus),
             onTap: () => setState(() => _selected = item),
           ),
@@ -917,7 +917,7 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
     final resolvedIps = (sel['last_resolved_ips'] as List<dynamic>? ?? [])
         .map((e) => e.toString())
         .toList();
-    final schoolId = sel['school_id']?.toString() ?? '';
+    final instituteId = sel['institute_id']?.toString() ?? '';
 
     final bool isVerified = dnsStatus == 'verified';
     final Color bannerColor = isVerified
@@ -928,12 +928,12 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
 
     return PlatformSectionCard(
       title: dom,
-      subtitle: 'Partner Portal • Bound to ${sel['company_name'] ?? sel['school_name'] ?? 'Partner'}',
+      subtitle: 'Partner Portal • Bound to ${sel['company_name'] ?? sel['institute_name'] ?? 'Partner'}',
       trailing: [
         OutlinedButton.icon(
-          onPressed: schoolId.isEmpty
+          onPressed: instituteId.isEmpty
               ? null
-              : () => context.go('/platform/schools/$schoolId'),
+              : () => context.go('/platform/institutes/$instituteId'),
           icon: const Icon(Icons.open_in_new_rounded, size: 15),
           label: const Text('Partner 360'),
         ),
@@ -1075,7 +1075,7 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
                 style: GoogleFonts.dmSans(
                     fontWeight: FontWeight.w600, fontSize: 13)),
             subtitle: Text(
-              'Only Partner Admins belonging to ${sel['company_name'] ?? sel['school_name']} can sign in via $dom',
+              'Only Partner Admins belonging to ${sel['company_name'] ?? sel['institute_name']} can sign in via $dom',
               style: GoogleFonts.dmSans(fontSize: 11.5),
             ),
           ),

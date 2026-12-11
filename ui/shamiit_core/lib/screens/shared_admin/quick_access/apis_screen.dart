@@ -94,7 +94,7 @@ class _ApisScreenState extends State<ApisScreen> {
     }
     setState(() => _isBulkProcessing = true);
     try {
-      await ApiService().post('/admin/schools/gateway/configs/bulk-action', {
+      await ApiService().post('/admin/institutes/gateway/configs/bulk-action', {
         'path_prefixes': _selectedPrefixes.toList(),
         'action': action,
       });
@@ -140,7 +140,7 @@ class _ApisScreenState extends State<ApisScreen> {
     if (ok != true) return;
     try {
       final clean = prefix.startsWith('/') ? prefix.substring(1) : prefix;
-      await ApiService().delete('/admin/schools/gateway/configs/$clean');
+      await ApiService().delete('/admin/institutes/gateway/configs/$clean');
       if (!mounted) return;
       _selectedPrefixes.remove(prefix);
       ScaffoldMessenger.of(context).showSnackBar(
@@ -161,7 +161,7 @@ class _ApisScreenState extends State<ApisScreen> {
       _isLoading = true;
     });
     try {
-      final res = await ApiService().get('/admin/schools/gateway/stats', useCache: false);
+      final res = await ApiService().get('/admin/institutes/gateway/stats', useCache: false);
       if (res['success'] == true) {
         final data = res['data'] as Map<String, dynamic>? ?? {};
         setState(() {
@@ -1950,7 +1950,7 @@ class _ApisScreenState extends State<ApisScreen> {
                                   'category': category,
                                   'is_active': true
                                 };
-                                final res = await ApiService().post('/admin/schools/gateway/configs', payload);
+                                final res = await ApiService().post('/admin/institutes/gateway/configs', payload);
                                 if (res['success'] == true) {
                                   ScaffoldMessenger.of(context).showSnackBar(
                                     SnackBar(content: Text("API mapping ${prefixController.text} successfully created!")),
@@ -2179,7 +2179,7 @@ class _ApisScreenState extends State<ApisScreen> {
                                   'category': category,
                                   'is_active': isActive
                                 };
-                                final res = await ApiService().put('/admin/schools/gateway/configs/$urlPath', payload);
+                                final res = await ApiService().put('/admin/institutes/gateway/configs/$urlPath', payload);
                                 if (res['success'] == true) {
                                   ScaffoldMessenger.of(context).showSnackBar(
                                     const SnackBar(content: Text('API Gateway configuration updated successfully!')),
@@ -2397,7 +2397,7 @@ class _ApisScreenState extends State<ApisScreen> {
                                   'status_code': statusCode,
                                   'method': 'GET'
                                 };
-                                final res = await ApiService().post('/admin/schools/gateway/simulate-traffic', payload);
+                                final res = await ApiService().post('/admin/institutes/gateway/simulate-traffic', payload);
                                 if (res['success'] == true) {
                                   ScaffoldMessenger.of(context).showSnackBar(
                                     SnackBar(content: Text("Successfully generated $count simulated requests!")),

@@ -14,14 +14,14 @@ ROLE_TOOLS = {
 }
 
 
-def get_all_tools(school_id: str) -> list:
+def get_all_tools(institute_id: str) -> list:
     return [
-        *get_rag_tools(school_id),
-        *get_erp_enterprise_tools(school_id),
+        *get_rag_tools(institute_id),
+        *get_erp_enterprise_tools(institute_id),
     ]
 
 
-def filter_tools_by_role(tools: list, role: str, school_id: str, query: str = "") -> list:
+def filter_tools_by_role(tools: list, role: str, institute_id: str, query: str = "") -> list:
     raw_role = (role or "guest").lower().strip().replace("-", "_").replace(" ", "_")
     allowed = ROLE_TOOLS.get(raw_role) or ROLE_TOOLS.get("admin") or ["*"]
     if "*" in allowed:

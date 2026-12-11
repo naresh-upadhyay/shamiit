@@ -47,7 +47,7 @@ class _SupportTabState extends ConsumerState<SupportTab> {
       'subject' => 2,
       'priority' => 3,
       'requested_by' => 4,
-      'school_name' => isPlat ? 5 : null,
+      'institute_name' => isPlat ? 5 : null,
       'status' => isPlat ? 6 : 5,
       'updated_at' => isPlat ? 7 : 6,
       _ => null,
@@ -67,7 +67,7 @@ class _SupportTabState extends ConsumerState<SupportTab> {
     _fetchTickets();
   }
 
-  List<dynamic> _schools = [];
+  List<dynamic> _institutes = [];
   List<dynamic> _users = [];
   bool _isWideScreen = false;
 
@@ -80,7 +80,7 @@ class _SupportTabState extends ConsumerState<SupportTab> {
   final _createDescriptionController = TextEditingController();
   String _createCategory = 'Login / Access';
   String _createPriority = 'Low';
-  String? _createSchoolId;
+  String? _createInstituteId;
   String? _createRequestedById;
 
   final List<String> _defaultCategories = [
@@ -144,25 +144,25 @@ class _SupportTabState extends ConsumerState<SupportTab> {
 
   Future<void> _fetchInitialData() async {
     final user = _currentActor;
-    final sid = user?['school_id']?.toString();
+    final sid = user?['institute_id']?.toString();
     if (!ApiService.isPlatformMode && sid != null && sid.isNotEmpty) {
       _selectedInstitution = sid;
-      _createSchoolId = sid;
-      _schools = [
+      _createInstituteId = sid;
+      _institutes = [
         {
           'id': sid,
-          'name': user?['school_name']?.toString() ?? 'My Institute',
+          'name': user?['institute_name']?.toString() ?? 'My Institute',
         }
       ];
       await _fetchUsers();
     } else {
       await Future.wait([
-        _fetchSchools(),
+        _fetchInstitutes(),
         _fetchUsers(),
         _fetchLookupCatalog(),
       ]);
-      if (_schools.isNotEmpty) {
-        _createSchoolId = _schools.first['id'].toString();
+      if (_institutes.isNotEmpty) {
+        _createInstituteId = _institutes.first['id'].toString();
       }
     }
     final actorId = user?['id']?.toString();
@@ -213,14 +213,14 @@ class _SupportTabState extends ConsumerState<SupportTab> {
     });
   }
 
-  Future<void> _fetchSchools() async {
+  Future<void> _fetchInstitutes() async {
     try {
-      final path = ApiService.isPlatformMode ? '/platform/partners?page_size=200' : '/admin/schools';
+      final path = ApiService.isPlatformMode ? '/platform/partners?page_size=200' : '/admin/institutes';
       final res = await ApiService().get(path, useCache: false);
       if (res['success'] == true) {
-        final rawList = (res['data']?['items'] ?? res['data']?['schools']) as List<dynamic>? ?? [];
+        final rawList = (res['data']?['items'] ?? res['data']?['institutes']) as List<dynamic>? ?? [];
         setState(() {
-          _schools = rawList;
+          _institutes = rawList;
         });
       }
     } catch (e) {
@@ -265,7 +265,7 @@ class _SupportTabState extends ConsumerState<SupportTab> {
         queryParams['category'] = _selectedCategory;
       }
       if (_selectedInstitution != "All Institutions") {
-        queryParams['school_id'] = _selectedInstitution;
+        queryParams['institute_id'] = _selectedInstitution;
       }
       if (_searchQuery.isNotEmpty) {
         queryParams['search'] = _searchQuery;
@@ -894,7 +894,7 @@ class _SupportTabState extends ConsumerState<SupportTab> {
                 if (ApiService.isPlatformMode) ...[
                   _buildDropdownFilter(
                     _selectedInstitution,
-                    ["All Institutions", ..._schools.map((s) => s['id'].toString())],
+                    ["All Institutions", ..._institutes.map((s) => s['id'].toString())],
                     (val) {
                       setState(() {
                         _selectedInstitution = val!;
@@ -908,7 +908,7 @@ class _SupportTabState extends ConsumerState<SupportTab> {
                       if (val == "All Institutions") {
                         return ApiService.isPlatformMode ? "All Partners" : val;
                       }
-                      final sch = _schools.firstWhere((s) => s['id'] == val, orElse: () => null);
+                      final sch = _institutes.firstWhere((s) => s['id'] == val, orElse: () => null);
                       return sch != null ? (sch['company_name'] ?? sch['name']).toString() : val;
                     },
                   ),
@@ -1070,7 +1070,7 @@ class _SupportTabState extends ConsumerState<SupportTab> {
                       if (ApiService.isPlatformMode)
                         DataColumn(
                           label: Text('Partner Org', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: isDark ? Colors.white70 : const Color(0xFF0F172A))),
-                          onSort: (_, asc) => _onSortTickets('school_name', asc),
+                          onSort: (_, asc) => _onSortTickets('institute_name', asc),
                         ),
                       DataColumn(
                         label: Text('Status', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: isDark ? Colors.white70 : const Color(0xFF0F172A))),
@@ -1087,7 +1087,7 @@ class _SupportTabState extends ConsumerState<SupportTab> {
                       final isChecked = _selectedTicketIds.contains(ticketIdStr);
                       final isSelected = _selectedTicket?['id'] == ticket['id'];
                       final reqUser = ticket['requested_by'] ?? {};
-                      final school = ticket['school'] ?? {};
+                      final institute = ticket['institute'] ?? {};
 
                       final String updatedOnRaw = ticket['updated_at'] ?? ticket['created_at'] ?? '';
                       final String formattedDate = updatedOnRaw.isNotEmpty
@@ -1212,7 +1212,7 @@ class _SupportTabState extends ConsumerState<SupportTab> {
                               Container(
                                 constraints: const BoxConstraints(minWidth: 150, maxWidth: 180),
                                 child: Text(
-                                  school['name'] ?? 'Global System',
+                                  institute['name'] ?? 'Global System',
                                   style: TextStyle(color: isDark ? Colors.white60 : const Color(0xFF0F172A), fontSize: 11),
                                   maxLines: 2,
                                   overflow: TextOverflow.ellipsis,
@@ -1335,7 +1335,7 @@ class _SupportTabState extends ConsumerState<SupportTab> {
     }
 
     final reqUser = _selectedTicket['requested_by'] ?? {};
-    final school = _selectedTicket['school'] ?? {};
+    final institute = _selectedTicket['institute'] ?? {};
     final assignedUser = _selectedTicket['assigned_to'];
 
     return Column(
@@ -1417,7 +1417,7 @@ class _SupportTabState extends ConsumerState<SupportTab> {
           child: Column(
             children: [
               _buildDetailAttributeRow("Requested By", reqUser['full_name'] ?? 'Unknown User', isDark),
-              _buildDetailAttributeRow("Institution", school['name'] ?? 'Global System', isDark),
+              _buildDetailAttributeRow("Institution", institute['name'] ?? 'Global System', isDark),
               _buildDetailAttributeRowWidget(
                 "Category",
                 Builder(
@@ -2007,20 +2007,20 @@ class _SupportTabState extends ConsumerState<SupportTab> {
           }, theme, isDark),
           const SizedBox(height: 16),
 
-          if (_schools.isNotEmpty)
+          if (_institutes.isNotEmpty)
             _buildDialogDropdown(
               ApiService.isPlatformMode ? "Partner Organization" : "Institution",
-              _createSchoolId ?? _schools.first['id'].toString(),
-              _schools.map((s) => s['id'].toString()).toList(),
+              _createInstituteId ?? _institutes.first['id'].toString(),
+              _institutes.map((s) => s['id'].toString()).toList(),
               (val) {
                 setState(() {
-                  _createSchoolId = val!;
+                  _createInstituteId = val!;
                 });
               },
               theme,
               isDark,
               displayMapper: (id) {
-                final match = _schools.firstWhere((s) => s['id'].toString() == id, orElse: () => null);
+                final match = _institutes.firstWhere((s) => s['id'].toString() == id, orElse: () => null);
                 return match != null ? (match['company_name'] ?? match['name']).toString() : id;
               },
             ),
@@ -2082,8 +2082,8 @@ class _SupportTabState extends ConsumerState<SupportTab> {
                       'description': _createDescriptionController.text.trim(),
                       'category': _createCategory,
                       'priority': _createPriority,
-                      if (_createSchoolId != null || _schools.isNotEmpty)
-                        'school_id': _createSchoolId ?? _schools.first['id'].toString(),
+                      if (_createInstituteId != null || _institutes.isNotEmpty)
+                        'institute_id': _createInstituteId ?? _institutes.first['id'].toString(),
                       if (_createRequestedById != null ||
                           _users.isNotEmpty ||
                           _currentActor?['id'] != null)

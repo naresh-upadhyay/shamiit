@@ -1498,7 +1498,7 @@ class _ContactQueriesScreenState extends ConsumerState<ContactQueriesScreen> {
                   Icons.email_outlined,
                   'Contact Email',
                   _publishedConfig['contact_email']?.toString() ??
-                      'support@schoolerp.com'),
+                      'support@instituteerp.com'),
               _cfgItem(
                   Icons.phone_outlined,
                   'Phone Number',

@@ -159,8 +159,8 @@ class _PlatformAnalyticsScreenState
     final cohorts = _mapList(_data['cohort_conversion']);
     final adoption = _mapList(_data['feature_adoption']);
     final failures = _mapList(_data['payment_failures']);
-    final storageTop = _mapList(_data['storage_top_schools']);
-    final topSchools = _mapList(_data['top_schools_by_usage']);
+    final storageTop = _mapList(_data['storage_top_institutes']);
+    final topInstitutes = _mapList(_data['top_institutes_by_usage']);
 
     return SingleChildScrollView(
       padding: const EdgeInsets.all(20),
@@ -171,7 +171,7 @@ class _PlatformAnalyticsScreenState
             eyebrow: 'COMPANY & PARTNER SAAS ANALYTICS',
             title: 'Partner Growth & Revenue Intelligence',
             subtitle:
-                'Unified executive view of SHAMIIT recurring revenue, partner cohorts, managed school rollups, module entitlements & billing health.',
+                'Unified executive view of SHAMIIT recurring revenue, partner cohorts, managed institute rollups, module entitlements & billing health.',
             icon: Icons.trending_up_rounded,
             isLoading: _loading,
             onRefresh: _load,
@@ -220,7 +220,7 @@ class _PlatformAnalyticsScreenState
               const PlatformTabItem('Cohorts & Retention',
                   icon: Icons.grid_view_rounded),
               PlatformTabItem(
-                'Partners & Billing Risk (${topSchools.length})',
+                'Partners & Billing Risk (${topInstitutes.length})',
                 icon: Icons.apartment_rounded,
               ),
             ],
@@ -260,8 +260,8 @@ class _PlatformAnalyticsScreenState
                       isDark,
                     );
                   case 3:
-                    return _buildSchoolsAndRiskTab(
-                      topSchools,
+                    return _buildInstitutesAndRiskTab(
+                      topInstitutes,
                       failures,
                       primary,
                       isDark,
@@ -294,10 +294,10 @@ class _PlatformAnalyticsScreenState
     final mrr = (kpis['mrr_inr'] as num?) ?? 0;
     final arr = (kpis['arr_inr'] as num?) ?? 0;
     final arpu = (kpis['arpu_inr'] as num?) ?? 0;
-    final activeSchools =
-        (kpis['active_schools'] as num?) ?? (lifecycle['active'] as num?) ?? 0;
-    final trialSchools =
-        (kpis['trial_schools'] as num?) ?? (lifecycle['trial'] as num?) ?? 0;
+    final activeInstitutes =
+        (kpis['active_institutes'] as num?) ?? (lifecycle['active'] as num?) ?? 0;
+    final trialInstitutes =
+        (kpis['trial_institutes'] as num?) ?? (lifecycle['trial'] as num?) ?? 0;
     final riskCount = ((lifecycle['grace_period'] as num?) ?? 0) +
         ((lifecycle['suspended'] as num?) ?? 0);
 
@@ -312,13 +312,13 @@ class _PlatformAnalyticsScreenState
       PlatformKpiCard(
         label: 'Avg / Paying Partner',
         value: formatInr(arpu),
-        sublabel: '$activeSchools active paying partners',
+        sublabel: '$activeInstitutes active paying partners',
         icon: Icons.analytics_outlined,
         color: const Color(0xFF3B82F6),
       ),
       PlatformKpiCard(
         label: 'Paying vs Trial',
-        value: '$activeSchools / $trialSchools',
+        value: '$activeInstitutes / $trialInstitutes',
         sublabel: '${kpis['trial_conversion_pct'] ?? 0}% paid conversion',
         icon: Icons.hourglass_top_rounded,
         color: const Color(0xFF0EA5E9),
@@ -386,7 +386,7 @@ class _PlatformAnalyticsScreenState
           options: const [
             ('mrr_run_rate', 'MRR Run-Rate'),
             ('collected_revenue', 'Collected Cash'),
-            ('total_schools', 'Partners'),
+            ('total_institutes', 'Partners'),
             ('students', 'Managed Students'),
           ],
           onMetricChanged: (v) => setState(() => _chartMetric = v),
@@ -899,7 +899,7 @@ class _PlatformAnalyticsScreenState
                 '${a['category'] ?? 'general'}'.toLowerCase() ==
                 _moduleCategory)
             .toList();
-    final totalSchools = (kpis['total_schools'] as num?)?.toInt() ?? 1;
+    final totalInstitutes = (kpis['total_institutes'] as num?)?.toInt() ?? 1;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -918,10 +918,10 @@ class _PlatformAnalyticsScreenState
                 color: primary,
               ),
               PlatformKpiCard(
-                label: 'Total School Campuses',
-                value: '${kpis['total_schools'] ?? 0}',
+                label: 'Total Institute Campuses',
+                value: '${kpis['total_institutes'] ?? 0}',
                 sublabel:
-                    '${kpis['active_schools'] ?? 0} paid • ${kpis['trial_schools'] ?? 0} trial',
+                    '${kpis['active_institutes'] ?? 0} paid • ${kpis['trial_institutes'] ?? 0} trial',
                 icon: Icons.apartment_rounded,
                 color: const Color(0xFF3B82F6),
               ),
@@ -961,8 +961,8 @@ class _PlatformAnalyticsScreenState
           options: const [
             ('students', 'Students'),
             ('teachers', 'Teachers'),
-            ('total_schools', 'Total Schools'),
-            ('new_schools', 'New Signups / Mo'),
+            ('total_institutes', 'Total Institutes'),
+            ('new_institutes', 'New Signups / Mo'),
           ],
           onMetricChanged: (v) => setState(() => _usageChartMetric = v),
           primary: primary,
@@ -975,7 +975,7 @@ class _PlatformAnalyticsScreenState
               title:
                   'Module Entitlement & Feature Adoption (${filteredAdoption.length})',
               subtitle:
-                  'Share of schools with each module enabled via plan or override',
+                  'Share of institutes with each module enabled via plan or override',
               trailing: [
                 for (final cat in categories.take(6))
                   ChoiceChip(
@@ -990,10 +990,10 @@ class _PlatformAnalyticsScreenState
                   ? const Text('No module catalog entries in this category.')
                   : Column(
                       children: filteredAdoption.take(12).map((a) {
-                        final cnt = (a['enabled_schools'] as num?)?.toInt() ?? 0;
+                        final cnt = (a['enabled_institutes'] as num?)?.toInt() ?? 0;
                         final pct = ((a['adoption_pct'] as num?) ??
-                                (totalSchools > 0
-                                    ? (cnt / totalSchools) * 100
+                                (totalInstitutes > 0
+                                    ? (cnt / totalInstitutes) * 100
                                     : 0))
                             .toDouble()
                             .clamp(0.0, 100.0);
@@ -1017,7 +1017,7 @@ class _PlatformAnalyticsScreenState
                                   ),
                                   const SizedBox(width: 8),
                                   Text(
-                                    '$cnt / $totalSchools (${pct.toStringAsFixed(0)}%)',
+                                    '$cnt / $totalInstitutes (${pct.toStringAsFixed(0)}%)',
                                     style: GoogleFonts.dmSans(
                                       fontSize: 12,
                                       fontWeight: FontWeight.w700,
@@ -1046,7 +1046,7 @@ class _PlatformAnalyticsScreenState
 
             final storageCard = PlatformSectionCard(
               title: 'Top Storage Consumers (${storageTop.length})',
-              subtitle: 'Combined database & file object usage vs school quota',
+              subtitle: 'Combined database & file object usage vs institute quota',
               trailing: [
                 PlatformPageHeader.secondaryButton(
                   context: context,
@@ -1056,7 +1056,7 @@ class _PlatformAnalyticsScreenState
                 ),
               ],
               child: storageTop.isEmpty
-                  ? const Text('No per-school storage telemetry recorded yet.')
+                  ? const Text('No per-institute storage telemetry recorded yet.')
                   : Column(
                       children: storageTop.take(8).map((s) {
                         final files =
@@ -1081,9 +1081,9 @@ class _PlatformAnalyticsScreenState
                                   Expanded(
                                     child: InkWell(
                                       onTap: () => context.go(
-                                          '/platform/schools/${s['school_id']}'),
+                                          '/platform/institutes/${s['institute_id']}'),
                                       child: Text(
-                                        '${s['school_name']}',
+                                        '${s['institute_name']}',
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: GoogleFonts.dmSans(
@@ -1230,12 +1230,12 @@ class _PlatformAnalyticsScreenState
         PlatformSectionCard(
           title: 'Monthly Signup Cohort Retention Matrix',
           subtitle:
-              'Tracks how each monthly signup batch converts into paying schools and stays retained',
+              'Tracks how each monthly signup batch converts into paying institutes and stays retained',
           child: cohorts.isEmpty
               ? const Padding(
                   padding: EdgeInsets.symmetric(vertical: 16),
                   child: Text(
-                      'Cohort tracking needs at least one school signup batch.'),
+                      'Cohort tracking needs at least one institute signup batch.'),
                 )
               : SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
@@ -1386,15 +1386,15 @@ class _PlatformAnalyticsScreenState
   }
 
   // --------------------------------------------------------------------------
-  // TAB 3: SCHOOLS & BILLING RISK
+  // TAB 3: INSTITUTES & BILLING RISK
   // --------------------------------------------------------------------------
-  Widget _buildSchoolsAndRiskTab(
-    List<Map<String, dynamic>> topSchools,
+  Widget _buildInstitutesAndRiskTab(
+    List<Map<String, dynamic>> topInstitutes,
     List<Map<String, dynamic>> failures,
     Color primary,
     bool isDark,
   ) {
-    final atRiskSchools = topSchools
+    final atRiskInstitutes = topInstitutes
         .where((s) => const ['grace_period', 'suspended', 'expired']
             .contains('${s['status']}'.toLowerCase()))
         .toList();
@@ -1404,37 +1404,37 @@ class _PlatformAnalyticsScreenState
       children: [
         SizedBox(
           height: 450,
-          child: AzureGrid<Map<String, dynamic>>(
+          child: CommonGrid<Map<String, dynamic>>(
             title:
-                'Partner Ecosystem Telemetry & Revenue Leaderboard (${topSchools.length})',
-            items: topSchools,
-            itemKey: (s) => '${s['school_id'] ?? s['school_code']}',
+                'Partner Ecosystem Telemetry & Revenue Leaderboard (${topInstitutes.length})',
+            items: topInstitutes,
+            itemKey: (s) => '${s['institute_id'] ?? s['institute_code']}',
             onRefresh: _load,
-            onRowTap: (s) => context.go('/platform/schools/${s['school_id']}'),
+            onRowTap: (s) => context.go('/platform/institutes/${s['institute_id']}'),
             searchMatcher: (s) =>
-                '${s['school_name']} ${s['school_code']} ${s['plan_name']} ${s['status']}',
+                '${s['institute_name']} ${s['institute_code']} ${s['plan_name']} ${s['status']}',
             filters: [
-              AzureGridFilter<Map<String, dynamic>>(
+              CommonGridFilter<Map<String, dynamic>>(
                 label: 'Status',
-                options: ref.watch(platformLookupsProvider).optionsFor('SCHOOL_STATUS').isNotEmpty
-                    ? ref.watch(platformLookupsProvider).optionsFor('SCHOOL_STATUS').map((e) => e.code).toList()
+                options: ref.watch(platformLookupsProvider).optionsFor('INSTITUTE_STATUS').isNotEmpty
+                    ? ref.watch(platformLookupsProvider).optionsFor('INSTITUTE_STATUS').map((e) => e.code).toList()
                     : const ['active', 'trial', 'grace_period', 'suspended'],
                 filterFn: (s, opt) => '${s['status']}'.toLowerCase() == opt.toLowerCase(),
               ),
             ],
             columns: [
-              AzureGridColumn(
-                label: 'School (Click for 360)',
+              CommonGridColumn(
+                label: 'Institute (Click for 360)',
                 width: 230,
                 cellBuilder: (s) => InkWell(
                   onTap: () =>
-                      context.go('/platform/schools/${s['school_id']}'),
+                      context.go('/platform/institutes/${s['institute_id']}'),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
-                        '${s['school_name']}',
+                        '${s['institute_name']}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -1443,7 +1443,7 @@ class _PlatformAnalyticsScreenState
                         ),
                       ),
                       Text(
-                        '${s['school_code']} • ${s['plan_name']}',
+                        '${s['institute_code']} • ${s['plan_name']}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style:
@@ -1453,12 +1453,12 @@ class _PlatformAnalyticsScreenState
                   ),
                 ),
               ),
-              AzureGridColumn(
+              CommonGridColumn(
                 label: 'Status',
                 width: 115,
                 cellBuilder: (s) => PlatformStatusBadge('${s['status']}'),
               ),
-              AzureGridColumn(
+              CommonGridColumn(
                 label: 'Students / Cap',
                 width: 155,
                 cellBuilder: (s) {
@@ -1486,12 +1486,12 @@ class _PlatformAnalyticsScreenState
                   );
                 },
               ),
-              AzureGridColumn(
+              CommonGridColumn(
                 label: 'Teachers',
                 width: 90,
                 cellBuilder: (s) => Text('${s['teachers_count'] ?? 0}'),
               ),
-              AzureGridColumn(
+              CommonGridColumn(
                 label: 'Storage %',
                 width: 110,
                 cellBuilder: (s) => Text(
@@ -1499,7 +1499,7 @@ class _PlatformAnalyticsScreenState
                   style: const TextStyle(fontWeight: FontWeight.w700),
                 ),
               ),
-              AzureGridColumn(
+              CommonGridColumn(
                 label: 'MRR Contribution',
                 width: 140,
                 cellBuilder: (s) => Text(
@@ -1507,14 +1507,14 @@ class _PlatformAnalyticsScreenState
                   style: const TextStyle(fontWeight: FontWeight.w700),
                 ),
               ),
-              AzureGridColumn(
+              CommonGridColumn(
                 label: 'Open Tickets',
                 width: 105,
                 cellBuilder: (s) => Text('${s['open_tickets'] ?? 0}'),
               ),
             ],
             mobileCardBuilder: (ctx, s) => PlatformSectionCard(
-              title: '${s['school_name']}',
+              title: '${s['institute_name']}',
               subtitle:
                   '${s['plan_name']} • ${s['students_count']}/${s['max_students']} stu • MRR ${formatInr(s['mrr_inr'] as num?)}',
               trailing: [PlatformStatusBadge('${s['status']}')],
@@ -1525,7 +1525,7 @@ class _PlatformAnalyticsScreenState
         const SizedBox(height: 16),
         PlatformSectionCard(
           title:
-              'Billing Risk & Dunning Watchlist (${failures.length + atRiskSchools.length})',
+              'Billing Risk & Dunning Watchlist (${failures.length + atRiskInstitutes.length})',
           subtitle:
               'Failed gateway payments and accounts in grace or suspended state requiring recovery',
           trailing: [
@@ -1536,7 +1536,7 @@ class _PlatformAnalyticsScreenState
               label: 'Open Billing Desk',
             ),
           ],
-          child: failures.isEmpty && atRiskSchools.isEmpty
+          child: failures.isEmpty && atRiskInstitutes.isEmpty
               ? Row(
                   children: [
                     const Icon(Icons.check_circle_rounded,
@@ -1552,21 +1552,21 @@ class _PlatformAnalyticsScreenState
                 )
               : Column(
                   children: [
-                    for (final s in atRiskSchools)
+                    for (final s in atRiskInstitutes)
                       ListTile(
                         dense: true,
                         contentPadding: EdgeInsets.zero,
                         leading: const Icon(Icons.warning_amber_rounded,
                             color: Color(0xFFF59E0B)),
                         title: Text(
-                          '${s['school_name']} • ${s['plan_name']}',
+                          '${s['institute_name']} • ${s['plan_name']}',
                           style: const TextStyle(fontWeight: FontWeight.w700),
                         ),
                         subtitle: const Text(
                             'Account in grace or suspended status — follow up on renewal'),
                         trailing: PlatformStatusBadge('${s['status']}'),
                         onTap: () =>
-                            context.go('/platform/schools/${s['school_id']}'),
+                            context.go('/platform/institutes/${s['institute_id']}'),
                       ),
                     for (final f in failures)
                       ListTile(
@@ -1575,14 +1575,14 @@ class _PlatformAnalyticsScreenState
                         leading: const Icon(Icons.error_outline,
                             color: Color(0xFFEF4444)),
                         title: Text(
-                          '${f['school_name']} • ${formatInr(f['amount'] as num?)}',
+                          '${f['institute_name']} • ${formatInr(f['amount'] as num?)}',
                           style: const TextStyle(fontWeight: FontWeight.w700),
                         ),
                         subtitle: Text(
                           '${f['failure_reason'] ?? 'Gateway error'} • ${'${f['created_at'] ?? ''}'.split('T').first}',
                         ),
                         onTap: () =>
-                            context.go('/platform/schools/${f['school_id']}'),
+                            context.go('/platform/institutes/${f['institute_id']}'),
                       ),
                   ],
                 ),

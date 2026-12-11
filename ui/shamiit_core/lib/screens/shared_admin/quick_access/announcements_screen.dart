@@ -40,7 +40,7 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
   bool _isLoading = true;
   bool _isActionLoading = false;
   List<dynamic> _announcements = [];
-  List<dynamic> _schools = [];
+  List<dynamic> _institutes = [];
   List<dynamic> _roles = [];
   List<dynamic> _recentAnnouncements = [];
   Map<String, dynamic> _stats = {
@@ -68,7 +68,7 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
   bool _isCreatingOrEditing = false;
   Map<String, dynamic>? _editingAnnouncement;
   List<String> _formAudiences = [];
-  String? _formSchoolId; // NULL means 'All Institutions'
+  String? _formInstituteId; // NULL means 'All Institutions'
   String _formPriority = "Medium";
   String _formStatus = "Draft";
   DateTime? _formScheduledAt;
@@ -85,7 +85,7 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
     super.initState();
     final perm = ref.read(permissionProvider);
     final user = ref.read(authProvider).userData;
-    final sid = user?['school_id']?.toString();
+    final sid = user?['institute_id']?.toString();
     if (!ApiService.isPlatformMode && sid != null && sid.isNotEmpty) {
       _selectedInstitution = sid;
     }
@@ -94,12 +94,12 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
     _fetchAnnouncements();
     _fetchRecentAnnouncements();
     if (ApiService.isPlatformMode && perm.hasCrossInstitutionAccess) {
-      _fetchSchools();
+      _fetchInstitutes();
     } else if (sid != null && sid.isNotEmpty) {
-      _schools = [
+      _institutes = [
         {
           'id': sid,
-          'name': user?['school_name']?.toString() ?? 'My Institute',
+          'name': user?['institute_name']?.toString() ?? 'My Institute',
         }
       ];
     }
@@ -225,22 +225,22 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
     }
   }
 
-  Future<void> _fetchSchools() async {
+  Future<void> _fetchInstitutes() async {
     try {
-      final res = await ApiService().get('/admin/schools');
+      final res = await ApiService().get('/admin/institutes');
       if (res['success'] == true) {
         setState(() {
-          _schools = res['data']['schools'] ?? [];
+          _institutes = res['data']['institutes'] ?? [];
         });
       }
     } catch (e) {
-      print("Error fetching schools: $e");
+      print("Error fetching institutes: $e");
     }
   }
 
   Future<void> _fetchRoles() async {
     try {
-      final res = await ApiService().get('/admin/schools/roles?status=Active');
+      final res = await ApiService().get('/admin/institutes/roles?status=Active');
       if (res['success'] == true && res['data'] != null) {
         final rolesList = List<Map<String, dynamic>>.from(res['data'])
             .where((r) =>
@@ -275,7 +275,7 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
       queryPath += '&audience=$_selectedAudience';
     }
     if (_selectedInstitution != "All Institutions") {
-      queryPath += '&school_id=$_selectedInstitution';
+      queryPath += '&institute_id=$_selectedInstitution';
     }
 
     try {
@@ -304,7 +304,7 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
     setState(() {
       _editingAnnouncement = null;
       _formAudiences = [];
-      _formSchoolId = null;
+      _formInstituteId = null;
       _formPriority = "Medium";
       _formStatus = "Draft";
       _formScheduledAt = null;
@@ -342,7 +342,7 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
       } else {
         _formAudiences = [];
       }
-      _formSchoolId = announcement['school_id'];
+      _formInstituteId = announcement['institute_id'];
       _formPriority = announcement['priority'] ?? "Medium";
       _formStatus = announcement['status'] ?? "Draft";
       _formScheduledAt = scheduled;
@@ -376,7 +376,7 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
           ? null
           : _formControllers.description.text.trim(),
       "audience": _formAudiences,
-      "school_id": _formSchoolId,
+      "institute_id": _formInstituteId,
       "priority": _formPriority,
       "status": _formStatus,
       "scheduled_at": _formScheduledAt?.toUtc().toIso8601String(),
@@ -911,7 +911,7 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
                                             fontSize: 11,
                                             color: Color(0xFF64748B)))),
                                 _buildSortableHeader(
-                                    "Partner Org", "school_id"),
+                                    "Partner Org", "institute_id"),
                                 _buildSortableHeader("Priority", "priority"),
                                 _buildSortableHeader("Status", "status"),
                                 _buildSortableHeader(
@@ -999,12 +999,12 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
                                     padding: const EdgeInsets.symmetric(
                                         vertical: 12),
                                     child: Text(
-                                      ann['school'] != null
-                                          ? ann['school']['name']
+                                      ann['institute'] != null
+                                          ? ann['institute']['name']
                                           : "All Partner Orgs",
                                       style: TextStyle(
                                           fontSize: 11,
-                                          color: ann['school'] != null
+                                          color: ann['institute'] != null
                                               ? null
                                               : const Color(0xFF64748B)),
                                       overflow: TextOverflow.ellipsis,
@@ -1124,7 +1124,7 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
           _buildDropdownFilter(
             _selectedInstitution,
             ["All Institutions", "Global"] +
-                _schools.map((s) => s['id'].toString()).toList(),
+                _institutes.map((s) => s['id'].toString()).toList(),
             (val) {
               if (val != null) {
                 setState(() {
@@ -1139,7 +1139,7 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
             displayMapper: (id) {
               if (id == "All Institutions") return "All Partner Orgs";
               if (id == "Global") return id;
-              final match = _schools.firstWhere((s) => s['id'].toString() == id,
+              final match = _institutes.firstWhere((s) => s['id'].toString() == id,
                   orElse: () => null);
               return match != null ? match['name'].toString() : id;
             },
@@ -1726,7 +1726,7 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
           {
             "title": "Holiday Notice",
             "description":
-                "School will remain closed on upcoming Monday on account of national holiday.",
+                "Institute will remain closed on upcoming Monday on account of national holiday.",
             "audience": ["STUDENT", "TEACHER", "PARENT"],
             "priority": "High",
             "status": "Scheduled"
@@ -2041,19 +2041,19 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
                 Expanded(
                   child: _buildFormDropdown(
                     "Partner Org",
-                    _formSchoolId ?? "All Institutions",
+                    _formInstituteId ?? "All Institutions",
                     ["All Institutions"] +
-                        _schools.map((s) => s['id'].toString()).toList(),
+                        _institutes.map((s) => s['id'].toString()).toList(),
                     (val) {
                       setState(() {
-                        _formSchoolId = val == "All Institutions" ? null : val;
+                        _formInstituteId = val == "All Institutions" ? null : val;
                       });
                     },
                     theme,
                     isDark,
                     displayMapper: (id) {
                       if (id == "All Institutions") return "All Partner Orgs";
-                      final match = _schools.firstWhere(
+                      final match = _institutes.firstWhere(
                           (s) => s['id'].toString() == id,
                           orElse: () => null);
                       return match != null ? match['name'].toString() : id;

@@ -55,8 +55,8 @@ class _CompanyHomeScreenState extends State<CompanyHomeScreen> {
   ];
 
   static const _ventures = [
-    ('EduSHAMIIT Cloud ERP', 'Flagship multi-tenant school, college & university OS powered by B2B Partner nodes.', 'EDUCATION SaaS', Color(0xFF10B981), Icons.school_rounded),
-    ('Apna School App', 'Campus attendance, parent alerts, digital fee ledger & homework companion.', 'MOBILE APP', Color(0xFF0EA5E9), Icons.smartphone_rounded),
+    ('EduSHAMIIT Cloud ERP', 'Flagship multi-tenant institute, college & university OS powered by B2B Partner nodes.', 'EDUCATION SaaS', Color(0xFF10B981), Icons.school_rounded),
+    ('Apna Institute App', 'Campus attendance, parent alerts, digital fee ledger & homework companion.', 'MOBILE APP', Color(0xFF0EA5E9), Icons.smartphone_rounded),
     ('Kisan Mitra AI', 'Multilingual AI advisory ecosystem empowering precision agriculture & farmers.', 'AGRITECH AI', Color(0xFF22C55E), Icons.eco_rounded),
     ('Offcampuscareer', 'Job portal, Training & Internship Program (TIP) and placement acceleration.', 'CAREER TECH', Color(0xFF6366F1), Icons.work_outline_rounded),
     ('Developers Studio', 'SDKs, open developer tools, interactive web engines & multi-platform games.', 'DEV TOOLS', Color(0xFFF59E0B), Icons.terminal_rounded),
@@ -380,7 +380,7 @@ class _CompanyHomeScreenState extends State<CompanyHomeScreen> {
                               runSpacing: 14,
                               children: [
                                 _HeroStat('${_stats['partners'] ?? 3}+', 'Active B2B Partners'),
-                                _HeroStat('${_stats['schools'] ?? 35}+', 'Schools Under Partners'),
+                                _HeroStat('${_stats['institutes'] ?? 35}+', 'Institutes Under Partners'),
                                 const _HeroStat('99.98%', 'Cloud & Edge Uptime'),
                                 const _HeroStat('6+', 'Production Ventures'),
                                 const _HeroStat('24/7', 'Zero-Trust Telemetry'),
@@ -459,7 +459,7 @@ class _CompanyHomeScreenState extends State<CompanyHomeScreen> {
                           _SectionHeader(
                             eyebrow: 'MULTIPLE TECHNOLOGY ECOSYSTEMS',
                             title: 'Products We Build. Problems We Solve.',
-                            subtitle: 'From EduSHAMIIT multi-tenant school infrastructure to Agritech AI & Career Platforms.',
+                            subtitle: 'From EduSHAMIIT multi-tenant institute infrastructure to Agritech AI & Career Platforms.',
                             primary: primary,
                           ),
                           const SizedBox(height: 18),
@@ -667,7 +667,7 @@ class _CompanyHomeScreenState extends State<CompanyHomeScreen> {
                                           '₹$displayFee / mo',
                                           style: GoogleFonts.outfit(fontSize: 28, fontWeight: FontWeight.w800, color: primary),
                                         ),
-                                        Text('Up to ${p['max_schools']} schools under partner', style: GoogleFonts.dmSans(fontSize: 12, color: muted)),
+                                        Text('Up to ${p['max_institutes']} institutes under partner', style: GoogleFonts.dmSans(fontSize: 12, color: muted)),
                                         const Divider(height: 22),
                                         for (final f in feats)
                                           Padding(

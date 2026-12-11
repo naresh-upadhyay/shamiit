@@ -7,7 +7,7 @@ from fastapi import Request
 
 async def sync_schedule_to_live_class(
     schedule_id: Optional[str],
-    school_id: Optional[str] = None,
+    institute_id: Optional[str] = None,
     user_id: Optional[str] = None,
 ) -> Optional[str]:
     return None

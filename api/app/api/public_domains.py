@@ -75,20 +75,20 @@ async def get_tenant_by_host(
             "is_active": bool(tenant.get("is_active", True)),
             "dns_status": tenant.get("dns_status") or "pending",
             "tls_status": tenant.get("tls_status") or "pending",
-            "partner_id": tenant.get("partner_id") or tenant.get("school_id"),
-            "partner_code": tenant.get("partner_code") or tenant.get("school_code"),
-            "company_name": tenant.get("company_name") or tenant.get("school_name"),
-            "max_schools_quota": tenant.get("max_schools_quota"),
+            "partner_id": tenant.get("partner_id") or tenant.get("institute_id"),
+            "partner_code": tenant.get("partner_code") or tenant.get("institute_code"),
+            "company_name": tenant.get("company_name") or tenant.get("institute_name"),
+            "max_institutes_quota": tenant.get("max_institutes_quota"),
             "max_students_quota": tenant.get("max_students_quota"),
             "revenue_share_pct": tenant.get("revenue_share_pct"),
             "region": tenant.get("region"),
-            "school_id": tenant.get("school_id"),
-            "school_name": tenant.get("school_name"),
-            "school_code": tenant.get("school_code"),
+            "institute_id": tenant.get("institute_id"),
+            "institute_name": tenant.get("institute_name"),
+            "institute_code": tenant.get("institute_code"),
             "logo_url": tenant.get("logo_url"),
             "address": tenant.get("address"),
             "phone": tenant.get("phone"),
-            "school_email": tenant.get("school_email"),
+            "institute_email": tenant.get("institute_email"),
             "subscription_status": tenant.get("subscription_status"),
             "branding": tenant.get("branding") or {},
             "system_config": tenant.get("system_config"),
@@ -110,14 +110,14 @@ async def get_partner_domains_manifest():
         domains.append({
             "domain": item.get("domain"),
             "portal_type": item.get("portal_type") or "partner",
-            "partner_id": item.get("partner_id") or item.get("school_id"),
-            "partner_code": item.get("partner_code") or item.get("school_code"),
-            "company_name": item.get("company_name") or item.get("school_name"),
+            "partner_id": item.get("partner_id") or item.get("institute_id"),
+            "partner_code": item.get("partner_code") or item.get("institute_code"),
+            "company_name": item.get("company_name") or item.get("institute_name"),
             "status": item.get("subscription_status") or "active",
             "dns_status": item.get("dns_status") or "pending",
             "tls_status": item.get("tls_status") or "pending",
             "enforce_https": bool(item.get("enforce_https", True)),
-            "max_schools_quota": item.get("max_schools_quota"),
+            "max_institutes_quota": item.get("max_institutes_quota"),
         })
     return {"success": True, "data": {"domains": domains}}
 
@@ -126,7 +126,7 @@ async def get_partner_domains_manifest():
 async def caddy_tls_ask(domain: str = Query(...)):
     """
     Caddy `on_demand_tls` validation endpoint.
-    Returns 200 OK if `domain` is a SHAMIIT host or active registered Partner/School domain.
+    Returns 200 OK if `domain` is a SHAMIIT host or active registered Partner/Institute domain.
     """
     clean = normalize_hostname(domain)
     if not clean or is_local_or_ip_host(clean):

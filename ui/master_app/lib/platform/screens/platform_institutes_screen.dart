@@ -8,18 +8,18 @@ import 'package:shamiit_core/shamiit_core.dart';
 
 import '../platform_providers.dart';
 
-import 'platform_school_detail_dialogs.dart';
+import 'platform_institute_detail_dialogs.dart';
 
-class PlatformSchoolsScreen extends ConsumerStatefulWidget {
-  const PlatformSchoolsScreen({super.key});
+class PlatformInstitutesScreen extends ConsumerStatefulWidget {
+  const PlatformInstitutesScreen({super.key});
 
   @override
-  ConsumerState<PlatformSchoolsScreen> createState() => _PlatformSchoolsScreenState();
+  ConsumerState<PlatformInstitutesScreen> createState() => _PlatformInstitutesScreenState();
 }
 
-class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
+class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScreen> {
   bool _loading = true;
-  List<Map<String, dynamic>> _schools = [];
+  List<Map<String, dynamic>> _institutes = [];
   int _total = 0;
   int _page = 1;
   int _pageSize = 20;
@@ -63,7 +63,7 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
     setState(() => _loading = true);
     try {
       final res = await ApiService().get(
-        '/platform/schools',
+        '/platform/institutes',
         query: {
           if (_search.isNotEmpty) 'search': _search,
           if (_statusFilter != 'All') 'status': _statusFilter,
@@ -78,11 +78,11 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
       if (res['success'] == true && res['data'] is Map) {
         final d = res['data'] as Map;
         setState(() {
-          _schools = (d['items'] as List<dynamic>? ?? [])
+          _institutes = (d['items'] as List<dynamic>? ?? [])
               .whereType<Map>()
               .map((e) => Map<String, dynamic>.from(e))
               .toList();
-          _total = (d['total'] as num?)?.toInt() ?? _schools.length;
+          _total = (d['total'] as num?)?.toInt() ?? _institutes.length;
           _loading = false;
         });
       }
@@ -94,7 +94,7 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
 
   Future<void> _exportCsv() async {
     try {
-      final csvText = await ApiService().getString('/platform/schools/export');
+      final csvText = await ApiService().getString('/platform/institutes/export');
       downloadFile(csvText, 'shamiit_partners_directory.csv');
       if (mounted) showPlatformToast(context, 'Partners report exported.');
     } catch (e) {
@@ -102,8 +102,8 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
     }
   }
 
-  Future<void> _suspendOrReactivate(Map<String, dynamic> school) async {
-    final isSuspended = '${school['status']}'.toLowerCase() == 'suspended';
+  Future<void> _suspendOrReactivate(Map<String, dynamic> institute) async {
+    final isSuspended = '${institute['status']}'.toLowerCase() == 'suspended';
     final reasonCtrl = TextEditingController();
     final lookups = ref.read(platformLookupsProvider).optionsFor('SUSPENSION_REASON');
     String selectedPreset = lookups.isNotEmpty ? lookups.first.label : 'Subscription Non-Payment';
@@ -120,7 +120,7 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text('${school['name']} (${school['school_code'] ?? ''})'),
+                  Text('${institute['name']} (${institute['institute_code'] ?? ''})'),
                   const SizedBox(height: 12),
                   if (!isSuspended && lookups.isNotEmpty) ...[
                     AppSearchableDropdownFormField<String>(
@@ -166,7 +166,7 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
         : '$selectedPreset${reasonCtrl.text.trim().isNotEmpty ? " - ${reasonCtrl.text.trim()}" : ""}';
 
     try {
-      await ApiService().post('/platform/schools/${school['id']}/status', {
+      await ApiService().post('/platform/institutes/${institute['id']}/status', {
         'action': isSuspended ? 'reactivate' : 'suspend',
         'reason': reason,
       });
@@ -187,8 +187,8 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
     );
     if (!confirm) return;
     try {
-      await ApiService().post('/platform/schools/bulk-status', {
-        'school_ids': selected.map((e) => e['id']).toList(),
+      await ApiService().post('/platform/institutes/bulk-status', {
+        'institute_ids': selected.map((e) => e['id']).toList(),
         'action': action,
         'reason': 'Bulk $action from Partner Directory',
       });
@@ -210,7 +210,7 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
     if (!confirm) return;
     try {
       await ApiService().post('/platform/partners/bulk-delete', {
-        'school_ids': selected.map((e) => e['id']).toList(),
+        'institute_ids': selected.map((e) => e['id']).toList(),
         'reason': 'Bulk delete from Partner Directory',
       });
       if (mounted) showPlatformToast(context, 'Removed ${selected.length} partner(s).');
@@ -272,7 +272,7 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
     if (ok != true) return;
     try {
       await ApiService().post('/platform/partners/bulk-plan', {
-        'school_ids': selected.map((e) => e['id']).toList(),
+        'institute_ids': selected.map((e) => e['id']).toList(),
         'plan_code': selectedPlan,
         'billing_cycle': selectedCycle,
       });
@@ -285,7 +285,7 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
 
   Future<void> _quickEditPartner(Map<String, dynamic> partner) async {
     final nameCtrl = TextEditingController(text: '${partner['company_name'] ?? partner['name'] ?? ''}');
-    final emailCtrl = TextEditingController(text: '${partner['school_email'] ?? partner['owner_email'] ?? ''}');
+    final emailCtrl = TextEditingController(text: '${partner['institute_email'] ?? partner['owner_email'] ?? ''}');
     final phoneCtrl = TextEditingController(text: '${partner['phone'] ?? ''}');
     final addrCtrl = TextEditingController(text: '${partner['address'] ?? ''}');
     final domainCtrl = TextEditingController(text: '${partner['primary_domain'] ?? partner['custom_domain'] ?? ''}');
@@ -308,7 +308,7 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setS) => AlertDialog(
           insetPadding: const ResponsiveInsetPadding(maxWidth: 500),
-          title: Text('Quick Edit Partner • ${partner['partner_code'] ?? partner['school_code'] ?? ''}',
+          title: Text('Quick Edit Partner • ${partner['partner_code'] ?? partner['institute_code'] ?? ''}',
               style: GoogleFonts.outfit(fontWeight: FontWeight.w700)),
           content: SizedBox(
             width: 480,
@@ -371,7 +371,7 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
                 try {
                   await ApiService().put('/platform/partners/${partner['id']}/profile', {
                     'name': nameCtrl.text.trim(),
-                    'school_email': emailCtrl.text.trim(),
+                    'institute_email': emailCtrl.text.trim(),
                     'phone': phoneCtrl.text.trim(),
                     'address': addrCtrl.text.trim(),
                     'board': selectedBoard,
@@ -415,7 +415,7 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
   @override
   Widget build(BuildContext context) {
     final lookups = ref.watch(platformLookupsProvider);
-    final statusOpts = ['All', ...lookups.optionsFor('SCHOOL_STATUS').map((e) => e.code)];
+    final statusOpts = ['All', ...lookups.optionsFor('INSTITUTE_STATUS').map((e) => e.code)];
     if (statusOpts.length == 1) {
       statusOpts.addAll(['active', 'trial', 'grace_period', 'suspended', 'inactive']);
     }
@@ -423,9 +423,9 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
     if (regionOpts.length == 1) {
       regionOpts.addAll(['IN-NORTH', 'IN-WEST', 'IN-SOUTH', 'IN-EAST', 'GLOBAL']);
     }
-    final visibleSchools = _regionFilter == 'All'
-        ? _schools
-        : _schools
+    final visibleInstitutes = _regionFilter == 'All'
+        ? _institutes
+        : _institutes
             .where((s) => '${s['region'] ?? s['board'] ?? ''}'.toUpperCase() == _regionFilter.toUpperCase())
             .toList();
 
@@ -436,7 +436,7 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
           PlatformPageHeader(
             eyebrow: 'Partner Ecosystem',
             title: 'Partner Directory',
-            subtitle: 'Manage EduSHAMIIT B2B Partners, school licensing quotas, student capacity, revenue share terms, and custom domains.',
+            subtitle: 'Manage EduSHAMIIT B2B Partners, institute licensing quotas, student capacity, revenue share terms, and custom domains.',
             icon: Icons.apartment_rounded,
             isLoading: _loading,
             onRefresh: _load,
@@ -454,7 +454,7 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
                 label: 'Export CSV',
               ),
               PlatformPageHeader.primaryButton(
-                onPressed: () => context.go('/platform/schools/register'),
+                onPressed: () => context.go('/platform/institutes/register'),
                 icon: Icons.add_business_rounded,
                 label: 'Onboard Partner',
               ),
@@ -462,13 +462,13 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
           ),
           const SizedBox(height: 16),
           Expanded(
-            child: AzureGrid<Map<String, dynamic>>(
+            child: CommonGrid<Map<String, dynamic>>(
               title: 'Registered B2B Partners',
-              items: visibleSchools,
-              itemKey: (s) => '${s['id'] ?? s['partner_code'] ?? s['school_code']}',
+              items: visibleInstitutes,
+              itemKey: (s) => '${s['id'] ?? s['partner_code'] ?? s['institute_code']}',
               loading: _loading,
               enableSelection: true,
-              onRowTap: (s) => context.go('/platform/schools/${s['id']}'),
+              onRowTap: (s) => context.go('/platform/institutes/${s['id']}'),
               totalItemsOverride: _total,
               currentPageOverride: _page - 1,
               pageSizeOverride: _pageSize,
@@ -598,33 +598,33 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
                 ),
               ],
               columns: [
-                AzureGridColumn(
+                CommonGridColumn(
                   label: 'Partner Organization',
                   width: 240,
                   sortKey: 'name',
                   cellBuilder: (s) => InkWell(
-                    onTap: () => context.go('/platform/schools/${s['id']}'),
+                    onTap: () => context.go('/platform/institutes/${s['id']}'),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         Text('${s['company_name'] ?? s['name']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w700, color: Theme.of(context).colorScheme.primary)),
-                        Text('${s['partner_code'] ?? s['school_code'] ?? ''} • ${s['region'] ?? s['board'] ?? 'IN-NORTH'} • ${s['primary_domain'] ?? s['custom_domain'] ?? 'No custom domain'}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+                        Text('${s['partner_code'] ?? s['institute_code'] ?? ''} • ${s['region'] ?? s['board'] ?? 'IN-NORTH'} • ${s['primary_domain'] ?? s['custom_domain'] ?? 'No custom domain'}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
                       ],
                     ),
                   ),
                 ),
-                AzureGridColumn(
+                CommonGridColumn(
                   label: 'Status',
                   width: 130,
                   sortKey: 'status',
                   cellBuilder: (s) => PlatformStatusBadge('${s['status'] ?? 'active'}'),
                 ),
-                AzureGridColumn(
+                CommonGridColumn(
                   label: 'License & Billing',
                   width: 175,
                   cellBuilder: (s) => InkWell(
-                    onTap: () => context.go('/platform/billing?school_id=${s['id']}'),
+                    onTap: () => context.go('/platform/billing?institute_id=${s['id']}'),
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                       decoration: BoxDecoration(
@@ -641,23 +641,23 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
                     ),
                   ),
                 ),
-                AzureGridColumn(
-                  label: 'Schools / Quota',
+                CommonGridColumn(
+                  label: 'Institutes / Quota',
                   width: 120,
-                  sortKey: 'schools_managed',
-                  cellBuilder: (s) => Text('${s['schools_count_reported'] ?? s['schools_managed'] ?? 0} / ${s['max_schools_quota'] ?? 25}'),
+                  sortKey: 'institutes_managed',
+                  cellBuilder: (s) => Text('${s['institutes_count_reported'] ?? s['institutes_managed'] ?? 0} / ${s['max_institutes_quota'] ?? 25}'),
                 ),
-                AzureGridColumn(
+                CommonGridColumn(
                   label: 'Students',
                   width: 95,
                   cellBuilder: (s) => Text('${s['students_count_reported'] ?? s['students_count'] ?? 0}'),
                 ),
-                AzureGridColumn(
+                CommonGridColumn(
                   label: 'Partner Owner',
                   width: 200,
                   cellBuilder: (s) => Text('${s['owner_email'] ?? '-'}', maxLines: 1, overflow: TextOverflow.ellipsis),
                 ),
-                AzureGridColumn(
+                CommonGridColumn(
                   label: 'Actions',
                   width: 320,
                   cellBuilder: (s) => Row(
@@ -666,7 +666,7 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
                       IconButton(
                         tooltip: 'Open Partner 360',
                         icon: const Icon(Icons.visibility_outlined, size: 18),
-                        onPressed: () => context.go('/platform/schools/${s['id']}'),
+                        onPressed: () => context.go('/platform/institutes/${s['id']}'),
                       ),
                       IconButton(
                         tooltip: 'Quick Edit Partner',
@@ -679,7 +679,7 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
                         onPressed: () async {
                           if (await showChangeSubscriptionPlanDialog(
                             context,
-                            schoolId: '${s['id']}',
+                            instituteId: '${s['id']}',
                             currentPlanCode: '${s['plan_code'] ?? 'growth_partner'}',
                             currentCycle: '${s['billing_cycle'] ?? 'monthly'}',
                           )) {
@@ -690,12 +690,12 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
                       IconButton(
                         tooltip: 'Custom Domain Setup',
                         icon: const Icon(Icons.language_rounded, size: 18, color: Color(0xFF06B6D4)),
-                        onPressed: () => context.go('/platform/domains?school_id=${s['id']}'),
+                        onPressed: () => context.go('/platform/domains?institute_id=${s['id']}'),
                       ),
                       IconButton(
                         tooltip: 'Start Support Session',
                         icon: const Icon(Icons.admin_panel_settings_outlined, size: 18, color: Color(0xFFF59E0B)),
-                        onPressed: () => context.go('/platform/support-sessions?school_id=${s['id']}'),
+                        onPressed: () => context.go('/platform/support-sessions?institute_id=${s['id']}'),
                       ),
                       IconButton(
                         tooltip: '${s['status']}'.toLowerCase() == 'suspended' ? 'Reactivate Partner' : 'Suspend Partner',
@@ -719,9 +719,9 @@ class _PlatformSchoolsScreenState extends ConsumerState<PlatformSchoolsScreen> {
                 margin: const EdgeInsets.only(bottom: 10),
                 child: ListTile(
                   title: Text('${s['company_name'] ?? s['name']}', style: GoogleFonts.outfit(fontWeight: FontWeight.w700)),
-                  subtitle: Text('${s['partner_code'] ?? s['school_code'] ?? ''} • ${s['plan_name'] ?? ''} • ${s['schools_count_reported'] ?? 0}/${s['max_schools_quota'] ?? 25} schools'),
+                  subtitle: Text('${s['partner_code'] ?? s['institute_code'] ?? ''} • ${s['plan_name'] ?? ''} • ${s['institutes_count_reported'] ?? 0}/${s['max_institutes_quota'] ?? 25} institutes'),
                   trailing: PlatformStatusBadge('${s['status'] ?? 'active'}'),
-                  onTap: () => context.go('/platform/schools/${s['id']}'),
+                  onTap: () => context.go('/platform/institutes/${s['id']}'),
                 ),
               ),
             ),

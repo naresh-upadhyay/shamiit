@@ -143,7 +143,7 @@ async def create_hr_policy(body: HrPolicyRequest, user: dict = Depends(require_p
     pcode = f"POL-{1000 + _sec.randbelow(8999)}"
     row = await exec_one(
         """
-        INSERT INTO public.hr_policies (school_id, policy_code, title, category_name, current_version, description, status, effective_date)
+        INSERT INTO public.hr_policies (institute_id, policy_code, title, category_name, current_version, description, status, effective_date)
         VALUES ('00000000-0000-0000-0000-000000000001'::uuid, %s, %s, %s, %s, %s, 'Published', CURRENT_DATE)
         RETURNING id::text, policy_code, title, category_name AS category, current_version AS version, effective_date;
         """,

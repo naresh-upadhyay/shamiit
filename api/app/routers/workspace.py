@@ -293,14 +293,14 @@ async def _generate_company_ai_reply(prompt: str) -> str:
         """
         SELECT COUNT(*) FILTER (WHERE deleted_at IS NULL) AS partners,
                COUNT(*) FILTER (WHERE deleted_at IS NULL AND status='active') AS active_partners,
-               COALESCE(SUM(schools_count_reported) FILTER (WHERE deleted_at IS NULL), 0) AS schools,
+               COALESCE(SUM(institutes_count_reported) FILTER (WHERE deleted_at IS NULL), 0) AS institutes,
                COALESCE(SUM(monthly_base_fee) FILTER (WHERE deleted_at IS NULL AND status IN ('active','trial')), 0) AS mrr
         FROM public.master_partners;
         """
     )
     p_cnt = int((summary or {}).get("partners") or 0)
     a_cnt = int((summary or {}).get("active_partners") or 0)
-    s_cnt = int((summary or {}).get("schools") or 0)
+    s_cnt = int((summary or {}).get("institutes") or 0)
     mrr = float((summary or {}).get("mrr") or 0.0)
 
     if settings.OPENAI_API_KEY and settings.OPENAI_API_KEY.startswith("sk-"):
@@ -310,7 +310,7 @@ async def _generate_company_ai_reply(prompt: str) -> str:
             resp = await client.chat.completions.create(
                 model="gpt-4o-mini",
                 messages=[
-                    {"role": "system", "content": f"You are Shami Executive AI for SHAMIIT Master Portal. Live metrics: {p_cnt} partners ({a_cnt} active), {s_cnt} schools under management, MRR INR {mrr:.2f}."},
+                    {"role": "system", "content": f"You are Shami Executive AI for SHAMIIT Master Portal. Live metrics: {p_cnt} partners ({a_cnt} active), {s_cnt} institutes under management, MRR INR {mrr:.2f}."},
                     {"role": "user", "content": prompt},
                 ],
                 max_tokens=450,
@@ -321,7 +321,7 @@ async def _generate_company_ai_reply(prompt: str) -> str:
 
     return (
         f"SHAMIIT Executive Summary (Live DB): You currently manage **{p_cnt} Partners** "
-        f"({a_cnt} active) operating **{s_cnt} EduSHAMIIT schools**, generating "
+        f"({a_cnt} active) operating **{s_cnt} EduSHAMIIT institutes**, generating "
         f"**INR {mrr:,.2f}/month** in base licensing MRR.\n\n"
         f"Regarding \"{prompt.strip()}\": you can inspect partner quotas, issue invoices, "
         "bind custom Partner Console domains, or start a work item directly from the Console."
@@ -397,7 +397,7 @@ async def get_work_overview(
 async def create_sprint(body: WorkSprintRequest, user: dict = Depends(get_current_user)):
     row = await exec_one(
         """
-        INSERT INTO public.work_sprints (school_id, name, goal, status, owner_id)
+        INSERT INTO public.work_sprints (institute_id, name, goal, status, owner_id)
         VALUES ('00000000-0000-0000-0000-000000000001'::uuid, %s, %s, %s, %s::uuid)
         RETURNING id::text, name, goal, status, start_date, end_date;
         """,
@@ -417,13 +417,13 @@ async def create_work_item(body: WorkItemRequest, user: dict = Depends(get_curre
     if pr not in ("Low", "Medium", "High", "Critical"):
         pr = "Medium"
     board_row = await exec_one(
-        "SELECT id::text FROM public.work_boards WHERE school_id = '00000000-0000-0000-0000-000000000001'::uuid ORDER BY CASE WHEN id = '00000000-0000-0000-0000-000000000021'::uuid THEN 0 ELSE 1 END, created_at ASC LIMIT 1;"
+        "SELECT id::text FROM public.work_boards WHERE institute_id = '00000000-0000-0000-0000-000000000001'::uuid ORDER BY CASE WHEN id = '00000000-0000-0000-0000-000000000021'::uuid THEN 0 ELSE 1 END, created_at ASC LIMIT 1;"
     )
     board_id = (board_row or {}).get("id") or "00000000-0000-0000-0000-000000000021"
     row = await exec_one(
         """
         INSERT INTO public.work_items (
-            school_id, board_id, item_number, title, description, work_type, status, priority, story_points,
+            institute_id, board_id, item_number, title, description, work_type, status, priority, story_points,
             sprint_id, reporter_id, due_date, created_by
         ) VALUES (
             '00000000-0000-0000-0000-000000000001'::uuid,

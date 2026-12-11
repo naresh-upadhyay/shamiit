@@ -154,18 +154,18 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
     // 3. PARTNERS & ECOSYSTEM
     _PlatformNavItem(
       label: 'Partner Directory',
-      route: '/platform/schools',
+      route: '/platform/institutes',
       icon: Icons.apartment_rounded,
       section: 'PARTNERS & ECOSYSTEM',
-      permission: 'platform.schools.read',
+      permission: 'platform.institutes.read',
       keywords: 'partners tenants b2b network 360 directory',
     ),
     _PlatformNavItem(
       label: 'Onboard Partner',
-      route: '/platform/schools/register',
+      route: '/platform/institutes/register',
       icon: Icons.add_business_rounded,
       section: 'PARTNERS & ECOSYSTEM',
-      permission: 'platform.schools.create',
+      permission: 'platform.institutes.create',
       keywords: 'onboard provision new partner invite reseller',
     ),
     _PlatformNavItem(
@@ -423,9 +423,9 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
         (location == '/platform/support' || location.startsWith('/platform/tickets'))) {
       return true;
     }
-    if (targetRoute == '/platform/schools' &&
-        location.startsWith('/platform/schools/') &&
-        location != '/platform/schools/register') {
+    if (targetRoute == '/platform/institutes' &&
+        location.startsWith('/platform/institutes/') &&
+        location != '/platform/institutes/register') {
       return true;
     }
     if (targetRoute == '/platform/support-sessions' &&

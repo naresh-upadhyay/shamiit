@@ -8,11 +8,11 @@ import '../platform_providers.dart';
 
 
 class PlatformSupportSessionsScreen extends ConsumerStatefulWidget {
-  final String? preselectedSchoolId;
+  final String? preselectedInstituteId;
   final String? detailSessionId;
   const PlatformSupportSessionsScreen({
     super.key,
-    this.preselectedSchoolId,
+    this.preselectedInstituteId,
     this.detailSessionId,
   });
 
@@ -26,7 +26,7 @@ class _PlatformSupportSessionsScreenState
   bool _loading = true;
   List<Map<String, dynamic>> _sessions = [];
   List<Map<String, dynamic>> _permDefs = [];
-  List<Map<String, dynamic>> _schools = [];
+  List<Map<String, dynamic>> _institutes = [];
   Map<String, dynamic>? _detail;
   String _statusFilter = 'All';
   String _sortBy = 'created_at';
@@ -36,8 +36,8 @@ class _PlatformSupportSessionsScreenState
   void initState() {
     super.initState();
     _load();
-    if (widget.preselectedSchoolId != null && widget.preselectedSchoolId!.isNotEmpty) {
-      Future.microtask(() => _openStartDialog(initialSchoolId: widget.preselectedSchoolId));
+    if (widget.preselectedInstituteId != null && widget.preselectedInstituteId!.isNotEmpty) {
+      Future.microtask(() => _openStartDialog(initialInstituteId: widget.preselectedInstituteId));
     }
   }
 
@@ -53,7 +53,7 @@ class _PlatformSupportSessionsScreenState
         },
         useCache: false,
       );
-      final sRes = await ApiService().get('/platform/schools', query: {'page_size': 100}, useCache: false);
+      final sRes = await ApiService().get('/platform/institutes', query: {'page_size': 100}, useCache: false);
       Map<String, dynamic>? det;
       if (widget.detailSessionId != null) {
         final dRes = await ApiService().get('/platform/support-sessions/${widget.detailSessionId}', useCache: false);
@@ -64,7 +64,7 @@ class _PlatformSupportSessionsScreenState
       setState(() {
         _sessions = (res['data']?['sessions'] as List<dynamic>? ?? []).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
         _permDefs = (res['data']?['permission_definitions'] as List<dynamic>? ?? []).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
-        _schools = (sRes['data']?['items'] as List<dynamic>? ?? []).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+        _institutes = (sRes['data']?['items'] as List<dynamic>? ?? []).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
         _detail = det;
         _loading = false;
       });
@@ -93,12 +93,12 @@ class _PlatformSupportSessionsScreenState
         ...vData,
       });
       if (mounted) {
-        final schoolId = session['school_id']?.toString();
-        final matchedSchool = _schools.firstWhere(
-          (s) => s['id']?.toString() == schoolId,
+        final instituteId = session['institute_id']?.toString();
+        final matchedInstitute = _institutes.firstWhere(
+          (s) => s['id']?.toString() == instituteId,
           orElse: () => const <String, dynamic>{},
         );
-        final customDomain = (matchedSchool['primary_domain'] ?? matchedSchool['custom_domain'] ?? vData['school_domain'] ?? '').toString().trim();
+        final customDomain = (matchedInstitute['primary_domain'] ?? matchedInstitute['custom_domain'] ?? vData['institute_domain'] ?? '').toString().trim();
         final portalHint = customDomain.isNotEmpty ? 'https://$customDomain' : 'the partner portal';
         showPlatformToast(
           context,
@@ -110,18 +110,18 @@ class _PlatformSupportSessionsScreenState
     }
   }
 
-  Future<void> _openStartDialog({String? initialSchoolId}) async {
-    if (_schools.isEmpty) {
+  Future<void> _openStartDialog({String? initialInstituteId}) async {
+    if (_institutes.isEmpty) {
       await _load();
     }
-    if (_schools.isEmpty) return;
+    if (_institutes.isEmpty) return;
 
-    String schoolId = initialSchoolId ?? _schools.first['id'].toString();
+    String instituteId = initialInstituteId ?? _institutes.first['id'].toString();
     final lookups = ref.read(platformLookupsProvider).optionsFor('SUPPORT_REASON');
     String presetReason = lookups.isNotEmpty ? lookups.first.label : 'Investigating Partner Support Escalation';
     final reasonCtrl = TextEditingController();
     int duration = 30;
-    final selectedPerms = <String>{'school.profile.read', 'students.read'};
+    final selectedPerms = <String>{'institute.profile.read', 'students.read'};
 
     if (!mounted) return;
     final created = await showDialog<Map<String, dynamic>?>(
@@ -143,15 +143,15 @@ class _PlatformSupportSessionsScreenState
                   ),
                   const SizedBox(height: 12),
                   AppSearchableDropdownFormField<String>(
-                    value: _schools.any((s) => s['id'].toString() == schoolId) ? schoolId : _schools.first['id'].toString(),
+                    value: _institutes.any((s) => s['id'].toString() == instituteId) ? instituteId : _institutes.first['id'].toString(),
                     labelText: 'Target Partner Organization *',
-                    items: _schools.map((s) => s['id'].toString()).toList(),
+                    items: _institutes.map((s) => s['id'].toString()).toList(),
                     itemLabel: (id) {
-                      final m = _schools.firstWhere((s) => s['id'].toString() == id, orElse: () => {});
-                      return '${m['company_name'] ?? m['name'] ?? ''} (${m['partner_code'] ?? m['school_code'] ?? ''})';
+                      final m = _institutes.firstWhere((s) => s['id'].toString() == id, orElse: () => {});
+                      return '${m['company_name'] ?? m['name'] ?? ''} (${m['partner_code'] ?? m['institute_code'] ?? ''})';
                     },
                     onChanged: (v) {
-                      if (v != null) setS(() => schoolId = v);
+                      if (v != null) setS(() => instituteId = v);
                     },
                   ),
                   const SizedBox(height: 10),
@@ -220,7 +220,7 @@ class _PlatformSupportSessionsScreenState
                 }
                 try {
                   final res = await ApiService().post('/platform/support-sessions', {
-                    'school_id': schoolId,
+                    'institute_id': instituteId,
                     'reason': fullReason,
                     'permission_keys': selectedPerms.toList(),
                     'duration_minutes': duration,
@@ -304,7 +304,7 @@ class _PlatformSupportSessionsScreenState
           children: [
             PlatformPageHeader(
               eyebrow: 'Support Session Detail • ${sess['session_code']}',
-              title: '${sess['school_name']} Support Audit',
+              title: '${sess['institute_name']} Support Audit',
               subtitle: 'Actor: ${sess['actor_name']} (${sess['actor_email']}) • Reason: ${sess['reason']}',
               icon: Icons.admin_panel_settings_rounded,
               actions: [
@@ -381,7 +381,7 @@ class _PlatformSupportSessionsScreenState
                       ? statusOpts.map((e) => e.code)
                       : const ['active', 'pending_approval', 'ended', 'expired', 'revoked']),
                 ];
-                return AzureGrid<Map<String, dynamic>>(
+                return CommonGrid<Map<String, dynamic>>(
                   title: 'Support Sessions',
                   items: _sessions,
                   itemKey: (s) => '${s['id'] ?? s['session_code']}',
@@ -434,13 +434,13 @@ class _PlatformSupportSessionsScreenState
                     ),
                   ],
               columns: [
-                AzureGridColumn(label: 'Code', sortKey: 'session_code', width: 120, cellBuilder: (s) => Text('${s['session_code']}', style: const TextStyle(fontWeight: FontWeight.w700))),
-                AzureGridColumn(label: 'Partner Org', sortKey: 'school_name', width: 200, cellBuilder: (s) => Text('${s['school_name']}')),
-                AzureGridColumn(label: 'Actor', sortKey: 'actor_name', width: 180, cellBuilder: (s) => Text('${s['actor_name']}')),
-                AzureGridColumn(label: 'Reason', sortKey: 'reason', width: 220, cellBuilder: (s) => Text('${s['reason']}', maxLines: 1, overflow: TextOverflow.ellipsis)),
-                AzureGridColumn(label: 'Status', sortKey: 'status', width: 140, cellBuilder: (s) => PlatformStatusBadge('${s['status']}')),
-                AzureGridColumn(label: 'Events', sortKey: 'events_count', width: 80, cellBuilder: (s) => Text('${s['events_count'] ?? 0}')),
-                AzureGridColumn(
+                CommonGridColumn(label: 'Code', sortKey: 'session_code', width: 120, cellBuilder: (s) => Text('${s['session_code']}', style: const TextStyle(fontWeight: FontWeight.w700))),
+                CommonGridColumn(label: 'Partner Org', sortKey: 'institute_name', width: 200, cellBuilder: (s) => Text('${s['institute_name']}')),
+                CommonGridColumn(label: 'Actor', sortKey: 'actor_name', width: 180, cellBuilder: (s) => Text('${s['actor_name']}')),
+                CommonGridColumn(label: 'Reason', sortKey: 'reason', width: 220, cellBuilder: (s) => Text('${s['reason']}', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                CommonGridColumn(label: 'Status', sortKey: 'status', width: 140, cellBuilder: (s) => PlatformStatusBadge('${s['status']}')),
+                CommonGridColumn(label: 'Events', sortKey: 'events_count', width: 80, cellBuilder: (s) => Text('${s['events_count'] ?? 0}')),
+                CommonGridColumn(
                   label: 'Actions',
                   width: 240,
                   cellBuilder: (s) => Row(
@@ -480,7 +480,7 @@ class _PlatformSupportSessionsScreenState
               ],
               mobileCardBuilder: (ctx, s) => Card(
                 child: ListTile(
-                  title: Text('${s['session_code']} • ${s['school_name']}'),
+                  title: Text('${s['session_code']} • ${s['institute_name']}'),
                   subtitle: Text('${s['actor_name']} • ${s['reason']}'),
                   trailing: PlatformStatusBadge('${s['status']}'),
                   onTap: () => context.go('/platform/support-sessions/${s['id']}'),

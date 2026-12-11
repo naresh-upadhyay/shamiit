@@ -38,7 +38,7 @@ class PartnerCreateRequest(BaseModel):
     api_endpoint_url: Optional[str] = ""
     plan_code: str = "growth_partner"
     billing_cycle: str = "monthly"
-    max_schools_quota: Optional[int] = None
+    max_institutes_quota: Optional[int] = None
     max_students_quota: Optional[int] = None
     revenue_share_pct: Optional[float] = None
     region: str = "IN-NORTH"
@@ -56,7 +56,7 @@ class PartnerUpdateRequest(BaseModel):
     primary_domain: Optional[str] = None
     api_endpoint_url: Optional[str] = None
     plan_code: Optional[str] = None
-    max_schools_quota: Optional[int] = None
+    max_institutes_quota: Optional[int] = None
     max_students_quota: Optional[int] = None
     revenue_share_pct: Optional[float] = None
     monthly_base_fee: Optional[float] = None
@@ -77,7 +77,7 @@ class PartnerDomainCreateRequest(BaseModel):
 
 
 class PartnerTelemetryIngestRequest(BaseModel):
-    schools_count: int = 0
+    institutes_count: int = 0
     students_count: int = 0
     active_users: int = 0
     cpu_pct: float = 0.0
@@ -95,7 +95,7 @@ class SupportSessionCreateRequest(BaseModel):
     partner_id: str
     reason: str
     duration_minutes: int = 30
-    permissions: List[str] = ["partner.read", "schools.telemetry"]
+    permissions: List[str] = ["partner.read", "institutes.telemetry"]
 
 
 class InvoiceCreateRequest(BaseModel):
@@ -121,7 +121,7 @@ async def get_master_dashboard(user: dict = Depends(require_permission("master.d
             COUNT(*) FILTER (WHERE deleted_at IS NULL AND status = 'active') AS active_partners,
             COUNT(*) FILTER (WHERE deleted_at IS NULL AND status = 'trial') AS trial_partners,
             COUNT(*) FILTER (WHERE deleted_at IS NULL AND status = 'suspended') AS suspended_partners,
-            COALESCE(SUM(schools_count_reported) FILTER (WHERE deleted_at IS NULL), 0) AS total_schools_managed,
+            COALESCE(SUM(institutes_count_reported) FILTER (WHERE deleted_at IS NULL), 0) AS total_institutes_managed,
             COALESCE(SUM(students_count_reported) FILTER (WHERE deleted_at IS NULL), 0) AS total_students_managed,
             COALESCE(SUM(monthly_base_fee) FILTER (WHERE deleted_at IS NULL AND status IN ('active','trial')), 0) AS mrr_inr,
             COALESCE(ROUND(AVG(health_score) FILTER (WHERE deleted_at IS NULL), 1), 100.0) AS avg_health_score
@@ -141,7 +141,7 @@ async def get_master_dashboard(user: dict = Depends(require_permission("master.d
     recent_partners = await exec_sql(
         """
         SELECT id::text, partner_code, company_name, owner_name, owner_email, primary_domain,
-               status, plan_code, schools_count_reported, max_schools_quota, monthly_base_fee, health_score, created_at
+               status, plan_code, institutes_count_reported, max_institutes_quota, monthly_base_fee, health_score, created_at
         FROM public.master_partners
         WHERE deleted_at IS NULL
         ORDER BY created_at DESC
@@ -160,7 +160,7 @@ async def get_master_dashboard(user: dict = Depends(require_permission("master.d
         """
         SELECT plan_code, COUNT(*) AS partners_count,
                COALESCE(SUM(monthly_base_fee), 0) AS mrr_inr,
-               COALESCE(SUM(schools_count_reported), 0) AS schools_count
+               COALESCE(SUM(institutes_count_reported), 0) AS institutes_count
         FROM public.master_partners
         WHERE deleted_at IS NULL
         GROUP BY plan_code
@@ -178,7 +178,7 @@ async def get_master_dashboard(user: dict = Depends(require_permission("master.d
         )
         SELECT to_char(months.m, 'Mon YY') AS month,
                (SELECT COUNT(*) FROM public.master_partners p WHERE p.deleted_at IS NULL AND p.created_at <= months.m + INTERVAL '1 month') AS partners,
-               (SELECT COALESCE(SUM(p.schools_count_reported), 0) FROM public.master_partners p WHERE p.deleted_at IS NULL AND p.created_at <= months.m + INTERVAL '1 month') AS schools,
+               (SELECT COALESCE(SUM(p.institutes_count_reported), 0) FROM public.master_partners p WHERE p.deleted_at IS NULL AND p.created_at <= months.m + INTERVAL '1 month') AS institutes,
                (SELECT COALESCE(SUM(i.total_amount), 0) FROM public.partner_invoices i WHERE date_trunc('month', i.created_at) = months.m) AS invoiced,
                (SELECT COALESCE(SUM(i.total_amount), 0) FROM public.partner_invoices i WHERE i.status = 'paid' AND date_trunc('month', COALESCE(i.paid_at, i.created_at)) = months.m) AS collected
         FROM months
@@ -209,7 +209,7 @@ async def list_partners(
     page_size: int = Query(25, ge=1, le=200),
     user: dict = Depends(require_permission("master.partners.read")),
 ):
-    allowed_sort = {"created_at", "company_name", "partner_code", "monthly_base_fee", "schools_count_reported", "health_score", "status"}
+    allowed_sort = {"created_at", "company_name", "partner_code", "monthly_base_fee", "institutes_count_reported", "health_score", "status"}
     col = sort_by if sort_by in allowed_sort else "created_at"
     direction = "ASC" if sort_dir.upper() == "ASC" else "DESC"
 
@@ -233,8 +233,8 @@ async def list_partners(
         f"""
         SELECT id::text, partner_code, company_name, legal_name, owner_name, owner_email, owner_phone,
                website, primary_domain, api_endpoint_url, status, plan_code, billing_cycle,
-               max_schools_quota, max_students_quota, revenue_share_pct, monthly_base_fee,
-               region, country, schools_count_reported, students_count_reported, health_score,
+               max_institutes_quota, max_students_quota, revenue_share_pct, monthly_base_fee,
+               region, country, institutes_count_reported, students_count_reported, health_score,
                last_heartbeat_at, created_at
         FROM public.master_partners
         WHERE {where}
@@ -259,7 +259,7 @@ async def export_partners_csv(user: dict = Depends(require_permission("master.pa
     rows = await exec_sql(
         """
         SELECT partner_code, company_name, owner_name, owner_email, primary_domain, status,
-               plan_code, max_schools_quota, schools_count_reported, revenue_share_pct, monthly_base_fee, region
+               plan_code, max_institutes_quota, institutes_count_reported, revenue_share_pct, monthly_base_fee, region
         FROM public.master_partners
         WHERE deleted_at IS NULL
         ORDER BY partner_code ASC;
@@ -267,12 +267,12 @@ async def export_partners_csv(user: dict = Depends(require_permission("master.pa
     )
     buf = io.StringIO()
     writer = csv.writer(buf)
-    writer.writerow(["Code", "Company", "Owner", "Email", "Domain", "Status", "Plan", "SchoolQuota", "SchoolsReported", "RevSharePct", "MonthlyFee", "Region"])
+    writer.writerow(["Code", "Company", "Owner", "Email", "Domain", "Status", "Plan", "InstituteQuota", "InstitutesReported", "RevSharePct", "MonthlyFee", "Region"])
     for r in rows:
         writer.writerow([
             r["partner_code"], r["company_name"], r["owner_name"], r["owner_email"],
-            r["primary_domain"], r["status"], r["plan_code"], r["max_schools_quota"],
-            r["schools_count_reported"], r["revenue_share_pct"], r["monthly_base_fee"], r["region"],
+            r["primary_domain"], r["status"], r["plan_code"], r["max_institutes_quota"],
+            r["institutes_count_reported"], r["revenue_share_pct"], r["monthly_base_fee"], r["region"],
         ])
     buf.seek(0)
     return StreamingResponse(
@@ -308,10 +308,10 @@ async def create_partner(
             raise HTTPException(status_code=409, detail=f"Domain '{domain_clean}' is already bound to another partner")
 
     plan = await exec_one(
-        "SELECT code, monthly_fee, annual_fee, default_revenue_share_pct, max_schools, max_students FROM public.partner_plans WHERE code = %s;",
+        "SELECT code, monthly_fee, annual_fee, default_revenue_share_pct, max_institutes, max_students FROM public.partner_plans WHERE code = %s;",
         (body.plan_code,),
     )
-    max_schools = body.max_schools_quota if body.max_schools_quota is not None else int((plan or {}).get("max_schools", 25))
+    max_institutes = body.max_institutes_quota if body.max_institutes_quota is not None else int((plan or {}).get("max_institutes", 25))
     max_students = body.max_students_quota if body.max_students_quota is not None else int((plan or {}).get("max_students", 15000))
     rev_share = body.revenue_share_pct if body.revenue_share_pct is not None else float((plan or {}).get("default_revenue_share_pct", 15.0))
     monthly_fee = float((plan or {}).get("monthly_fee", 4999.0))
@@ -327,7 +327,7 @@ async def create_partner(
         INSERT INTO public.master_partners (
             partner_code, company_name, legal_name, owner_name, owner_email, owner_phone,
             website, primary_domain, api_endpoint_url, status, plan_code, billing_cycle,
-            max_schools_quota, max_students_quota, revenue_share_pct, monthly_base_fee,
+            max_institutes_quota, max_students_quota, revenue_share_pct, monthly_base_fee,
             region, country, gst_number, api_key_prefix, api_key_hash, created_by
         ) VALUES (
             %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
@@ -348,7 +348,7 @@ async def create_partner(
             init_status,
             body.plan_code,
             body.billing_cycle,
-            max_schools,
+            max_institutes,
             max_students,
             rev_share,
             monthly_fee,
@@ -426,9 +426,9 @@ async def get_partner_detail(
         """
         SELECT id::text, partner_code, company_name, legal_name, owner_name, owner_email, owner_phone,
                website, primary_domain, api_endpoint_url, status, suspension_reason, plan_code,
-               billing_cycle, max_schools_quota, max_students_quota, revenue_share_pct, monthly_base_fee,
+               billing_cycle, max_institutes_quota, max_students_quota, revenue_share_pct, monthly_base_fee,
                region, country, gst_number, branding_json, api_key_prefix,
-               schools_count_reported, students_count_reported, active_users_reported,
+               institutes_count_reported, students_count_reported, active_users_reported,
                health_score, last_heartbeat_at, created_at, updated_at
         FROM public.master_partners
         WHERE id = %s::uuid AND deleted_at IS NULL;
@@ -459,7 +459,7 @@ async def get_partner_detail(
         (partner_id,),
     )
     telemetry = await exec_sql(
-        "SELECT schools_count, students_count, active_users, cpu_pct, memory_pct, api_p95_ms, uptime_pct, reported_version, created_at FROM public.partner_telemetry_logs WHERE partner_id = %s::uuid ORDER BY created_at DESC LIMIT 15;",
+        "SELECT institutes_count, students_count, active_users, cpu_pct, memory_pct, api_p95_ms, uptime_pct, reported_version, created_at FROM public.partner_telemetry_logs WHERE partner_id = %s::uuid ORDER BY created_at DESC LIMIT 15;",
         (partner_id,),
     )
     return {
@@ -493,7 +493,7 @@ async def update_partner(
             primary_domain = COALESCE(%s, primary_domain),
             api_endpoint_url = COALESCE(%s, api_endpoint_url),
             plan_code = COALESCE(%s, plan_code),
-            max_schools_quota = COALESCE(%s, max_schools_quota),
+            max_institutes_quota = COALESCE(%s, max_institutes_quota),
             max_students_quota = COALESCE(%s, max_students_quota),
             revenue_share_pct = COALESCE(%s, revenue_share_pct),
             monthly_base_fee = COALESCE(%s, monthly_base_fee),
@@ -501,7 +501,7 @@ async def update_partner(
             gst_number = COALESCE(%s, gst_number),
             updated_at = NOW()
         WHERE id = %s::uuid AND deleted_at IS NULL
-        RETURNING id::text, partner_code, company_name, status, max_schools_quota, monthly_base_fee;
+        RETURNING id::text, partner_code, company_name, status, max_institutes_quota, monthly_base_fee;
         """,
         (
             body.company_name,
@@ -512,7 +512,7 @@ async def update_partner(
             _normalize_domain(body.primary_domain) if body.primary_domain is not None else None,
             body.api_endpoint_url,
             body.plan_code,
-            body.max_schools_quota,
+            body.max_institutes_quota,
             body.max_students_quota,
             body.revenue_share_pct,
             body.monthly_base_fee,
@@ -631,7 +631,7 @@ async def ingest_partner_telemetry(
         raise HTTPException(status_code=401, detail="X-Partner-Key header required")
     key_hash = hashlib.sha256(x_partner_key.strip().encode()).hexdigest()
     partner = await exec_one(
-        "SELECT id::text, status, max_schools_quota, max_students_quota FROM public.master_partners WHERE api_key_hash = %s AND deleted_at IS NULL;",
+        "SELECT id::text, status, max_institutes_quota, max_students_quota FROM public.master_partners WHERE api_key_hash = %s AND deleted_at IS NULL;",
         (key_hash,),
     )
     if not partner:
@@ -642,12 +642,12 @@ async def ingest_partner_telemetry(
     await exec_sql(
         """
         INSERT INTO public.partner_telemetry_logs
-            (partner_id, schools_count, students_count, active_users, cpu_pct, memory_pct, api_p95_ms, uptime_pct, reported_version)
+            (partner_id, institutes_count, students_count, active_users, cpu_pct, memory_pct, api_p95_ms, uptime_pct, reported_version)
         VALUES (%s::uuid, %s, %s, %s, %s, %s, %s, %s, %s);
         """,
         (
             partner["id"],
-            body.schools_count,
+            body.institutes_count,
             body.students_count,
             body.active_users,
             body.cpu_pct,
@@ -662,7 +662,7 @@ async def ingest_partner_telemetry(
     await exec_sql(
         """
         UPDATE public.master_partners
-        SET schools_count_reported = %s,
+        SET institutes_count_reported = %s,
             students_count_reported = %s,
             active_users_reported = %s,
             health_score = %s,
@@ -670,14 +670,14 @@ async def ingest_partner_telemetry(
             updated_at = NOW()
         WHERE id = %s::uuid;
         """,
-        (body.schools_count, body.students_count, body.active_users, health, partner["id"]),
+        (body.institutes_count, body.students_count, body.active_users, health, partner["id"]),
         fetch=False,
     )
     return {
         "success": True,
         "data": {
             "partner_id": partner["id"],
-            "quota_schools_remaining": max(0, partner["max_schools_quota"] - body.schools_count),
+            "quota_institutes_remaining": max(0, partner["max_institutes_quota"] - body.institutes_count),
             "quota_students_remaining": max(0, partner["max_students_quota"] - body.students_count),
             "health_score": health,
         },
@@ -754,7 +754,7 @@ async def delete_partner_domain(
 
 @router.get("/billing")
 async def get_partner_billing(user: dict = Depends(require_permission("master.billing.read"))):
-    plans = await exec_sql("SELECT id::text, code, name, description, monthly_fee, annual_fee, default_revenue_share_pct, max_schools, max_students, features, is_active FROM public.partner_plans ORDER BY monthly_fee ASC;")
+    plans = await exec_sql("SELECT id::text, code, name, description, monthly_fee, annual_fee, default_revenue_share_pct, max_institutes, max_students, features, is_active FROM public.partner_plans ORDER BY monthly_fee ASC;")
     subs = await exec_sql(
         """
         SELECT s.id::text, s.partner_id::text, p.company_name AS partner_name, p.partner_code,
@@ -883,7 +883,7 @@ async def get_master_analytics(
             COUNT(*) FILTER (WHERE deleted_at IS NULL AND status = 'trial') AS trial_partners,
             COALESCE(SUM(monthly_base_fee) FILTER (WHERE deleted_at IS NULL AND status IN ('active','trial')), 0) AS mrr_inr,
             COALESCE(ROUND(AVG(monthly_base_fee) FILTER (WHERE deleted_at IS NULL AND status = 'active'), 2), 0) AS arpu_inr,
-            COALESCE(SUM(schools_count_reported) FILTER (WHERE deleted_at IS NULL), 0) AS total_schools,
+            COALESCE(SUM(institutes_count_reported) FILTER (WHERE deleted_at IS NULL), 0) AS total_institutes,
             COALESCE(SUM(students_count_reported) FILTER (WHERE deleted_at IS NULL), 0) AS total_students,
             COALESCE(ROUND(AVG(health_score) FILTER (WHERE deleted_at IS NULL), 1), 100.0) AS avg_health_score
         FROM public.master_partners;
@@ -902,7 +902,7 @@ async def get_master_analytics(
                (SELECT COALESCE(SUM(p.monthly_base_fee), 0) FROM public.master_partners p WHERE p.deleted_at IS NULL AND p.status IN ('active','trial') AND p.created_at <= months.m + INTERVAL '1 month') AS mrr_run_rate,
                (SELECT COALESCE(SUM(i.total_amount), 0) FROM public.partner_invoices i WHERE i.status = 'paid' AND date_trunc('month', COALESCE(i.paid_at, i.created_at)) = months.m) AS collected_cash,
                (SELECT COUNT(*) FROM public.master_partners p WHERE p.deleted_at IS NULL AND p.created_at <= months.m + INTERVAL '1 month') AS partners,
-               (SELECT COALESCE(SUM(p.schools_count_reported), 0) FROM public.master_partners p WHERE p.deleted_at IS NULL AND p.created_at <= months.m + INTERVAL '1 month') AS schools
+               (SELECT COALESCE(SUM(p.institutes_count_reported), 0) FROM public.master_partners p WHERE p.deleted_at IS NULL AND p.created_at <= months.m + INTERVAL '1 month') AS institutes
         FROM months
         ORDER BY months.m ASC;
         """
@@ -911,7 +911,7 @@ async def get_master_analytics(
         """
         SELECT plan_code, COUNT(*) AS partners,
                COALESCE(SUM(monthly_base_fee), 0) AS mrr_inr,
-               COALESCE(SUM(schools_count_reported), 0) AS schools
+               COALESCE(SUM(institutes_count_reported), 0) AS institutes
         FROM public.master_partners
         WHERE deleted_at IS NULL
         GROUP BY plan_code ORDER BY mrr_inr DESC;
@@ -920,12 +920,12 @@ async def get_master_analytics(
     regional = await exec_sql(
         """
         SELECT region, COUNT(*) AS partners,
-               COALESCE(SUM(schools_count_reported), 0) AS schools,
+               COALESCE(SUM(institutes_count_reported), 0) AS institutes,
                COALESCE(SUM(students_count_reported), 0) AS students,
                COALESCE(SUM(monthly_base_fee), 0) AS mrr_inr
         FROM public.master_partners
         WHERE deleted_at IS NULL
-        GROUP BY region ORDER BY schools DESC;
+        GROUP BY region ORDER BY institutes DESC;
         """
     )
     entitlements = await exec_sql(
@@ -940,11 +940,11 @@ async def get_master_analytics(
     top_partners = await exec_sql(
         """
         SELECT id::text, partner_code, company_name, plan_code, status, region,
-               schools_count_reported, max_schools_quota, students_count_reported,
+               institutes_count_reported, max_institutes_quota, students_count_reported,
                monthly_base_fee, revenue_share_pct, health_score
         FROM public.master_partners
         WHERE deleted_at IS NULL
-        ORDER BY schools_count_reported DESC, monthly_base_fee DESC
+        ORDER BY institutes_count_reported DESC, monthly_base_fee DESC
         LIMIT 20;
         """
     )

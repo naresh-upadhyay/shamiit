@@ -20,7 +20,7 @@ class _PlatformDashboardScreenState extends ConsumerState<PlatformDashboardScree
   String? _error;
   Map<String, dynamic> _data = {};
   int _days = 30;
-  String _sortBy = 'schools_managed';
+  String _sortBy = 'institutes_managed';
   String _sortOrder = 'DESC';
 
   @override
@@ -44,7 +44,7 @@ class _PlatformDashboardScreenState extends ConsumerState<PlatformDashboardScree
     if (!ok) return;
     try {
       await ApiService().post('/platform/partners/bulk-status', {
-        'school_ids': selected.map((e) => e['id']).toList(),
+        'institute_ids': selected.map((e) => e['id']).toList(),
         'action': action,
         'reason': 'Bulk $action from Executive Dashboard',
       });
@@ -92,7 +92,7 @@ class _PlatformDashboardScreenState extends ConsumerState<PlatformDashboardScree
     final growthChart = (_data['growth_chart'] as List<dynamic>? ?? []).whereType<Map>().toList();
     final revenueChart = (_data['revenue_chart'] as List<dynamic>? ?? []).whereType<Map>().toList();
     final subBreakdown = (_data['subscription_breakdown'] as List<dynamic>? ?? []).whereType<Map>().toList();
-    final schoolComparison = (_data['partner_comparison'] as List<dynamic>? ?? _data['school_comparison'] as List<dynamic>? ?? []).whereType<Map>().toList();
+    final instituteComparison = (_data['partner_comparison'] as List<dynamic>? ?? _data['institute_comparison'] as List<dynamic>? ?? []).whereType<Map>().toList();
     final recentRegs = (_data['recent_registrations'] as List<dynamic>? ?? []).whereType<Map>().toList();
     final recentActivity = (_data['recent_activity'] as List<dynamic>? ?? []).whereType<Map>().toList();
     final health = (_data['system_health'] as List<dynamic>? ?? []).whereType<Map>().toList();
@@ -125,7 +125,7 @@ class _PlatformDashboardScreenState extends ConsumerState<PlatformDashboardScree
                 ),
               ),
               PlatformPageHeader.primaryButton(
-                onPressed: () => context.go('/platform/schools/register'),
+                onPressed: () => context.go('/platform/institutes/register'),
                 icon: Icons.add_business_rounded,
                 label: 'Onboard Partner',
               ),
@@ -150,8 +150,8 @@ class _PlatformDashboardScreenState extends ConsumerState<PlatformDashboardScree
               final cards = [
                 PlatformKpiCard(
                   label: 'Partner Organizations',
-                  value: '${kpis['total_partners'] ?? kpis['total_schools'] ?? 0}',
-                  sublabel: '${kpis['active_partners'] ?? kpis['active_schools'] ?? 0} active • ${kpis['trial_partners'] ?? kpis['trial_schools'] ?? 0} trial • ${kpis['verified_domains_count'] ?? 0} verified domains',
+                  value: '${kpis['total_partners'] ?? kpis['total_institutes'] ?? 0}',
+                  sublabel: '${kpis['active_partners'] ?? kpis['active_institutes'] ?? 0} active • ${kpis['trial_partners'] ?? kpis['trial_institutes'] ?? 0} trial • ${kpis['verified_domains_count'] ?? 0} verified domains',
                   icon: Icons.apartment_rounded,
                   color: Theme.of(context).colorScheme.primary,
                 ),
@@ -163,8 +163,8 @@ class _PlatformDashboardScreenState extends ConsumerState<PlatformDashboardScree
                   color: const Color(0xFF10B981),
                 ),
                 PlatformKpiCard(
-                  label: 'Partner School Footprint',
-                  value: '${kpis['total_schools_managed'] ?? 0} / ${kpis['total_schools_quota'] ?? 0} Schools',
+                  label: 'Partner Institute Footprint',
+                  value: '${kpis['total_institutes_managed'] ?? 0} / ${kpis['total_institutes_quota'] ?? 0} Institutes',
                   sublabel: '${kpis['total_students_managed'] ?? kpis['total_students'] ?? 0} students • ${kpis['avg_partner_health'] ?? 100}% avg partner health',
                   icon: Icons.hub_rounded,
                   color: const Color(0xFF06B6D4),
@@ -251,12 +251,12 @@ class _PlatformDashboardScreenState extends ConsumerState<PlatformDashboardScree
             ),
             const SizedBox(height: 18),
 
-            // Charts Row: Partner & Managed School Growth & Revenue Trend
+            // Charts Row: Partner & Managed Institute Growth & Revenue Trend
             LayoutBuilder(builder: (ctx, c) {
               final twoCol = c.maxWidth >= 980;
               final child1 = PlatformSectionCard(
-                title: 'Partner & Managed School Growth (6 Months)',
-                subtitle: 'Cumulative B2B partners and schools deployed on custom domains',
+                title: 'Partner & Managed Institute Growth (6 Months)',
+                subtitle: 'Cumulative B2B partners and institutes deployed on custom domains',
                 child: SizedBox(
                   height: 220,
                   child: growthChart.isEmpty
@@ -304,7 +304,7 @@ class _PlatformDashboardScreenState extends ConsumerState<PlatformDashboardScree
                               LineChartBarData(
                                 spots: [
                                   for (int i = 0; i < growthChart.length; i++)
-                                    FlSpot(i.toDouble(), ((growthChart[i]['schools'] as num?) ?? 0).toDouble()),
+                                    FlSpot(i.toDouble(), ((growthChart[i]['institutes'] as num?) ?? 0).toDouble()),
                                 ],
                                 isCurved: true,
                                 color: Theme.of(context).colorScheme.primary,
@@ -412,7 +412,7 @@ class _PlatformDashboardScreenState extends ConsumerState<PlatformDashboardScree
                 title: 'Recent Partner Onboarding',
                 trailing: [
                   TextButton(
-                    onPressed: () => context.go('/platform/schools'),
+                    onPressed: () => context.go('/platform/institutes'),
                     child: const Text('All Partners'),
                   ),
                 ],
@@ -425,9 +425,9 @@ class _PlatformDashboardScreenState extends ConsumerState<PlatformDashboardScree
                             contentPadding: EdgeInsets.zero,
                             leading: const CircleAvatar(child: Icon(Icons.apartment_rounded, size: 18)),
                             title: Text('${s['company_name'] ?? s['name']}', style: GoogleFonts.dmSans(fontWeight: FontWeight.w600)),
-                            subtitle: Text('${s['partner_code'] ?? s['school_code'] ?? ''} • ${s['schools_count_reported'] ?? 0}/${s['max_schools_quota'] ?? 25} schools • ${s['owner_email'] ?? ''}'),
+                            subtitle: Text('${s['partner_code'] ?? s['institute_code'] ?? ''} • ${s['institutes_count_reported'] ?? 0}/${s['max_institutes_quota'] ?? 25} institutes • ${s['owner_email'] ?? ''}'),
                             trailing: PlatformStatusBadge('${s['subscription_status'] ?? 'active'}'),
-                            onTap: () => context.go('/platform/schools/${s['id']}'),
+                            onTap: () => context.go('/platform/institutes/${s['id']}'),
                           );
                         }).toList(),
                 ),
@@ -480,25 +480,25 @@ class _PlatformDashboardScreenState extends ConsumerState<PlatformDashboardScree
             }),
             const SizedBox(height: 18),
 
-            // Partner Ecosystem Portfolio (AzureGrid + Bulk Actions + Filters)
+            // Partner Ecosystem Portfolio (CommonGrid + Bulk Actions + Filters)
             Builder(builder: (ctx) {
               final lookups = ref.watch(platformLookupsProvider);
-              final statusOpts = lookups.optionsFor('SCHOOL_STATUS').map((e) => e.code).toList();
-              final tierOpts = schoolComparison
+              final statusOpts = lookups.optionsFor('INSTITUTE_STATUS').map((e) => e.code).toList();
+              final tierOpts = instituteComparison
                   .map((s) => '${s['subscription_tier'] ?? ''}'.trim())
                   .where((t) => t.isNotEmpty)
                   .toSet()
                   .toList();
               return SizedBox(
                 height: 460,
-                child: AzureGrid<Map<String, dynamic>>(
+                child: CommonGrid<Map<String, dynamic>>(
                   title: 'Partner Ecosystem Portfolio',
-                  items: schoolComparison.map((e) => Map<String, dynamic>.from(e)).toList(),
-                itemKey: (s) => '${s['id'] ?? s['partner_code'] ?? s['school_code']}',
+                  items: instituteComparison.map((e) => Map<String, dynamic>.from(e)).toList(),
+                itemKey: (s) => '${s['id'] ?? s['partner_code'] ?? s['institute_code']}',
                 enableSelection: true,
                 loading: _loading,
                 onRefresh: _load,
-                onRowTap: (s) => context.go('/platform/schools/${s['id']}'),
+                onRowTap: (s) => context.go('/platform/institutes/${s['id']}'),
                 onSortChanged: (colIdx, sortKey, asc) {
                   if (sortKey != null) {
                     setState(() {
@@ -509,9 +509,9 @@ class _PlatformDashboardScreenState extends ConsumerState<PlatformDashboardScree
                   }
                 },
                 searchMatcher: (s) =>
-                    '${s['company_name'] ?? s['name']} ${s['partner_code'] ?? s['school_code'] ?? ''} ${s['subscription_tier'] ?? ''} ${s['subscription_status'] ?? ''}',
+                    '${s['company_name'] ?? s['name']} ${s['partner_code'] ?? s['institute_code'] ?? ''} ${s['subscription_tier'] ?? ''} ${s['subscription_status'] ?? ''}',
                 filters: [
-                  AzureGridFilter<Map<String, dynamic>>(
+                  CommonGridFilter<Map<String, dynamic>>(
                     label: 'Status',
                     options: statusOpts.isNotEmpty
                         ? statusOpts
@@ -520,7 +520,7 @@ class _PlatformDashboardScreenState extends ConsumerState<PlatformDashboardScree
                         '${s['subscription_status'] ?? s['status']}'.toLowerCase() == opt.toLowerCase(),
                   ),
                   if (tierOpts.isNotEmpty)
-                    AzureGridFilter<Map<String, dynamic>>(
+                    CommonGridFilter<Map<String, dynamic>>(
                       label: 'Plan',
                       options: tierOpts,
                       filterFn: (s, opt) =>
@@ -542,7 +542,7 @@ class _PlatformDashboardScreenState extends ConsumerState<PlatformDashboardScree
                   ),
                 ],
                 columns: [
-                  AzureGridColumn(
+                  CommonGridColumn(
                     label: 'Partner Organization',
                     sortKey: 'name',
                     width: 220,
@@ -556,43 +556,43 @@ class _PlatformDashboardScreenState extends ConsumerState<PlatformDashboardScree
                       ),
                     ),
                   ),
-                  AzureGridColumn(
+                  CommonGridColumn(
                     label: 'Code',
                     sortKey: 'partner_code',
                     width: 115,
-                    cellBuilder: (s) => Text('${s['partner_code'] ?? s['school_code'] ?? '-'}'),
+                    cellBuilder: (s) => Text('${s['partner_code'] ?? s['institute_code'] ?? '-'}'),
                   ),
-                  AzureGridColumn(
+                  CommonGridColumn(
                     label: 'Status',
                     sortKey: 'subscription_status',
                     width: 120,
                     cellBuilder: (s) => PlatformStatusBadge('${s['subscription_status'] ?? 'active'}'),
                   ),
-                  AzureGridColumn(
+                  CommonGridColumn(
                     label: 'Plan',
                     sortKey: 'subscription_tier',
                     width: 145,
                     cellBuilder: (s) => Text('${s['subscription_tier'] ?? '-'}'.replaceAll('_', ' ').toUpperCase()),
                   ),
-                  AzureGridColumn(
-                    label: 'Schools / Quota',
-                    sortKey: 'schools_managed',
+                  CommonGridColumn(
+                    label: 'Institutes / Quota',
+                    sortKey: 'institutes_managed',
                     width: 130,
-                    cellBuilder: (s) => Text('${s['schools_managed'] ?? s['teachers'] ?? 0} / ${s['max_schools_quota'] ?? 25}'),
+                    cellBuilder: (s) => Text('${s['institutes_managed'] ?? s['teachers'] ?? 0} / ${s['max_institutes_quota'] ?? 25}'),
                   ),
-                  AzureGridColumn(
+                  CommonGridColumn(
                     label: 'Students',
                     sortKey: 'students',
                     width: 95,
                     cellBuilder: (s) => Text('${s['students'] ?? 0}'),
                   ),
-                  AzureGridColumn(
+                  CommonGridColumn(
                     label: 'Base MRR',
                     sortKey: 'monthly_base_fee',
                     width: 120,
                     cellBuilder: (s) => Text(formatInr(s['monthly_base_fee'] as num?)),
                   ),
-                  AzureGridColumn(
+                  CommonGridColumn(
                     label: 'Storage (MB)',
                     sortKey: 'storage_mb',
                     width: 110,
@@ -603,9 +603,9 @@ class _PlatformDashboardScreenState extends ConsumerState<PlatformDashboardScree
                   margin: const EdgeInsets.only(bottom: 8),
                   child: ListTile(
                     title: Text('${s['company_name'] ?? s['name']}', style: const TextStyle(fontWeight: FontWeight.w700)),
-                    subtitle: Text('${s['partner_code'] ?? ''} • ${s['schools_managed'] ?? 0}/${s['max_schools_quota'] ?? 25} schools'),
+                    subtitle: Text('${s['partner_code'] ?? ''} • ${s['institutes_managed'] ?? 0}/${s['max_institutes_quota'] ?? 25} institutes'),
                     trailing: PlatformStatusBadge('${s['subscription_status'] ?? 'active'}'),
-                    onTap: () => context.go('/platform/schools/${s['id']}'),
+                    onTap: () => context.go('/platform/institutes/${s['id']}'),
                   ),
                 ),
                 ),

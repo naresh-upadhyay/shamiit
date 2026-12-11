@@ -12,7 +12,7 @@ SET search_path TO public, auth, extensions, storage;
 
 CREATE TABLE public.academic_classes (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     name character varying(100) NOT NULL,
     code character varying(50) NOT NULL,
     stage character varying(50) DEFAULT 'Secondary'::character varying,
@@ -29,7 +29,7 @@ CREATE TABLE public.academic_classes (
 
 CREATE TABLE public.academic_sections (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     class_id uuid NOT NULL,
     name character varying(50) NOT NULL,
     code character varying(50) NOT NULL,
@@ -49,7 +49,7 @@ CREATE TABLE public.academic_sections (
 
 CREATE TABLE public.academic_subjects (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     name character varying(150) NOT NULL,
     code character varying(50) NOT NULL,
     type character varying(50) DEFAULT 'Core'::character varying NOT NULL,
@@ -69,7 +69,7 @@ CREATE TABLE public.academic_subjects (
 
 CREATE TABLE public.achievements (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     name text NOT NULL,
     description text,
     icon text,
@@ -101,7 +101,7 @@ CREATE TABLE public.achievements (
 
 CREATE TABLE public.ai_attachments (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     user_id uuid,
     session_id uuid,
     message_id uuid,
@@ -117,7 +117,7 @@ CREATE TABLE public.ai_attachments (
 
 CREATE TABLE public.ai_chat_history (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     user_id uuid,
     session_id uuid,
     role text,
@@ -166,7 +166,7 @@ CREATE TABLE public.ai_chat_sessions (
 
 CREATE TABLE public.ai_conversations (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     user_id uuid,
     title text DEFAULT 'New Conversation'::text NOT NULL,
     context_module text DEFAULT 'general'::text,
@@ -185,7 +185,7 @@ CREATE TABLE public.ai_conversations (
 
 CREATE TABLE public.ai_feedback (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     user_id uuid,
     session_id uuid,
     message_id uuid,
@@ -198,7 +198,7 @@ CREATE TABLE public.ai_feedback (
 
 CREATE TABLE public.ai_insights (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     title text NOT NULL,
     description text NOT NULL,
     type text NOT NULL,
@@ -211,7 +211,7 @@ CREATE TABLE public.ai_insights (
 
 CREATE TABLE public.ai_predictions (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     title text NOT NULL,
     description text NOT NULL,
     probability integer NOT NULL,
@@ -225,7 +225,7 @@ CREATE TABLE public.ai_predictions (
 
 CREATE TABLE public.ai_provider_configs (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     provider_name text NOT NULL,
     model_name text NOT NULL,
     display_name text NOT NULL,
@@ -238,7 +238,7 @@ CREATE TABLE public.ai_provider_configs (
 
 CREATE TABLE public.ai_recommendations (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     title text NOT NULL,
     description text NOT NULL,
     category text NOT NULL,
@@ -251,7 +251,7 @@ CREATE TABLE public.ai_recommendations (
 
 CREATE TABLE public.ai_usage_logs (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     user_id uuid,
     session_id uuid,
     provider text DEFAULT 'google'::text NOT NULL,
@@ -293,7 +293,7 @@ CREATE TABLE public.api_gateway_configs (
 
 CREATE TABLE public.attendance (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     student_id uuid,
     subject_id uuid,
     class text NOT NULL,
@@ -312,7 +312,7 @@ CREATE TABLE public.attendance (
 
 CREATE TABLE public.attendance_daily_records (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     student_id uuid NOT NULL,
     class_id uuid,
     section_id uuid,
@@ -334,7 +334,7 @@ CREATE TABLE public.attendance_daily_records (
 
 CREATE TABLE public.attendance_staff_records (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     employee_id uuid NOT NULL,
     attendance_date date NOT NULL,
     status character varying(20) DEFAULT 'PRESENT'::character varying NOT NULL,
@@ -352,7 +352,7 @@ CREATE TABLE public.attendance_staff_records (
 
 CREATE TABLE public.audit_logs (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     user_id uuid,
     user_email text,
     user_name text,
@@ -378,7 +378,7 @@ CREATE TABLE public.backup_records (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     backup_code text NOT NULL,
     scope text DEFAULT 'full_platform'::text NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     backup_type text DEFAULT 'automated'::text NOT NULL,
     status text DEFAULT 'completed'::text NOT NULL,
     size_mb numeric(12,2) DEFAULT 0.00 NOT NULL,
@@ -395,13 +395,13 @@ CREATE TABLE public.backup_records (
     rto_drill_seconds integer,
     last_drill_at timestamp with time zone,
     CONSTRAINT backup_records_backup_type_check CHECK ((backup_type = ANY (ARRAY['automated'::text, 'manual'::text, 'pre_migration'::text]))),
-    CONSTRAINT backup_records_scope_check CHECK ((scope = ANY (ARRAY['full_platform'::text, 'single_school'::text, 'schema_only'::text]))),
+    CONSTRAINT backup_records_scope_check CHECK ((scope = ANY (ARRAY['full_platform'::text, 'single_institute'::text, 'schema_only'::text]))),
     CONSTRAINT backup_records_status_check CHECK ((status = ANY (ARRAY['queued'::text, 'running'::text, 'completed'::text, 'failed'::text, 'verified'::text])))
 );
 
 CREATE TABLE public.buildings (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     campus_id uuid,
     name character varying(150) NOT NULL,
     code character varying(50) NOT NULL,
@@ -468,7 +468,7 @@ CREATE TABLE public.calendar_members (
 
 CREATE TABLE public.calendar_resources (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     name text NOT NULL,
     code text NOT NULL,
     type text NOT NULL,
@@ -482,7 +482,7 @@ CREATE TABLE public.calendar_resources (
 
 CREATE TABLE public.calendars (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     name text NOT NULL,
     description text,
     color text DEFAULT '#4F46E5'::text,
@@ -500,7 +500,7 @@ CREATE TABLE public.calendars (
 
 CREATE TABLE public.call_sessions (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     caller_id uuid NOT NULL,
     callee_id uuid NOT NULL,
     call_type text NOT NULL,
@@ -525,7 +525,7 @@ ALTER TABLE ONLY public.call_sessions REPLICA IDENTITY FULL;
 
 CREATE TABLE public.campuses (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     name character varying(150) NOT NULL,
     code character varying(50) NOT NULL,
     address text,
@@ -545,7 +545,7 @@ CREATE TABLE public.campuses (
 
 CREATE TABLE public.categories (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     type character varying(50) DEFAULT 'schedule'::character varying NOT NULL,
     name character varying(100) NOT NULL,
     label character varying(100) NOT NULL,
@@ -559,7 +559,7 @@ CREATE TABLE public.categories (
 
 CREATE TABLE public.class_subject_assignments (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     class_id uuid NOT NULL,
     section_id uuid,
     subject_id uuid NOT NULL,
@@ -571,7 +571,7 @@ CREATE TABLE public.class_subject_assignments (
 
 CREATE TABLE public.class_teacher_assignments (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     class_id uuid NOT NULL,
     section_id uuid,
     teacher_id uuid NOT NULL,
@@ -582,7 +582,7 @@ CREATE TABLE public.class_teacher_assignments (
 
 CREATE TABLE public.communication_channel_configs (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     channel character varying(30) NOT NULL,
     provider_code character varying(60) DEFAULT 'DEFAULT'::character varying NOT NULL,
     provider_name character varying(120) DEFAULT 'Default Provider'::character varying NOT NULL,
@@ -622,7 +622,7 @@ CREATE TABLE public.communication_channel_configs (
 CREATE TABLE public.communication_delivery_events (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     queue_id uuid NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     event_type character varying(60) NOT NULL,
     title character varying(200) NOT NULL,
     description text,
@@ -633,7 +633,7 @@ CREATE TABLE public.communication_delivery_events (
 
 CREATE TABLE public.communication_delivery_rules (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     message_type character varying(60) DEFAULT 'DEFAULT'::character varying NOT NULL,
     channel character varying(30) DEFAULT 'ALL'::character varying NOT NULL,
     delivery_mode character varying(30) DEFAULT 'INSTANT'::character varying NOT NULL,
@@ -668,7 +668,7 @@ CREATE TABLE public.communication_delivery_rules (
 CREATE TABLE public.communication_message_attempts (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     queue_id uuid NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     attempt_number integer NOT NULL,
     channel character varying(30) NOT NULL,
     provider character varying(120),
@@ -688,7 +688,7 @@ CREATE TABLE public.communication_message_attempts (
 CREATE TABLE public.communication_message_queue (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     queue_code character varying(32) DEFAULT ('MQ-'::text || lpad((nextval('public.seq_comm_queue_code'::regclass))::text, 6, '0'::text)) NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     campus_id uuid,
     batch_id uuid,
     schedule_id uuid,
@@ -751,7 +751,7 @@ CREATE TABLE public.communication_message_queue (
 CREATE TABLE public.communication_queue_batches (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     batch_code character varying(40) NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     campus_id uuid,
     message_type character varying(60) DEFAULT 'GENERAL_BROADCAST'::character varying NOT NULL,
     channel character varying(30) NOT NULL,
@@ -767,7 +767,7 @@ CREATE TABLE public.communication_queue_batches (
 
 CREATE TABLE public.communication_rate_limit_windows (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     channel character varying(30) NOT NULL,
     message_type character varying(60) DEFAULT 'DEFAULT'::character varying NOT NULL,
     window_key character varying(80) NOT NULL,
@@ -778,7 +778,7 @@ CREATE TABLE public.communication_rate_limit_windows (
 CREATE TABLE public.communication_schedules (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     schedule_code character varying(40) NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     campus_id uuid,
     message_type character varying(60) DEFAULT 'GENERAL_BROADCAST'::character varying NOT NULL,
     channel character varying(30) NOT NULL,
@@ -811,7 +811,7 @@ CREATE TABLE public.communication_schedules (
 
 CREATE TABLE public.communication_templates (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     template_code character varying(80) NOT NULL,
     template_name character varying(160) NOT NULL,
     message_type character varying(60) DEFAULT 'GENERAL_BROADCAST'::character varying NOT NULL,
@@ -831,7 +831,7 @@ CREATE TABLE public.communication_templates (
 CREATE TABLE public.contact_assignment_history (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     query_id uuid NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     previous_assigned_to uuid,
     new_assigned_to uuid,
     previous_team character varying(120),
@@ -845,7 +845,7 @@ CREATE TABLE public.contact_assignment_history (
 
 CREATE TABLE public.contact_automation_rules (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     rule_name character varying(160) NOT NULL,
     description text,
     trigger_event character varying(60) DEFAULT 'ON_ENQUIRY_SUBMITTED'::character varying NOT NULL,
@@ -861,7 +861,7 @@ CREATE TABLE public.contact_automation_rules (
 
 CREATE TABLE public.contact_department_mappings (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     department_code character varying(80) NOT NULL,
     category_code character varying(80) NOT NULL,
     subject_label character varying(160) NOT NULL,
@@ -883,7 +883,7 @@ CREATE TABLE public.contact_enquiry_attachments (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     query_id uuid,
     message_id uuid,
-    school_id uuid,
+    institute_id uuid,
     original_filename text NOT NULL,
     stored_filename text NOT NULL,
     storage_path text NOT NULL,
@@ -898,7 +898,7 @@ CREATE TABLE public.contact_enquiry_attachments (
 CREATE TABLE public.contact_enquiry_messages (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     query_id uuid NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     entry_type character varying(40) DEFAULT 'REPLY'::character varying NOT NULL,
     is_internal boolean DEFAULT false NOT NULL,
     is_draft boolean DEFAULT false NOT NULL,
@@ -924,7 +924,7 @@ CREATE TABLE public.contact_enquiry_messages (
 
 CREATE TABLE public.contact_page_configs (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     draft_config jsonb DEFAULT '{}'::jsonb NOT NULL,
     published_config jsonb DEFAULT '{}'::jsonb NOT NULL,
     published_at timestamp with time zone,
@@ -946,7 +946,7 @@ CREATE TABLE public.contact_queries (
     updated_at timestamp with time zone DEFAULT timezone('utc'::text, now()) NOT NULL,
     created_by uuid,
     updated_by uuid,
-    school_id uuid,
+    institute_id uuid,
     campus_id uuid,
     reference_number character varying(64),
     country_code character varying(16) DEFAULT '+91'::character varying,
@@ -992,7 +992,7 @@ CREATE TABLE public.contact_rate_limits (
 
 CREATE TABLE public.contact_saved_views (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     owner_profile_id uuid,
     view_name character varying(120) NOT NULL,
     is_shared boolean DEFAULT false NOT NULL,
@@ -1005,7 +1005,7 @@ CREATE TABLE public.contact_saved_views (
 
 CREATE TABLE public.contact_sla_policies (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     campus_id uuid,
     policy_name character varying(150) NOT NULL,
     category_code character varying(80),
@@ -1044,7 +1044,7 @@ CREATE TABLE public.contact_tracking_otps (
 
 CREATE TABLE public.courses (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     subject_id uuid,
     teacher_id uuid,
     title text NOT NULL,
@@ -1116,7 +1116,7 @@ CREATE TABLE public.courses (
 
 CREATE TABLE public.devices (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     campus_id uuid,
     building_id uuid,
     floor_id uuid,
@@ -1170,7 +1170,7 @@ CREATE TABLE public.direct_messages (
 
 CREATE TABLE public.document_activity_logs (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id text NOT NULL,
+    institute_id text NOT NULL,
     document_id uuid,
     folder_id uuid,
     user_id uuid,
@@ -1183,7 +1183,7 @@ CREATE TABLE public.document_activity_logs (
 CREATE TABLE public.document_approvals (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     document_id uuid NOT NULL,
-    school_id text NOT NULL,
+    institute_id text NOT NULL,
     requester_id uuid NOT NULL,
     approver_id uuid,
     approver_role text,
@@ -1197,7 +1197,7 @@ CREATE TABLE public.document_approvals (
 
 CREATE TABLE public.document_favorites (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id text NOT NULL,
+    institute_id text NOT NULL,
     user_id uuid NOT NULL,
     document_id uuid NOT NULL,
     created_at timestamp with time zone DEFAULT now()
@@ -1205,7 +1205,7 @@ CREATE TABLE public.document_favorites (
 
 CREATE TABLE public.document_folders (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id text NOT NULL,
+    institute_id text NOT NULL,
     parent_id uuid,
     name text NOT NULL,
     description text,
@@ -1222,7 +1222,7 @@ CREATE TABLE public.document_folders (
 
 CREATE TABLE public.document_recent_activity (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id text NOT NULL,
+    institute_id text NOT NULL,
     user_id uuid NOT NULL,
     document_id uuid NOT NULL,
     activity_type text DEFAULT 'viewed'::text NOT NULL,
@@ -1231,7 +1231,7 @@ CREATE TABLE public.document_recent_activity (
 
 CREATE TABLE public.document_requests (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id text NOT NULL,
+    institute_id text NOT NULL,
     requester_id uuid NOT NULL,
     assigned_to_id uuid,
     title text NOT NULL,
@@ -1252,7 +1252,7 @@ CREATE TABLE public.document_shares (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     document_id uuid,
     folder_id uuid,
-    school_id text NOT NULL,
+    institute_id text NOT NULL,
     shared_by_id uuid NOT NULL,
     share_type text DEFAULT 'user'::text NOT NULL,
     target_id text,
@@ -1286,7 +1286,7 @@ CREATE TABLE public.document_versions (
 
 CREATE TABLE public.documents (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     user_id uuid,
     document_type text NOT NULL,
     file_url text NOT NULL,
@@ -1304,7 +1304,7 @@ CREATE TABLE public.documents (
 
 CREATE TABLE public.drivers (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     driver_code text NOT NULL,
     license_no text NOT NULL,
     license_type text DEFAULT 'LMV'::text NOT NULL,
@@ -1325,12 +1325,12 @@ CREATE TABLE public.drivers (
 
 CREATE TABLE public.employee_onboarding (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     candidate_id uuid,
     employee_profile_id uuid,
     status text DEFAULT 'Pending'::text NOT NULL,
     joining_date date NOT NULL,
-    checklist jsonb DEFAULT '[{"task": "Collect National ID & Address Proof", "completed": false}, {"task": "Background & Credential Verification", "completed": false}, {"task": "Sign Employment Contract & Code of Conduct", "completed": false}, {"task": "Create ERP Profile & Official Email", "completed": false}, {"task": "Assign School Timetable & Classes", "completed": false}, {"task": "Issue Biometric & ID Card", "completed": false}]'::jsonb,
+    checklist jsonb DEFAULT '[{"task": "Collect National ID & Address Proof", "completed": false}, {"task": "Background & Credential Verification", "completed": false}, {"task": "Sign Employment Contract & Code of Conduct", "completed": false}, {"task": "Create ERP Profile & Official Email", "completed": false}, {"task": "Assign Institute Timetable & Classes", "completed": false}, {"task": "Issue Biometric & ID Card", "completed": false}]'::jsonb,
     created_at timestamp with time zone DEFAULT timezone('utc'::text, now()) NOT NULL,
     updated_at timestamp with time zone DEFAULT timezone('utc'::text, now()) NOT NULL,
     onboarding_code text,
@@ -1362,7 +1362,7 @@ CREATE TABLE public.employee_onboarding (
 
 CREATE TABLE public.events (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     title text NOT NULL,
     description text,
     event_date date,
@@ -1384,7 +1384,7 @@ CREATE TABLE public.events (
 
 CREATE TABLE public.exams (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     subject_id uuid,
     title text NOT NULL,
     description text,
@@ -1474,7 +1474,7 @@ CREATE TABLE public.exams (
 
 CREATE TABLE public.fees (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     student_id uuid,
     fee_type text NOT NULL,
     amount numeric(10,2) NOT NULL,
@@ -1500,7 +1500,7 @@ CREATE TABLE public.group_members (
     member_id uuid,
     role text DEFAULT 'member'::text,
     joined_at timestamp with time zone DEFAULT now(),
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     created_at timestamp with time zone DEFAULT now(),
     created_by uuid,
     updated_by uuid,
@@ -1510,7 +1510,7 @@ CREATE TABLE public.group_members (
 
 CREATE TABLE public.groups (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     name text NOT NULL,
     description text,
     created_by uuid,
@@ -1520,13 +1520,13 @@ CREATE TABLE public.groups (
     updated_at timestamp with time zone DEFAULT now(),
     is_private boolean DEFAULT false,
     updated_by uuid,
-    group_level text DEFAULT 'school'::text,
+    group_level text DEFAULT 'institute'::text,
     class_name text
 );
 
 CREATE TABLE public.homework (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     subject_id uuid,
     teacher_id uuid,
     title text NOT NULL,
@@ -1545,7 +1545,7 @@ CREATE TABLE public.homework (
 
 CREATE TABLE public.hr_document_access (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     document_id uuid NOT NULL,
     grantee_type text NOT NULL,
     grantee_id text NOT NULL,
@@ -1559,7 +1559,7 @@ CREATE TABLE public.hr_document_access (
 
 CREATE TABLE public.hr_document_activity (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     entity_type text NOT NULL,
     entity_id uuid NOT NULL,
     action text NOT NULL,
@@ -1577,7 +1577,7 @@ CREATE TABLE public.hr_document_activity (
 
 CREATE TABLE public.hr_document_categories (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     name text NOT NULL,
     code text NOT NULL,
     description text,
@@ -1593,7 +1593,7 @@ CREATE TABLE public.hr_document_categories (
 
 CREATE TABLE public.hr_document_templates (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     template_code text NOT NULL,
     template_name text NOT NULL,
     template_type text DEFAULT 'Offer Letter'::text NOT NULL,
@@ -1613,7 +1613,7 @@ CREATE TABLE public.hr_document_templates (
 
 CREATE TABLE public.hr_document_versions (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     document_id uuid NOT NULL,
     version_number text NOT NULL,
     file_name text NOT NULL,
@@ -1628,7 +1628,7 @@ CREATE TABLE public.hr_document_versions (
 
 CREATE TABLE public.hr_documents (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     document_name text NOT NULL,
     document_code text,
     document_type text DEFAULT 'HR Document'::text NOT NULL,
@@ -1687,7 +1687,7 @@ CREATE TABLE public.hr_employees (
 
 CREATE TABLE public.hr_policies (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     policy_code text NOT NULL,
     title text NOT NULL,
     category_id uuid,
@@ -1731,7 +1731,7 @@ CREATE TABLE public.hr_policies (
 
 CREATE TABLE public.hr_policy_acknowledgements (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     policy_id uuid NOT NULL,
     version_number text NOT NULL,
     user_id uuid NOT NULL,
@@ -1758,7 +1758,7 @@ CREATE TABLE public.hr_policy_acknowledgements (
 
 CREATE TABLE public.hr_policy_approvals (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     policy_id uuid NOT NULL,
     version_number text NOT NULL,
     from_status text NOT NULL,
@@ -1772,7 +1772,7 @@ CREATE TABLE public.hr_policy_approvals (
 
 CREATE TABLE public.hr_policy_attachments (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     policy_id uuid NOT NULL,
     version_id uuid,
     file_name text NOT NULL,
@@ -1786,7 +1786,7 @@ CREATE TABLE public.hr_policy_attachments (
 
 CREATE TABLE public.hr_policy_audience (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     policy_id uuid NOT NULL,
     target_type text NOT NULL,
     target_value text NOT NULL,
@@ -1795,7 +1795,7 @@ CREATE TABLE public.hr_policy_audience (
 
 CREATE TABLE public.hr_policy_versions (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     policy_id uuid NOT NULL,
     version_number text NOT NULL,
     title text NOT NULL,
@@ -1825,7 +1825,7 @@ CREATE TABLE public.hr_recruitment_jobs (
 
 CREATE TABLE public.hr_training_activity (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     entity_type text NOT NULL,
     entity_id text NOT NULL,
     action text NOT NULL,
@@ -1846,7 +1846,7 @@ CREATE TABLE public.hr_training_activity (
 
 CREATE TABLE public.hr_training_attendance (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     session_id uuid NOT NULL,
     enrollment_id uuid NOT NULL,
     employee_id uuid NOT NULL,
@@ -1864,11 +1864,11 @@ CREATE TABLE public.hr_training_attendance (
 
 CREATE TABLE public.hr_training_categories (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     name text NOT NULL,
     code text NOT NULL,
     description text,
-    icon text DEFAULT 'school_outlined'::text,
+    icon text DEFAULT 'institute_outlined'::text,
     color_hex text DEFAULT '#4F46E5'::text,
     is_system boolean DEFAULT false,
     created_at timestamp with time zone DEFAULT now(),
@@ -1878,7 +1878,7 @@ CREATE TABLE public.hr_training_categories (
 
 CREATE TABLE public.hr_training_certificates (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     certificate_number text NOT NULL,
     program_id uuid NOT NULL,
     enrollment_id uuid,
@@ -1896,7 +1896,7 @@ CREATE TABLE public.hr_training_certificates (
 
 CREATE TABLE public.hr_training_enrollments (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     program_id uuid NOT NULL,
     employee_id uuid NOT NULL,
     employee_code text,
@@ -1926,7 +1926,7 @@ CREATE TABLE public.hr_training_enrollments (
 
 CREATE TABLE public.hr_training_feedback (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     program_id uuid NOT NULL,
     employee_id uuid NOT NULL,
     employee_name text,
@@ -1948,10 +1948,10 @@ CREATE TABLE public.hr_training_learning_path_courses (
 
 CREATE TABLE public.hr_training_learning_paths (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     title text NOT NULL,
     subtitle text,
-    icon text DEFAULT 'school_outlined'::text,
+    icon text DEFAULT 'institute_outlined'::text,
     color_hex text DEFAULT '#4F46E5'::text,
     target_audience text,
     total_courses integer DEFAULT 20,
@@ -1966,7 +1966,7 @@ CREATE TABLE public.hr_training_learning_paths (
 
 CREATE TABLE public.hr_training_materials (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     program_id uuid NOT NULL,
     title text NOT NULL,
     material_type text DEFAULT 'PDF'::text,
@@ -1980,7 +1980,7 @@ CREATE TABLE public.hr_training_materials (
 
 CREATE TABLE public.hr_training_programs (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     program_code text NOT NULL,
     title text NOT NULL,
     category_id uuid,
@@ -2026,7 +2026,7 @@ CREATE TABLE public.hr_training_programs (
 
 CREATE TABLE public.hr_training_sessions (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     program_id uuid NOT NULL,
     session_title text NOT NULL,
     session_date date NOT NULL,
@@ -2048,7 +2048,7 @@ CREATE TABLE public.hr_training_sessions (
 
 CREATE TABLE public.hr_training_skill_gaps (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     department text NOT NULL,
     designation text DEFAULT 'All'::text,
     skill_area text NOT NULL,
@@ -2066,7 +2066,7 @@ CREATE TABLE public.hr_training_skill_gaps (
 );
 
 CREATE TABLE public.institution_xp_wallets (
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     available_xp integer DEFAULT 0 NOT NULL,
     lifetime_xp integer DEFAULT 0 NOT NULL,
     spent_xp integer DEFAULT 0 NOT NULL,
@@ -2113,7 +2113,7 @@ CREATE TABLE public.it_support_ticket_messages (
 CREATE TABLE public.it_support_tickets (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     ticket_code character varying(50) NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     subject text NOT NULL,
     description text,
     category text NOT NULL,
@@ -2131,7 +2131,7 @@ CREATE TABLE public.it_support_tickets (
     resolution_summary text,
     resolved_at timestamp with time zone,
     first_response_at timestamp with time zone,
-    source_portal text DEFAULT 'school'::text NOT NULL,
+    source_portal text DEFAULT 'institute'::text NOT NULL,
     CONSTRAINT it_support_tickets_category_check CHECK ((category = ANY (ARRAY['Login / Access'::text, 'Academics'::text, 'Fees'::text, 'Documents'::text, 'Notifications'::text, 'Library'::text, 'Transport'::text, 'Performance'::text, 'User Management'::text, 'System'::text, 'Others'::text]))),
     CONSTRAINT it_support_tickets_priority_check CHECK ((priority = ANY (ARRAY['Low'::text, 'Medium'::text, 'High'::text, 'Critical'::text]))),
     CONSTRAINT it_support_tickets_status_check CHECK ((status = ANY (ARRAY['Open'::text, 'In Progress'::text, 'Pending User'::text, 'Escalated'::text, 'Resolved'::text, 'Closed'::text])))
@@ -2139,7 +2139,7 @@ CREATE TABLE public.it_support_tickets (
 
 CREATE TABLE public.knowledge_base (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     subject text,
     grade text,
     source text,
@@ -2197,7 +2197,7 @@ CREATE TABLE public.leaderboard_xp_events (
 
 CREATE TABLE public.leave_types (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     name character varying(100) NOT NULL,
     code character varying(20) NOT NULL,
     category character varying(50) DEFAULT 'PAID'::character varying,
@@ -2221,7 +2221,7 @@ CREATE TABLE public.leave_types (
 
 CREATE TABLE public.live_chat_agent_profiles (
     profile_id uuid NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     availability character varying(30) DEFAULT 'Available'::character varying NOT NULL,
     is_enabled boolean DEFAULT true NOT NULL,
     max_concurrent_chats integer DEFAULT 5 NOT NULL,
@@ -2236,7 +2236,7 @@ CREATE TABLE public.live_chat_agent_profiles (
 CREATE TABLE public.live_chat_assignment_history (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     conversation_id uuid NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     previous_agent_id uuid,
     new_agent_id uuid,
     previous_team_id uuid,
@@ -2250,7 +2250,7 @@ CREATE TABLE public.live_chat_assignment_history (
 CREATE TABLE public.live_chat_attachments (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     conversation_id uuid,
-    school_id uuid,
+    institute_id uuid,
     original_filename text NOT NULL,
     stored_filename text NOT NULL,
     storage_path text NOT NULL,
@@ -2266,7 +2266,7 @@ CREATE TABLE public.live_chat_automation_logs (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     rule_id uuid,
     conversation_id uuid,
-    school_id uuid,
+    institute_id uuid,
     trigger_event character varying(60) NOT NULL,
     execution_key character varying(160) NOT NULL,
     action_result jsonb DEFAULT '{}'::jsonb NOT NULL,
@@ -2275,7 +2275,7 @@ CREATE TABLE public.live_chat_automation_logs (
 
 CREATE TABLE public.live_chat_automation_rules (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     campus_id uuid,
     rule_name character varying(160) NOT NULL,
     description text,
@@ -2292,7 +2292,7 @@ CREATE TABLE public.live_chat_automation_rules (
 
 CREATE TABLE public.live_chat_configs (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     draft_config jsonb DEFAULT '{}'::jsonb NOT NULL,
     published_config jsonb DEFAULT '{}'::jsonb NOT NULL,
     prompt_history jsonb DEFAULT '[]'::jsonb NOT NULL,
@@ -2305,7 +2305,7 @@ CREATE TABLE public.live_chat_configs (
 
 CREATE TABLE public.live_chat_conversations (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     campus_id uuid,
     visitor_id uuid NOT NULL,
     reference_number character varying(64) NOT NULL,
@@ -2350,7 +2350,7 @@ CREATE TABLE public.live_chat_conversations (
 CREATE TABLE public.live_chat_messages (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     conversation_id uuid NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     sender_type character varying(25) DEFAULT 'VISITOR'::character varying NOT NULL,
     is_internal boolean DEFAULT false NOT NULL,
     sender_agent_id uuid,
@@ -2382,7 +2382,7 @@ CREATE TABLE public.live_chat_team_members (
 
 CREATE TABLE public.live_chat_teams (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     team_name character varying(150) NOT NULL,
     department_code character varying(80) DEFAULT 'GENERAL'::character varying,
     description text,
@@ -2398,7 +2398,7 @@ CREATE TABLE public.live_chat_teams (
 
 CREATE TABLE public.live_chat_visitors (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     session_token character varying(128) NOT NULL,
     anonymous_code character varying(40) NOT NULL,
     full_name text,
@@ -2426,7 +2426,7 @@ CREATE TABLE public.live_class_recordings (
     recording_url text NOT NULL,
     duration integer DEFAULT 0,
     file_size bigint DEFAULT 0,
-    school_id uuid,
+    institute_id uuid,
     created_by uuid,
     updated_by uuid,
     created_at timestamp with time zone DEFAULT now(),
@@ -2457,7 +2457,7 @@ CREATE TABLE public.live_class_recordings (
 
 CREATE TABLE public.live_classes (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     subject_id uuid,
     teacher_id uuid,
     title text NOT NULL,
@@ -2508,7 +2508,7 @@ CREATE TABLE public.live_classes (
 
 CREATE TABLE public.lookup_keys (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     key_name character varying(150) NOT NULL,
     key_code character varying(150) NOT NULL,
     description text,
@@ -2526,7 +2526,7 @@ CREATE TABLE public.lookup_keys (
 
 CREATE TABLE public.lookup_usage_registry (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     lookup_key_id uuid NOT NULL,
     lookup_value_id uuid,
     module_name character varying(100) NOT NULL,
@@ -2538,7 +2538,7 @@ CREATE TABLE public.lookup_usage_registry (
 CREATE TABLE public.lookup_values (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     lookup_key_id uuid NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     value_name character varying(150) NOT NULL,
     value_code character varying(150) NOT NULL,
     description text,
@@ -2565,7 +2565,7 @@ CREATE TABLE public.message_threads (
 
 CREATE TABLE public.messages (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     sender_id uuid,
     receiver_id uuid,
     group_id uuid,
@@ -2603,7 +2603,7 @@ CREATE TABLE public.module_categories (
 CREATE TABLE public.module_requests (
     id text NOT NULL,
     module_id text NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     requested_by_name text NOT NULL,
     requested_by_email text NOT NULL,
     reason text,
@@ -2630,7 +2630,7 @@ CREATE TABLE public.modules (
     category text DEFAULT 'Core'::text,
     type text DEFAULT 'Feature'::text,
     version text DEFAULT 'v1.0.0'::text,
-    developed_by text DEFAULT 'School ERP Team'::text,
+    developed_by text DEFAULT 'Institute ERP Team'::text,
     created_by uuid,
     updated_by uuid,
     updated_at timestamp with time zone DEFAULT now()
@@ -2638,7 +2638,7 @@ CREATE TABLE public.modules (
 
 CREATE TABLE public.notice_audit_logs (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     notice_id uuid,
     user_id uuid,
     user_name text,
@@ -2650,7 +2650,7 @@ CREATE TABLE public.notice_audit_logs (
 
 CREATE TABLE public.notice_categories (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     name text NOT NULL,
     code text NOT NULL,
     description text,
@@ -2663,7 +2663,7 @@ CREATE TABLE public.notice_categories (
 
 CREATE TABLE public.notice_recipients (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     notice_id uuid,
     user_id uuid,
     recipient_type text DEFAULT 'individual'::text,
@@ -2683,7 +2683,7 @@ CREATE TABLE public.notice_recipients (
 
 CREATE TABLE public.notices (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     title text NOT NULL,
     content text NOT NULL,
     category text NOT NULL,
@@ -2731,7 +2731,7 @@ CREATE TABLE public.notices (
 
 CREATE TABLE public.notifications (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     user_id uuid,
     title text NOT NULL,
     body text NOT NULL,
@@ -2751,7 +2751,7 @@ CREATE TABLE public.notifications (
 
 CREATE TABLE public.onboarding_activities (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     onboarding_id uuid NOT NULL,
     user_id uuid,
     action text NOT NULL,
@@ -2762,7 +2762,7 @@ CREATE TABLE public.onboarding_activities (
 
 CREATE TABLE public.onboarding_documents (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     onboarding_id uuid NOT NULL,
     document_name text NOT NULL,
     required_for text DEFAULT 'All Employees'::text,
@@ -2783,7 +2783,7 @@ CREATE TABLE public.onboarding_documents (
 
 CREATE TABLE public.onboarding_tasks (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     onboarding_id uuid NOT NULL,
     title text NOT NULL,
     category text DEFAULT 'HR'::text,
@@ -2804,7 +2804,7 @@ CREATE TABLE public.onboarding_tasks (
 
 CREATE TABLE public.onboarding_templates (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     name text NOT NULL,
     department text DEFAULT 'General'::text,
     description text,
@@ -2824,7 +2824,7 @@ CREATE TABLE public.payments (
     transaction_id text,
     status text DEFAULT 'completed'::text,
     paid_at timestamp with time zone DEFAULT now(),
-    school_id uuid,
+    institute_id uuid,
     currency text DEFAULT 'INR'::text NOT NULL,
     description text,
     gateway_ref_id text,
@@ -2851,7 +2851,7 @@ CREATE TABLE public.payments (
 
 CREATE TABLE public.question_bank (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     teacher_id uuid,
     subject_id uuid,
     chapter text,
@@ -2907,7 +2907,7 @@ CREATE TABLE public.question_bank (
 
 CREATE TABLE public.recipient_xp_wallets (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     recipient_id uuid NOT NULL,
     recipient_type_code character varying(50) DEFAULT 'STUDENT'::character varying NOT NULL,
     campus_id uuid,
@@ -2929,7 +2929,7 @@ CREATE TABLE public.recipient_xp_wallets (
 
 CREATE TABLE public.recruitment_activities (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     candidate_id uuid,
     job_id uuid,
     user_id uuid,
@@ -2941,7 +2941,7 @@ CREATE TABLE public.recruitment_activities (
 
 CREATE TABLE public.recruitment_applications (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     candidate_id uuid NOT NULL,
     job_id uuid NOT NULL,
     current_stage text DEFAULT 'Applied'::text NOT NULL,
@@ -2970,7 +2970,7 @@ CREATE TABLE public.recruitment_applications (
 
 CREATE TABLE public.recruitment_assessments (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     application_id uuid NOT NULL,
     candidate_id uuid NOT NULL,
     title text NOT NULL,
@@ -2991,7 +2991,7 @@ CREATE TABLE public.recruitment_assessments (
 
 CREATE TABLE public.recruitment_candidate_documents (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     candidate_id uuid NOT NULL,
     document_type text NOT NULL,
     title text NOT NULL,
@@ -3002,7 +3002,7 @@ CREATE TABLE public.recruitment_candidate_documents (
 
 CREATE TABLE public.recruitment_candidates (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     candidate_code text NOT NULL,
     full_name text NOT NULL,
     email text NOT NULL,
@@ -3034,7 +3034,7 @@ CREATE TABLE public.recruitment_candidates (
 
 CREATE TABLE public.recruitment_interview_feedback (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     interview_id uuid NOT NULL,
     interviewer_id uuid NOT NULL,
     technical_skills integer,
@@ -3068,7 +3068,7 @@ CREATE TABLE public.recruitment_interview_panel (
 
 CREATE TABLE public.recruitment_interviews (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     application_id uuid NOT NULL,
     candidate_id uuid NOT NULL,
     job_id uuid NOT NULL,
@@ -3090,7 +3090,7 @@ CREATE TABLE public.recruitment_interviews (
 
 CREATE TABLE public.recruitment_jobs (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     job_title text NOT NULL,
     job_code text NOT NULL,
     department text NOT NULL,
@@ -3139,7 +3139,7 @@ CREATE TABLE public.recruitment_jobs (
 
 CREATE TABLE public.recruitment_notes (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     candidate_id uuid NOT NULL,
     author_id uuid,
     note text NOT NULL,
@@ -3148,7 +3148,7 @@ CREATE TABLE public.recruitment_notes (
 
 CREATE TABLE public.recruitment_offers (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     application_id uuid NOT NULL,
     candidate_id uuid NOT NULL,
     job_id uuid NOT NULL,
@@ -3173,7 +3173,7 @@ CREATE TABLE public.recruitment_offers (
 
 CREATE TABLE public.recruitment_stage_history (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     application_id uuid NOT NULL,
     candidate_id uuid NOT NULL,
     from_stage text,
@@ -3195,7 +3195,7 @@ CREATE TABLE public.resource_bookings (
 
 CREATE TABLE public.results (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     student_id uuid,
     subject_id uuid,
     exam_type text NOT NULL,
@@ -3212,7 +3212,7 @@ CREATE TABLE public.results (
 
 CREATE TABLE public.rooms (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     building_id uuid NOT NULL,
     floor_id uuid NOT NULL,
     name character varying(150) NOT NULL,
@@ -3264,7 +3264,7 @@ CREATE TABLE public.rooms (
 
 CREATE TABLE public.salary (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     teacher_id uuid,
     amount numeric(10,2) NOT NULL,
     month integer,
@@ -3322,7 +3322,7 @@ CREATE TABLE public.schedule_comments (
 
 CREATE TABLE public.schedule_event_types (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     name text NOT NULL,
     code text NOT NULL,
     color text DEFAULT '#4F46E5'::text,
@@ -3393,7 +3393,7 @@ CREATE TABLE public.schedule_revisions (
 
 CREATE TABLE public.schedules (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     calendar_id uuid NOT NULL,
     title text NOT NULL,
     description text,
@@ -3444,7 +3444,7 @@ CREATE TABLE public.schedules (
 
 CREATE TABLE public.section_subject_teachers (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     academic_year character varying(50) DEFAULT '2026-27'::character varying NOT NULL,
     class_id uuid NOT NULL,
     section_id uuid,
@@ -3460,7 +3460,7 @@ CREATE TABLE public.section_subject_teachers (
 
 CREATE TABLE public.sms_gateway_automation_rules (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     rule_name character varying(160) NOT NULL,
     application_name character varying(120) NOT NULL,
     trigger_event character varying(120) NOT NULL,
@@ -3482,7 +3482,7 @@ CREATE TABLE public.sms_gateway_automation_rules (
 
 CREATE TABLE public.sms_gateway_devices (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     device_id character varying(120) NOT NULL,
     device_name character varying(150) NOT NULL,
     model character varying(120) DEFAULT 'Android Device'::character varying,
@@ -3511,7 +3511,7 @@ CREATE TABLE public.sms_gateway_devices (
 
 CREATE TABLE public.sms_gateway_messages (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     message_uuid character varying(100) NOT NULL,
     device_id character varying(120),
     direction character varying(20) DEFAULT 'OUTBOUND'::character varying NOT NULL,
@@ -3552,7 +3552,7 @@ CREATE TABLE public.sms_gateway_messages (
 
 CREATE TABLE public.sms_gateway_sims (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     device_id character varying(120) NOT NULL,
     subscription_id integer NOT NULL,
     sim_slot_index integer NOT NULL,
@@ -3581,7 +3581,7 @@ CREATE TABLE public.sms_gateway_sims (
 
 CREATE TABLE public.sms_gateway_templates (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     template_name character varying(150) NOT NULL,
     application_name character varying(120) DEFAULT 'EduSHAMIIT'::character varying NOT NULL,
     category character varying(80) DEFAULT 'Notification'::character varying NOT NULL,
@@ -3620,7 +3620,7 @@ CREATE TABLE public.sprint_action_items (
 
 CREATE TABLE public.sprint_blockers (
     id uuid DEFAULT extensions.uuid_generate_v4() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     sprint_id uuid NOT NULL,
     work_item_id uuid,
     title character varying(255) NOT NULL,
@@ -3638,7 +3638,7 @@ CREATE TABLE public.sprint_blockers (
 
 CREATE TABLE public.sprint_member_availability (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     sprint_id uuid NOT NULL,
     user_id uuid NOT NULL,
     availability_type character varying(50) NOT NULL,
@@ -3653,7 +3653,7 @@ CREATE TABLE public.sprint_member_availability (
 
 CREATE TABLE public.sprint_member_capacities (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     sprint_id uuid NOT NULL,
     team_id uuid,
     user_id uuid NOT NULL,
@@ -3671,7 +3671,7 @@ CREATE TABLE public.sprint_member_capacities (
 
 CREATE TABLE public.sprint_members (
     id uuid DEFAULT extensions.uuid_generate_v4() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     sprint_id uuid NOT NULL,
     user_id uuid NOT NULL,
     role character varying(50) DEFAULT 'Member'::character varying,
@@ -3697,7 +3697,7 @@ CREATE TABLE public.sprint_retrospective_comments (
     author_id uuid,
     content text NOT NULL,
     created_at timestamp with time zone DEFAULT now(),
-    school_id uuid NOT NULL
+    institute_id uuid NOT NULL
 );
 
 CREATE TABLE public.sprint_retrospective_entries (
@@ -3756,7 +3756,7 @@ CREATE TABLE public.sprint_retrospective_participants (
 
 CREATE TABLE public.sprint_retrospectives (
     id uuid DEFAULT extensions.uuid_generate_v4() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     sprint_id uuid NOT NULL,
     facilitator_id uuid,
     summary text,
@@ -3776,7 +3776,7 @@ CREATE TABLE public.sprint_retrospectives (
 
 CREATE TABLE public.sprint_workload_reassignments (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     sprint_id uuid NOT NULL,
     work_item_id uuid,
     from_user_id uuid,
@@ -3789,7 +3789,7 @@ CREATE TABLE public.sprint_workload_reassignments (
 
 CREATE TABLE public.student_achievements (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     student_id uuid,
     achievement_id uuid,
     earned_at timestamp with time zone DEFAULT now(),
@@ -3812,7 +3812,7 @@ CREATE TABLE public.student_achievements (
 
 CREATE TABLE public.student_class_assignments (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     class_id uuid NOT NULL,
     section_id uuid,
     student_id uuid NOT NULL,
@@ -3824,7 +3824,7 @@ CREATE TABLE public.student_class_assignments (
 
 CREATE TABLE public.student_fee_invoices (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     student_id uuid NOT NULL,
     invoice_number character varying(100) NOT NULL,
     title character varying(200) NOT NULL,
@@ -3851,7 +3851,7 @@ CREATE TABLE public.student_fee_invoices (
 
 CREATE TABLE public.student_fee_payments (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     student_id uuid NOT NULL,
     invoice_id uuid,
     receipt_number character varying(100) NOT NULL,
@@ -3871,7 +3871,7 @@ CREATE TABLE public.student_fee_payments (
 
 CREATE TABLE public.student_fee_structures (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     fee_name character varying(150) NOT NULL,
     fee_type character varying(100) DEFAULT 'Tuition Fee'::character varying NOT NULL,
     class_grade character varying(50) DEFAULT 'All Classes'::character varying,
@@ -3897,7 +3897,7 @@ CREATE TABLE public.student_fee_structures (
 
 CREATE TABLE public.subjects (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     name text NOT NULL,
     icon text,
     color text,
@@ -3940,7 +3940,7 @@ CREATE TABLE public.ticket_messages (
 
 CREATE TABLE public.timetable (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     subject_id uuid,
     teacher_id uuid,
     class text NOT NULL,
@@ -3957,7 +3957,7 @@ CREATE TABLE public.timetable (
 
 CREATE TABLE public.transport_route_stops (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     route_id uuid,
     stop_name text NOT NULL,
     latitude numeric(10,8) NOT NULL,
@@ -3979,7 +3979,7 @@ CREATE TABLE public.transport_route_stops (
 
 CREATE TABLE public.transport_routes (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     route_code text NOT NULL,
     route_name text NOT NULL,
     area_zone text,
@@ -4009,7 +4009,7 @@ CREATE TABLE public.transport_routes (
 
 CREATE TABLE public.user_documents (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id text NOT NULL,
+    institute_id text NOT NULL,
     owner_id uuid,
     shared_with_id uuid,
     shared_by_id uuid,
@@ -4052,7 +4052,7 @@ CREATE TABLE public.user_documents (
 
 CREATE TABLE public.vehicle_categories (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     name text NOT NULL,
     description text,
     capacity integer DEFAULT 52 NOT NULL,
@@ -4069,7 +4069,7 @@ CREATE TABLE public.vehicle_categories (
 
 CREATE TABLE public.vehicle_trips (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     route_id uuid,
     trip_type text DEFAULT 'morning'::text NOT NULL,
     status text DEFAULT 'scheduled'::text NOT NULL,
@@ -4104,7 +4104,7 @@ CREATE TABLE public.vehicle_trips (
 
 CREATE TABLE public.vehicles (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid,
+    institute_id uuid,
     vehicle_no text NOT NULL,
     category_id uuid,
     make_model text,
@@ -4148,7 +4148,7 @@ CREATE TABLE public.vehicles (
 
 CREATE TABLE public.visitor_visits (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     visit_number character varying(50) NOT NULL,
     visitor_id uuid NOT NULL,
     appointment_id uuid,
@@ -4188,7 +4188,7 @@ CREATE TABLE public.visitor_visits (
 
 CREATE TABLE public.work_boards (
     id uuid DEFAULT extensions.uuid_generate_v4() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     name character varying(255) NOT NULL,
     code character varying(50) NOT NULL,
     description text,
@@ -4224,7 +4224,7 @@ CREATE TABLE public.work_homework_submissions (
 CREATE TABLE public.work_item_activity_logs (
     id uuid DEFAULT extensions.uuid_generate_v4() NOT NULL,
     work_item_id uuid NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     actor_id uuid,
     action_type character varying(50) NOT NULL,
     field_name character varying(50),
@@ -4290,7 +4290,7 @@ CREATE TABLE public.work_item_labels (
 
 CREATE TABLE public.work_items (
     id uuid DEFAULT extensions.uuid_generate_v4() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     board_id uuid NOT NULL,
     sprint_id uuid,
     item_number character varying(30) NOT NULL,
@@ -4384,7 +4384,7 @@ CREATE TABLE public.work_sprint_daily_snapshots (
 
 CREATE TABLE public.work_sprints (
     id uuid DEFAULT extensions.uuid_generate_v4() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     board_id uuid NOT NULL,
     name character varying(255) NOT NULL,
     sprint_number integer DEFAULT 1 NOT NULL,
@@ -4411,7 +4411,7 @@ CREATE TABLE public.work_sprints (
 
 CREATE TABLE public.work_team_activities (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     team_id uuid NOT NULL,
     activity_type character varying(50) NOT NULL,
     description text NOT NULL,
@@ -4422,7 +4422,7 @@ CREATE TABLE public.work_team_activities (
 
 CREATE TABLE public.work_team_members (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     team_id uuid NOT NULL,
     user_id uuid NOT NULL,
     role character varying(100) DEFAULT 'Developer'::character varying,
@@ -4436,7 +4436,7 @@ CREATE TABLE public.work_team_members (
 
 CREATE TABLE public.work_teams (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     name character varying(100) NOT NULL,
     department character varying(100),
     lead_id uuid,
@@ -4459,7 +4459,7 @@ CREATE TABLE public.work_teams (
 
 CREATE TABLE public.xp_appeals (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     appellant_id uuid NOT NULL,
     entity_type character varying(60) NOT NULL,
     entity_id uuid NOT NULL,
@@ -4474,7 +4474,7 @@ CREATE TABLE public.xp_appeals (
 
 CREATE TABLE public.xp_approval_records (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     entity_type character varying(60) NOT NULL,
     entity_id uuid NOT NULL,
     reviewer_id uuid,
@@ -4488,7 +4488,7 @@ CREATE TABLE public.xp_approval_records (
 CREATE TABLE public.xp_competition_participants (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     competition_id uuid NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     participant_id uuid,
     institution_id uuid,
     participant_type_code character varying(50) DEFAULT 'STUDENT'::character varying NOT NULL,
@@ -4508,7 +4508,7 @@ CREATE TABLE public.xp_competition_submissions (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     competition_id uuid NOT NULL,
     participant_record_id uuid NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     submitted_by uuid,
     title character varying(250) NOT NULL,
     notes text,
@@ -4535,7 +4535,7 @@ CREATE TABLE public.xp_competition_team_members (
 CREATE TABLE public.xp_competition_teams (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     competition_id uuid NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     name character varying(150) NOT NULL,
     owner_id uuid,
     created_at timestamp with time zone DEFAULT now() NOT NULL
@@ -4543,7 +4543,7 @@ CREATE TABLE public.xp_competition_teams (
 
 CREATE TABLE public.xp_competitions (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     campus_id uuid,
     title character varying(250) NOT NULL,
     description text,
@@ -4580,7 +4580,7 @@ CREATE TABLE public.xp_competitions (
 CREATE TABLE public.xp_goal_assignments (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     goal_id uuid NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     assignee_id uuid,
     institution_id uuid,
     assignee_type_code character varying(50) DEFAULT 'STUDENT'::character varying NOT NULL,
@@ -4594,7 +4594,7 @@ CREATE TABLE public.xp_goal_assignments (
 CREATE TABLE public.xp_goal_comments (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     goal_id uuid NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     author_id uuid,
     comment_text text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL
@@ -4603,7 +4603,7 @@ CREATE TABLE public.xp_goal_comments (
 CREATE TABLE public.xp_goal_key_results (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     goal_id uuid NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     title character varying(250) NOT NULL,
     metric_source character varying(50) DEFAULT 'MANUAL'::character varying NOT NULL,
     erp_filter jsonb DEFAULT '{}'::jsonb NOT NULL,
@@ -4621,7 +4621,7 @@ CREATE TABLE public.xp_goal_key_results (
 CREATE TABLE public.xp_goal_milestones (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     goal_id uuid NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     title character varying(200) NOT NULL,
     target_pct numeric(5,2) DEFAULT 50.0 NOT NULL,
     xp_reward integer DEFAULT 50 NOT NULL,
@@ -4637,7 +4637,7 @@ CREATE TABLE public.xp_goal_progress_updates (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     goal_id uuid NOT NULL,
     key_result_id uuid,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     updated_by uuid,
     previous_value numeric(10,2) DEFAULT 0.0,
     new_value numeric(10,2) NOT NULL,
@@ -4653,7 +4653,7 @@ CREATE TABLE public.xp_goal_progress_updates (
 
 CREATE TABLE public.xp_goals (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     campus_id uuid,
     title character varying(250) NOT NULL,
     description text,
@@ -4690,7 +4690,7 @@ CREATE TABLE public.xp_goals (
 
 CREATE TABLE public.xp_leaderboard_snapshots (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     recipient_type_code character varying(50) NOT NULL,
     period_code character varying(50) NOT NULL,
     snapshot_date date DEFAULT CURRENT_DATE NOT NULL,
@@ -4704,7 +4704,7 @@ CREATE TABLE public.xp_leaderboard_snapshots (
 
 CREATE TABLE public.xp_levels (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     recipient_type_code character varying(50) DEFAULT 'STUDENT'::character varying NOT NULL,
     level_number integer NOT NULL,
     level_name character varying(100) NOT NULL,
@@ -4721,7 +4721,7 @@ CREATE TABLE public.xp_levels (
 );
 
 CREATE TABLE public.xp_module_settings (
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     xp_enabled boolean DEFAULT true NOT NULL,
     leaderboard_enabled boolean DEFAULT true NOT NULL,
     competitions_enabled boolean DEFAULT true NOT NULL,
@@ -4746,7 +4746,7 @@ CREATE TABLE public.xp_module_settings (
 
 CREATE TABLE public.xp_reward_redemptions (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     reward_id uuid NOT NULL,
     recipient_id uuid,
     institution_id uuid,
@@ -4773,7 +4773,7 @@ CREATE TABLE public.xp_reward_redemptions (
 
 CREATE TABLE public.xp_rewards (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     campus_id uuid,
     title character varying(200) NOT NULL,
     description text,
@@ -4809,7 +4809,7 @@ CREATE TABLE public.xp_rewards (
 
 CREATE TABLE public.xp_rules (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     rule_code character varying(100) NOT NULL,
     activity_name character varying(200) NOT NULL,
     description text,
@@ -4835,7 +4835,7 @@ CREATE TABLE public.xp_rules (
 
 CREATE TABLE public.xp_transactions (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    school_id uuid NOT NULL,
+    institute_id uuid NOT NULL,
     student_id uuid NOT NULL,
     amount integer NOT NULL,
     source_type text NOT NULL,

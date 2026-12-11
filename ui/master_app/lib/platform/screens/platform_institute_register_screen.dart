@@ -8,16 +8,16 @@ import '../platform_providers.dart';
 
 import 'platform_compliance_dialogs.dart';
 
-class PlatformSchoolRegisterScreen extends ConsumerStatefulWidget {
-  const PlatformSchoolRegisterScreen({super.key});
+class PlatformInstituteRegisterScreen extends ConsumerStatefulWidget {
+  const PlatformInstituteRegisterScreen({super.key});
 
   @override
-  ConsumerState<PlatformSchoolRegisterScreen> createState() =>
-      _PlatformSchoolRegisterScreenState();
+  ConsumerState<PlatformInstituteRegisterScreen> createState() =>
+      _PlatformInstituteRegisterScreenState();
 }
 
-class _PlatformSchoolRegisterScreenState
-    extends ConsumerState<PlatformSchoolRegisterScreen> {
+class _PlatformInstituteRegisterScreenState
+    extends ConsumerState<PlatformInstituteRegisterScreen> {
   final _formKey = GlobalKey<FormState>();
   final _nameCtrl = TextEditingController();
   final _codeCtrl = TextEditingController();
@@ -25,7 +25,7 @@ class _PlatformSchoolRegisterScreenState
   final _addressCtrl = TextEditingController();
   final _cityStateCtrl = TextEditingController();
   final _phoneCtrl = TextEditingController();
-  final _schoolEmailCtrl = TextEditingController();
+  final _instituteEmailCtrl = TextEditingController();
 
   final _adminNameCtrl = TextEditingController();
   final _adminEmailCtrl = TextEditingController();
@@ -115,10 +115,10 @@ class _PlatformSchoolRegisterScreenState
     setState(() => _checkingAvail = true);
     try {
       final res = await ApiService().get(
-        '/platform/schools/availability',
+        '/platform/institutes/availability',
         query: {
           if (_nameCtrl.text.trim().isNotEmpty) 'name': _nameCtrl.text.trim(),
-          if (_codeCtrl.text.trim().isNotEmpty) 'school_code': _codeCtrl.text.trim(),
+          if (_codeCtrl.text.trim().isNotEmpty) 'institute_code': _codeCtrl.text.trim(),
           if (_domainCtrl.text.trim().isNotEmpty) 'custom_domain': _domainCtrl.text.trim(),
         },
         useCache: false,
@@ -150,7 +150,7 @@ class _PlatformSchoolRegisterScreenState
     _addressCtrl.dispose();
     _cityStateCtrl.dispose();
     _phoneCtrl.dispose();
-    _schoolEmailCtrl.dispose();
+    _instituteEmailCtrl.dispose();
     _adminNameCtrl.dispose();
     _adminEmailCtrl.dispose();
     _adminPhoneCtrl.dispose();
@@ -202,12 +202,12 @@ class _PlatformSchoolRegisterScreenState
           .map((e) => {'feature_key': e.key, 'is_enabled': e.value, 'reason': 'Initial partner onboarding configuration'})
           .toList();
       final plan = _selectedPlan;
-      final res = await ApiService().post('/platform/schools/register', {
+      final res = await ApiService().post('/platform/institutes/register', {
         'name': _nameCtrl.text.trim(),
-        'school_code': _codeCtrl.text.trim().isEmpty ? null : _codeCtrl.text.trim().toUpperCase(),
+        'institute_code': _codeCtrl.text.trim().isEmpty ? null : _codeCtrl.text.trim().toUpperCase(),
         'address': [_addressCtrl.text.trim(), _cityStateCtrl.text.trim()].where((x) => x.isNotEmpty).join(', '),
         'phone': _phoneCtrl.text.trim(),
-        'school_email': _schoolEmailCtrl.text.trim(),
+        'institute_email': _instituteEmailCtrl.text.trim(),
         'board': _board,
         'admin_name': _adminNameCtrl.text.trim(),
         'admin_email': _adminEmailCtrl.text.trim(),
@@ -224,7 +224,7 @@ class _PlatformSchoolRegisterScreenState
           'region': _board,
           'gst_number': _udiseCtrl.text.trim(),
           'legal_name': _nameCtrl.text.trim(),
-          'max_schools_quota': plan?['max_schools'] ?? 25,
+          'max_institutes_quota': plan?['max_institutes'] ?? 25,
           'max_students_quota': plan?['max_students'] ?? 15000,
           'revenue_share_pct': plan?['default_revenue_share_pct'] ?? 15.0,
           'billing_email': _billingEmailCtrl.text.trim(),
@@ -287,12 +287,12 @@ class _PlatformSchoolRegisterScreenState
           PlatformPageHeader(
             eyebrow: 'B2B PARTNER ONBOARDING ENGINE',
             title: 'Onboard & Invite Platform Partner',
-            subtitle: 'Allocates Partner Organization quotas (max schools & students), provisions white-label Partner Portal domain, binds reseller billing, and sends a 72h activation invite.',
+            subtitle: 'Allocates Partner Organization quotas (max institutes & students), provisions white-label Partner Portal domain, binds reseller billing, and sends a 72h activation invite.',
             icon: Icons.add_business_rounded,
             actions: [
               PlatformPageHeader.secondaryButton(
                 context: context,
-                onPressed: () => context.go('/platform/schools'),
+                onPressed: () => context.go('/platform/institutes'),
                 icon: Icons.arrow_back_rounded,
                 label: 'Back to Partners',
               ),
@@ -491,7 +491,7 @@ class _PlatformSchoolRegisterScreenState
           _threeCol(
             context,
             TextFormField(
-              controller: _schoolEmailCtrl,
+              controller: _instituteEmailCtrl,
               decoration: complianceInputDecoration(context, 'Official Company Email *', hint: 'ops@zenithcampus.org'),
               validator: (v) => (v == null || !v.contains('@')) ? 'Valid company email required' : null,
             ),
@@ -586,8 +586,8 @@ class _PlatformSchoolRegisterScreenState
     Color primary,
   ) {
     return PlatformSectionCard(
-      title: 'Step 3 • Partner Licensing Plan, School Quota, Revenue Share & Branding',
-      subtitle: 'Select commercial partner tier, max managed schools/students quotas, white-label theme color, and module entitlements.',
+      title: 'Step 3 • Partner Licensing Plan, Institute Quota, Revenue Share & Branding',
+      subtitle: 'Select commercial partner tier, max managed institutes/students quotas, white-label theme color, and module entitlements.',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -631,7 +631,7 @@ class _PlatformSchoolRegisterScreenState
                           style: GoogleFonts.dmSans(fontSize: 13, fontWeight: FontWeight.w700, color: primary),
                         ),
                         const SizedBox(height: 6),
-                        Text('Up to ${p['max_schools'] ?? 25} schools • ${p['max_students'] ?? 15000} students\nRev Share: ${p['default_revenue_share_pct'] ?? 15}% • ${p['max_storage_mb'] ?? 25600} MB', style: GoogleFonts.dmSans(fontSize: 11.5, color: Colors.grey)),
+                        Text('Up to ${p['max_institutes'] ?? 25} institutes • ${p['max_students'] ?? 15000} students\nRev Share: ${p['default_revenue_share_pct'] ?? 15}% • ${p['max_storage_mb'] ?? 25600} MB', style: GoogleFonts.dmSans(fontSize: 11.5, color: Colors.grey)),
                       ],
                     ),
                   ),
@@ -687,7 +687,7 @@ class _PlatformSchoolRegisterScreenState
             value: _seedDemoData,
             onChanged: (v) => setState(() => _seedDemoData = v),
             contentPadding: EdgeInsets.zero,
-            title: const Text('Pre-seed Starter Partner Sandbox & Sample School Templates'),
+            title: const Text('Pre-seed Starter Partner Sandbox & Sample Institute Templates'),
             subtitle: const Text('Helps new partners provision demo institutes immediately upon portal activation'),
           ),
           SwitchListTile(
@@ -803,7 +803,7 @@ class _PlatformSchoolRegisterScreenState
   Widget _buildLiveTenantPreviewCard(bool isDark, Color primary) {
     final plan = _selectedPlan;
     final checks = [
-      ('Partner Identity', _nameCtrl.text.trim().isNotEmpty && _schoolEmailCtrl.text.contains('@')),
+      ('Partner Identity', _nameCtrl.text.trim().isNotEmpty && _instituteEmailCtrl.text.contains('@')),
       ('Owner Invite', _adminNameCtrl.text.trim().isNotEmpty && _adminEmailCtrl.text.contains('@')),
       ('Partner Plan Selected', _planCode.isNotEmpty),
       ('Reseller & DPDP Ack', _agreements.where((a) => a['is_mandatory'] == true).every((a) => _acceptedAgreements.contains('${a['id']}'))),
@@ -848,7 +848,7 @@ class _PlatformSchoolRegisterScreenState
           Text('Licensed Quotas & Commercials', style: GoogleFonts.dmSans(fontSize: 12, fontWeight: FontWeight.w700)),
           const SizedBox(height: 6),
           _kv('Partner Plan', '${plan?['name'] ?? _planCode.toUpperCase()} ($_billingCycle)'),
-          _kv('Max Schools Quota', '${plan?['max_schools'] ?? 25} schools'),
+          _kv('Max Institutes Quota', '${plan?['max_institutes'] ?? 25} institutes'),
           _kv('Student Capacity', '${plan?['max_students'] ?? 15000} seats'),
           _kv('Revenue Share', '${plan?['default_revenue_share_pct'] ?? 15}%'),
           _kv('Partner Owner', _adminEmailCtrl.text.trim().isEmpty ? 'Pending' : _adminEmailCtrl.text.trim()),
@@ -871,7 +871,7 @@ class _PlatformSchoolRegisterScreenState
   Widget _buildSuccessLaunchpad(BuildContext context, Color primary, bool isDark) {
     final token = '${_result!['activation_token'] ?? ''}';
     return PlatformSectionCard(
-      title: 'Partner Onboarded Successfully • ${_result!['partner_code'] ?? _result!['school_code']}',
+      title: 'Partner Onboarded Successfully • ${_result!['partner_code'] ?? _result!['institute_code']}',
       subtitle: 'Partner quotas, white-label portal domain, reseller billing, and 72-hour owner activation link are live.',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -924,12 +924,12 @@ class _PlatformSchoolRegisterScreenState
               ),
               PlatformPageHeader.secondaryButton(
                 context: context,
-                onPressed: () => context.go('/platform/domains?school_id=${_result!['school_id']}'),
+                onPressed: () => context.go('/platform/domains?institute_id=${_result!['institute_id']}'),
                 icon: Icons.language_rounded,
                 label: 'Configure DNS & SSL',
               ),
               PlatformPageHeader.primaryButton(
-                onPressed: () => context.go('/platform/schools/${_result!['school_id']}'),
+                onPressed: () => context.go('/platform/institutes/${_result!['institute_id']}'),
                 icon: Icons.open_in_new_rounded,
                 label: 'Open Partner 360 Console',
               ),

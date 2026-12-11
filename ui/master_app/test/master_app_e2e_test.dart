@@ -16,8 +16,8 @@ import 'package:master_shamiit_com/platform/screens/platform_compliance_screen.d
 import 'package:master_shamiit_com/platform/screens/platform_dashboard_screen.dart';
 import 'package:master_shamiit_com/platform/screens/platform_data_backups_screen.dart';
 import 'package:master_shamiit_com/platform/screens/platform_domains_screen.dart';
-import 'package:master_shamiit_com/platform/screens/platform_school_register_screen.dart';
-import 'package:master_shamiit_com/platform/screens/platform_schools_screen.dart';
+import 'package:master_shamiit_com/platform/screens/platform_institute_register_screen.dart';
+import 'package:master_shamiit_com/platform/screens/platform_institutes_screen.dart';
 import 'package:master_shamiit_com/platform/screens/platform_subscriptions_screen.dart';
 import 'package:master_shamiit_com/platform/screens/platform_support_sessions_screen.dart';
 import 'package:master_shamiit_com/platform/screens/platform_tickets_screen.dart';
@@ -83,14 +83,14 @@ class _FakeHttpClientRequest implements HttpClientRequest {
         'success': true,
         'data': {
           'config': {'company_name': 'SHAMIIT', 'system_title': 'SHAMIIT Master'},
-          'stats': {'partners': 2, 'schools': 14},
+          'stats': {'partners': 2, 'institutes': 14},
           'plans': [
             {
               'code': 'growth_partner',
               'name': 'Growth Partner',
-              'description': 'Up to 50 schools',
+              'description': 'Up to 50 institutes',
               'monthly_fee': 24999,
-              'max_schools': 50,
+              'max_institutes': 50,
             }
           ],
         },
@@ -104,7 +104,7 @@ class _FakeHttpClientRequest implements HttpClientRequest {
             'active_partners': 2,
             'trial_partners': 0,
             'suspended_partners': 0,
-            'total_schools_managed': 14,
+            'total_institutes_managed': 14,
             'total_students_managed': 6200,
             'mrr_inr': 99998,
             'avg_health_score': 99.5,
@@ -119,8 +119,8 @@ class _FakeHttpClientRequest implements HttpClientRequest {
               'owner_email': 'apex@partner.edu',
               'primary_domain': 'partners.apex.edu',
               'plan_code': 'growth_partner',
-              'schools_count_reported': 8,
-              'max_schools_quota': 50,
+              'institutes_count_reported': 8,
+              'max_institutes_quota': 50,
               'monthly_base_fee': 24999,
               'status': 'active',
               'health_score': 100,
@@ -136,15 +136,15 @@ class _FakeHttpClientRequest implements HttpClientRequest {
             }
           ],
           'growth_chart': [
-            {'month': 'Nov 26', 'partners': 2, 'schools': 12, 'invoiced': 50000, 'collected': 50000},
-            {'month': 'Dec 26', 'partners': 3, 'schools': 35, 'invoiced': 70000, 'collected': 70000},
+            {'month': 'Nov 26', 'partners': 2, 'institutes': 12, 'invoiced': 50000, 'collected': 50000},
+            {'month': 'Dec 26', 'partners': 3, 'institutes': 35, 'invoiced': 70000, 'collected': 70000},
           ],
           'revenue_chart': [
-            {'month': 'Nov 26', 'partners': 2, 'schools': 12, 'invoiced': 50000, 'collected': 50000},
-            {'month': 'Dec 26', 'partners': 3, 'schools': 35, 'invoiced': 70000, 'collected': 70000},
+            {'month': 'Nov 26', 'partners': 2, 'institutes': 12, 'invoiced': 50000, 'collected': 50000},
+            {'month': 'Dec 26', 'partners': 3, 'institutes': 35, 'invoiced': 70000, 'collected': 70000},
           ],
           'plan_breakdown': [
-            {'plan_code': 'growth_partner', 'partners_count': 2, 'mrr_inr': 29998, 'schools_count': 14}
+            {'plan_code': 'growth_partner', 'partners_count': 2, 'mrr_inr': 29998, 'institutes_count': 14}
           ],
         },
       };
@@ -152,13 +152,13 @@ class _FakeHttpClientRequest implements HttpClientRequest {
       payload = {
         'success': true,
         'data': {
-          'kpis': {'total_partners': 2, 'active_partners': 2, 'trial_partners': 0, 'mrr_inr': 54998, 'arpu_inr': 27499, 'total_schools': 35, 'total_students': 6200, 'avg_health_score': 99.0},
+          'kpis': {'total_partners': 2, 'active_partners': 2, 'trial_partners': 0, 'mrr_inr': 54998, 'arpu_inr': 27499, 'total_institutes': 35, 'total_students': 6200, 'avg_health_score': 99.0},
           'monthly_series': [
-            {'month': 'Nov 26', 'mrr_run_rate': 40000, 'collected_cash': 38000, 'partners': 2, 'schools': 20},
-            {'month': 'Dec 26', 'mrr_run_rate': 54998, 'collected_cash': 52000, 'partners': 3, 'schools': 35},
+            {'month': 'Nov 26', 'mrr_run_rate': 40000, 'collected_cash': 38000, 'partners': 2, 'institutes': 20},
+            {'month': 'Dec 26', 'mrr_run_rate': 54998, 'collected_cash': 52000, 'partners': 3, 'institutes': 35},
           ],
           'plan_mix': [{'plan_code': 'growth_partner', 'partners': 2, 'mrr_inr': 29998}],
-          'regional_distribution': [{'region': 'IN-NORTH', 'partners': 2, 'schools': 20, 'students': 4200, 'mrr_inr': 29998}],
+          'regional_distribution': [{'region': 'IN-NORTH', 'partners': 2, 'institutes': 20, 'students': 4200, 'mrr_inr': 29998}],
           'entitlement_adoption': [{'module_key': 'core_erp', 'enabled_partners': 2, 'total_rows': 2}],
           'top_partners': [],
         },
@@ -183,8 +183,8 @@ class _FakeHttpClientRequest implements HttpClientRequest {
               'owner_email': 'apex@partner.edu',
               'primary_domain': 'partners.apex.edu',
               'plan_code': 'growth_partner',
-              'schools_count_reported': 8,
-              'max_schools_quota': 50,
+              'institutes_count_reported': 8,
+              'max_institutes_quota': 50,
               'revenue_share_pct': 15,
               'monthly_base_fee': 24999,
               'health_score': 100,
@@ -450,12 +450,12 @@ void main() {
     AppConfig.configureForTesting(useLiveApi: false, webSameOrigin: 'http://localhost:9080');
     final screens = <Widget>[
       const PlatformDashboardScreen(),
-      const PlatformSchoolsScreen(),
-      const PlatformSchoolRegisterScreen(),
+      const PlatformInstitutesScreen(),
+      const PlatformInstituteRegisterScreen(),
       const PlatformDomainsScreen(),
       const PlatformSubscriptionsScreen(),
       const PlatformSupportSessionsScreen(),
-      const AdminSchoolsScreen(),
+      const AdminInstitutesScreen(),
       const WorkManagementScreen(initialTabIndex: 0),
       const LeaderboardXpScreen(),
       const MyProfileScreen(),
@@ -477,7 +477,7 @@ void main() {
     }
   });
 
-  testWidgets('AzureGrid stable itemKey checkboxes persist across reloads and bulk bar fires', (tester) async {
+  testWidgets('CommonGrid stable itemKey checkboxes persist across reloads and bulk bar fires', (tester) async {
     var selectedIds = <String>[];
     final items = <Map<String, dynamic>>[
       {'id': '1', 'name': 'Zenith Campus'},
@@ -489,7 +489,7 @@ void main() {
             home: Scaffold(
               body: SizedBox(
                 height: 400,
-                child: AzureGrid<Map<String, dynamic>>(
+                child: CommonGrid<Map<String, dynamic>>(
                   title: 'Test Partners',
                   items: list,
                   itemKey: (m) => '${m['id']}',
@@ -504,7 +504,7 @@ void main() {
                     ),
                   ],
                   columns: [
-                    AzureGridColumn(
+                    CommonGridColumn(
                       label: 'Partner',
                       width: 200,
                       cellBuilder: (m) => Text('${m['name']}'),

@@ -9,7 +9,7 @@ from functools import lru_cache
 from pydantic import model_validator
 from pydantic_settings import BaseSettings
 
-HQ_SCHOOL_ID = "00000000-0000-0000-0000-000000000001"
+HQ_INSTITUTE_ID = "00000000-0000-0000-0000-000000000001"
 
 
 class Settings(BaseSettings):
@@ -18,7 +18,7 @@ class Settings(BaseSettings):
     ENVIRONMENT: str = os.getenv("ENVIRONMENT", os.getenv("APP_ENV", "production"))
     DEBUG: bool = False
     APP_SECRET_KEY: str = os.getenv("APP_SECRET_KEY", "shamiit-master-secret-key-2026-change-in-prod-32c")
-    SHAMIIT_HQ_SCHOOL_ID: str = HQ_SCHOOL_ID
+    SHAMIIT_HQ_INSTITUTE_ID: str = HQ_INSTITUTE_ID
 
     POSTGRES_HOST: str = os.getenv("POSTGRES_HOST", "master-db")
     POSTGRES_PORT: int = int(os.getenv("POSTGRES_PORT", "5432"))

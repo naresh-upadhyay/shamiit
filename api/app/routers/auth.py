@@ -102,7 +102,7 @@ async def _issue_session_response(user_row: dict, request: Request, supabase_ses
     auth_uid = (auth_uid_row or {}).get("auth_uid") or user_row["id"]
     is_owner = bool(user_row.get("is_company_owner"))
     role_code = "super_admin" if is_owner else (user_row.get("role_code") or "admin").lower()
-    hq_school_id = "00000000-0000-0000-0000-000000000001"
+    hq_institute_id = "00000000-0000-0000-0000-000000000001"
 
     token = create_access_token(
         {
@@ -111,7 +111,7 @@ async def _issue_session_response(user_row: dict, request: Request, supabase_ses
             "sid": sess["id"],
             "jti": sess["id"],
             "email": user_row["email"],
-            "school_id": hq_school_id,
+            "institute_id": hq_institute_id,
             "role": role_code,
             "is_company_owner": is_owner,
             "is_platform_owner": is_owner,
@@ -154,7 +154,7 @@ async def _issue_session_response(user_row: dict, request: Request, supabase_ses
         if k not in ("password_hash", "mfa_secret", "mfa_backup_codes")
     }
     clean_user["auth_user_id"] = auth_uid
-    clean_user["school_id"] = hq_school_id
+    clean_user["institute_id"] = hq_institute_id
     clean_user["role"] = role_code
     clean_user["is_platform_owner"] = is_owner
     clean_user["session_id"] = sess["id"]
@@ -173,7 +173,7 @@ async def _issue_session_response(user_row: dict, request: Request, supabase_ses
             "permissions": sorted(perms),
             "is_company_owner": is_owner,
             "is_platform_owner": is_owner,
-            "school_id": hq_school_id,
+            "institute_id": hq_institute_id,
             "auth_provider": "supabase_gotrue",
             "supabase_access_token": (supabase_session or {}).get("access_token"),
         },
