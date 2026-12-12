@@ -292,6 +292,9 @@ jobs:
             if [ -s ~/.ssh/known_hosts ]; then break; fi
             sleep 4
           done
+          if [ ! -s ~/.ssh/known_hosts ]; then
+            echo "::warning::ssh-keyscan failed to populate known_hosts after 6 attempts; falling back to StrictHostKeyChecking=no"
+          fi
           SSH_OPTS="-o BatchMode=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=15"
           ls -lh master-web-dist.tar.gz
           test -s master-web-dist.tar.gz
@@ -317,14 +320,20 @@ jobs:
               rm -rf web_next
               cd /root/shamiit-master
               docker compose up -d --force-recreate --no-deps master-nginx
-            '; then
+            ' >ui_swap.log 2>&1; then
+              cat ui_swap.log
               SWAP_OK=1
               break
             fi
+            cat ui_swap.log
             echo "Retrying UI atomic swap SSH session ($attempt/3)..."
             sleep 5
           done
-          [ "$SWAP_OK" = "1" ]
+          if [ "$SWAP_OK" != "1" ]; then
+            ERR_MSG=$(tail -n 25 ui_swap.log | tr '\r' ' ' | sed ':a;N;$!ba;s/\n/%0A/g' | cut -c1-1500)
+            echo "::error::UI atomic swap failed: $ERR_MSG"
+            exit 1
+          fi
 
           echo ">>> Verifying UI HTML, JS bundle, API proxy & Supabase Edge routes..."
           ssh $SSH_OPTS "root@$VPS_HOST" '
@@ -501,11 +510,15 @@ jobs:
           if ! flutter build apk --release --no-tree-shake-icons \
             --dart-define=API_BASE_URL=https://shamiit.com \
             --dart-define=SUPABASE_URL=https://shamiit.com \
-            --dart-define=USE_LIVE_API=true 2>&1 | tee ../../apk_build.log; then
+            --dart-define=USE_LIVE_API=true >../../apk_build.log 2>&1; then
+            cat ../../apk_build.log
             echo "### Android APK Build Failure Tail" >> "$GITHUB_STEP_SUMMARY"
             tail -n 80 ../../apk_build.log >> "$GITHUB_STEP_SUMMARY"
+            ERR_MSG=$(tail -n 35 ../../apk_build.log | tr '\r' ' ' | sed ':a;N;$!ba;s/\n/%0A/g' | cut -c1-1800)
+            echo "::error::SHAMIIT Master APK build failed: $ERR_MSG"
             exit 1
           fi
+          cat ../../apk_build.log
           APK_OUT="build/app/outputs/flutter-apk/app-release.apk"
           test -s "$APK_OUT"
           mkdir -p ../../apk_release
