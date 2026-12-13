@@ -171,13 +171,13 @@ jobs:
             exit 1
           fi
           mkdir -p ~/.ssh
-          for attempt in 1 2 3 4 5 6; do
-            ssh-keyscan -T 15 -t ed25519 -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
+          for attempt in 1 2; do
+            ssh-keyscan -T 5 -t ed25519 -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
             if [ -s ~/.ssh/known_hosts ]; then break; fi
-            echo "Waiting to retry ssh-keyscan ($attempt/6)..."
-            sleep 4
+            echo "Waiting to retry ssh-keyscan ($attempt/2)..."
+            sleep 2
           done
-          SSH_OPTS="-o BatchMode=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=15"
+          SSH_OPTS="-o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=no -o ServerAliveInterval=15"
 
           run_ssh_retry() {
             local desc="$1"
