@@ -608,6 +608,12 @@ def test_unified_lookups_and_bulk_crud_endpoints():
 
 def test_master_otp_login_and_forgot_password_e2e(monkeypatch):
     from app.services import email_service as email_mod
+    from app.services.db_pool import exec_sql_sync
+
+    exec_sql_sync(
+        "DELETE FROM public.platform_auth_otps WHERE LOWER(email) IN ('ops@shamiit.com', 'owner@shamiit.com');",
+        fetch=False,
+    )
 
     captured = []
 
