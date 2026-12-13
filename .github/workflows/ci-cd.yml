@@ -172,9 +172,10 @@ jobs:
           fi
           VPS_IPV4=$(getent ahostsv4 "$VPS_HOST" 2>/dev/null | awk '{print $1; exit}')
           TARGET_HOST="${VPS_IPV4:-$VPS_HOST}"
+          echo "Resolved TARGET_HOST=${TARGET_HOST} (from VPS_HOST=${VPS_HOST})"
           mkdir -p ~/.ssh
           for attempt in 1 2 3; do
-            ssh-keyscan -4 -T 8 -t ed25519 -H "$TARGET_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
+            ssh-keyscan -4 -T 8 -t ed25519 -H "$TARGET_HOST" >> ~/.ssh/known_hosts 2>/tmp/keyscan.err || true
             if [ -s ~/.ssh/known_hosts ]; then break; fi
             echo "Waiting to retry ssh-keyscan ($attempt/3)..."
             sleep 2
@@ -186,12 +187,15 @@ jobs:
             shift
             for attempt in 1 2 3; do
               echo ">>> $desc (attempt $attempt/3)..."
-              if "$@"; then
+              if "$@" 2>/tmp/ssh_step.err; then
                 return 0
               fi
+              cat /tmp/ssh_step.err
               echo "SSH step failed ($desc), retrying in 5s..."
               sleep 5
             done
+            ERR_OUT=$(tail -n 12 /tmp/ssh_step.err /tmp/keyscan.err 2>/dev/null | tr '\r' ' ' | sed ':a;N;$!ba;s/\n/ | /g' | cut -c1-1000)
+            echo "::error::2A_FAILED ($desc) on $TARGET_HOST: $ERR_OUT"
             return 1
           }
 
