@@ -179,37 +179,63 @@ jobs:
           done
           SSH_OPTS="-o BatchMode=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=15"
 
-          echo ">>> Preparing VPS directory & taking pre-deploy rollback snapshot..."
-          ssh "root@$VPS_HOST" '
-            set -e
-            mkdir -p /root/shamiit-master/.prev_cfg /root/shamiit-master/volumes/web /root/shamiit-master/volumes/uploads /root/shamiit-master/volumes/snippets /root/shamiit-master/volumes/functions
-            if [ -f /root/shamiit-master/docker-compose.yml ]; then
-              cp /root/shamiit-master/docker-compose.yml /root/shamiit-master/.prev_cfg/docker-compose.yml
-            fi
-            if docker image inspect shamiit-master-api:latest >/dev/null 2>&1; then
-              docker tag shamiit-master-api:latest shamiit-master-api:previous
-              echo "Tagged running shamiit-master-api:latest -> :previous for instant rollback"
-            fi
-          '
+          run_ssh_retry() {
+            local desc="$1"
+            shift
+            for attempt in 1 2 3; do
+              echo ">>> $desc (attempt $attempt/3)..."
+              if "$@"; then
+                return 0
+              fi
+              echo "SSH step failed ($desc), retrying in 5s..."
+              sleep 5
+            done
+            return 1
+          }
 
-          echo ">>> Streaming infra manifests & extracting cleanly (zero stale archives on VPS)..."
-          cat infra-manifests.tar.gz | ssh "root@$VPS_HOST" '
-            set -e
-            cd /root/shamiit-master
-            tar -xzf -
-            find /root/shamiit-master -type f -name "*.sh" -exec chmod +x {} +
-            find /root/shamiit-master -type f \( -name "*.sh" -o -name "*.sql" -o -name "*.conf" -o -name "*.yml" -o -name "*.yaml" \) -exec sed -i "s/\r$//" {} +
-            if [ ! -f .env ]; then
-              echo ">>> Bootstrapping production .env with unique secrets & signed Supabase JWT keys..."
-              python3 scripts/bootstrap_env.py
-            fi
-          '
+          run_ssh_retry "Preparing VPS directory & pre-deploy rollback snapshot" \
+            ssh $SSH_OPTS "root@$VPS_HOST" '
+              set -e
+              mkdir -p /root/shamiit-master/.prev_cfg /root/shamiit-master/volumes/web /root/shamiit-master/volumes/uploads /root/shamiit-master/volumes/snippets /root/shamiit-master/volumes/functions
+              if [ -f /root/shamiit-master/docker-compose.yml ]; then
+                cp /root/shamiit-master/docker-compose.yml /root/shamiit-master/.prev_cfg/docker-compose.yml
+              fi
+              if docker image inspect shamiit-master-api:latest >/dev/null 2>&1; then
+                docker tag shamiit-master-api:latest shamiit-master-api:previous
+                echo "Tagged running shamiit-master-api:latest -> :previous for instant rollback"
+              fi
+            '
 
-          echo ">>> Streaming pre-built master-api Docker image into VPS Docker daemon..."
-          gunzip -c master-api-image.tar.gz | ssh "root@$VPS_HOST" 'docker load'
+          for attempt in 1 2 3; do
+            echo ">>> Streaming infra manifests & extracting cleanly (attempt $attempt/3)..."
+            if cat infra-manifests.tar.gz | ssh $SSH_OPTS "root@$VPS_HOST" '
+              set -e
+              cd /root/shamiit-master
+              tar -xzf -
+              find /root/shamiit-master -type f -name "*.sh" -exec chmod +x {} +
+              find /root/shamiit-master -type f \( -name "*.sh" -o -name "*.sql" -o -name "*.conf" -o -name "*.yml" -o -name "*.yaml" \) -exec sed -i "s/\r$//" {} +
+              if [ ! -f .env ]; then
+                echo ">>> Bootstrapping production .env with unique secrets & signed Supabase JWT keys..."
+                python3 scripts/bootstrap_env.py
+              fi
+            '; then
+              break
+            fi
+            [ "$attempt" -eq 3 ] && exit 1
+            sleep 5
+          done
+
+          for attempt in 1 2 3; do
+            echo ">>> Streaming pre-built master-api Docker image into VPS Docker daemon (attempt $attempt/3)..."
+            if gunzip -c master-api-image.tar.gz | ssh $SSH_OPTS "root@$VPS_HOST" 'docker load'; then
+              break
+            fi
+            [ "$attempt" -eq 3 ] && exit 1
+            sleep 5
+          done
 
           echo ">>> Starting/updating backend & Supabase services without building on VPS..."
-          ssh "root@$VPS_HOST" 'bash /root/shamiit-master/scripts/vps_cd_backend.sh'
+          ssh $SSH_OPTS "root@$VPS_HOST" 'bash /root/shamiit-master/scripts/vps_cd_backend.sh'
 
   # ============================================================================
   # CHAIN 2B: BACKEND ROLLBACK (Automatic on Backend failure OR manual trigger)
