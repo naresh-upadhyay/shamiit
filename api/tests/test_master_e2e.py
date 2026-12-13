@@ -709,6 +709,71 @@ def test_master_otp_login_and_forgot_password_e2e(monkeypatch):
         assert r_plv.json()["data"]["token"]
 
 
+def test_dynamic_vault_smtp_ssl_tls(monkeypatch):
+    from app.services import email_service as emod
+    from app.services import supabase_client as sc
+
+    monkeypatch.delenv("TESTING", raising=False)
+    monkeypatch.delenv("EMAIL_SANDBOX_MODE", raising=False)
+
+    monkeypatch.setattr(
+        sc,
+        "load_active_vault_secrets_sync",
+        lambda: {
+            "SMTP_HOST": "mail.shamiit.com",
+            "SMTP_PORT": "465",
+            "SMTP_ENCRYPTION": "SSL_TLS",
+            "SMTP_USER": "support@shamiit.com",
+            "SMTP_PASS": "secret123",
+            "SMTP_PASSWORD": "secret123",
+            "EMAIL_FROM": "support@shamiit.com",
+            "SMTP_SENDER_NAME": "SHAMIIT",
+            "PLATFORM_SMTP_USER": "platform@shamiit.com",
+        },
+    )
+
+    ssl_calls = []
+
+    class _FakeSSL:
+        def __init__(self, host, port, timeout=15):
+            ssl_calls.append(("init", host, port))
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def login(self, u, p):
+            ssl_calls.append(("login", u, p))
+
+        def send_message(self, msg):
+            ssl_calls.append(("send", msg["From"], msg["To"]))
+            return {}
+
+    monkeypatch.setattr(emod.smtplib, "SMTP_SSL", _FakeSSL)
+
+    svc = emod.EmailService()
+    assert svc.send_otp_email("user@shamiit.com", "123456", "QA User") is True
+    assert ("init", "mail.shamiit.com", 465) in ssl_calls
+    assert ("login", "support@shamiit.com", "secret123") in ssl_calls
+
+    tok = emod.smtp_scope_ctx.set("platform")
+    try:
+        assert svc.send_login_otp_email("plat@shamiit.com", "654321", "Plat") is True
+        assert ("login", "platform@shamiit.com", "secret123") in ssl_calls
+    finally:
+        emod.smtp_scope_ctx.reset(tok)
+
+    # Missing SMTP password in production mode must return False (not mock True)
+    monkeypatch.setattr(sc, "load_active_vault_secrets_sync", lambda: {})
+    monkeypatch.delenv("SMTP_PASS", raising=False)
+    monkeypatch.delenv("SMTP_PASSWORD", raising=False)
+    monkeypatch.setattr(emod.settings, "SMTP_PASSWORD", "")
+    monkeypatch.setattr(emod.settings, "SMTP_PASS", "")
+    assert svc.send_otp_email("user@shamiit.com", "123456") is False
+
+
 
 
 
