@@ -54,8 +54,14 @@ class ShamiitMasterApp extends ConsumerWidget {
     ApiService.isPlatformMode = true;
     ApiService().onUnauthorized = () {
       Future.microtask(() {
-        ref.read(platformAuthProvider.notifier).logout();
-        ref.read(masterAuthProvider.notifier).logout();
+        final pState = ref.read(platformAuthProvider);
+        final mState = ref.read(masterAuthProvider);
+        if (pState.isAuthenticated || (pState.token?.isNotEmpty ?? false)) {
+          ref.read(platformAuthProvider.notifier).logout(notifyServer: false);
+        }
+        if (mState.isAuthenticated || (mState.token?.isNotEmpty ?? false)) {
+          ref.read(masterAuthProvider.notifier).logout(notifyServer: false);
+        }
       });
     };
 

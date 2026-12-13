@@ -66,9 +66,46 @@ class ApiService {
   }
 
   final http.Client _client = InterceptorClient();
-  
+
   /// Global callback for 401 Unauthorized responses
   void Function()? onUnauthorized;
+  DateTime? _lastUnauthorizedAt;
+
+  /// Auth and public endpoints whose 401 responses must never trigger session logout.
+  static bool isAuthOrPublicEndpoint(String pathOrUrl) {
+    final p = (Uri.tryParse(pathOrUrl)?.path ?? pathOrUrl).toLowerCase();
+    return p.contains('/auth/login') ||
+        p.contains('/auth/verify-mfa') ||
+        p.contains('/auth/mfa-verify') ||
+        p.contains('/auth/logout') ||
+        p.contains('/user/logout') ||
+        p.contains('/student/logout') ||
+        p.contains('/auth/register') ||
+        p.contains('/auth/forgot-password') ||
+        p.contains('/auth/reset-password') ||
+        p.contains('/auth/verify-otp') ||
+        p.contains('/auth/send-otp') ||
+        p.contains('/activate') ||
+        p.contains('/public/') ||
+        p.endsWith('/health');
+  }
+
+  /// Invoke [onUnauthorized] at most once within a short cooldown, and only when
+  /// the 401 came from an authenticated non-auth endpoint.
+  void notifyUnauthorizedForResponse(http.BaseResponse response) {
+    final req = response.request;
+    final path = req?.url.path ?? '';
+    if (isAuthOrPublicEndpoint(path)) return;
+    final hadAuthHeader = req?.headers['Authorization']?.isNotEmpty ?? false;
+    if (!hadAuthHeader) return;
+    final now = DateTime.now();
+    if (_lastUnauthorizedAt != null &&
+        now.difference(_lastUnauthorizedAt!).inMilliseconds < 2000) {
+      return;
+    }
+    _lastUnauthorizedAt = now;
+    onUnauthorized?.call();
+  }
 
   /// Get headers with authorization and tenant context
   Future<Map<String, String>> get _headers async {
@@ -195,8 +232,8 @@ class ApiService {
       if (response.statusCode >= 200 && response.statusCode < 300) {
         return response.body;
       } else if (response.statusCode == 401) {
-        onUnauthorized?.call();
-        throw ApiException('Unauthorized: Please login again');
+        notifyUnauthorizedForResponse(response);
+        throw ApiException(_extractErrorMessage(response, fallback: 'Unauthorized: Please login again'));
       } else {
         throw ApiException('Server returned error: ${response.statusCode}');
       }
@@ -220,8 +257,8 @@ class ApiService {
       if (response.statusCode >= 200 && response.statusCode < 300) {
         return response.bodyBytes;
       } else if (response.statusCode == 401) {
-        onUnauthorized?.call();
-        throw ApiException('Unauthorized: Please login again');
+        notifyUnauthorizedForResponse(response);
+        throw ApiException(_extractErrorMessage(response, fallback: 'Unauthorized: Please login again'));
       } else {
         throw ApiException('Server returned error: ${response.statusCode}');
       }
@@ -255,8 +292,8 @@ class ApiService {
       if (response.statusCode >= 200 && response.statusCode < 300) {
         return response.bodyBytes;
       } else if (response.statusCode == 401) {
-        onUnauthorized?.call();
-        throw ApiException('Unauthorized: Please login again');
+        notifyUnauthorizedForResponse(response);
+        throw ApiException(_extractErrorMessage(response, fallback: 'Unauthorized: Please login again'));
       } else {
         throw ApiException('Server returned error: ${response.statusCode}');
       }
@@ -306,8 +343,8 @@ class ApiService {
       if (response.statusCode >= 200 && response.statusCode < 300) {
         return response.body;
       } else if (response.statusCode == 401) {
-        onUnauthorized?.call();
-        throw ApiException('Unauthorized: Please login again');
+        notifyUnauthorizedForResponse(response);
+        throw ApiException(_extractErrorMessage(response, fallback: 'Unauthorized: Please login again'));
       } else {
         throw ApiException('Server returned error: ${response.statusCode}');
       }
@@ -387,6 +424,21 @@ class ApiService {
     return value;
   }
 
+  String _extractErrorMessage(http.Response response, {required String fallback}) {
+    try {
+      if (response.body.isNotEmpty) {
+        final decoded = jsonDecode(response.body);
+        if (decoded is Map && decoded.containsKey('detail') && decoded['detail'] != null) {
+          return decoded['detail'].toString();
+        }
+        if (decoded is Map && decoded.containsKey('message') && decoded['message'] != null) {
+          return decoded['message'].toString();
+        }
+      }
+    } catch (_) {}
+    return fallback;
+  }
+
   /// Handle HTTP response
   Map<String, dynamic> _handleResponse(http.Response response) {
     if (response.statusCode >= 200 && response.statusCode < 300) {
@@ -401,20 +453,10 @@ class ApiService {
       }
       return {'data': decoded};
     } else if (response.statusCode == 401) {
-      onUnauthorized?.call();
-      throw ApiException('Unauthorized: Please login again');
+      notifyUnauthorizedForResponse(response);
+      throw ApiException(_extractErrorMessage(response, fallback: 'Unauthorized: Please login again'));
     } else {
-      String errMsg = 'Server error: ${response.statusCode}';
-      try {
-        if (response.body.isNotEmpty) {
-          final decoded = jsonDecode(response.body);
-          if (decoded is Map && decoded.containsKey('detail')) {
-            errMsg = decoded['detail'].toString();
-          } else if (decoded is Map && decoded.containsKey('message')) {
-            errMsg = decoded['message'].toString();
-          }
-        }
-      } catch (_) {}
+      final errMsg = _extractErrorMessage(response, fallback: 'Server error: ${response.statusCode}');
       
       if (response.statusCode == 403) {
         throw ApiException(errMsg.startsWith('Server error:') ? 'Forbidden: Access denied' : errMsg);
@@ -560,7 +602,7 @@ class InterceptorClient extends http.BaseClient {
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     final response = await _inner.send(request);
     if (response.statusCode == 401) {
-      ApiService().onUnauthorized?.call();
+      ApiService().notifyUnauthorizedForResponse(response);
     }
     return response;
   }

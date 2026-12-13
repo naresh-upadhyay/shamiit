@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shamiit_core/shamiit_core.dart';
 import 'package:master_shamiit_com/app_router.dart';
 import 'package:master_shamiit_com/main.dart';
+import 'package:master_shamiit_com/platform/platform_providers.dart';
 import 'package:master_shamiit_com/screens/auth/company_login_screen.dart';
 import 'package:master_shamiit_com/platform/screens/platform_analytics_screen.dart';
 import 'package:master_shamiit_com/platform/screens/platform_compliance_screen.dart';
@@ -25,6 +26,8 @@ import 'package:master_shamiit_com/admin/tickets/contact_queries_screen.dart';
 import 'package:master_shamiit_com/screens/public/company_home_screen.dart';
 
 class _FakeHttpOverrides extends HttpOverrides {
+  static final List<String> recordedPaths = [];
+
   @override
   HttpClient createHttpClient(SecurityContext? context) => _FakeHttpClient();
 }
@@ -76,9 +79,17 @@ class _FakeHttpClientRequest implements HttpClientRequest {
   @override
   Future<HttpClientResponse> close() async {
     final p = uri.path;
+    _FakeHttpOverrides.recordedPaths.add(p);
     Map<String, dynamic> payload = {'success': true, 'data': {}};
+    int code = 200;
 
-    if (p.endsWith('/api/public/overview')) {
+    if (p.endsWith('/platform/auth/login') || p.endsWith('/api/auth/login')) {
+      code = 401;
+      payload = {'success': false, 'detail': 'Invalid platform credentials'};
+    } else if (p.endsWith('/platform/auth/logout') || p.endsWith('/api/auth/logout')) {
+      code = 401;
+      payload = {'success': false, 'detail': 'Not authenticated'};
+    } else if (p.endsWith('/api/public/overview')) {
       payload = {
         'success': true,
         'data': {
@@ -290,7 +301,7 @@ class _FakeHttpClientRequest implements HttpClientRequest {
       };
     }
 
-    return _FakeHttpClientResponse(utf8.encode(jsonEncode(payload)));
+    return _FakeHttpClientResponse(utf8.encode(jsonEncode(payload)), statusCode: code);
   }
 
   @override
@@ -298,12 +309,12 @@ class _FakeHttpClientRequest implements HttpClientRequest {
 }
 
 class _FakeHttpClientResponse extends Stream<List<int>> implements HttpClientResponse {
-  _FakeHttpClientResponse(this._bytes);
+  _FakeHttpClientResponse(this._bytes, {this.statusCode = 200});
   final List<int> _bytes;
   final _headers = _FakeHttpHeaders();
 
   @override
-  int get statusCode => 200;
+  final int statusCode;
 
   @override
   int get contentLength => _bytes.length;
@@ -581,5 +592,45 @@ void main() {
       const MaterialApp(home: Scaffold(body: widget)),
     );
     expect(find.text('Scaled Content'), findsOneWidget);
+  });
+
+  test('Invalid credentials 401 never triggers onUnauthorized or logout loop', () async {
+    SharedPreferences.setMockInitialValues({});
+    _FakeHttpOverrides.recordedPaths.clear();
+    int unauthorizedCount = 0;
+
+    final container = ProviderContainer();
+    addTearDown(() {
+      ApiService().onUnauthorized = null;
+      MasterApiService().onUnauthorized = null;
+      container.dispose();
+    });
+
+    ApiService().onUnauthorized = () {
+      unauthorizedCount++;
+      container.read(platformAuthProvider.notifier).logout(notifyServer: false);
+    };
+    MasterApiService().onUnauthorized = () {
+      unauthorizedCount++;
+      container.read(masterAuthProvider.notifier).logout(notifyServer: false);
+    };
+
+    final pOk = await container.read(platformAuthProvider.notifier).login('bad@shamiit.com', 'wrongpass');
+    expect(pOk, isFalse);
+    expect(container.read(platformAuthProvider).error, contains('Invalid platform credentials'));
+
+    final mOk = await container.read(masterAuthProvider.notifier).login('bad@shamiit.com', 'wrongpass');
+    expect(mOk, isFalse);
+    expect(container.read(masterAuthProvider).error, contains('Invalid platform credentials'));
+
+    // Even if logout() is invoked explicitly while unauthenticated, it must not call /logout repeatedly.
+    await container.read(platformAuthProvider.notifier).logout();
+    await container.read(masterAuthProvider.notifier).logout();
+
+    expect(unauthorizedCount, equals(0));
+    expect(
+      _FakeHttpOverrides.recordedPaths.where((p) => p.contains('/logout')),
+      isEmpty,
+    );
   });
 }

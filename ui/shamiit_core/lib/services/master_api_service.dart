@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../config/master_config.dart';
+import 'api_service.dart';
 
 class MasterApiException implements Exception {
   final int statusCode;
@@ -20,6 +21,20 @@ class MasterApiService {
   factory MasterApiService() => _instance;
 
   VoidCallback? onUnauthorized;
+  DateTime? _lastUnauthorizedAt;
+
+  void _maybeNotifyUnauthorized(String path, http.Response res) {
+    if (ApiService.isAuthOrPublicEndpoint(path)) return;
+    final hadAuthHeader = res.request?.headers['Authorization']?.isNotEmpty ?? false;
+    if (!hadAuthHeader) return;
+    final now = DateTime.now();
+    if (_lastUnauthorizedAt != null &&
+        now.difference(_lastUnauthorizedAt!).inMilliseconds < 2000) {
+      return;
+    }
+    _lastUnauthorizedAt = now;
+    onUnauthorized?.call();
+  }
 
   Future<Map<String, String>> _headers() async {
     final prefs = await SharedPreferences.getInstance();
@@ -43,7 +58,7 @@ class MasterApiService {
     return uri.replace(queryParameters: qp);
   }
 
-  Map<String, dynamic> _decode(http.Response res) {
+  Map<String, dynamic> _decode(http.Response res, {String path = ''}) {
     Map<String, dynamic> decoded = {};
     if (res.body.isNotEmpty) {
       final raw = jsonDecode(res.body);
@@ -54,7 +69,7 @@ class MasterApiService {
       }
     }
     if (res.statusCode == 401) {
-      onUnauthorized?.call();
+      _maybeNotifyUnauthorized(path, res);
       throw MasterApiException(
         401,
         decoded['detail']?.toString() ?? 'Session expired',
@@ -76,7 +91,7 @@ class MasterApiService {
     Map<String, dynamic>? query,
   }) async {
     final res = await http.get(_uri(path, query), headers: await _headers());
-    return _decode(res);
+    return _decode(res, path: path);
   }
 
   Future<Map<String, dynamic>> post(
@@ -88,7 +103,7 @@ class MasterApiService {
       headers: await _headers(),
       body: jsonEncode(body),
     );
-    return _decode(res);
+    return _decode(res, path: path);
   }
 
   Future<Map<String, dynamic>> put(
@@ -100,7 +115,7 @@ class MasterApiService {
       headers: await _headers(),
       body: jsonEncode(body),
     );
-    return _decode(res);
+    return _decode(res, path: path);
   }
 
   Future<Map<String, dynamic>> patch(
@@ -113,12 +128,12 @@ class MasterApiService {
       headers: await _headers(),
       body: body != null ? jsonEncode(body) : null,
     );
-    return _decode(res);
+    return _decode(res, path: path);
   }
 
   Future<Map<String, dynamic>> delete(String path) async {
     final res = await http.delete(_uri(path), headers: await _headers());
-    return _decode(res);
+    return _decode(res, path: path);
   }
 
   Future<Map<String, dynamic>> uploadBytes(
@@ -139,7 +154,7 @@ class MasterApiService {
     req.files.add(http.MultipartFile.fromBytes('file', bytes, filename: filename));
     final streamed = await req.send();
     final res = await http.Response.fromStream(streamed);
-    return _decode(res);
+    return _decode(res, path: path);
   }
 
   Future<String> postAiStream(String path, Map<String, dynamic> body) async {
@@ -149,7 +164,7 @@ class MasterApiService {
       body: jsonEncode(body),
     );
     if (res.statusCode == 401) {
-      onUnauthorized?.call();
+      _maybeNotifyUnauthorized(path, res);
       throw const MasterApiException(401, 'Session expired');
     }
     if (res.statusCode >= 400) {
