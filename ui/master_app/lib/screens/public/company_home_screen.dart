@@ -211,14 +211,26 @@ class _CompanyHomeScreenState extends State<CompanyHomeScreen> {
               child: Row(
                 children: [
                   Container(
-                    padding: const EdgeInsets.all(8),
+                    width: 38,
+                    height: 38,
                     decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        colors: [primary, Color.lerp(primary, const Color(0xFF06B6D4), 0.35)!],
-                      ),
                       borderRadius: BorderRadius.circular(10),
                     ),
-                    child: const Icon(Icons.hub_rounded, color: Colors.white, size: 19),
+                    clipBehavior: Clip.antiAlias,
+                    child: Image.asset(
+                      'assets/images/shamiit_logo.png',
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            colors: [primary, Color.lerp(primary, const Color(0xFF06B6D4), 0.35)!],
+                          ),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: const Icon(Icons.hub_rounded, color: Colors.white, size: 19),
+                      ),
+                    ),
                   ),
                   const SizedBox(width: 10),
                   Flexible(

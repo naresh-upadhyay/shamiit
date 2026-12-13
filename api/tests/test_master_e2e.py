@@ -606,5 +606,103 @@ def test_unified_lookups_and_bulk_crud_endpoints():
         ).status_code == 200
 
 
+def test_master_otp_login_and_forgot_password_e2e(monkeypatch):
+    from app.services import email_service as email_mod
+
+    captured = []
+
+    class _FakeEmailSvc:
+        def send_otp_email(self, to_email, otp, user_name=None):
+            captured.append(("reset", to_email, otp))
+            return True
+
+        def send_login_otp_email(self, to_email, otp, user_name=None):
+            captured.append(("login", to_email, otp))
+            return True
+
+        def send_password_reset_confirmation(self, to_email, user_name=None):
+            captured.append(("confirm", to_email, None))
+            return True
+
+    monkeypatch.setattr("app.services.otp_auth_service.get_email_service", lambda: _FakeEmailSvc())
+    monkeypatch.setattr(email_mod, "get_email_service", lambda: _FakeEmailSvc())
+
+    with TestClient(app) as client:
+        # Unknown email rejected cleanly
+        assert client.post("/api/auth/send-otp", json={"identifier": "unknown-master@shamiit.com"}).status_code == 404
+
+        # 1. Forgot Password -> Verify OTP -> Reset Password -> Re-login -> Restore password
+        r_send = client.post("/api/auth/send-otp", json={"identifier": "ops@shamiit.com"})
+        assert r_send.status_code == 200, r_send.text
+        reset_otp = captured[-1][2]
+
+        assert client.post("/api/auth/verify-otp", json={"identifier": "ops@shamiit.com", "otp": "000000"}).status_code == 400
+        assert client.post("/api/auth/verify-otp", json={"identifier": "ops@shamiit.com", "otp": reset_otp}).status_code == 200
+
+        # Weak password rejected
+        assert (
+            client.post(
+                "/api/auth/reset-password",
+                json={"identifier": "ops@shamiit.com", "otp": reset_otp, "new_password": "short"},
+            ).status_code
+            == 400
+        )
+
+        # Valid strong password accepted
+        r_rst = client.post(
+            "/api/auth/reset-password",
+            json={"identifier": "ops@shamiit.com", "otp": reset_otp, "new_password": "ShamiitOpsReset#2026!"},
+        )
+        assert r_rst.status_code == 200, r_rst.text
+        # Consumed OTP cannot be reused
+        assert (
+            client.post(
+                "/api/auth/reset-password",
+                json={"identifier": "ops@shamiit.com", "otp": reset_otp, "new_password": "ShamiitOpsReset#2026!"},
+            ).status_code
+            == 400
+        )
+
+        # Restore original password via OTP so other tests remain valid
+        assert client.post("/api/auth/send-otp", json={"identifier": "ops@shamiit.com"}).status_code == 200
+        restore_otp = captured[-1][2]
+        assert (
+            client.post(
+                "/api/auth/reset-password",
+                json={"identifier": "ops@shamiit.com", "otp": restore_otp, "new_password": "ShamiitOps#2026!"},
+            ).status_code
+            == 200
+        )
+
+        # 2. Email OTP Login flow for Master User
+        r_ls = client.post("/api/auth/send-login-otp", json={"identifier": "ops@shamiit.com"})
+        assert r_ls.status_code == 200, r_ls.text
+        login_otp = captured[-1][2]
+        assert client.post("/api/auth/verify-login-otp", json={"identifier": "ops@shamiit.com", "otp": "999999"}).status_code == 400
+        r_lv = client.post("/api/auth/verify-login-otp", json={"identifier": "ops@shamiit.com", "otp": login_otp})
+        assert r_lv.status_code == 200, r_lv.text
+        assert r_lv.json()["data"]["token"]
+
+        # 3. Platform User OTP & Password Reset routes (owner@shamiit.com exists in platform_users)
+        r_ps = client.post("/api/platform/auth/send-otp", json={"identifier": "owner@shamiit.com"})
+        assert r_ps.status_code == 200, r_ps.text
+        p_otp = captured[-1][2]
+        assert client.post("/api/platform/auth/verify-otp", json={"identifier": "owner@shamiit.com", "otp": p_otp}).status_code == 200
+        assert (
+            client.post(
+                "/api/platform/auth/reset-password",
+                json={"identifier": "owner@shamiit.com", "otp": p_otp, "new_password": "ShamiitOwner#2026!"},
+            ).status_code
+            == 200
+        )
+        r_pls = client.post("/api/platform/auth/send-login-otp", json={"identifier": "owner@shamiit.com"})
+        assert r_pls.status_code == 200, r_pls.text
+        p_lotp = captured[-1][2]
+        r_plv = client.post("/api/platform/auth/verify-login-otp", json={"identifier": "owner@shamiit.com", "otp": p_lotp})
+        assert r_plv.status_code == 200, r_plv.text
+        assert r_plv.json()["data"]["token"]
+
+
+
 
 

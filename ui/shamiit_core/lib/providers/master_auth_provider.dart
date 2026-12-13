@@ -115,6 +115,43 @@ class MasterAuthNotifier extends StateNotifier<MasterAuthState> {
 
   void cancelMfa() => state = const MasterAuthState();
 
+  Future<String?> sendLoginOtp(String email) async {
+    try {
+      final res = await MasterApiService().post('/api/auth/send-login-otp', {
+        'identifier': email.trim(),
+      });
+      if (res['success'] == true) {
+        return null;
+      }
+      return (res['detail'] ?? 'Failed to send login OTP').toString();
+    } catch (e) {
+      return e.toString().replaceFirst('Exception: ', '');
+    }
+  }
+
+  Future<bool> loginWithOtp(String email, String otp) async {
+    state = const MasterAuthState(isLoading: true);
+    try {
+      final res = await MasterApiService().post('/api/auth/verify-login-otp', {
+        'identifier': email.trim(),
+        'otp': otp.trim(),
+      });
+      final data = Map<String, dynamic>.from(res['data'] as Map);
+      if (data['mfa_required'] == true) {
+        state = MasterAuthState(
+          mfaRequired: true,
+          mfaToken: data['mfa_token']?.toString(),
+        );
+        return false;
+      }
+      await _persistLogin(data);
+      return true;
+    } catch (e) {
+      state = MasterAuthState(error: e.toString());
+      return false;
+    }
+  }
+
   Future<void> _persistLogin(Map<String, dynamic> data) async {
     final token = data['token']?.toString() ?? '';
     final user = Map<String, dynamic>.from(data['user'] as Map? ?? {});

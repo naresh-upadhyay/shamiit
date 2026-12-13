@@ -24,6 +24,11 @@ from app.core.security import (
     verify_totp,
 )
 from app.services.db_pool import exec_one, exec_sql
+from app.services.otp_auth_service import (
+    apply_otp_password_reset,
+    issue_otp_challenge,
+    verify_otp_challenge,
+)
 from app.services.supabase_service import ensure_gotrue_user, gotrue_sign_in
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
@@ -50,6 +55,28 @@ class PartnerAcceptInviteRequest(BaseModel):
     owner_name: Optional[str] = None
     owner_phone: Optional[str] = None
     primary_domain: Optional[str] = None
+
+
+class MasterSendOtpRequest(BaseModel):
+    identifier: str
+    user_name: Optional[str] = None
+
+
+class MasterVerifyOtpRequest(BaseModel):
+    identifier: str
+    otp: str
+
+
+class MasterResetPasswordRequest(BaseModel):
+    identifier: str
+    otp: str
+    new_password: str
+
+
+class MasterVerifyLoginOtpRequest(BaseModel):
+    identifier: str
+    otp: str
+    role: Optional[str] = None
 
 
 def _client_ip(request: Request) -> str:
@@ -361,6 +388,76 @@ async def disable_mfa(user: dict = Depends(get_current_user)):
         fetch=False,
     )
     return {"success": True}
+
+
+@router.post("/send-otp")
+async def send_password_reset_otp(body: MasterSendOtpRequest):
+    _, _, expires_in = await issue_otp_challenge("master", "password_reset", body.identifier)
+    return {"success": True, "message": "OTP sent successfully", "expires_in": expires_in}
+
+
+@router.post("/verify-otp")
+async def verify_password_reset_otp(body: MasterVerifyOtpRequest):
+    await verify_otp_challenge(
+        "master",
+        "password_reset",
+        body.identifier,
+        body.otp,
+        allow_verified=False,
+        consume=False,
+    )
+    return {"success": True, "message": "OTP verified successfully"}
+
+
+@router.post("/reset-password")
+async def reset_master_password(body: MasterResetPasswordRequest, request: Request):
+    user = await apply_otp_password_reset(
+        "master", body.identifier, body.otp, body.new_password
+    )
+    await record_audit_log(
+        actor_id=user["id"],
+        actor_email=user["email"],
+        action="password_reset_via_otp",
+        resource_type="user",
+        resource_id=user["id"],
+        ip_address=_client_ip(request),
+        severity="warning",
+    )
+    return {"success": True, "message": "Password reset successfully"}
+
+
+@router.post("/send-login-otp")
+async def send_master_login_otp(body: MasterSendOtpRequest):
+    _, _, expires_in = await issue_otp_challenge("master", "login", body.identifier)
+    return {"success": True, "message": "Login OTP sent successfully", "expires_in": expires_in}
+
+
+@router.post("/verify-login-otp")
+async def verify_master_login_otp(body: MasterVerifyLoginOtpRequest, request: Request):
+    row = await verify_otp_challenge(
+        "master",
+        "login",
+        body.identifier,
+        body.otp,
+        allow_verified=False,
+        consume=True,
+    )
+    if row.get("mfa_enabled") and row.get("mfa_secret"):
+        mfa_token = create_access_token(
+            {"sub": row["id"], "mfa_pending": True}, expires_minutes=10
+        )
+        return {
+            "success": True,
+            "mfa_required": True,
+            "mfa_token": mfa_token,
+            "data": {"mfa_required": True, "mfa_token": mfa_token},
+        }
+    await exec_sql(
+        "INSERT INTO public.master_login_history (user_id, email, success, ip_address, user_agent) VALUES (%s::uuid, %s, TRUE, %s, %s);",
+        (row["id"], row["email"], _client_ip(request), (request.headers.get("user-agent") or "")[:200]),
+        fetch=False,
+    )
+    return await _issue_session_response(row, request)
 
 
 @router.get("/activate-partner/{token}")

@@ -60,10 +60,22 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
         ApiService.platformUser = mAuth.user;
       }
 
+      const publicAuthPaths = {
+        '/',
+        '/activate-partner',
+        '/forgot-password',
+        '/otp-verification',
+        '/reset-password',
+        '/password-reset-success',
+        '/platform/forgot-password',
+        '/platform/otp-verification',
+        '/platform/reset-password',
+        '/platform/password-reset-success',
+      };
       if (path == '/login' || path == '/platform/login') {
         return isAuth ? '/platform/dashboard' : null;
       }
-      if (path == '/' || path.isEmpty || path == '/activate-partner') {
+      if (path.isEmpty || publicAuthPaths.contains(path)) {
         return null;
       }
 
@@ -106,6 +118,160 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(path: '/', builder: (_, __) => const CompanyHomeScreen()),
       GoRoute(path: '/login', builder: (_, __) => const CompanyLoginScreen()),
       GoRoute(path: '/platform/login', builder: (_, __) => const CompanyLoginScreen()),
+      GoRoute(
+        path: '/forgot-password',
+        builder: (_, __) => const SharedForgotPasswordScreen(
+          isAdmin: true,
+          systemName: 'SHAMIIT Cloud',
+          systemTagline: 'Master Control Plane • Company Owner Portal',
+          authApiPrefix: '/auth',
+          loginRoute: '/login',
+          resetPasswordRoute: '/reset-password',
+        ),
+      ),
+      GoRoute(
+        path: '/otp-verification',
+        builder: (_, state) {
+          final args = state.extra as Map<String, dynamic>?;
+          final email = args?['email'] as String? ?? '';
+          final isLogin = args?['isLogin'] as bool? ?? false;
+          return Consumer(
+            builder: (context, ref, _) => SharedOtpVerificationScreen(
+              email: email,
+              isLogin: isLogin,
+              isAdmin: true,
+              systemName: 'SHAMIIT Cloud',
+              systemTagline: 'Master Control Plane • Company Owner Portal',
+              authApiPrefix: '/auth',
+              loginRoute: '/login',
+              resetPasswordRoute: '/reset-password',
+              onVerifyLoginOtp: (mail, otp) async {
+                final ok = await ref
+                    .read(masterAuthProvider.notifier)
+                    .loginWithOtp(mail, otp);
+                final mState = ref.read(masterAuthProvider);
+                if (ok) {
+                  if (mState.token != null && mState.user != null) {
+                    await ref
+                        .read(platformAuthProvider.notifier)
+                        .syncFromMasterLogin(mState.token!, mState.user!);
+                  }
+                  await ref.read(authProvider.notifier).initialize();
+                  return const OtpLoginResult(
+                    success: true,
+                    redirectRoute: '/platform/dashboard',
+                  );
+                }
+                return OtpLoginResult(
+                  success: false,
+                  mfaRequired: mState.mfaRequired,
+                  error: mState.error,
+                );
+              },
+            ),
+          );
+        },
+      ),
+      GoRoute(
+        path: '/reset-password',
+        builder: (_, state) {
+          final args = state.extra as Map<String, dynamic>?;
+          final email = args?['email'] as String? ?? '';
+          final otp = args?['otp'] as String?;
+          return SharedResetPasswordScreen(
+            email: email,
+            otp: otp,
+            isAdmin: true,
+            systemName: 'SHAMIIT Cloud',
+            systemTagline: 'Master Control Plane • Company Owner Portal',
+            authApiPrefix: '/auth',
+            loginRoute: '/login',
+            resetSuccessRoute: '/password-reset-success',
+            enforceStrongPassword: true,
+          );
+        },
+      ),
+      GoRoute(
+        path: '/password-reset-success',
+        builder: (_, __) => const SharedPasswordResetSuccessScreen(
+          isAdmin: true,
+          loginRoute: '/login',
+        ),
+      ),
+      GoRoute(
+        path: '/platform/forgot-password',
+        builder: (_, __) => const SharedForgotPasswordScreen(
+          isAdmin: true,
+          systemName: 'SHAMIIT Cloud',
+          systemTagline: 'Platform Operations Control Plane',
+          authApiPrefix: '/platform/auth',
+          loginRoute: '/platform/login',
+          resetPasswordRoute: '/platform/reset-password',
+        ),
+      ),
+      GoRoute(
+        path: '/platform/otp-verification',
+        builder: (_, state) {
+          final args = state.extra as Map<String, dynamic>?;
+          final email = args?['email'] as String? ?? '';
+          final isLogin = args?['isLogin'] as bool? ?? false;
+          return Consumer(
+            builder: (context, ref, _) => SharedOtpVerificationScreen(
+              email: email,
+              isLogin: isLogin,
+              isAdmin: true,
+              systemName: 'SHAMIIT Cloud',
+              systemTagline: 'Platform Operations Control Plane',
+              authApiPrefix: '/platform/auth',
+              loginRoute: '/platform/login',
+              resetPasswordRoute: '/platform/reset-password',
+              onVerifyLoginOtp: (mail, otp) async {
+                final ok = await ref
+                    .read(platformAuthProvider.notifier)
+                    .loginWithOtp(mail, otp);
+                final pState = ref.read(platformAuthProvider);
+                if (ok) {
+                  return const OtpLoginResult(
+                    success: true,
+                    redirectRoute: '/platform/dashboard',
+                  );
+                }
+                return OtpLoginResult(
+                  success: false,
+                  mfaRequired: pState.mfaRequired,
+                  error: pState.error,
+                );
+              },
+            ),
+          );
+        },
+      ),
+      GoRoute(
+        path: '/platform/reset-password',
+        builder: (_, state) {
+          final args = state.extra as Map<String, dynamic>?;
+          final email = args?['email'] as String? ?? '';
+          final otp = args?['otp'] as String?;
+          return SharedResetPasswordScreen(
+            email: email,
+            otp: otp,
+            isAdmin: true,
+            systemName: 'SHAMIIT Cloud',
+            systemTagline: 'Platform Operations Control Plane',
+            authApiPrefix: '/platform/auth',
+            loginRoute: '/platform/login',
+            resetSuccessRoute: '/platform/password-reset-success',
+            enforceStrongPassword: true,
+          );
+        },
+      ),
+      GoRoute(
+        path: '/platform/password-reset-success',
+        builder: (_, __) => const SharedPasswordResetSuccessScreen(
+          isAdmin: true,
+          loginRoute: '/platform/login',
+        ),
+      ),
       GoRoute(
         path: '/activate-partner',
         builder: (_, state) => PartnerActivationScreen(

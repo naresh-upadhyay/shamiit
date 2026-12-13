@@ -76,6 +76,7 @@ export 'widgets/desktop_viewport_scale.dart';
 export 'widgets/support_session_banner.dart';
 export 'widgets/pagination/app_pagination_bar.dart';
 export 'widgets/app_gradient_switch.dart';
+export 'widgets/login_method_selector.dart';
 
 // Shared Auth Screens
 export 'screens/auth/login_screen.dart';

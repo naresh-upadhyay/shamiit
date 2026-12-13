@@ -12,6 +12,7 @@ import 'package:master_shamiit_com/app_router.dart';
 import 'package:master_shamiit_com/main.dart';
 import 'package:master_shamiit_com/platform/platform_providers.dart';
 import 'package:master_shamiit_com/screens/auth/company_login_screen.dart';
+import 'package:master_shamiit_com/platform/screens/platform_login_screen.dart';
 import 'package:master_shamiit_com/platform/screens/platform_analytics_screen.dart';
 import 'package:master_shamiit_com/platform/screens/platform_compliance_screen.dart';
 import 'package:master_shamiit_com/platform/screens/platform_dashboard_screen.dart';
@@ -632,5 +633,39 @@ void main() {
       _FakeHttpOverrides.recordedPaths.where((p) => p.contains('/logout')),
       isEmpty,
     );
+  });
+
+  testWidgets('CompanyLoginScreen & PlatformLoginScreen expose logo, Forgot Password, and Email OTP login tab', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    await tester.pumpWidget(
+      const ProviderScope(
+        child: MaterialApp(home: CompanyLoginScreen()),
+      ),
+    );
+    await tester.pump();
+    expect(find.byType(BrandLogoBadge), findsOneWidget);
+    expect(find.text('Forgot Password?'), findsOneWidget);
+    expect(find.text('Password Login'), findsOneWidget);
+    expect(find.text('Email OTP Login'), findsOneWidget);
+
+    await tester.tap(find.text('Email OTP Login'));
+    await tester.pump();
+    expect(find.text('Send OTP to Email'), findsOneWidget);
+
+    await tester.pumpWidget(
+      const ProviderScope(
+        child: MaterialApp(home: PlatformLoginScreen()),
+      ),
+    );
+    await tester.pump();
+    expect(find.byType(BrandLogoBadge), findsOneWidget);
+    expect(find.text('Forgot Password?'), findsOneWidget);
+    await tester.tap(find.text('Email OTP Login'));
+    await tester.pump();
+    expect(find.text('Send OTP to Email'), findsOneWidget);
   });
 }
