@@ -170,14 +170,16 @@ jobs:
             echo "VPS_HOST secret missing!"
             exit 1
           fi
+          VPS_IPV4=$(getent ahostsv4 "$VPS_HOST" 2>/dev/null | awk '{print $1; exit}')
+          TARGET_HOST="${VPS_IPV4:-$VPS_HOST}"
           mkdir -p ~/.ssh
-          for attempt in 1 2; do
-            ssh-keyscan -T 5 -t ed25519 -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
+          for attempt in 1 2 3; do
+            ssh-keyscan -4 -T 8 -t ed25519 -H "$TARGET_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
             if [ -s ~/.ssh/known_hosts ]; then break; fi
-            echo "Waiting to retry ssh-keyscan ($attempt/2)..."
+            echo "Waiting to retry ssh-keyscan ($attempt/3)..."
             sleep 2
           done
-          SSH_OPTS="-o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=no -o ServerAliveInterval=15"
+          SSH_OPTS="-4 -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=no -o ServerAliveInterval=15"
 
           run_ssh_retry() {
             local desc="$1"
@@ -194,7 +196,7 @@ jobs:
           }
 
           run_ssh_retry "Preparing VPS directory & pre-deploy rollback snapshot" \
-            ssh $SSH_OPTS "root@$VPS_HOST" '
+            ssh $SSH_OPTS "root@$TARGET_HOST" '
               set -e
               mkdir -p /root/shamiit-master/.prev_cfg /root/shamiit-master/volumes/web /root/shamiit-master/volumes/uploads /root/shamiit-master/volumes/snippets /root/shamiit-master/volumes/functions
               if [ -f /root/shamiit-master/docker-compose.yml ]; then
@@ -208,7 +210,7 @@ jobs:
 
           for attempt in 1 2 3; do
             echo ">>> Streaming infra manifests & extracting cleanly (attempt $attempt/3)..."
-            if cat infra-manifests.tar.gz | ssh $SSH_OPTS "root@$VPS_HOST" '
+            if cat infra-manifests.tar.gz | ssh $SSH_OPTS "root@$TARGET_HOST" '
               set -e
               cd /root/shamiit-master
               tar -xzf -
@@ -227,7 +229,7 @@ jobs:
 
           for attempt in 1 2 3; do
             echo ">>> Streaming pre-built master-api Docker image into VPS Docker daemon (attempt $attempt/3)..."
-            if gunzip -c master-api-image.tar.gz | ssh $SSH_OPTS "root@$VPS_HOST" 'docker load'; then
+            if gunzip -c master-api-image.tar.gz | ssh $SSH_OPTS "root@$TARGET_HOST" 'docker load'; then
               break
             fi
             [ "$attempt" -eq 3 ] && exit 1
@@ -235,7 +237,7 @@ jobs:
           done
 
           echo ">>> Starting/updating backend & Supabase services without building on VPS..."
-          ssh $SSH_OPTS "root@$VPS_HOST" 'bash /root/shamiit-master/scripts/vps_cd_backend.sh'
+          ssh $SSH_OPTS "root@$TARGET_HOST" 'bash /root/shamiit-master/scripts/vps_cd_backend.sh'
 
   # ============================================================================
   # CHAIN 2B: BACKEND ROLLBACK (Automatic on Backend failure OR manual trigger)
@@ -322,7 +324,7 @@ jobs:
           if [ ! -s ~/.ssh/known_hosts ]; then
             echo "::warning::ssh-keyscan failed to populate known_hosts after 6 attempts; falling back to StrictHostKeyChecking=no"
           fi
-          SSH_OPTS="-o BatchMode=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=15"
+          SSH_OPTS="-4 -o BatchMode=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=no -o ServerAliveInterval=15"
           ls -lh master-web-dist.tar.gz
           test -s master-web-dist.tar.gz
 
