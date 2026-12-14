@@ -579,6 +579,32 @@ async def update_institute_profile(
         raise HTTPException(status_code=int((res or {}).get("status_code") or 400), detail=(res or {}).get("error", "Institute update failed"))
 
     await record_platform_audit(actor, "INSTITUTE_UPDATED", "institutes", institute_id, target_institute_id=institute_id, request=request)
+    from app.services.db_pool import exec_sql as _exec_sql
+    from app.services.domain_service import (
+        auto_sync_and_verify_saved_domain,
+        invalidate_domain_cache,
+        normalize_hostname,
+        sync_nginx_portal_map,
+    )
+    if body.custom_domain is not None:
+        clean_dom = normalize_hostname(body.custom_domain)
+        if not clean_dom:
+            await _exec_sql(
+                "UPDATE public.institutes SET custom_domain = NULL, updated_at = NOW() WHERE id = %s::uuid; "
+                "UPDATE public.master_partners SET primary_domain = '', updated_at = NOW() WHERE id = %s::uuid; "
+                "UPDATE public.institute_domains SET is_active = FALSE, is_primary = FALSE, updated_at = NOW() WHERE institute_id = %s::uuid; "
+                "UPDATE public.partner_domains SET is_active = FALSE, is_primary = FALSE WHERE partner_id = %s::uuid;",
+                (institute_id, institute_id, institute_id, institute_id),
+                fetch=False,
+            )
+        else:
+            await _exec_sql(
+                "UPDATE public.institute_domains SET is_active = FALSE, is_primary = FALSE, updated_at = NOW() WHERE institute_id = %s::uuid AND LOWER(TRIM(domain)) <> LOWER(%s); "
+                "UPDATE public.partner_domains SET is_active = FALSE, is_primary = FALSE WHERE partner_id = %s::uuid AND LOWER(TRIM(domain)) <> LOWER(%s);",
+                (institute_id, clean_dom, institute_id, clean_dom),
+                fetch=False,
+            )
+
     owner_credentials_sync = await _sync_partner_owner_and_federated_edge(
         institute_id=institute_id,
         old_owner_email=old_owner_email,
@@ -591,11 +617,6 @@ async def update_institute_profile(
     )
     domain_probe = None
     try:
-        from app.services.domain_service import (
-            auto_sync_and_verify_saved_domain,
-            invalidate_domain_cache,
-            sync_nginx_portal_map,
-        )
         invalidate_domain_cache()
         if body.custom_domain and body.custom_domain.strip():
             domain_probe = await auto_sync_and_verify_saved_domain(
@@ -701,22 +722,40 @@ async def update_institute_configuration(
         raise HTTPException(status_code=int((res or {}).get("status_code") or 404), detail=(res or {}).get("error", "Institute configuration update failed"))
     domain_probe = None
     try:
+        from app.services.db_pool import exec_sql as _exec_sql
         from app.services.domain_service import (
             auto_sync_and_verify_saved_domain,
             invalidate_domain_cache,
+            normalize_hostname,
             sync_nginx_portal_map,
         )
         invalidate_domain_cache()
-        if body.custom_domain and body.custom_domain.strip():
-            domain_probe = await auto_sync_and_verify_saved_domain(
-                institute_id,
-                body.custom_domain,
-                request=request,
-                portal_type="partner",
-                actor_id=actor["id"],
-            )
-        else:
-            await sync_nginx_portal_map()
+        if body.custom_domain is not None:
+            clean_dom = normalize_hostname(body.custom_domain)
+            if not clean_dom:
+                await _exec_sql(
+                    "UPDATE public.institutes SET custom_domain = NULL, updated_at = NOW() WHERE id = %s::uuid; "
+                    "UPDATE public.master_partners SET primary_domain = '', updated_at = NOW() WHERE id = %s::uuid; "
+                    "UPDATE public.institute_domains SET is_active = FALSE, is_primary = FALSE, updated_at = NOW() WHERE institute_id = %s::uuid; "
+                    "UPDATE public.partner_domains SET is_active = FALSE, is_primary = FALSE WHERE partner_id = %s::uuid;",
+                    (institute_id, institute_id, institute_id, institute_id),
+                    fetch=False,
+                )
+            else:
+                await _exec_sql(
+                    "UPDATE public.institute_domains SET is_active = FALSE, is_primary = FALSE, updated_at = NOW() WHERE institute_id = %s::uuid AND LOWER(TRIM(domain)) <> LOWER(%s); "
+                    "UPDATE public.partner_domains SET is_active = FALSE, is_primary = FALSE WHERE partner_id = %s::uuid AND LOWER(TRIM(domain)) <> LOWER(%s);",
+                    (institute_id, clean_dom, institute_id, clean_dom),
+                    fetch=False,
+                )
+                domain_probe = await auto_sync_and_verify_saved_domain(
+                    institute_id,
+                    clean_dom,
+                    request=request,
+                    portal_type="partner",
+                    actor_id=actor["id"],
+                )
+        await sync_nginx_portal_map()
     except Exception:
         pass
     await record_platform_audit(actor, "INSTITUTE_CONFIGURATION_UPDATED", "system_configurations", institute_id, target_institute_id=institute_id, request=request)
@@ -760,6 +799,31 @@ async def transition_institute_status(
     if not isinstance(res, dict) or not res.get("success"):
         raise HTTPException(status_code=400, detail=(res or {}).get("error", "Status update failed"))
 
+    try:
+        from app.services.db_pool import exec_sql as _exec_sql
+        from app.services.domain_service import invalidate_domain_cache, sync_nginx_portal_map
+        act_l = body.action.strip().lower()
+        if act_l in ("suspend", "terminate"):
+            await _exec_sql(
+                "UPDATE public.master_partners SET status = %s, updated_at = NOW() WHERE id = %s::uuid; "
+                "UPDATE public.institute_domains SET is_active = FALSE, updated_at = NOW() WHERE institute_id = %s::uuid; "
+                "UPDATE public.partner_domains SET is_active = FALSE WHERE partner_id = %s::uuid;",
+                ("suspended" if act_l == "suspend" else "terminated", institute_id, institute_id, institute_id),
+                fetch=False,
+            )
+        else:
+            await _exec_sql(
+                "UPDATE public.master_partners SET status = 'active', updated_at = NOW() WHERE id = %s::uuid; "
+                "UPDATE public.institute_domains SET is_active = TRUE, updated_at = NOW() WHERE institute_id = %s::uuid AND is_primary = TRUE; "
+                "UPDATE public.partner_domains SET is_active = TRUE WHERE partner_id = %s::uuid AND is_primary = TRUE;",
+                (institute_id, institute_id, institute_id),
+                fetch=False,
+            )
+        invalidate_domain_cache()
+        await sync_nginx_portal_map()
+    except Exception:
+        pass
+
     await record_platform_audit(
         actor,
         f"INSTITUTE_{body.action.upper()}",
@@ -791,6 +855,23 @@ async def bulk_transition_institute_status(
             (sid, body.action, body.reason, actor["id"]),
         )
         results.append({"institute_id": sid, **(res or {})})
+    try:
+        from app.services.db_pool import exec_sql as _exec_sql
+        from app.services.domain_service import invalidate_domain_cache, sync_nginx_portal_map
+        act_l = body.action.strip().lower()
+        is_dis = act_l in ("suspend", "terminate")
+        for sid in body.institute_ids:
+            await _exec_sql(
+                "UPDATE public.master_partners SET status = %s, updated_at = NOW() WHERE id = %s::uuid; "
+                "UPDATE public.institute_domains SET is_active = %s, updated_at = NOW() WHERE institute_id = %s::uuid AND (%s OR is_primary = TRUE); "
+                "UPDATE public.partner_domains SET is_active = %s WHERE partner_id = %s::uuid AND (%s OR is_primary = TRUE);",
+                ("suspended" if act_l == "suspend" else ("terminated" if is_dis else "active"), sid, not is_dis, sid, is_dis, not is_dis, sid, is_dis),
+                fetch=False,
+            )
+        invalidate_domain_cache()
+        await sync_nginx_portal_map()
+    except Exception:
+        pass
     await record_platform_audit(
         actor,
         f"INSTITUTE_BULK_{body.action.upper()}",
@@ -818,7 +899,12 @@ async def bulk_delete_partners(
         enforce_platform_institute_scope(actor, sid)
         res = await call_sp("fn_platform_soft_delete_institute", "%s::UUID, %s::UUID", (sid, actor["id"])) or {}
         results.append({"institute_id": sid, **res})
-    await sync_nginx_portal_map() if "sync_nginx_portal_map" in globals() else None
+    try:
+        from app.services.domain_service import invalidate_domain_cache, sync_nginx_portal_map
+        invalidate_domain_cache()
+        await sync_nginx_portal_map()
+    except Exception:
+        pass
     await record_platform_audit(
         actor,
         "PARTNER_BULK_DELETED",
@@ -868,6 +954,12 @@ async def soft_delete_partner(
     res = await call_sp("fn_platform_soft_delete_institute", "%s::UUID, %s::UUID", (institute_id, actor["id"])) or {}
     if not res.get("success"):
         raise HTTPException(status_code=400, detail=res.get("error") or "Failed to delete partner")
+    try:
+        from app.services.domain_service import invalidate_domain_cache, sync_nginx_portal_map
+        invalidate_domain_cache()
+        await sync_nginx_portal_map()
+    except Exception:
+        pass
     await record_platform_audit(actor, "PARTNER_DELETED", "institutes", institute_id, target_institute_id=institute_id, request=request)
     return {"success": True, "data": res}
 

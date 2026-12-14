@@ -523,6 +523,32 @@ async def update_partner(
     )
     if not updated:
         raise HTTPException(status_code=404, detail="Partner not found")
+    if body.primary_domain is not None:
+        dom = _normalize_domain(body.primary_domain)
+        if not dom:
+            await exec_sql(
+                "UPDATE public.partner_domains SET is_active = FALSE, is_primary = FALSE WHERE partner_id = %s::uuid; "
+                "UPDATE public.institute_domains SET is_active = FALSE, is_primary = FALSE, updated_at = NOW() WHERE institute_id = %s::uuid;",
+                (partner_id, partner_id),
+                fetch=False,
+            )
+        else:
+            await exec_sql(
+                "UPDATE public.partner_domains SET is_active = FALSE, is_primary = FALSE WHERE partner_id = %s::uuid AND LOWER(TRIM(domain)) <> LOWER(%s); "
+                "INSERT INTO public.partner_domains (partner_id, domain, is_primary, is_active, enforce_https, verification_token) VALUES (%s::uuid, %s, TRUE, TRUE, TRUE, %s) "
+                "ON CONFLICT (domain) DO UPDATE SET partner_id = EXCLUDED.partner_id, is_primary = TRUE, is_active = TRUE; "
+                "UPDATE public.institute_domains SET is_active = FALSE, is_primary = FALSE, updated_at = NOW() WHERE institute_id = %s::uuid AND LOWER(TRIM(domain)) <> LOWER(%s); "
+                "INSERT INTO public.institute_domains (institute_id, domain, portal_type, is_primary, is_active, enforce_https) SELECT id, %s, 'partner', TRUE, TRUE, TRUE FROM public.institutes WHERE id = %s::uuid "
+                "ON CONFLICT (LOWER(TRIM(domain))) DO UPDATE SET institute_id = EXCLUDED.institute_id, is_primary = TRUE, is_active = TRUE;",
+                (partner_id, dom, partner_id, dom, f"shamiit-master-verify={secrets.token_hex(8)}", partner_id, dom, dom, partner_id),
+                fetch=False,
+            )
+        try:
+            from app.services.domain_service import invalidate_domain_cache, sync_nginx_portal_map
+            invalidate_domain_cache()
+            await sync_nginx_portal_map()
+        except Exception:
+            pass
     await record_audit_log(
         actor_id=user["id"],
         actor_email=user["email"],
@@ -556,6 +582,19 @@ async def transition_partner_status(
     )
     if not updated:
         raise HTTPException(status_code=404, detail="Partner not found")
+    try:
+        is_susp = new_status == "suspended"
+        await exec_sql(
+            "UPDATE public.partner_domains SET is_active = %s WHERE partner_id = %s::uuid AND (%s OR is_primary = TRUE); "
+            "UPDATE public.institute_domains SET is_active = %s, updated_at = NOW() WHERE institute_id = %s::uuid AND (%s OR is_primary = TRUE);",
+            (not is_susp, partner_id, is_susp, not is_susp, partner_id, is_susp),
+            fetch=False,
+        )
+        from app.services.domain_service import invalidate_domain_cache, sync_nginx_portal_map
+        invalidate_domain_cache()
+        await sync_nginx_portal_map()
+    except Exception:
+        pass
     await record_audit_log(
         actor_id=user["id"],
         actor_email=user["email"],
@@ -792,15 +831,30 @@ async def delete_partner_domain(
     domain_id: str,
     user: dict = Depends(require_permission("master.domains.manage")),
 ):
-    old = await exec_one("SELECT domain FROM public.partner_domains WHERE id = %s::uuid;", (domain_id,))
+    old = await exec_one("SELECT partner_id::text AS partner_id, domain FROM public.partner_domains WHERE id = %s::uuid;", (domain_id,))
+    if not old:
+        old = await exec_one("SELECT institute_id::text AS partner_id, domain FROM public.institute_domains WHERE id = %s::uuid;", (domain_id,))
     await exec_sql("DELETE FROM public.partner_domains WHERE id = %s::uuid;", (domain_id,), fetch=False)
+    await exec_sql("DELETE FROM public.institute_domains WHERE id = %s::uuid;", (domain_id,), fetch=False)
     if old and old.get("domain"):
-        await exec_sql("DELETE FROM public.institute_domains WHERE LOWER(domain) = LOWER(%s);", (old["domain"],), fetch=False)
-        try:
-            from app.services.domain_service import sync_nginx_portal_map
-            await sync_nginx_portal_map()
-        except Exception:
-            pass
+        await exec_sql("DELETE FROM public.institute_domains WHERE LOWER(TRIM(domain)) = LOWER(%s);", (old["domain"],), fetch=False)
+        await exec_sql("DELETE FROM public.partner_domains WHERE LOWER(TRIM(domain)) = LOWER(%s);", (old["domain"],), fetch=False)
+    if old and old.get("partner_id"):
+        pid = old["partner_id"]
+        rem = await exec_one("SELECT domain FROM public.partner_domains WHERE partner_id = %s::uuid AND is_active = TRUE ORDER BY is_primary DESC LIMIT 1;", (pid,))
+        nxt = rem["domain"] if rem else None
+        await exec_sql(
+            "UPDATE public.master_partners SET primary_domain = COALESCE(%s, ''), updated_at = NOW() WHERE id = %s::uuid; "
+            "UPDATE public.institutes SET custom_domain = %s, updated_at = NOW() WHERE id = %s::uuid;",
+            (nxt, pid, nxt, pid),
+            fetch=False,
+        )
+    try:
+        from app.services.domain_service import invalidate_domain_cache, sync_nginx_portal_map
+        invalidate_domain_cache()
+        await sync_nginx_portal_map()
+    except Exception:
+        pass
     return {"success": True}
 
 

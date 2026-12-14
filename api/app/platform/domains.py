@@ -311,6 +311,27 @@ async def remove_institute_domain(
     if not isinstance(res, dict) or not res.get("success"):
         raise HTTPException(status_code=404, detail=(res or {}).get("error", "Custom domain not found"))
 
+    dom_name = str(res.get("domain") or "").strip().lower()
+    inst_id = str(res.get("institute_id") or "").strip()
+    if dom_name or domain_id:
+        await exec_sql(
+            "DELETE FROM public.partner_domains WHERE id = %s::uuid OR (partner_id = %s::uuid AND LOWER(TRIM(domain)) = LOWER(%s));",
+            (domain_id, inst_id or domain_id, dom_name),
+            fetch=False,
+        )
+    if inst_id:
+        rem = await exec_sql(
+            "SELECT domain FROM public.institute_domains WHERE institute_id = %s::uuid AND is_active = TRUE ORDER BY is_primary DESC, created_at ASC LIMIT 1;",
+            (inst_id,),
+        )
+        next_dom = rem[0]["domain"] if rem else None
+        await exec_sql(
+            "UPDATE public.institutes SET custom_domain = %s, updated_at = NOW() WHERE id = %s::uuid; "
+            "UPDATE public.master_partners SET primary_domain = COALESCE(%s, ''), updated_at = NOW() WHERE id = %s::uuid;",
+            (next_dom, inst_id, next_dom, inst_id),
+            fetch=False,
+        )
+
     invalidate_domain_cache()
     await sync_nginx_portal_map()
     await record_platform_audit(
@@ -371,6 +392,26 @@ async def bulk_action_domains(
             results.append({"domain_id": did, "success": True, "enforce_https": val})
         elif act == "delete":
             res = await call_sp("fn_platform_domain_delete", "%s::UUID, %s::UUID", (did, actor["id"])) or {}
+            if res.get("success"):
+                d_name = str(res.get("domain") or "").strip().lower()
+                i_id = str(res.get("institute_id") or "").strip()
+                await exec_sql(
+                    "DELETE FROM public.partner_domains WHERE id = %s::uuid OR (%s <> '' AND LOWER(TRIM(domain)) = LOWER(%s));",
+                    (did, d_name, d_name),
+                    fetch=False,
+                )
+                if i_id:
+                    rem = await exec_sql(
+                        "SELECT domain FROM public.institute_domains WHERE institute_id = %s::uuid AND is_active = TRUE ORDER BY is_primary DESC, created_at ASC LIMIT 1;",
+                        (i_id,),
+                    )
+                    nxt = rem[0]["domain"] if rem else None
+                    await exec_sql(
+                        "UPDATE public.institutes SET custom_domain = %s, updated_at = NOW() WHERE id = %s::uuid; "
+                        "UPDATE public.master_partners SET primary_domain = COALESCE(%s, ''), updated_at = NOW() WHERE id = %s::uuid;",
+                        (nxt, i_id, nxt, i_id),
+                        fetch=False,
+                    )
             results.append({"domain_id": did, "success": bool(res.get("success"))})
 
     invalidate_domain_cache()

@@ -48,12 +48,15 @@ async def get_tenant_by_host(
 
     tenant = await resolve_tenant_by_host(resolved_host)
     if not tenant:
+        is_plat = is_reserved_platform_host(resolved_host)
         return {
             "success": True,
             "data": {
                 "is_tenant_domain": False,
                 "is_partner_domain": False,
-                "is_platform_host": True,
+                "is_platform_host": is_plat,
+                "is_active": is_plat,
+                "is_unregistered": not is_plat,
                 "host": resolved_host,
                 "source": source,
             },
@@ -105,7 +108,8 @@ async def get_partner_domains_manifest():
     data = await call_sp("fn_platform_domains_list", "NULL, NULL, NULL", ())
     domains = []
     for item in (data or {}).get("domains") or []:
-        if not item.get("is_active", True):
+        st = str(item.get("subscription_status") or "active").strip().lower()
+        if not item.get("is_active", True) or st in ("terminated", "cancelled", "archived", "suspended"):
             continue
         domains.append({
             "domain": item.get("domain"),

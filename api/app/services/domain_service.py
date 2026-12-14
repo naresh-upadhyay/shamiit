@@ -173,10 +173,40 @@ def extract_request_hostname(request: Request, explicit_host: Optional[str] = No
     return origin or referer or "", "fallback"
 
 
+_MASTER_EPOCH_FILE = Path("/tmp/shamiit_master_domain_cache.epoch")
+_WORKER_EPOCH: List[str] = [""]
+
+
+def _read_epoch_marker() -> str:
+    try:
+        if _MASTER_EPOCH_FILE.exists():
+            return _MASTER_EPOCH_FILE.read_text(encoding="utf-8").strip()
+    except Exception:
+        pass
+    return ""
+
+
+def _sync_worker_domain_cache() -> None:
+    cur = _read_epoch_marker()
+    if cur and cur != _WORKER_EPOCH[0]:
+        _HOST_CACHE.clear()
+        _ALLOWED_ORIGINS_CACHE["ts"] = 0.0
+        _ALLOWED_ORIGINS_CACHE["hosts"] = set()
+        _WORKER_EPOCH[0] = cur
+
+
 def invalidate_domain_cache() -> None:
     _HOST_CACHE.clear()
     _ALLOWED_ORIGINS_CACHE["ts"] = 0.0
     _ALLOWED_ORIGINS_CACHE["hosts"] = set()
+    marker = str(time.time_ns())
+    _WORKER_EPOCH[0] = marker
+    try:
+        tmp = Path(f"/tmp/shamiit_master_domain_cache.epoch.{os.getpid()}")
+        tmp.write_text(marker, encoding="utf-8")
+        tmp.replace(_MASTER_EPOCH_FILE)
+    except Exception:
+        pass
 
 
 def _detect_server_public_ip_sync() -> str:
@@ -793,6 +823,7 @@ async def verify_domain_dns_and_tls(
 
 def resolve_tenant_by_host_sync(raw_host: Optional[str]) -> Optional[Dict[str, Any]]:
     """Synchronously resolve an incoming host to a registered institute domain (with 15s TTL cache)."""
+    _sync_worker_domain_cache()
     host = normalize_hostname(raw_host)
     if not host or is_local_or_ip_host(host):
         return None
@@ -822,6 +853,7 @@ async def resolve_tenant_by_host(raw_host: Optional[str]) -> Optional[Dict[str, 
 
 def is_origin_allowed_by_domain_registry_sync(origin: Optional[str]) -> bool:
     """Allow CORS dynamically for partner portal hosts and any active registered custom institute domain."""
+    _sync_worker_domain_cache()
     host = normalize_hostname(origin)
     if not host:
         return False
@@ -835,11 +867,15 @@ def is_origin_allowed_by_domain_registry_sync(origin: Optional[str]) -> bool:
                 SELECT LOWER(TRIM(domain)) AS d
                 FROM public.institute_domains d
                 JOIN public.institutes s ON s.id = d.institute_id
-                WHERE d.is_active = TRUE AND s.deleted_at IS NULL
+                WHERE d.is_active = TRUE
+                  AND s.deleted_at IS NULL
+                  AND LOWER(COALESCE(s.subscription_status, 'active')) NOT IN ('terminated', 'cancelled', 'archived', 'suspended')
                 UNION
                 SELECT LOWER(REGEXP_REPLACE(SPLIT_PART(REGEXP_REPLACE(TRIM(COALESCE(custom_domain, '')), '^https?://', '', 'i'), '/', 1), ':\\d+$', '')) AS d
                 FROM public.institutes
-                WHERE deleted_at IS NULL AND NULLIF(TRIM(COALESCE(custom_domain, '')), '') IS NOT NULL
+                WHERE deleted_at IS NULL
+                  AND LOWER(COALESCE(subscription_status, 'active')) NOT IN ('terminated', 'cancelled', 'archived', 'suspended')
+                  AND NULLIF(TRIM(COALESCE(custom_domain, '')), '') IS NOT NULL
                 """,
                 (),
                 fetch=True,
@@ -874,12 +910,15 @@ def assert_domain_tenant_match(
 
     tenant = resolve_tenant_by_host_sync(host)
     if not tenant:
-        return None
-
-    if not tenant.get("is_active", True):
         raise HTTPException(
             status_code=403,
-            detail=f"Portal domain '{host}' is currently disabled. Contact your platform administrator.",
+            detail=f"Domain '{host}' is not linked to any active organization.",
+        )
+
+    if not tenant.get("is_active", True) or str(tenant.get("subscription_status") or "").lower() in ("terminated", "cancelled", "archived", "suspended"):
+        raise HTTPException(
+            status_code=403,
+            detail=f"Portal domain '{host}' is currently disabled or its organization is inactive.",
         )
 
     if is_platform_login:
@@ -919,9 +958,11 @@ def sync_nginx_portal_map_sync() -> bool:
                        d.is_active, d.enforce_https, d.dns_status, d.tls_status
                 FROM public.institute_domains d
                 JOIN public.institutes s ON s.id = d.institute_id
-                LEFT JOIN public.master_partners mp ON mp.id = d.institute_id AND mp.deleted_at IS NULL
+                LEFT JOIN public.master_partners mp ON mp.id = d.institute_id
                 WHERE d.is_active = TRUE
                   AND s.deleted_at IS NULL
+                  AND (mp.id IS NULL OR (mp.deleted_at IS NULL AND LOWER(COALESCE(mp.status, 'active')) NOT IN ('terminated', 'cancelled', 'archived', 'suspended')))
+                  AND LOWER(COALESCE(s.subscription_status, 'active')) NOT IN ('terminated', 'cancelled', 'archived', 'suspended')
                   AND s.id <> '00000000-0000-0000-0000-000000000001'::uuid
                 UNION
                 SELECT LOWER(TRIM(pd.domain)) AS domain, 'partner' AS portal_type,
@@ -930,7 +971,11 @@ def sync_nginx_portal_map_sync() -> bool:
                        pd.is_active, pd.enforce_https, pd.dns_status, pd.tls_status
                 FROM public.partner_domains pd
                 JOIN public.master_partners mp ON mp.id = pd.partner_id
-                WHERE pd.is_active = TRUE AND mp.deleted_at IS NULL
+                LEFT JOIN public.institutes s ON s.id = pd.partner_id
+                WHERE pd.is_active = TRUE
+                  AND mp.deleted_at IS NULL
+                  AND LOWER(COALESCE(mp.status, 'active')) NOT IN ('terminated', 'cancelled', 'archived', 'suspended')
+                  AND (s.id IS NULL OR (s.deleted_at IS NULL AND LOWER(COALESCE(s.subscription_status, 'active')) NOT IN ('terminated', 'cancelled', 'archived', 'suspended')))
             ) combined
             ORDER BY domain ASC;
             """,
