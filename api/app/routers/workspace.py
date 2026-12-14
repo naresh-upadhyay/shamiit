@@ -163,10 +163,10 @@ async def create_calendar_event(body: CalendarEventRequest, user: dict = Depends
 
 @router.delete("/calendar/events/{event_id}")
 async def delete_calendar_event(event_id: str, user: dict = Depends(get_current_user)):
-    ev = await exec_one("SELECT created_by::text FROM public.calendar_events WHERE id = %s::uuid AND deleted_at IS NULL;", (event_id,))
+    ev = await exec_one("SELECT organizer_id::text FROM public.calendar_events WHERE id = %s::uuid AND deleted_at IS NULL;", (event_id,))
     if not ev:
         raise HTTPException(status_code=404, detail="Event not found")
-    if not user.get("is_company_owner") and ev.get("created_by") != user["id"]:
+    if not user.get("is_company_owner") and ev.get("organizer_id") != user["id"]:
         raise HTTPException(status_code=403, detail="Only event organizer or company owner can delete this event")
     await exec_sql(
         "UPDATE public.calendar_events SET deleted_at = NOW() WHERE id = %s::uuid;",

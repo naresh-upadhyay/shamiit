@@ -809,7 +809,7 @@ def test_security_hardening_otp_lockout_ssrf_rbac_and_minio():
         # Re-login and check OTP lockout after 5 wrong attempts on verify-otp
         owner = _login(client, "owner@shamiit.com", "ShamiitOwner#2026!")
         hdr = {"Authorization": f"Bearer {owner['token']}"}
-        assert client.post("/api/auth/forgot-password", json={"identifier": "owner@shamiit.com"}).status_code == 200
+        assert client.post("/api/auth/send-otp", json={"identifier": "owner@shamiit.com"}).status_code == 200
         last_status = None
         for _ in range(6):
             r = client.post("/api/auth/verify-otp", json={"identifier": "owner@shamiit.com", "otp": "000000"})
