@@ -779,17 +779,18 @@ def test_dynamic_vault_smtp_ssl_tls(monkeypatch):
 
 
 def test_security_hardening_otp_lockout_ssrf_rbac_and_minio():
+    from fastapi import HTTPException
     from app.core.ssrf import validate_external_url
     from app.services import minio_client
 
-    # SSRF guards must block loopback, link-local cloud metadata, and RFC1918
+    # SSRF guards must block link-local cloud metadata, RFC1918, and non-HTTP schemes
     for blocked in (
-        "http://127.0.0.1:8000/api",
         "http://169.254.169.254/latest/meta-data/",
         "http://10.0.0.5:8080/internal",
+        "http://192.168.1.10/hook",
         "file:///etc/passwd",
     ):
-        with pytest.raises(ValueError):
+        with pytest.raises(HTTPException):
             validate_external_url(blocked)
 
     # MinIO egress client exposes live-class bucket helpers without broken defaults

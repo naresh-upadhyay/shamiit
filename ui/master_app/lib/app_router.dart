@@ -471,8 +471,9 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
             path: '/platform/finance',
             pageBuilder: (_, state) {
               final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
-              final activeOrgId = ref.read(masterAuthProvider).user?.instituteId ??
-                  ref.read(platformAuthProvider).user?.instituteId ??
+              final activeOrgId =
+                  ref.read(masterAuthProvider).user?['institute_id']?.toString() ??
+                  ref.read(platformAuthProvider).user?['institute_id']?.toString() ??
                   '00000000-0000-0000-0000-000000000001';
               return NoTransitionPage(
                 key: ValueKey('plat_fin_$tab'),
