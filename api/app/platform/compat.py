@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import secrets
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -1293,6 +1295,186 @@ async def compat_cal_create(payload: dict, actor: dict = Depends(get_platform_us
     return await call_sp("fn_platform_compat_cal_create_calendar", "%s::JSONB, %s::UUID", (json.dumps(payload), actor["id"]))
 
 
+async def _resolve_profile_ctx(actor: Dict[str, Any]) -> Dict[str, Optional[str]]:
+    """Map a platform_users / master_users actor to public.profiles(id, institute_id)."""
+    from app.services.db_pool import exec_one
+
+    email = str(actor.get("email") or "").strip()
+    row = None
+    if email:
+        row = await exec_one(
+            "SELECT id::text AS profile_id, institute_id::text AS institute_id FROM public.profiles WHERE LOWER(email) = LOWER(%s) LIMIT 1;",
+            (email,),
+        )
+    if not row:
+        row = await exec_one(
+            "SELECT id::text AS profile_id, institute_id::text AS institute_id FROM public.profiles ORDER BY created_at ASC LIMIT 1;"
+        )
+    default_inst = await exec_one(
+        "SELECT id::text AS institute_id FROM public.institutes ORDER BY created_at ASC LIMIT 1;"
+    )
+    return {
+        "profile_id": (row or {}).get("profile_id"),
+        "institute_id": (row or {}).get("institute_id")
+        or (default_inst or {}).get("institute_id")
+        or "00000000-0000-0000-0000-000000000001",
+    }
+
+
+def _extract_or_generate_room_code(virtual_url: Optional[str], existing_code: Optional[str] = None) -> str:
+    raw = str(virtual_url or "").strip()
+    if raw:
+        m = re.search(r"/(?:meet|cls)/([A-Za-z0-9_-]+)", raw, re.IGNORECASE)
+        if m:
+            return m.group(1)[:32]
+    if existing_code and str(existing_code).strip():
+        return str(existing_code).strip()[:32]
+    return f"sh-{secrets.token_hex(4)}"
+
+
+async def _sync_platform_schedule_to_live_class(
+    schedule_id: str,
+    payload: Dict[str, Any],
+    actor: Dict[str, Any],
+) -> Optional[Dict[str, str]]:
+    """Synchronize a platform_calendar_events meeting/class entry into public.live_classes."""
+    from app.services.db_pool import exec_one
+
+    clean_sid = _safe_uuid(schedule_id)
+    if not clean_sid:
+        return None
+
+    ev = await exec_one(
+        """
+        SELECT id::text AS id, title, description, event_type, status,
+               start_at, end_at, meeting_url
+        FROM public.platform_calendar_events
+        WHERE id = %s::uuid AND deleted_at IS NULL
+        LIMIT 1;
+        """,
+        (clean_sid,),
+    )
+    if not ev:
+        return None
+
+    existing_lc = await exec_one(
+        "SELECT id::text AS id, room_code, status, is_live FROM public.live_classes WHERE schedule_id = %s::uuid LIMIT 1;",
+        (clean_sid,),
+    )
+
+    raw_type = str(payload.get("schedule_type") or "").strip().lower()
+    vurl = str(payload.get("virtual_meeting_url") or ev.get("meeting_url") or "").strip()
+    should_sync = (
+        bool(existing_lc)
+        or bool(payload.get("enable_live_class"))
+        or raw_type in ("class", "meeting", "live_class", "live_meeting")
+        or str(ev.get("event_type") or "").lower() == "meeting"
+        or "/meet/" in vurl.lower()
+    )
+    if not should_sync:
+        return None
+
+    ctx = await _resolve_profile_ctx(actor)
+    inst_id = ctx["institute_id"]
+    prof_id = ctx["profile_id"]
+    room_code = _extract_or_generate_room_code(vurl, (existing_lc or {}).get("room_code"))
+    meeting_link = f"/meet/{room_code}"
+
+    raw_status = str(payload.get("status") or ev.get("status") or "scheduled").strip().lower()
+    lc_status = (
+        "cancelled"
+        if raw_status == "cancelled"
+        else "completed"
+        if raw_status in ("completed", "done")
+        else "live"
+        if raw_status in ("in_progress", "live", "active")
+        else "scheduled"
+    )
+
+    row = await exec_one(
+        """
+        INSERT INTO public.live_classes (
+            id, institute_id, schedule_id, teacher_id, title, description,
+            scheduled_at, duration_minutes, platform, meeting_link, room_code,
+            status, is_live, recording_enabled, waiting_room_enabled,
+            allow_student_share, allow_student_mic, allow_student_cam,
+            allow_chat, allow_reactions, meeting_provider,
+            created_by, updated_by, created_at, updated_at
+        )
+        VALUES (
+            gen_random_uuid(),
+            %s::uuid,
+            %s::uuid,
+            %s::uuid,
+            %s,
+            %s,
+            %s::timestamptz,
+            GREATEST(FLOOR(EXTRACT(EPOCH FROM (%s::timestamptz - %s::timestamptz)) / 60)::INT, 15),
+            'In-App',
+            %s,
+            %s,
+            %s,
+            FALSE,
+            TRUE,
+            FALSE,
+            FALSE,
+            TRUE,
+            TRUE,
+            TRUE,
+            TRUE,
+            'livekit',
+            %s::uuid,
+            %s::uuid,
+            NOW(),
+            NOW()
+        )
+        ON CONFLICT (schedule_id) WHERE schedule_id IS NOT NULL DO UPDATE SET
+            title = EXCLUDED.title,
+            description = EXCLUDED.description,
+            scheduled_at = EXCLUDED.scheduled_at,
+            duration_minutes = EXCLUDED.duration_minutes,
+            meeting_link = COALESCE(NULLIF(EXCLUDED.meeting_link, ''), public.live_classes.meeting_link),
+            room_code = COALESCE(public.live_classes.room_code, EXCLUDED.room_code),
+            teacher_id = COALESCE(EXCLUDED.teacher_id, public.live_classes.teacher_id),
+            status = CASE
+                WHEN EXCLUDED.status = 'cancelled' THEN 'cancelled'
+                WHEN public.live_classes.is_live OR LOWER(COALESCE(public.live_classes.status, '')) = 'live'
+                    THEN public.live_classes.status
+                ELSE EXCLUDED.status
+            END,
+            is_live = CASE
+                WHEN EXCLUDED.status = 'cancelled' THEN FALSE
+                ELSE COALESCE(public.live_classes.is_live, FALSE)
+            END,
+            updated_by = COALESCE(EXCLUDED.updated_by, public.live_classes.updated_by),
+            updated_at = NOW()
+        RETURNING id::text AS live_class_id, room_code, meeting_link;
+        """,
+        (
+            inst_id,
+            clean_sid,
+            prof_id,
+            str(ev.get("title") or payload.get("title") or "Platform Meeting"),
+            str(ev.get("description") or payload.get("description") or ""),
+            ev["start_at"],
+            ev["end_at"],
+            ev["start_at"],
+            meeting_link,
+            room_code,
+            lc_status,
+            prof_id,
+            prof_id,
+        ),
+    )
+
+    if not ev.get("meeting_url"):
+        await exec_one(
+            "UPDATE public.platform_calendar_events SET meeting_url = %s WHERE id = %s::uuid RETURNING id;",
+            (meeting_link, clean_sid),
+        )
+    return row
+
+
 @router.get("/schedules")
 async def compat_cal_schedules(
     start_date: Optional[str] = Query(None),
@@ -1308,19 +1490,63 @@ async def compat_cal_schedules(
     return {"success": True, "data": rows}
 
 
+@router.get("/schedules/{schedule_id}")
+async def compat_cal_get_schedule(schedule_id: str, _: dict = Depends(get_platform_user)):
+    clean_sid = _safe_uuid(schedule_id)
+    if not clean_sid:
+        raise HTTPException(status_code=400, detail="Invalid schedule_id")
+    rows = await call_sp("fn_platform_compat_cal_list_schedules", "%s::TIMESTAMPTZ, %s::TIMESTAMPTZ, %s::UUID[], %s", (None, None, None, None)) or []
+    match = next((r for r in rows if str(r.get("id") or "") == clean_sid), None)
+    if not match:
+        raise HTTPException(status_code=404, detail="Schedule not found")
+    return {"success": True, "data": match}
+
+
 @router.post("/schedules")
 @router.patch("/schedules/{schedule_id}")
 async def compat_cal_upsert_schedule(payload: dict, schedule_id: Optional[str] = None, actor: dict = Depends(get_platform_user)):
-    return await call_sp("fn_platform_compat_cal_upsert_schedule", "%s::UUID, %s::JSONB, %s::UUID", (_safe_uuid(schedule_id), json.dumps(payload), actor["id"]))
+    res = await call_sp("fn_platform_compat_cal_upsert_schedule", "%s::UUID, %s::JSONB, %s::UUID", (_safe_uuid(schedule_id), json.dumps(payload), actor["id"]))
+    if isinstance(res, dict) and res.get("success") and res.get("id"):
+        sched_id = str(res["id"])
+        lc_sync = None
+        try:
+            lc_sync = await _sync_platform_schedule_to_live_class(sched_id, payload, actor)
+        except Exception as exc:
+            import logging
+            logging.getLogger(__name__).warning("[compat_cal_upsert_schedule] Live class sync warning: %s", exc)
+        rows = await call_sp("fn_platform_compat_cal_list_schedules", "%s::TIMESTAMPTZ, %s::TIMESTAMPTZ, %s::UUID[], %s", (None, None, None, None)) or []
+        ev_row = next((r for r in rows if str(r.get("id") or "") == sched_id), {"id": sched_id})
+        if lc_sync:
+            ev_row["live_class_id"] = lc_sync.get("live_class_id")
+            ev_row["room_code"] = lc_sync.get("room_code")
+            res["live_class_id"] = lc_sync.get("live_class_id")
+            res["room_code"] = lc_sync.get("room_code")
+        res["data"] = ev_row
+    return res
 
 
 @router.post("/schedules/{schedule_id}/cancel")
 async def compat_cal_cancel_schedule(schedule_id: str, actor: dict = Depends(get_platform_user)):
-    return await call_sp("fn_platform_compat_cal_upsert_schedule", "%s::UUID, %s::JSONB, %s::UUID", (_safe_uuid(schedule_id), json.dumps({"status": "cancelled"}), actor["id"]))
+    res = await call_sp("fn_platform_compat_cal_upsert_schedule", "%s::UUID, %s::JSONB, %s::UUID", (_safe_uuid(schedule_id), json.dumps({"status": "cancelled"}), actor["id"]))
+    clean_sid = _safe_uuid(schedule_id)
+    if clean_sid:
+        from app.services.db_pool import exec_sql
+        await exec_sql(
+            "UPDATE public.live_classes SET status = 'cancelled', is_live = FALSE, updated_at = NOW() WHERE schedule_id = %s::uuid;",
+            (clean_sid,),
+        )
+    return res
 
 
 @router.delete("/schedules/{schedule_id}")
 async def compat_cal_delete_schedule(schedule_id: str, _: dict = Depends(get_platform_user)):
+    clean_sid = _safe_uuid(schedule_id)
+    if clean_sid:
+        from app.services.db_pool import exec_sql
+        await exec_sql(
+            "DELETE FROM public.live_classes WHERE schedule_id = %s::uuid AND COALESCE(is_live, FALSE) = FALSE;",
+            (clean_sid,),
+        )
     return await call_sp("fn_platform_delete_calendar_event", "%s::UUID", (schedule_id,))
 
 
@@ -1332,7 +1558,7 @@ async def compat_cal_summary(_: dict = Depends(get_platform_user)):
 @router.get("/calendar/resources")
 async def compat_cal_resources(_: dict = Depends(get_platform_user)):
     from app.services.db_pool import exec_sql
-    rows = await exec_sql("SELECT id::text, name, resource_type, capacity, is_active FROM public.calendar_resources ORDER BY name ASC;")
+    rows = await exec_sql("SELECT id::text, name, type, type AS resource_type, capacity, is_active FROM public.calendar_resources ORDER BY name ASC;")
     return {"success": True, "data": rows}
 
 
@@ -1341,6 +1567,16 @@ async def compat_cal_assignable_roles(_: dict = Depends(get_platform_user)):
     from app.services.db_pool import exec_sql
     rows = await exec_sql("SELECT id::text, code, display_name AS name FROM public.platform_roles WHERE is_active = TRUE ORDER BY hierarchy_level ASC;")
     return {"success": True, "data": rows}
+
+
+@router.get("/calendar/assignable-classes")
+async def compat_cal_assignable_classes(_: dict = Depends(get_platform_user)):
+    return {"success": True, "data": []}
+
+
+@router.get("/calendar/transport-routes")
+async def compat_cal_transport_routes(_: dict = Depends(get_platform_user)):
+    return {"success": True, "data": []}
 
 
 # ============================================================================

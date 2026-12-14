@@ -110,7 +110,7 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
       if (path.startsWith('/console/')) return path.replaceFirst('/console/', '/platform/');
       if (path.startsWith('/admin/hr/')) return path.replaceFirst('/admin/hr/', '/platform/hr/');
 
-      if (!isAuth && path.startsWith('/platform')) {
+      if (!isAuth && (path.startsWith('/platform') || path.startsWith('/meet'))) {
         return '/login';
       }
       return null;
@@ -119,6 +119,19 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(path: '/', builder: (_, __) => const CompanyHomeScreen()),
       GoRoute(path: '/login', builder: (_, __) => const CompanyLoginScreen()),
       GoRoute(path: '/platform/login', builder: (_, __) => const PlatformLoginScreen()),
+      GoRoute(
+        path: '/meet/:meetingRef',
+        builder: (context, state) {
+          final meetingRef = state.pathParameters['meetingRef'] ?? '';
+          final token = state.uri.queryParameters['token'];
+          final start = state.uri.queryParameters['start'] == '1';
+          return MeetingRoomScreen(
+            meetingRef: meetingRef,
+            launchToken: token,
+            startIfHost: start,
+          );
+        },
+      ),
       GoRoute(
         path: '/forgot-password',
         builder: (_, __) => const SharedForgotPasswordScreen(
