@@ -184,7 +184,7 @@ jobs:
             echo "187.127.158.6 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA9JXaqglmqtpCrsKSePZ53+kqP9shNoramlFVsUd8JL" >> ~/.ssh/known_hosts
           fi
           test -s ~/.ssh/known_hosts || { cat /tmp/keyscan.err 2>/dev/null || true; echo "ssh-keyscan failed to obtain host key"; exit 1; }
-          SSH_OPTS="-4 -o BatchMode=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=yes -o ServerAliveInterval=15"
+          SSH_OPTS="-4 -o BatchMode=yes -o ConnectTimeout=45 -o StrictHostKeyChecking=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=6"
 
           run_ssh_retry() {
             local desc="$1"
@@ -244,11 +244,11 @@ jobs:
             sleep 5
           done
 
-          echo ">>> Starting/updating backend & Supabase services without building on VPS..."
-          ssh $SSH_OPTS "root@$TARGET_HOST" 'bash /root/shamiit-master/scripts/vps_cd_backend.sh'
+          run_ssh_retry "Starting/updating backend & Supabase services without building on VPS" \
+            ssh $SSH_OPTS "root@$TARGET_HOST" 'bash /root/shamiit-master/scripts/vps_cd_backend.sh'
 
-          echo ">>> Running live Master E2E pytest suite inside deployed VPS container..."
-          ssh $SSH_OPTS "root@$TARGET_HOST" 'docker exec -e TESTING=1 -e PYTHONPATH=/app shamiit-master-api sh -c "pip install -q pytest httpx && python -m pytest tests/test_master_e2e.py -v"'
+          run_ssh_retry "Running live Master E2E pytest suite inside deployed VPS container" \
+            ssh $SSH_OPTS "root@$TARGET_HOST" 'docker exec -e TESTING=1 -e PYTHONPATH=/app shamiit-master-api sh -c "pip install -q pytest httpx && python -m pytest tests/test_master_e2e.py -v"'
 
   # ============================================================================
   # CHAIN 2B: BACKEND ROLLBACK (Automatic on Backend failure OR manual trigger)
