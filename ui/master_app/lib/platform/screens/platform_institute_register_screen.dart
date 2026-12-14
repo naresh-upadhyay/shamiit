@@ -1,3 +1,4 @@
+import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -30,12 +31,14 @@ class _PlatformInstituteRegisterScreenState
   final _adminNameCtrl = TextEditingController();
   final _adminEmailCtrl = TextEditingController();
   final _adminPhoneCtrl = TextEditingController();
+  final _ownerPasswordCtrl = TextEditingController();
   final _billingEmailCtrl = TextEditingController();
 
   final _domainCtrl = TextEditingController();
   final _primaryColorCtrl = TextEditingController(text: '#10B981');
 
   int _currentStep = 0;
+  bool _obscurePassword = true;
   String _instituteType = 'Regional Network';
   String _board = 'IN-NORTH';
   String _academicYear = '2026-27';
@@ -120,6 +123,7 @@ class _PlatformInstituteRegisterScreenState
           if (_nameCtrl.text.trim().isNotEmpty) 'name': _nameCtrl.text.trim(),
           if (_codeCtrl.text.trim().isNotEmpty) 'institute_code': _codeCtrl.text.trim(),
           if (_domainCtrl.text.trim().isNotEmpty) 'custom_domain': _domainCtrl.text.trim(),
+          if (_adminEmailCtrl.text.trim().isNotEmpty) 'owner_email': _adminEmailCtrl.text.trim(),
         },
         useCache: false,
       );
@@ -154,6 +158,7 @@ class _PlatformInstituteRegisterScreenState
     _adminNameCtrl.dispose();
     _adminEmailCtrl.dispose();
     _adminPhoneCtrl.dispose();
+    _ownerPasswordCtrl.dispose();
     _billingEmailCtrl.dispose();
     _domainCtrl.dispose();
     _primaryColorCtrl.dispose();
@@ -182,8 +187,41 @@ class _PlatformInstituteRegisterScreenState
     return 'partners.${raw.isEmpty ? 'new-partner' : raw}.shamiit.com';
   }
 
+  String _generateStrongPassword() {
+    const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+    const lower = 'abcdefghijkmnopqrstuvwxyz';
+    const digits = '23456789';
+    const syms = '@#!%*';
+    const all = '$upper$lower$digits$syms';
+    final rng = Random.secure();
+    final chars = <String>[
+      upper[rng.nextInt(upper.length)],
+      lower[rng.nextInt(lower.length)],
+      digits[rng.nextInt(digits.length)],
+      syms[rng.nextInt(syms.length)],
+      for (int i = 0; i < 8; i++) all[rng.nextInt(all.length)],
+    ]..shuffle(rng);
+    return chars.join();
+  }
+
   Future<void> _submit() async {
-    if (!_formKey.currentState!.validate()) {
+    if (_nameCtrl.text.trim().isEmpty || !_instituteEmailCtrl.text.contains('@')) {
+      setState(() => _currentStep = 0);
+      showPlatformToast(context, 'Complete Partner Organization Name and Official Company Email in Step 1.', isError: true);
+      return;
+    }
+    if (_adminNameCtrl.text.trim().isEmpty || !_adminEmailCtrl.text.contains('@')) {
+      setState(() => _currentStep = 1);
+      showPlatformToast(context, 'Complete Partner Owner Full Name and Official Email in Step 2.', isError: true);
+      return;
+    }
+    final initialPw = _ownerPasswordCtrl.text.trim();
+    if (initialPw.isNotEmpty && initialPw.length < 8) {
+      setState(() => _currentStep = 1);
+      showPlatformToast(context, 'Initial Owner Password must be at least 8 characters long (or leave blank).', isError: true);
+      return;
+    }
+    if (!(_formKey.currentState?.validate() ?? true)) {
       showPlatformToast(context, 'Please complete the highlighted required fields.', isError: true);
       return;
     }
@@ -212,6 +250,7 @@ class _PlatformInstituteRegisterScreenState
         'admin_name': _adminNameCtrl.text.trim(),
         'admin_email': _adminEmailCtrl.text.trim(),
         'admin_phone': _adminPhoneCtrl.text.trim(),
+        if (initialPw.isNotEmpty) 'owner_password': initialPw,
         'plan_code': _planCode,
         'billing_cycle': _billingCycle,
         'custom_domain': _domainCtrl.text.trim().isEmpty ? null : _domainCtrl.text.trim(),
@@ -445,6 +484,11 @@ class _PlatformInstituteRegisterScreenState
                   Text('Name: ${_availability!['name_available'] == true ? 'Available' : 'Already Taken'}', style: GoogleFonts.dmSans(fontSize: 12, fontWeight: FontWeight.w700)),
                   Text('Code: ${_availability!['code_available'] == true ? 'Available' : 'Conflict'}', style: GoogleFonts.dmSans(fontSize: 12, fontWeight: FontWeight.w700)),
                   Text('Domain: ${_availability!['domain_available'] == true ? 'Available' : 'Taken'}', style: GoogleFonts.dmSans(fontSize: 12, fontWeight: FontWeight.w700)),
+                  if (_availability!.containsKey('owner_email_available') && _adminEmailCtrl.text.trim().isNotEmpty)
+                    Text(
+                      'Owner Email: ${_availability!['owner_email_available'] == true ? 'Available' : 'In Use (${_availability!['owner_email_conflict_partner'] ?? 'Existing Partner'})'}',
+                      style: GoogleFonts.dmSans(fontSize: 12, fontWeight: FontWeight.w700),
+                    ),
                 ],
               ),
             ),
@@ -525,7 +569,7 @@ class _PlatformInstituteRegisterScreenState
   Widget _buildStep2Admins(bool isDark, Color primary) {
     return PlatformSectionCard(
       title: 'Step 2 • Primary Partner Owner & Console Delegation',
-      subtitle: 'Delegates first-user onboarding safely without exposing hardcoded or manual passwords.',
+      subtitle: 'Provision immediate login credentials or delegate via a 72-hour activation invite; owners can always reset their password via Forgot Password.',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -544,7 +588,7 @@ class _PlatformInstituteRegisterScreenState
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    'Zero-Trust Credential Policy: Invited admins receive a SHA-256 72-hour single-use activation link to configure their own password and MFA.',
+                    'Credential Provisioning: Set an optional Initial Owner Password (min 8 chars) for instant login on the Partner Portal, or leave blank to send a 72-hour activation link. The user can reset their password anytime via Forgot Password (OTP).',
                     style: GoogleFonts.dmSans(fontSize: 12.5, fontWeight: FontWeight.w600),
                   ),
                 ),
@@ -569,9 +613,49 @@ class _PlatformInstituteRegisterScreenState
             ),
           ),
           const SizedBox(height: 12),
-          TextFormField(
-            controller: _billingEmailCtrl,
-            decoration: complianceInputDecoration(context, 'Finance / Invoice Contact Email (Optional — defaults to Partner Owner)', hint: 'billing@zenithcampus.org'),
+          _twoCol(
+            context,
+            TextFormField(
+              controller: _ownerPasswordCtrl,
+              obscureText: _obscurePassword,
+              decoration: complianceInputDecoration(
+                context,
+                'Initial Owner Password (Optional — min 8 chars)',
+                hint: 'Leave blank to use activation link only',
+              ).copyWith(
+                suffixIcon: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      tooltip: 'Generate strong password',
+                      icon: const Icon(Icons.auto_fix_high_rounded, size: 18),
+                      onPressed: () {
+                        setState(() {
+                          _ownerPasswordCtrl.text = _generateStrongPassword();
+                          _obscurePassword = false;
+                        });
+                      },
+                    ),
+                    IconButton(
+                      tooltip: _obscurePassword ? 'Show password' : 'Hide password',
+                      icon: Icon(_obscurePassword ? Icons.visibility_outlined : Icons.visibility_off_outlined, size: 18),
+                      onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+                    ),
+                  ],
+                ),
+              ),
+              validator: (v) {
+                final val = (v ?? '').trim();
+                if (val.isNotEmpty && val.length < 8) {
+                  return 'Minimum 8 characters required if setting a password';
+                }
+                return null;
+              },
+            ),
+            TextFormField(
+              controller: _billingEmailCtrl,
+              decoration: complianceInputDecoration(context, 'Finance / Invoice Contact Email (Optional — defaults to Partner Owner)', hint: 'billing@zenithcampus.org'),
+            ),
           ),
         ],
       ),
@@ -870,9 +954,13 @@ class _PlatformInstituteRegisterScreenState
 
   Widget _buildSuccessLaunchpad(BuildContext context, Color primary, bool isDark) {
     final token = '${_result!['activation_token'] ?? ''}';
+    final hasInitPw = _result!['initial_password_configured'] == true;
+    final loginUrl = '${_result!['portal_login_url'] ?? 'https://$_computedSlug/login'}';
     return PlatformSectionCard(
       title: 'Partner Onboarded Successfully • ${_result!['partner_code'] ?? _result!['institute_code']}',
-      subtitle: 'Partner quotas, white-label portal domain, reseller billing, and 72-hour owner activation link are live.',
+      subtitle: hasInitPw
+          ? 'Partner quotas, white-label portal domain, and initial owner login credentials are live. The owner can also reset their password anytime via Forgot Password.'
+          : 'Partner quotas, white-label portal domain, reseller billing, and 72-hour owner activation link are live.',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -882,7 +970,12 @@ class _PlatformInstituteRegisterScreenState
             children: [
               PlatformStatusBadge('${_result!['status'] ?? 'trial'}'),
               Chip(avatar: const Icon(Icons.check_circle, color: Color(0xFF10B981), size: 16), label: Text('Admin: ${_adminEmailCtrl.text.trim()}')),
-              Chip(avatar: const Icon(Icons.language, size: 16), label: Text(_computedSlug)),
+              Chip(avatar: const Icon(Icons.language, size: 16), label: Text(loginUrl)),
+              if (hasInitPw)
+                const Chip(
+                  avatar: Icon(Icons.vpn_key_rounded, color: Color(0xFF10B981), size: 16),
+                  label: Text('Initial Password Ready (Resettable via Forgot Password)'),
+                ),
             ],
           ),
           const SizedBox(height: 14),

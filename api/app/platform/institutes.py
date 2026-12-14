@@ -45,6 +45,8 @@ class InstituteRegisterRequest(BaseModel):
     admin_name: str
     admin_email: str
     admin_phone: Optional[str] = None
+    owner_password: Optional[str] = None
+    admin_password: Optional[str] = None
     plan_code: Optional[str] = "premium"
     billing_cycle: Optional[str] = "trial"
     custom_domain: Optional[str] = None
@@ -317,6 +319,7 @@ async def check_institute_availability(
     name: Optional[str] = Query(None),
     institute_code: Optional[str] = Query(None),
     custom_domain: Optional[str] = Query(None),
+    owner_email: Optional[str] = Query(None),
     _: dict = Depends(require_platform_permission("platform.institutes.read")),
 ):
     data = await call_sp(
@@ -324,7 +327,20 @@ async def check_institute_availability(
         "%s, %s, %s",
         (name, institute_code, custom_domain),
     )
-    return {"success": True, "data": data or {}}
+    out = dict(data or {})
+    clean_email = (owner_email or "").strip().lower()
+    if clean_email:
+        from app.services.db_pool import exec_one as _exec_one
+        existing_owner = await _exec_one(
+            "SELECT company_name FROM public.master_partners WHERE LOWER(TRIM(owner_email)) = %s AND deleted_at IS NULL LIMIT 1;",
+            (clean_email,),
+        )
+        out["owner_email_available"] = existing_owner is None
+        if existing_owner:
+            out["owner_email_conflict_partner"] = existing_owner.get("company_name")
+    else:
+        out["owner_email_available"] = True
+    return {"success": True, "data": out}
 
 
 @router.get("/partners")
@@ -405,6 +421,10 @@ async def register_institute_and_invite(
     if not body.admin_email or "@" not in body.admin_email:
         raise HTTPException(status_code=400, detail="Valid primary administrator email is required")
 
+    initial_pw = (body.owner_password or body.admin_password or "").strip()
+    if initial_pw and len(initial_pw) < 8:
+        raise HTTPException(status_code=400, detail="Initial owner password must be at least 8 characters long")
+
     raw_token = secrets.token_urlsafe(32)
     token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
 
@@ -432,7 +452,8 @@ async def register_institute_and_invite(
         ),
     )
     if not isinstance(res, dict) or not res.get("success"):
-        raise HTTPException(status_code=400, detail=(res or {}).get("error", "Institute registration failed"))
+        err_code = int((res or {}).get("status_code") or 400)
+        raise HTTPException(status_code=err_code, detail=(res or {}).get("error", "Partner registration failed"))
 
     institute_id = str(res["institute_id"])
 
@@ -447,17 +468,38 @@ async def register_institute_and_invite(
         except Exception:
             pass
 
-    # Dispatch activation invitation email cleanly (never block if SMTP disabled locally)
+    portal_host = (body.custom_domain or "").strip() or "partners.shamiit.com"
+    if "://" in portal_host:
+        portal_host = portal_host.split("://", 1)[1].split("/", 1)[0]
+    portal_login_url = f"https://{portal_host}/login"
+    portal_reset_url = f"https://{portal_host}/forgot-password"
+
+    # Dispatch activation / onboarding email cleanly (never block if SMTP disabled locally)
     try:
         email_svc = get_email_service()
+        if initial_pw:
+            email_html = (
+                f"<p>Hello {body.admin_name},</p>"
+                f"<p>Your partner organization <strong>{body.name}</strong> has been provisioned on EduSHAMIIT.</p>"
+                f"<p>You can sign in immediately using the initial password configured during onboarding:</p>"
+                f"<ul>"
+                f"<li><strong>Portal URL:</strong> <a href='{portal_login_url}'>{portal_login_url}</a></li>"
+                f"<li><strong>Login Email:</strong> {body.admin_email.strip().lower()}</li>"
+                f"</ul>"
+                f"<p>You can set a new password at any time via <a href='{portal_reset_url}'>Forgot Password</a> on your portal login screen (OTP verification), "
+                f"or use activation token <code>{raw_token}</code> (expires in 72 hours).</p>"
+            )
+        else:
+            email_html = (
+                f"<p>Hello {body.admin_name},</p>"
+                f"<p>Your partner organization <strong>{body.name}</strong> has been registered on EduSHAMIIT.</p>"
+                f"<p>Portal URL: <a href='{portal_login_url}'>{portal_login_url}</a></p>"
+                f"<p>Use activation token <code>{raw_token}</code> on the Account Activation screen (expires in 72 hours) to set your password.</p>"
+            )
         email_svc.send_email(
             to_email=body.admin_email.strip().lower(),
-            subject=f"Activate your EduSHAMIIT Admin Account — {body.name}",
-            html_content=(
-                f"<p>Hello {body.admin_name},</p>"
-                f"<p>Your institute <strong>{body.name}</strong> has been registered on EduSHAMIIT.</p>"
-                f"<p>Use activation token <code>{raw_token}</code> on the Account Activation screen (expires in 72 hours).</p>"
-            ),
+            subject=f"Welcome to EduSHAMIIT Partner Portal — {body.name}",
+            html_content=email_html,
         )
     except Exception:
         pass
@@ -498,7 +540,7 @@ async def register_institute_and_invite(
         old_owner_email="",
         new_owner_email=body.admin_email,
         owner_name=body.admin_name,
-        owner_password=None,
+        owner_password=initial_pw or None,
         company_name=body.name,
         custom_domain=body.custom_domain,
         branding=body.branding,
@@ -506,10 +548,16 @@ async def register_institute_and_invite(
 
     return {
         "success": True,
-        "message": f"Partner '{body.name}' onboarded and activation invite issued to {body.admin_email}.",
+        "message": (
+            f"Partner '{body.name}' onboarded with initial credentials for {body.admin_email}."
+            if initial_pw
+            else f"Partner '{body.name}' onboarded and activation invite issued to {body.admin_email}."
+        ),
         "data": {
             **res,
             "activation_token": raw_token,
+            "initial_password_configured": bool(initial_pw),
+            "portal_login_url": portal_login_url,
             "domain_probe": domain_probe,
             "owner_credentials_sync": owner_credentials_sync,
         },
