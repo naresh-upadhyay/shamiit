@@ -12,8 +12,13 @@ import csv
 import hashlib
 import io
 import json
+import logging
+import os
 import secrets
+import urllib.parse
 from typing import Any, Dict, List, Optional
+
+import httpx
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
@@ -58,9 +63,210 @@ class InstituteProfileUpdateRequest(BaseModel):
     custom_domain: Optional[str] = None
     owner_name: Optional[str] = None
     owner_email: Optional[str] = None
+    owner_password: Optional[str] = None
     branding: Optional[Dict[str, Any]] = None
     academic_config: Optional[Dict[str, Any]] = None
     module_toggles: Optional[Dict[str, Any]] = None
+
+
+logger = logging.getLogger(__name__)
+
+
+async def _sync_partner_owner_and_federated_edge(
+    *,
+    institute_id: str,
+    old_owner_email: str,
+    new_owner_email: str,
+    owner_name: str,
+    owner_password: Optional[str],
+    company_name: str,
+    custom_domain: Optional[str],
+    branding: Optional[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """
+    Propagate Partner owner email, credentials, and domain changes across:
+    1) Master DB invitations, `profiles` (Partner 360 Users tab), and `partner_domains`
+    2) Non-HQ `master_users` / `auth.users` / `platform_users` matching old_owner_email
+    3) Federated EduSHAMIIT Edge API (`/api/public/sync-partner-tenant`) so the Partner
+       Owner can immediately sign in on their dedicated custom domain with updated credentials.
+    """
+    from app.config import settings
+    from app.services.db_pool import exec_one, exec_sql
+    from app.services.domain_service import normalize_hostname
+
+    clean_new = (new_owner_email or "").strip().lower()
+    clean_old = (old_owner_email or "").strip().lower()
+    clean_name = (owner_name or company_name or "Partner Owner").strip()
+    clean_dom = normalize_hostname(custom_domain)
+    pw_val = (owner_password or "").strip()
+    hq_id = str(getattr(settings, "SHAMIIT_HQ_INSTITUTE_ID", "00000000-0000-0000-0000-000000000001")).lower()
+    local_action = "none"
+
+    if clean_dom and "." in clean_dom and institute_id.lower() != hq_id:
+        try:
+            await exec_sql(
+                """
+                UPDATE public.partner_domains
+                SET is_primary = FALSE
+                WHERE partner_id = %s::uuid AND LOWER(domain) <> LOWER(%s) AND is_primary = TRUE;
+                INSERT INTO public.partner_domains (partner_id, domain, is_primary, is_active, enforce_https, verification_token)
+                VALUES (%s::uuid, %s, TRUE, TRUE, TRUE, %s)
+                ON CONFLICT (domain) DO UPDATE SET
+                    partner_id = EXCLUDED.partner_id,
+                    is_primary = TRUE,
+                    is_active = TRUE;
+                """,
+                (institute_id, clean_dom, institute_id, clean_dom, f"shamiit-master-verify={secrets.token_hex(8)}"),
+                fetch=False,
+            )
+        except Exception as exc:
+            logger.warning("[partner_sync] partner_domains sync warning: %s", exc)
+
+    if clean_new and "@" in clean_new:
+        # 1. Keep pending invitations aligned with updated owner email & name
+        try:
+            await exec_sql(
+                """
+                UPDATE public.partner_invitations
+                SET email = %s, full_name = COALESCE(NULLIF(%s, ''), full_name)
+                WHERE partner_id = %s::uuid AND accepted_at IS NULL;
+                UPDATE public.institute_admin_invitations
+                SET email = %s, full_name = COALESCE(NULLIF(%s, ''), full_name), updated_at = NOW()
+                WHERE institute_id = %s::uuid AND status = 'pending';
+                """,
+                (clean_new, clean_name, institute_id, clean_new, clean_name, institute_id),
+                fetch=False,
+            )
+        except Exception as exc:
+            logger.warning("[partner_sync] invitation update warning: %s", exc)
+
+        # 2. Keep Partner 360 Users tab (`public.profiles` for this partner) up to date
+        try:
+            prof = await exec_one(
+                """
+                SELECT id::text AS id, email
+                FROM public.profiles
+                WHERE institute_id = %s::uuid
+                  AND (LOWER(email) = LOWER(%s) OR LOWER(email) = LOWER(%s) OR LOWER(COALESCE(role, '')) IN ('super_admin', 'admin', 'partner_owner'))
+                ORDER BY (LOWER(email) = LOWER(%s)) DESC, created_at ASC
+                LIMIT 1;
+                """,
+                (institute_id, clean_old or clean_new, clean_new, clean_old or clean_new),
+            )
+            if prof:
+                await exec_sql(
+                    "UPDATE public.profiles SET email = %s, full_name = COALESCE(NULLIF(%s, ''), full_name), updated_at = NOW() WHERE id = %s::uuid;",
+                    (clean_new, clean_name, prof["id"]),
+                    fetch=False,
+                )
+        except Exception as exc:
+            logger.warning("[partner_sync] profile sync warning: %s", exc)
+
+        # 3. Update non-HQ Master Partner account if an existing Partner user matched old_owner_email
+        if institute_id.lower() != hq_id and (clean_old or pw_val):
+            try:
+                mu = await exec_one(
+                    """
+                    SELECT id::text AS id, auth_user_id::text AS auth_user_id, email
+                    FROM public.master_users
+                    WHERE deleted_at IS NULL AND COALESCE(is_company_owner, FALSE) = FALSE
+                      AND (LOWER(email) = LOWER(%s) OR LOWER(email) = LOWER(%s))
+                    ORDER BY (LOWER(email) = LOWER(%s)) DESC
+                    LIMIT 1;
+                    """,
+                    (clean_old or clean_new, clean_new, clean_old or clean_new),
+                )
+                if mu:
+                    conflict = await exec_one(
+                        "SELECT id::text FROM public.master_users WHERE LOWER(email) = LOWER(%s) AND id <> %s::uuid AND deleted_at IS NULL LIMIT 1;",
+                        (clean_new, mu["id"]),
+                    )
+                    target_mu_email = clean_new if not conflict else str(mu["email"])
+                    if pw_val:
+                        await exec_sql(
+                            "UPDATE public.master_users SET email = %s, full_name = %s, password_hash = crypt(%s, gen_salt('bf')), updated_at = NOW() WHERE id = %s::uuid;",
+                            (target_mu_email, clean_name, pw_val, mu["id"]),
+                            fetch=False,
+                        )
+                        if mu.get("auth_user_id"):
+                            from app.services.supabase_client import get_supabase
+                            try:
+                                await get_supabase().auth().admin_update_user(
+                                    str(mu["auth_user_id"]),
+                                    {"email": target_mu_email, "password": pw_val, "email_confirm": True},
+                                )
+                            except Exception:
+                                pass
+                        local_action = "updated_master_and_password"
+                    elif target_mu_email != str(mu["email"] or "").lower():
+                        await exec_sql(
+                            "UPDATE public.master_users SET email = %s, full_name = %s, updated_at = NOW() WHERE id = %s::uuid;",
+                            (target_mu_email, clean_name, mu["id"]),
+                            fetch=False,
+                        )
+                        if mu.get("auth_user_id"):
+                            from app.services.supabase_client import get_supabase
+                            try:
+                                await get_supabase().auth().admin_update_user(
+                                    str(mu["auth_user_id"]),
+                                    {"email": target_mu_email, "email_confirm": True},
+                                )
+                            except Exception:
+                                pass
+                        local_action = "updated_master_email"
+            except Exception as exc:
+                logger.warning("[partner_sync] master_users sync warning: %s", exc)
+
+    # 4. Federated push to EduSHAMIIT Edge API (/api/public/sync-partner-tenant)
+    federated_res: Dict[str, Any] = {"synced": False}
+    edge_sync_url = (os.environ.get("EDUSHAMIIT_EDGE_SYNC_URL") or "").strip()
+    if edge_sync_url and os.environ.get("TESTING") != "1":
+        parsed = urllib.parse.urlparse(edge_sync_url)
+        edge_base = f"{parsed.scheme}://{parsed.netloc}"
+        sync_secret = (os.environ.get("MASTER_SYNC_SECRET") or os.environ.get("JWT_SECRET") or "").strip()
+        mp_row = await exec_one(
+            "SELECT partner_code, status, company_name, owner_email, owner_name, primary_domain FROM public.master_partners WHERE id = %s::uuid LIMIT 1;",
+            (institute_id,),
+        )
+        manifest_rows = await call_sp("fn_platform_domains_list", "NULL, NULL, NULL", ()) or {}
+        active_manifest = [
+            {
+                "domain": d.get("domain"),
+                "portal_type": d.get("portal_type") or "partner",
+                "partner_id": d.get("partner_id") or d.get("institute_id"),
+                "partner_name": d.get("company_name") or d.get("institute_name"),
+                "enforce_https": bool(d.get("enforce_https", True)),
+            }
+            for d in (manifest_rows.get("domains") or [])
+            if d.get("is_active", True) and d.get("domain")
+        ]
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                r = await client.post(
+                    f"{edge_base}/api/public/sync-partner-tenant",
+                    json={
+                        "partner_id": institute_id,
+                        "company_name": (mp_row or {}).get("company_name") or company_name,
+                        "partner_code": (mp_row or {}).get("partner_code") or "",
+                        "status": (mp_row or {}).get("status") or "active",
+                        "custom_domain": clean_dom or ((mp_row or {}).get("primary_domain") or ""),
+                        "old_owner_email": clean_old,
+                        "owner_email": clean_new or ((mp_row or {}).get("owner_email") or ""),
+                        "owner_name": clean_name or ((mp_row or {}).get("owner_name") or ""),
+                        "owner_password": pw_val or None,
+                        "branding": branding or {},
+                        "domains": active_manifest,
+                    },
+                    headers={"X-Master-Sync-Secret": sync_secret},
+                )
+            if r.status_code == 200 and r.headers.get("content-type", "").startswith("application/json"):
+                federated_res = {"synced": True, **r.json()}
+            else:
+                federated_res = {"synced": False, "status_code": r.status_code, "detail": r.text[:200]}
+        except Exception as exc:
+            federated_res = {"synced": False, "error": str(exc)}
+
+    return {"local_action": local_action, "federated": federated_res}
 
 
 class InstituteStatusRequest(BaseModel):
@@ -278,10 +484,26 @@ async def register_institute_and_invite(
     except Exception:
         pass
 
+    owner_credentials_sync = await _sync_partner_owner_and_federated_edge(
+        institute_id=institute_id,
+        old_owner_email="",
+        new_owner_email=body.admin_email,
+        owner_name=body.admin_name,
+        owner_password=None,
+        company_name=body.name,
+        custom_domain=body.custom_domain,
+        branding=body.branding,
+    )
+
     return {
         "success": True,
         "message": f"Partner '{body.name}' onboarded and activation invite issued to {body.admin_email}.",
-        "data": {**res, "activation_token": raw_token, "domain_probe": domain_probe},
+        "data": {
+            **res,
+            "activation_token": raw_token,
+            "domain_probe": domain_probe,
+            "owner_credentials_sync": owner_credentials_sync,
+        },
     }
 
 
@@ -307,6 +529,8 @@ async def update_institute_profile(
     actor: dict = Depends(require_platform_permission("platform.institutes.update")),
 ):
     enforce_platform_institute_scope(actor, institute_id)
+    if body.owner_password is not None and body.owner_password.strip() and len(body.owner_password.strip()) < 8:
+        raise HTTPException(status_code=400, detail="Owner password must be at least 8 characters")
     if body.custom_domain and body.custom_domain.strip():
         from app.services.domain_service import is_reserved_platform_host, normalize_hostname
         clean_dom = normalize_hostname(body.custom_domain)
@@ -315,6 +539,13 @@ async def update_institute_profile(
                 status_code=400,
                 detail=f"Host '{clean_dom or body.custom_domain}' is reserved for the platform gateway and cannot be bound to a single partner.",
             )
+
+    from app.services.db_pool import exec_one
+    prev_row = await exec_one(
+        "SELECT name, owner_email, owner_name, custom_domain FROM public.institutes WHERE id = %s::uuid LIMIT 1;",
+        (institute_id,),
+    ) or {}
+    old_owner_email = str(prev_row.get("owner_email") or "").strip().lower()
 
     res = await call_sp(
         "fn_platform_update_institute_profile",
@@ -339,6 +570,16 @@ async def update_institute_profile(
         raise HTTPException(status_code=int((res or {}).get("status_code") or 400), detail=(res or {}).get("error", "Institute update failed"))
 
     await record_platform_audit(actor, "INSTITUTE_UPDATED", "institutes", institute_id, target_institute_id=institute_id, request=request)
+    owner_credentials_sync = await _sync_partner_owner_and_federated_edge(
+        institute_id=institute_id,
+        old_owner_email=old_owner_email,
+        new_owner_email=body.owner_email or old_owner_email,
+        owner_name=body.owner_name or str(prev_row.get("owner_name") or ""),
+        owner_password=body.owner_password,
+        company_name=body.name or str(prev_row.get("name") or ""),
+        custom_domain=body.custom_domain if body.custom_domain is not None else prev_row.get("custom_domain"),
+        branding=body.branding,
+    )
     domain_probe = None
     try:
         from app.services.domain_service import (
@@ -359,7 +600,7 @@ async def update_institute_profile(
             await sync_nginx_portal_map()
     except Exception:
         pass
-    return {"success": True, "data": {**res, "domain_probe": domain_probe}}
+    return {"success": True, "data": {**res, "domain_probe": domain_probe, "owner_credentials_sync": owner_credentials_sync}}
 
 
 @router.post("/institutes/{institute_id}/invite-admin")

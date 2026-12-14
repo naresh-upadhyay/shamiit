@@ -618,4 +618,19 @@ async def accept_partner_invite(body: PartnerAcceptInviteRequest):
             (f"PRT-{secrets.randbelow(900) + 100}", inv_email, pw, inv_name, auth_uid),
             fetch=False,
         )
+        try:
+            from app.platform.institutes import _sync_partner_owner_and_federated_edge
+
+            await _sync_partner_owner_and_federated_edge(
+                institute_id=str(row["partner_id"]),
+                old_owner_email=inv_email,
+                new_owner_email=inv_email,
+                owner_name=inv_name,
+                owner_password=pw,
+                company_name=inv_name,
+                custom_domain=dom_to_bind,
+                branding={},
+            )
+        except Exception:
+            pass
     return {"success": True, "message": "Partner activated successfully", "partner_id": row["partner_id"]}
