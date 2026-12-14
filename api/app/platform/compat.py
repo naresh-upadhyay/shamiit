@@ -270,7 +270,16 @@ async def compat_upsert_plan(
 
 @router.get("/admin-institutes/mail-subscriptions")
 async def compat_mail_subs(_: dict = Depends(require_platform_permission("platform.institutes.read"))):
-    return {"success": True, "data": {"mail_subscriptions": []}}
+    from app.services.db_pool import exec_sql
+    rows = await exec_sql(
+        """
+        SELECT ims.*, i.name AS institute_name
+        FROM public.institute_mail_subscriptions ims
+        LEFT JOIN public.institutes i ON i.id = ims.institute_id
+        ORDER BY ims.updated_at DESC NULLS LAST;
+        """
+    )
+    return {"success": True, "data": {"mail_subscriptions": rows}}
 
 
 # ============================================================================
@@ -351,23 +360,52 @@ async def compat_my_profile_2fa_verify(payload: dict, actor: dict = Depends(get_
 
     code = str(payload.get("code") or payload.get("totp_code") or "").strip()
     row = await call_sp("fn_platform_mfa_manage", "%s::UUID, %s, %s, %s::BOOLEAN", (actor["id"], "get_secret", None, None)) or {}
-    secret = payload.get("secret") or row.get("secret") or row.get("mfa_secret_enc")
-    if not secret or not _verify_totp(str(secret), code, window=1):
+    secret = row.get("secret") or row.get("mfa_secret_enc")
+    if not secret:
+        raise HTTPException(status_code=400, detail="MFA setup has not been initiated on the server")
+    submitted_secret = str(payload.get("secret") or "").strip()
+    if submitted_secret and submitted_secret != str(secret):
+        raise HTTPException(status_code=400, detail="Submitted MFA secret does not match pending setup")
+    if not _verify_totp(str(secret), code, window=1):
         raise HTTPException(status_code=400, detail="Invalid 6-digit authenticator code")
     await call_sp("fn_platform_mfa_manage", "%s::UUID, %s, %s, %s::BOOLEAN", (actor["id"], "enable", str(secret), True))
-    backup_codes = payload.get("backupCodes") or payload.get("backup_codes") or []
-    if backup_codes:
-        await exec_sql(
-            "UPDATE public.platform_users SET mfa_backup_codes = %s::JSONB WHERE id = %s::UUID",
-            (json.dumps(backup_codes), actor["id"]),
-            fetch=False,
-        )
-    return {"success": True, "message": "2FA enabled"}
+    server_backups = [secrets.token_hex(4).upper() for _ in range(6)]
+    await exec_sql(
+        "UPDATE public.platform_users SET mfa_backup_codes = %s::JSONB WHERE id = %s::UUID",
+        (json.dumps(server_backups), actor["id"]),
+        fetch=False,
+    )
+    return {"success": True, "message": "2FA enabled", "data": {"backup_codes": server_backups}}
 
 
 @router.post("/admin-institutes/my-profile/two-factor/disable")
-async def compat_my_profile_2fa_disable(actor: dict = Depends(get_platform_user)):
+async def compat_my_profile_2fa_disable(
+    payload: Optional[dict] = None,
+    actor: dict = Depends(get_platform_user),
+):
+    from app.platform.auth import _verify_totp
+    from app.services.db_pool import exec_one, exec_sql
+
+    p = payload or {}
+    row = await exec_one(
+        "SELECT mfa_secret_enc, mfa_backup_codes FROM public.platform_users WHERE id = %s::UUID;",
+        (actor["id"],),
+    ) or {}
+    code = str(p.get("code") or p.get("totp_code") or "").strip()
+    pwd = str(p.get("password") or p.get("current_password") or "").strip()
+    ok = False
+    if pwd:
+        chk = await exec_one(
+            "SELECT (password_hash = crypt(%s, password_hash)) AS ok FROM public.master_users WHERE LOWER(email) = LOWER(%s);",
+            (pwd, actor.get("email") or ""),
+        )
+        ok = bool(chk and chk.get("ok"))
+    elif code and row.get("mfa_secret_enc"):
+        ok = _verify_totp(str(row["mfa_secret_enc"]), code, window=1) or (code in list(row.get("mfa_backup_codes") or []))
+    if not ok:
+        raise HTTPException(status_code=400, detail="Current password or TOTP code required to disable 2FA")
     await call_sp("fn_platform_mfa_manage", "%s::UUID, %s, %s, %s::BOOLEAN", (actor["id"], "disable", None, False))
+    await exec_sql("UPDATE public.platform_users SET mfa_backup_codes = '[]'::JSONB WHERE id = %s::UUID;", (actor["id"],), fetch=False)
     return {"success": True, "message": "2FA disabled"}
 
 
@@ -436,11 +474,29 @@ async def compat_my_profile_export(actor: dict = Depends(get_platform_user)):
 
 @router.post("/user/change-password")
 async def compat_change_password(payload: dict, actor: dict = Depends(get_platform_user)):
+    from app.services.db_pool import exec_one, exec_sql
+    current_pw = str(payload.get("currentPassword") or payload.get("current_password") or "").strip()
     new_pw = str(payload.get("newPassword") or payload.get("new_password") or "").strip()
     if len(new_pw) < 8:
         raise HTTPException(status_code=400, detail="New password must be at least 8 characters")
+    if not current_pw:
+        raise HTTPException(status_code=400, detail="Current password is required")
+    chk = await exec_one(
+        "SELECT id::text, (password_hash = crypt(%s, password_hash)) AS ok FROM public.master_users WHERE LOWER(email) = LOWER(%s) AND deleted_at IS NULL;",
+        (current_pw, actor.get("email") or ""),
+    )
+    if not chk or not chk.get("ok"):
+        raise HTTPException(status_code=400, detail="Current password is incorrect")
+    await exec_sql(
+        "UPDATE public.master_users SET password_hash = crypt(%s, gen_salt('bf')), updated_at = NOW() WHERE id = %s::uuid;",
+        (new_pw, chk["id"]),
+        fetch=False,
+    )
     sb = get_supabase()
-    await sb.auth().admin_update_user_by_id(actor["id"], {"password": new_pw})
+    try:
+        await sb.auth().admin_update_user_by_id(actor["id"], {"password": new_pw})
+    except Exception:
+        pass
     return {"success": True, "message": "Password updated successfully"}
 
 
@@ -1274,9 +1330,17 @@ async def compat_cal_summary(_: dict = Depends(get_platform_user)):
 
 
 @router.get("/calendar/resources")
-@router.get("/calendar/assignable-roles")
 async def compat_cal_resources(_: dict = Depends(get_platform_user)):
-    return {"success": True, "data": []}
+    from app.services.db_pool import exec_sql
+    rows = await exec_sql("SELECT id::text, name, resource_type, capacity, is_active FROM public.calendar_resources ORDER BY name ASC;")
+    return {"success": True, "data": rows}
+
+
+@router.get("/calendar/assignable-roles")
+async def compat_cal_assignable_roles(_: dict = Depends(get_platform_user)):
+    from app.services.db_pool import exec_sql
+    rows = await exec_sql("SELECT id::text, code, display_name AS name FROM public.platform_roles WHERE is_active = TRUE ORDER BY hierarchy_level ASC;")
+    return {"success": True, "data": rows}
 
 
 # ============================================================================
@@ -1777,11 +1841,35 @@ async def compat_roles_hierarchy(_: dict = Depends(require_platform_permission("
 @router.get("/admin-institutes/roles/hierarchy/pdf")
 async def compat_roles_hierarchy_pdf(_: dict = Depends(require_platform_permission("platform.roles.read"))):
     roles = await call_sp("fn_platform_compat_roles_list", "%s, %s, %s, %s::INT", (None, None, None, None)) or []
-    lines = ["EduSHAMIIT Cloud - Platform Roles & Permissions Hierarchy", "=" * 58, ""]
-    for r in roles:
-        lines.append(f"L{r.get('level')} | {r.get('display_name')} ({r.get('code')}) - {r.get('user_count')} users, {r.get('direct_permissions_count')} perms")
-    text_body = "\n".join(lines).encode("utf-8")
-    return Response(content=text_body, media_type="application/pdf", headers={"Content-Disposition": "attachment; filename=platform_role_hierarchy.pdf"})
+    text_lines = ["SHAMIIT Cloud - Platform Roles & Permissions Hierarchy"] + [
+        f"L{r.get('level')} | {r.get('display_name')} ({r.get('code')}) - {r.get('user_count')} users, {r.get('direct_permissions_count')} perms"
+        for r in roles
+    ]
+    # Build minimal standards-compliant PDF 1.4 byte stream (real %PDF-1.4 binary)
+    esc = lambda s: str(s).replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+    content_ops = ["BT", "/F1 11 Tf", "50 760 Td", "15 TL"]
+    for idx, ln in enumerate(text_lines[:45]):
+        content_ops.append(f"({esc(ln)}) Tj" if idx == 0 else f"T* ({esc(ln)}) Tj")
+    content_ops.append("ET")
+    stream_bytes = "\n".join(content_ops).encode("latin-1", errors="replace")
+    objs = [
+        b"1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n",
+        b"2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n",
+        b"3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj\n",
+        f"4 0 obj << /Length {len(stream_bytes)} >>\nstream\n".encode("ascii") + stream_bytes + b"\nendstream\nendobj\n",
+        b"5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n",
+    ]
+    pdf_buf = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for ob in objs:
+        offsets.append(len(pdf_buf))
+        pdf_buf.extend(ob)
+    xref_pos = len(pdf_buf)
+    pdf_buf.extend(f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode("ascii"))
+    for off in offsets:
+        pdf_buf.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+    pdf_buf.extend(f"trailer << /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode("ascii"))
+    return Response(content=bytes(pdf_buf), media_type="application/pdf", headers={"Content-Disposition": "attachment; filename=platform_role_hierarchy.pdf"})
 
 
 @router.get("/admin-institutes/modules/all")

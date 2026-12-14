@@ -661,10 +661,12 @@ class _ContactQueriesScreenState extends ConsumerState<ContactQueriesScreen> {
                     value: 'xlsx', child: Text('Export Excel (.xlsx)')),
                 PopupMenuItem(value: 'json', child: Text('Export JSON')),
               ],
-              child: OutlinedButton.icon(
-                onPressed: null,
-                icon: const Icon(Icons.download_outlined, size: 16),
-                label: const Text('Export'),
+              child: IgnorePointer(
+                child: OutlinedButton.icon(
+                  onPressed: () {},
+                  icon: const Icon(Icons.download_outlined, size: 16),
+                  label: const Text('Export'),
+                ),
               ),
             ),
             ElevatedButton.icon(
@@ -996,10 +998,12 @@ class _ContactQueriesScreenState extends ConsumerState<ContactQueriesScreen> {
                         value: v,
                         child: Text(v['view_name']?.toString() ?? 'View')))
                     .toList(),
-                child: OutlinedButton.icon(
-                    onPressed: null,
-                    icon: const Icon(Icons.bookmarks_outlined, size: 16),
-                    label: const Text('Saved Views')),
+                child: IgnorePointer(
+                  child: OutlinedButton.icon(
+                      onPressed: () {},
+                      icon: const Icon(Icons.bookmarks_outlined, size: 16),
+                      label: const Text('Saved Views')),
+                ),
               ),
             const SizedBox(width: 6),
             IconButton(

@@ -883,17 +883,28 @@ def sync_nginx_portal_map_sync() -> bool:
     try:
         rows = exec_sql_sync(
             """
-            SELECT LOWER(TRIM(d.domain)) AS domain, d.portal_type,
-                   COALESCE(mp.company_name, s.name) AS partner_name,
-                   d.institute_id::text AS partner_id,
-                   d.is_active, d.enforce_https, d.dns_status, d.tls_status
-            FROM public.institute_domains d
-            JOIN public.institutes s ON s.id = d.institute_id
-            LEFT JOIN public.master_partners mp ON mp.id = d.institute_id AND mp.deleted_at IS NULL
-            WHERE d.is_active = TRUE
-              AND s.deleted_at IS NULL
-              AND s.id <> '00000000-0000-0000-0000-000000000001'::uuid
-            ORDER BY d.domain ASC
+            SELECT domain, portal_type, partner_name, partner_id, is_active, enforce_https, dns_status, tls_status
+            FROM (
+                SELECT LOWER(TRIM(d.domain)) AS domain, COALESCE(d.portal_type, 'partner') AS portal_type,
+                       COALESCE(mp.company_name, s.name) AS partner_name,
+                       d.institute_id::text AS partner_id,
+                       d.is_active, d.enforce_https, d.dns_status, d.tls_status
+                FROM public.institute_domains d
+                JOIN public.institutes s ON s.id = d.institute_id
+                LEFT JOIN public.master_partners mp ON mp.id = d.institute_id AND mp.deleted_at IS NULL
+                WHERE d.is_active = TRUE
+                  AND s.deleted_at IS NULL
+                  AND s.id <> '00000000-0000-0000-0000-000000000001'::uuid
+                UNION
+                SELECT LOWER(TRIM(pd.domain)) AS domain, 'partner' AS portal_type,
+                       mp.company_name AS partner_name,
+                       pd.partner_id::text AS partner_id,
+                       pd.is_active, pd.enforce_https, pd.dns_status, pd.tls_status
+                FROM public.partner_domains pd
+                JOIN public.master_partners mp ON mp.id = pd.partner_id
+                WHERE pd.is_active = TRUE AND mp.deleted_at IS NULL
+            ) combined
+            ORDER BY domain ASC;
             """,
             (),
             fetch=True,
@@ -951,18 +962,23 @@ def sync_nginx_portal_map_sync() -> bool:
     except Exception:
         return False
 
-    # Send HUP reload to nginx container via mounted docker.sock if available (zero downtime)
+    # Send HUP reload to nginx container via docker-socket-proxy (preferred) or docker.sock (zero downtime)
+    proxy_url = (os.environ.get("DOCKER_PROXY_URL") or "").strip().rstrip("/")
     sock_path = "/var/run/docker.sock"
-    if os.path.exists(sock_path):
+    if proxy_url or os.path.exists(sock_path):
         try:
-            transport = httpx.HTTPTransport(uds=sock_path)
-            with httpx.Client(transport=transport, timeout=2.5) as client:
-                containers = client.get("http://localhost/containers/json").json()
+            client_ctx = (
+                httpx.Client(base_url=proxy_url, timeout=2.5)
+                if proxy_url
+                else httpx.Client(base_url="http://localhost", transport=httpx.HTTPTransport(uds=sock_path), timeout=2.5)
+            )
+            with client_ctx as client:
+                containers = client.get("/containers/json").json()
                 for c in containers:
                     names = [n.lstrip("/") for n in (c.get("Names") or [])]
-                    if "edushamiit-nginx" in names:
+                    if "edushamiit-nginx" in names or "shamiit-master-nginx" in names:
                         cid = c["Id"]
-                        client.post(f"http://localhost/containers/{cid}/kill?signal=HUP")
+                        client.post(f"/containers/{cid}/kill?signal=HUP")
                         break
         except Exception:
             pass

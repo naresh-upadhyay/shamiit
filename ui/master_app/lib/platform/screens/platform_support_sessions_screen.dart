@@ -130,9 +130,11 @@ class _PlatformSupportSessionsScreenState
         builder: (ctx, setS) => AlertDialog(
           insetPadding: const ResponsiveInsetPadding(maxWidth: 540),
           title: const Text('Start Controlled Partner Support Session'),
-          content: SizedBox(
-            width: 540,
-            child: SingleChildScrollView(
+          content: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 540),
+            child: SizedBox(
+              width: double.maxFinite,
+              child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -207,6 +209,7 @@ class _PlatformSupportSessionsScreenState
                   }),
                 ],
               ),
+            ),
             ),
           ),
           actions: [

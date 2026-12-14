@@ -190,14 +190,14 @@ class MasterAuthNotifier extends StateNotifier<MasterAuthState> {
       final existingToken = prefs.getString(MasterConfig.tokenKey);
       final shouldNotifyServer =
           notifyServer && state.isAuthenticated && existingToken != null && existingToken.isNotEmpty;
-      await prefs.remove(MasterConfig.tokenKey);
-      await prefs.remove(MasterConfig.userKey);
-      state = const MasterAuthState();
       if (shouldNotifyServer) {
         try {
           await MasterApiService().post('/api/auth/logout', {});
         } catch (_) {}
       }
+      await prefs.remove(MasterConfig.tokenKey);
+      await prefs.remove(MasterConfig.userKey);
+      state = const MasterAuthState();
     } finally {
       _isLoggingOut = false;
     }

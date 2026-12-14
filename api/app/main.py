@@ -294,15 +294,30 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
     return _with_cors_headers(request, JSONResponse(status_code=422, content={"success": False, "detail": str(exc.errors())}))
 
 
+@app.middleware("http")
+async def rate_limit_middleware(request: Request, call_next):
+    path = request.url.path
+    if path.startswith("/api/") and os.environ.get("TESTING") != "1":
+        try:
+            from app.middleware.rate_limit import rate_limit_api
+            client_ip = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip() or (request.client.host if request.client else "127.0.0.1")
+            if path.startswith("/api/auth/") or path.startswith("/api/platform/auth/"):
+                await rate_limit_api(f"auth:{client_ip}", limit=30, window=60)
+            else:
+                await rate_limit_api(f"api:{client_ip}", limit=240, window=60)
+        except HTTPException as exc:
+            return _with_cors_headers(request, JSONResponse(status_code=exc.status_code, content={"success": False, "detail": exc.detail}))
+        except Exception:
+            pass
+    return await call_next(request)
+
+
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
-    return _with_cors_headers(
-        request,
-        JSONResponse(
-            status_code=500,
-            content={"success": False, "detail": "Internal Server Error", "traceback": traceback.format_exc()},
-        ),
-    )
+    payload: dict = {"success": False, "detail": "Internal Server Error"}
+    if settings.DEBUG and (settings.ENVIRONMENT or "production").lower() != "production":
+        payload["traceback"] = traceback.format_exc()
+    return _with_cors_headers(request, JSONResponse(status_code=500, content=payload))
 
 
 app.add_middleware(GZipMiddleware, minimum_size=1000)

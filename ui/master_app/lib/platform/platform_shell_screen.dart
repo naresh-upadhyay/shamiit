@@ -738,7 +738,7 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Tooltip(
-                              message: 'EduSHAMIIT Cloud • Expand sidebar (Ctrl+B)',
+                              message: 'SHAMIIT Cloud • Expand sidebar (Ctrl+B)',
                               child: InkWell(
                                 borderRadius: BorderRadius.circular(10),
                                 onTap: () => setState(() => _collapsed = false),

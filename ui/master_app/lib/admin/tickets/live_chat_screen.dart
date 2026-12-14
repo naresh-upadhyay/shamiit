@@ -738,8 +738,8 @@ class _LiveChatSupportScreenState extends ConsumerState<LiveChatSupportScreen> {
                 PopupMenuItem(
                     value: 'xlsx', child: Text('Export Excel (.xlsx)')),
               ],
-              child:
-                  const OutlinedButton(onPressed: null, child: Text('Export')),
+              child: IgnorePointer(
+                  child: OutlinedButton(onPressed: () {}, child: const Text('Export'))),
             ),
             ElevatedButton.icon(
               onPressed: () => _switchSection(10),

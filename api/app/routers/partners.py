@@ -712,8 +712,10 @@ async def list_partner_domains(
 @router.post("/domains")
 async def bind_partner_domain(
     body: PartnerDomainCreateRequest,
+    request: Request,
     user: dict = Depends(require_permission("master.domains.manage")),
 ):
+    import socket as _sock
     dom = _normalize_domain(body.domain)
     if not dom or not _DOMAIN_RE.match(dom):
         raise HTTPException(status_code=400, detail="Valid hostname required (e.g. partners.acme.com)")
@@ -723,12 +725,20 @@ async def bind_partner_domain(
     if dup:
         raise HTTPException(status_code=409, detail="Domain is already bound")
 
+    edge_host = (os.getenv("PUBLIC_EDGE_HOST") or request.headers.get("x-forwarded-host") or request.url.hostname or "shamiit.com").split(":")[0].strip()
+    edge_ip = (os.getenv("PUBLIC_EDGE_IP") or "").strip()
+    if not edge_ip:
+        try:
+            edge_ip = _sock.gethostbyname(edge_host)
+        except Exception:
+            edge_ip = "0.0.0.0"
+
     vtoken = f"shamiit-master-verify={secrets.token_hex(8)}"
     is_apex = dom.count(".") == 1
     instructions = {
         "is_apex": is_apex,
         "records": [
-            {"type": "A" if is_apex else "CNAME", "name": "@" if is_apex else dom.split(".")[0], "value": "edge.shamiit.com" if not is_apex else "187.127.158.6", "ttl": "300"},
+            {"type": "A" if is_apex else "CNAME", "name": "@" if is_apex else dom.split(".")[0], "value": edge_ip if is_apex else edge_host, "ttl": "300"},
             {"type": "TXT", "name": f"_shamiit-verify.{dom}", "value": vtoken, "ttl": "300"},
         ],
     }
@@ -740,7 +750,41 @@ async def bind_partner_domain(
         """,
         (body.partner_id, dom, body.is_primary, body.enforce_https, vtoken, json.dumps(instructions)),
     )
+    try:
+        await exec_sql(
+            """
+            INSERT INTO public.institute_domains (institute_id, domain, portal_type, is_primary, is_active, enforce_https, verification_token)
+            SELECT id, %s, 'partner', %s, TRUE, %s, %s FROM public.institutes WHERE id = %s::uuid
+            ON CONFLICT DO NOTHING;
+            """,
+            (dom, body.is_primary, body.enforce_https, vtoken, body.partner_id),
+            fetch=False,
+        )
+        from app.services.domain_service import sync_nginx_portal_map
+        await sync_nginx_portal_map()
+    except Exception:
+        pass
     return {"success": True, "data": row}
+
+
+@router.post("/domains/{domain_id}/provision-ssl")
+async def provision_partner_domain_ssl(
+    domain_id: str,
+    user: dict = Depends(require_permission("master.domains.manage")),
+):
+    row = await exec_one("SELECT id::text, domain FROM public.partner_domains WHERE id = %s::uuid;", (domain_id,))
+    if not row:
+        raise HTTPException(status_code=404, detail="Domain record not found")
+    from app.services.domain_service import provision_ssl_via_edge_agent_sync, sync_nginx_portal_map
+    await sync_nginx_portal_map()
+    ssl_res = await asyncio.to_thread(provision_ssl_via_edge_agent_sync, row["domain"])
+    next_tls = "active" if ssl_res.get("success") else "pending"
+    await exec_sql(
+        "UPDATE public.partner_domains SET tls_status = %s, dns_status = CASE WHEN %s = 'active' THEN 'verified' ELSE dns_status END WHERE id = %s::uuid;",
+        (next_tls, next_tls, domain_id),
+        fetch=False,
+    )
+    return {"success": bool(ssl_res.get("success")), "domain": row["domain"], "data": ssl_res}
 
 
 @router.delete("/domains/{domain_id}")
@@ -748,7 +792,15 @@ async def delete_partner_domain(
     domain_id: str,
     user: dict = Depends(require_permission("master.domains.manage")),
 ):
+    old = await exec_one("SELECT domain FROM public.partner_domains WHERE id = %s::uuid;", (domain_id,))
     await exec_sql("DELETE FROM public.partner_domains WHERE id = %s::uuid;", (domain_id,), fetch=False)
+    if old and old.get("domain"):
+        await exec_sql("DELETE FROM public.institute_domains WHERE LOWER(domain) = LOWER(%s);", (old["domain"],), fetch=False)
+        try:
+            from app.services.domain_service import sync_nginx_portal_map
+            await sync_nginx_portal_map()
+        except Exception:
+            pass
     return {"success": True}
 
 
@@ -984,16 +1036,21 @@ async def get_master_compliance(user: dict = Depends(require_permission("master.
         ORDER BY p.company_name;
         """
     )
+    policies_db = await exec_sql(
+        """
+        SELECT policy_code AS code, data_category AS title,
+               CASE WHEN is_active THEN 'enforced' ELSE 'inactive' END AS status,
+               retention_days
+        FROM public.data_retention_policies
+        ORDER BY retention_days DESC;
+        """
+    )
     return {
         "success": True,
         "data": {
             "agreements": agreements,
             "partner_compliance": partners_status,
-            "policies": [
-                {"code": "DPDP-2023", "title": "DPDP Act India Partner Data Processing Policy", "status": "enforced", "retention_days": 2555},
-                {"code": "SOC2-AUDIT", "title": "Immutable Owner & API Key Audit Trail", "status": "enforced", "retention_days": 1825},
-                {"code": "TLS-STRICT", "title": "Mandatory HTTPS & HSTS on Custom Partner Domains", "status": "enforced", "retention_days": 365},
-            ],
+            "policies": policies_db,
         },
     }
 

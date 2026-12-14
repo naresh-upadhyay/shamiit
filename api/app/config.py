@@ -69,6 +69,17 @@ class Settings(BaseSettings):
     OTP_LENGTH: int = int(os.getenv("OTP_LENGTH", "6") or 6)
     OTP_RATE_LIMIT_PER_HOUR: int = int(os.getenv("OTP_RATE_LIMIT_PER_HOUR", "5") or 5)
     PARTNER_PORTAL_HOSTS: str = os.getenv("PARTNER_PORTAL_HOSTS", "shamiit.com,www.shamiit.com,master.shamiit.com,localhost,127.0.0.1")
+    RAZORPAY_KEY_ID: str = os.getenv("RAZORPAY_KEY_ID", "")
+    RAZORPAY_SECRET: str = os.getenv("RAZORPAY_SECRET", "")
+    RAZORPAY_WEBHOOK_SECRET: str = os.getenv("RAZORPAY_WEBHOOK_SECRET", "")
+    WEBHOOK_SECRET: str = os.getenv("WEBHOOK_SECRET", "")
+    MASTER_SYNC_SECRET: str = os.getenv("MASTER_SYNC_SECRET", "")
+    STRIPE_SECRET_KEY: str = os.getenv("STRIPE_SECRET_KEY", "")
+    STRIPE_WEBHOOK_SECRET: str = os.getenv("STRIPE_WEBHOOK_SECRET", "")
+    MINIO_ENDPOINT: str = os.getenv("MINIO_ENDPOINT", "master-minio:9000")
+    MINIO_ACCESS_KEY: str = os.getenv("MINIO_ACCESS_KEY", os.getenv("MINIO_ROOT_USER", ""))
+    MINIO_SECRET_KEY: str = os.getenv("MINIO_SECRET_KEY", os.getenv("MINIO_ROOT_PASSWORD", ""))
+    MINIO_BUCKET: str = os.getenv("MINIO_BUCKET", "live-classes")
 
     @model_validator(mode="after")
     def _normalize(self) -> "Settings":
@@ -92,6 +103,15 @@ class Settings(BaseSettings):
             auth = f":{self.REDIS_PASSWORD}@" if self.REDIS_PASSWORD else ""
             self.REDIS_URL = f"redis://{auth}{self.REDIS_HOST}:{self.REDIS_PORT}/0"
         self.SUPABASE_URL = (self.SUPABASE_URL or "http://master-kong:8000").rstrip("/")
+        # Production secret hygiene guard (when not running unit tests)
+        if os.environ.get("TESTING") != "1" and (self.ENVIRONMENT or "").strip().lower() == "production":
+            bad = []
+            if (self.APP_SECRET_KEY or "").strip() in ("", "shamiit-master-secret-key-2026-change-in-prod-32c"):
+                bad.append("APP_SECRET_KEY")
+            if (self.JWT_SECRET or "").strip() in ("", "shamiit-master-jwt-secret-2026"):
+                bad.append("JWT_SECRET")
+            if bad:
+                print(f"[SECURITY WARN] Production started with weak fallback default(s): {', '.join(bad)}", flush=True)
         # Export resolved keys to os.environ for helpers that inspect os.environ directly
         if self.SUPABASE_SERVICE_ROLE_KEY and not os.environ.get("SUPABASE_SERVICE_ROLE_KEY"):
             os.environ["SUPABASE_SERVICE_ROLE_KEY"] = self.SUPABASE_SERVICE_ROLE_KEY

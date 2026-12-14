@@ -163,6 +163,11 @@ async def create_calendar_event(body: CalendarEventRequest, user: dict = Depends
 
 @router.delete("/calendar/events/{event_id}")
 async def delete_calendar_event(event_id: str, user: dict = Depends(get_current_user)):
+    ev = await exec_one("SELECT created_by::text FROM public.calendar_events WHERE id = %s::uuid AND deleted_at IS NULL;", (event_id,))
+    if not ev:
+        raise HTTPException(status_code=404, detail="Event not found")
+    if not user.get("is_company_owner") and ev.get("created_by") != user["id"]:
+        raise HTTPException(status_code=403, detail="Only event organizer or company owner can delete this event")
     await exec_sql(
         "UPDATE public.calendar_events SET deleted_at = NOW() WHERE id = %s::uuid;",
         (event_id,),
@@ -218,6 +223,16 @@ async def create_thread(body: ThreadCreateRequest, user: dict = Depends(get_curr
 
 @router.get("/messages/threads/{thread_id}")
 async def get_thread_messages(thread_id: str, user: dict = Depends(get_current_user)):
+    part = await exec_one(
+        """
+        SELECT 1 FROM public.message_threads t
+        LEFT JOIN public.thread_participants tp ON tp.thread_id = t.id AND tp.user_id = %s::uuid
+        WHERE t.id = %s::uuid AND (tp.user_id = %s::uuid OR t.created_by = %s::uuid);
+        """,
+        (user["id"], thread_id, user["id"], user["id"]),
+    )
+    if not part and not user.get("is_company_owner"):
+        raise HTTPException(status_code=403, detail="Not a participant of this conversation thread")
     msgs = await exec_sql(
         """
         SELECT id::text, thread_id::text, sender_id::text, sender_name, content, is_edited, created_at
@@ -232,6 +247,16 @@ async def get_thread_messages(thread_id: str, user: dict = Depends(get_current_u
 
 @router.post("/messages/threads/{thread_id}/send")
 async def send_message(thread_id: str, body: MessageSendRequest, user: dict = Depends(get_current_user)):
+    part = await exec_one(
+        """
+        SELECT 1 FROM public.message_threads t
+        LEFT JOIN public.thread_participants tp ON tp.thread_id = t.id AND tp.user_id = %s::uuid
+        WHERE t.id = %s::uuid AND (tp.user_id = %s::uuid OR t.created_by = %s::uuid);
+        """,
+        (user["id"], thread_id, user["id"], user["id"]),
+    )
+    if not part and not user.get("is_company_owner"):
+        raise HTTPException(status_code=403, detail="Not a participant of this conversation thread")
     msg = await exec_one(
         """
         INSERT INTO public.direct_messages (thread_id, sender_id, sender_name, content)
@@ -259,7 +284,24 @@ async def send_message(thread_id: str, body: MessageSendRequest, user: dict = De
 @router.websocket("/ws/messages")
 async def ws_messages(ws: WebSocket, token: str = Query(...)):
     claims = decode_token(token)
+    if claims.get("mfa_pending") or not claims.get("sub") or not claims.get("sid"):
+        await ws.close(code=4401)
+        return
     uid = claims["sub"]
+    sess = await exec_one(
+        """
+        SELECT s.id::text, u.status
+        FROM public.master_sessions s
+        JOIN public.master_users u ON u.id = s.user_id
+        WHERE s.id = %s::uuid AND s.user_id = %s::uuid
+          AND s.is_revoked = FALSE AND s.expires_at > NOW()
+          AND u.deleted_at IS NULL;
+        """,
+        (claims["sid"], uid),
+    )
+    if not sess or sess.get("status") != "active":
+        await ws.close(code=4401)
+        return
     await ws_hub.connect(uid, ws)
     try:
         while True:
@@ -280,6 +322,12 @@ async def list_ai_sessions(user: dict = Depends(get_current_user)):
 
 @router.get("/ai-chat/sessions/{session_id}/messages")
 async def list_ai_messages(session_id: str, user: dict = Depends(get_current_user)):
+    sess = await exec_one(
+        "SELECT id::text FROM public.ai_chat_sessions WHERE id = %s::uuid AND user_id = %s::uuid AND deleted_at IS NULL;",
+        (session_id, user["id"]),
+    )
+    if not sess:
+        raise HTTPException(status_code=403, detail="AI chat session not found or access denied")
     rows = await exec_sql(
         "SELECT id::text, role, content, created_at FROM public.ai_chat_messages WHERE session_id = %s::uuid ORDER BY created_at ASC;",
         (session_id,),
@@ -331,6 +379,13 @@ async def _generate_company_ai_reply(prompt: str) -> str:
 @router.post("/ai-chat/stream")
 async def stream_ai_chat(body: AiPromptRequest, user: dict = Depends(get_current_user)):
     sid = body.session_id
+    if sid:
+        owned = await exec_one(
+            "SELECT id::text FROM public.ai_chat_sessions WHERE id = %s::uuid AND user_id = %s::uuid AND deleted_at IS NULL;",
+            (sid, user["id"]),
+        )
+        if not owned:
+            raise HTTPException(status_code=403, detail="AI chat session not found or access denied")
     if not sid:
         s = await exec_one(
             "INSERT INTO public.ai_chat_sessions (user_id, title) VALUES (%s::uuid, %s) RETURNING id::text;",

@@ -187,4 +187,4 @@ def try_acquire_worker_leader(lock_name: str = "shamiit_master_bg_worker") -> bo
         conn.close()
         return False
     except Exception:
-        return True
+        return False

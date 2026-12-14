@@ -662,13 +662,39 @@ async def send_platform_ai_message(body: AiChatSendRequest, actor: dict = Depend
     summary: Dict[str, Any] = await call_sp("fn_platform_get_dashboard_summary", "%s::INT, %s::TIMESTAMPTZ, %s::TIMESTAMPTZ", (30, None, None)) or {}
     kpis = summary.get("kpis") or {}
 
-    reply_text = (
-        f"EduSHAMIIT Platform Intelligence Report (Live Telemetry):\n"
-        f"- Registered Institutes: {kpis.get('total_institutes', 0)} (Active: {kpis.get('active_institutes', 0)}, Trial: {kpis.get('trial_institutes', 0)}, Suspended: {kpis.get('suspended_institutes', 0)})\n"
-        f"- Monthly Recurring Revenue (MRR): ₹{kpis.get('mrr', 0)} | Open Tickets: {kpis.get('open_tickets', 0)} | Active Support Sessions: {kpis.get('active_support_sessions', 0)}\n\n"
-        f"Regarding your query (\"{prompt}\"): All tenant boundaries remain strictly enforced. Use Institute Directory for status changes, "
-        f"Support Sessions for time-bound audited institute troubleshooting, and Subscriptions & Billing to review plan quotas or payment webhooks."
-    )
+    reply_text = None
+    openai_key = (os.getenv("OPENAI_API_KEY") or getattr(settings, "OPENAI_API_KEY", "") or "").strip()
+    if openai_key.startswith("sk-"):
+        try:
+            from openai import AsyncOpenAI
+            oai = AsyncOpenAI(api_key=openai_key)
+            resp = await oai.chat.completions.create(
+                model="gpt-4o-mini",
+                messages=[
+                    {
+                        "role": "system",
+                        "content": (
+                            f"You are SHAMIIT Cloud Platform Intelligence Copilot. Live telemetry: "
+                            f"{kpis.get('total_institutes', 0)} orgs ({kpis.get('active_institutes', 0)} active), "
+                            f"MRR INR {kpis.get('mrr', 0)}, open tickets {kpis.get('open_tickets', 0)}, "
+                            f"active support sessions {kpis.get('active_support_sessions', 0)}."
+                        ),
+                    },
+                    {"role": "user", "content": prompt},
+                ],
+                max_tokens=400,
+            )
+            reply_text = (resp.choices[0].message.content or "").strip() or None
+        except Exception:
+            reply_text = None
+
+    if not reply_text:
+        reply_text = (
+            f"SHAMIIT Cloud Live Telemetry Summary:\n"
+            f"- Organizations: {kpis.get('total_institutes', 0)} (Active: {kpis.get('active_institutes', 0)}, Trial: {kpis.get('trial_institutes', 0)}, Suspended: {kpis.get('suspended_institutes', 0)})\n"
+            f"- Monthly Recurring Revenue (MRR): ₹{kpis.get('mrr', 0)} | Open Tickets: {kpis.get('open_tickets', 0)} | Active Support Sessions: {kpis.get('active_support_sessions', 0)}\n\n"
+            f"Query: \"{prompt}\" — Use Partner Directory for lifecycle updates, Support Sessions for audited access, and Billing for plan/webhook verification."
+        )
 
     saved = await call_sp(
         "fn_platform_save_ai_turn",

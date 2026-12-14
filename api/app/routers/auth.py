@@ -46,8 +46,13 @@ class MfaVerifyRequest(BaseModel):
 
 
 class MfaConfirmRequest(BaseModel):
-    secret: str
+    secret: Optional[str] = None
     code: str
+
+
+class MfaDisableRequest(BaseModel):
+    password: Optional[str] = None
+    code: Optional[str] = None
 
 
 class PartnerAcceptInviteRequest(BaseModel):
@@ -55,6 +60,7 @@ class PartnerAcceptInviteRequest(BaseModel):
     owner_name: Optional[str] = None
     owner_phone: Optional[str] = None
     primary_domain: Optional[str] = None
+    password: Optional[str] = None
 
 
 class MasterSendOtpRequest(BaseModel):
@@ -316,12 +322,27 @@ async def get_me(user: dict = Depends(get_current_user)):
 
 
 @router.post("/logout")
-async def logout(user: dict = Depends(get_current_user)):
+async def logout(request: Request, user: dict = Depends(get_current_user)):
     await exec_sql(
         "UPDATE public.master_sessions SET is_revoked = TRUE WHERE id = %s::uuid;",
         (user["session_id"],),
         fetch=False,
     )
+    try:
+        await exec_sql(
+            "UPDATE public.platform_user_sessions SET revoked_at = NOW(), revoked_reason = 'logout' WHERE session_token_jti = %s;",
+            (user["session_id"],),
+            fetch=False,
+        )
+    except Exception:
+        pass
+    try:
+        from app.middleware.jwt_cache import invalidate_cached_token
+        auth_hdr = request.headers.get("Authorization") or ""
+        if auth_hdr.startswith("Bearer "):
+            await invalidate_cached_token(auth_hdr[7:].strip())
+    except Exception:
+        pass
     return {"success": True, "message": "Signed out cleanly"}
 
 
@@ -352,13 +373,27 @@ async def revoke_session(session_id: str, user: dict = Depends(get_current_user)
 @router.post("/mfa/setup")
 async def setup_mfa(user: dict = Depends(get_current_user)):
     secret = generate_totp_secret()
+    await exec_sql(
+        "UPDATE public.master_users SET mfa_secret = %s, mfa_enabled = FALSE, updated_at = NOW() WHERE id = %s::uuid;",
+        (secret, user["id"]),
+        fetch=False,
+    )
     uri = f"otpauth://totp/SHAMIIT%20Master:{user['email']}?secret={secret}&issuer=SHAMIIT%20Master"
     return {"success": True, "data": {"secret": secret, "otpauth_uri": uri}}
 
 
 @router.post("/mfa/confirm")
 async def confirm_mfa(body: MfaConfirmRequest, user: dict = Depends(get_current_user)):
-    if not verify_totp(body.secret, body.code):
+    row = await exec_one(
+        "SELECT mfa_secret FROM public.master_users WHERE id = %s::uuid;",
+        (user["id"],),
+    )
+    server_secret = (row or {}).get("mfa_secret")
+    if not server_secret:
+        raise HTTPException(status_code=400, detail="MFA setup has not been initiated on the server")
+    if body.secret and body.secret.strip() != str(server_secret):
+        raise HTTPException(status_code=400, detail="Submitted MFA secret does not match pending setup")
+    if not verify_totp(str(server_secret), body.code):
         raise HTTPException(status_code=400, detail="Verification code did not match secret")
     backups = [secrets.token_hex(4).upper() for _ in range(6)]
     await exec_sql(
@@ -367,7 +402,7 @@ async def confirm_mfa(body: MfaConfirmRequest, user: dict = Depends(get_current_
         SET mfa_enabled = TRUE, mfa_secret = %s, mfa_backup_codes = %s::jsonb, updated_at = NOW()
         WHERE id = %s::uuid;
         """,
-        (body.secret, json.dumps(backups), user["id"]),
+        (server_secret, json.dumps(backups), user["id"]),
         fetch=False,
     )
     await record_audit_log(
@@ -381,9 +416,31 @@ async def confirm_mfa(body: MfaConfirmRequest, user: dict = Depends(get_current_
 
 
 @router.post("/mfa/disable")
-async def disable_mfa(user: dict = Depends(get_current_user)):
+async def disable_mfa(
+    user: dict = Depends(get_current_user),
+    body: Optional[MfaDisableRequest] = None,
+):
+    row = await exec_one(
+        "SELECT password_hash, mfa_enabled, mfa_secret, mfa_backup_codes FROM public.master_users WHERE id = %s::uuid;",
+        (user["id"],),
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="User not found")
+    verified = False
+    if body and body.password:
+        chk = await exec_one(
+            "SELECT (password_hash = crypt(%s, password_hash)) AS ok FROM public.master_users WHERE id = %s::uuid;",
+            (body.password, user["id"]),
+        )
+        verified = bool(chk and chk.get("ok"))
+    elif body and body.code and row.get("mfa_secret"):
+        clean_code = body.code.strip()
+        backups = list(row.get("mfa_backup_codes") or [])
+        verified = verify_totp(str(row["mfa_secret"]), clean_code) or (clean_code in backups)
+    if not verified:
+        raise HTTPException(status_code=400, detail="Current password or valid TOTP/backup code is required to disable MFA")
     await exec_sql(
-        "UPDATE public.master_users SET mfa_enabled = FALSE, mfa_secret = NULL, updated_at = NOW() WHERE id = %s::uuid;",
+        "UPDATE public.master_users SET mfa_enabled = FALSE, mfa_secret = NULL, mfa_backup_codes = '[]'::jsonb, updated_at = NOW() WHERE id = %s::uuid;",
         (user["id"],),
         fetch=False,
     )
@@ -487,7 +544,7 @@ async def accept_partner_invite(body: PartnerAcceptInviteRequest):
     th = hashlib.sha256(body.token.strip().encode()).hexdigest()
     row = await exec_one(
         """
-        SELECT i.id::text, i.partner_id::text, i.expires_at, i.accepted_at
+        SELECT i.id::text, i.partner_id::text, i.email, i.full_name, i.expires_at, i.accepted_at
         FROM public.partner_invitations i
         WHERE i.token_hash = %s;
         """,
@@ -496,12 +553,19 @@ async def accept_partner_invite(body: PartnerAcceptInviteRequest):
     if not row or row["accepted_at"] is not None or row["expires_at"] < datetime.now(timezone.utc):
         raise HTTPException(status_code=400, detail="Invalid or expired invitation token")
 
+    clean_dom = (body.primary_domain or "").strip().lower()
+    if clean_dom.startswith("https://"):
+        clean_dom = clean_dom[8:]
+    elif clean_dom.startswith("http://"):
+        clean_dom = clean_dom[7:]
+    clean_dom = clean_dom.split("/")[0].split(":")[0].strip(".")
+
     await exec_sql(
         "UPDATE public.partner_invitations SET accepted_at = NOW() WHERE id = %s::uuid;",
         (row["id"],),
         fetch=False,
     )
-    await exec_sql(
+    partner_row = await exec_one(
         """
         UPDATE public.master_partners
         SET status = 'active',
@@ -509,9 +573,49 @@ async def accept_partner_invite(body: PartnerAcceptInviteRequest):
             owner_phone = COALESCE(NULLIF(%s, ''), owner_phone),
             primary_domain = COALESCE(NULLIF(%s, ''), primary_domain),
             updated_at = NOW()
-        WHERE id = %s::uuid;
+        WHERE id = %s::uuid
+        RETURNING owner_email, owner_name, primary_domain;
         """,
-        (body.owner_name or "", body.owner_phone or "", body.primary_domain or "", row["partner_id"]),
-        fetch=False,
+        (body.owner_name or "", body.owner_phone or "", clean_dom, row["partner_id"]),
     )
+    # Register primary_domain in partner_domains + institute_domains and provision user credentials if password provided
+    dom_to_bind = clean_dom or ((partner_row or {}).get("primary_domain") or "").strip().lower()
+    if dom_to_bind and "." in dom_to_bind:
+        vtok = f"shamiit-master-verify={secrets.token_hex(8)}"
+        await exec_sql(
+            """
+            INSERT INTO public.partner_domains (partner_id, domain, is_primary, is_active, enforce_https, verification_token)
+            VALUES (%s::uuid, %s, TRUE, TRUE, TRUE, %s)
+            ON CONFLICT (domain) DO UPDATE SET partner_id = EXCLUDED.partner_id, is_primary = TRUE, is_active = TRUE;
+            """,
+            (row["partner_id"], dom_to_bind, vtok),
+            fetch=False,
+        )
+        try:
+            await exec_sql(
+                """
+                INSERT INTO public.institute_domains (institute_id, domain, portal_type, is_primary, is_active, enforce_https, verification_token)
+                SELECT id, %s, 'partner', TRUE, TRUE, TRUE, %s FROM public.institutes WHERE id = %s::uuid
+                ON CONFLICT DO NOTHING;
+                """,
+                (dom_to_bind, vtok, row["partner_id"]),
+                fetch=False,
+            )
+        except Exception:
+            pass
+
+    inv_email = (row.get("email") or (partner_row or {}).get("owner_email") or "").strip().lower()
+    inv_name = (body.owner_name or row.get("full_name") or (partner_row or {}).get("owner_name") or "Partner Admin").strip()
+    if inv_email and body.password and len(body.password.strip()) >= 8:
+        pw = body.password.strip()
+        auth_uid = await ensure_gotrue_user(email=inv_email, password=pw, full_name=inv_name)
+        await exec_sql(
+            """
+            INSERT INTO public.master_users (employee_code, email, password_hash, full_name, role_id, auth_user_id, status)
+            VALUES (%s, %s, crypt(%s, gen_salt('bf')), %s, '10000000-0000-0000-0000-000000000002', %s::uuid, 'active')
+            ON CONFLICT DO NOTHING;
+            """,
+            (f"PRT-{secrets.randbelow(900) + 100}", inv_email, pw, inv_name, auth_uid),
+            fetch=False,
+        )
     return {"success": True, "message": "Partner activated successfully", "partner_id": row["partner_id"]}

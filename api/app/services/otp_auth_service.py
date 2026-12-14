@@ -284,7 +284,7 @@ async def verify_otp_challenge(
     if not matched:
         latest = await exec_one(
             """
-            SELECT expires_at
+            SELECT id::text, expires_at
             FROM public.platform_auth_otps
             WHERE scope = %s
               AND purpose = %s
@@ -295,15 +295,37 @@ async def verify_otp_challenge(
             """,
             (scope, purpose, email, list(allowed_statuses)),
         )
-        if latest and latest.get("expires_at") is not None:
-            exp_dt = latest["expires_at"]
-            if exp_dt.tzinfo is None:
-                exp_dt = exp_dt.replace(tzinfo=timezone.utc)
-            if datetime.now(timezone.utc) > exp_dt:
-                raise HTTPException(
-                    status_code=400,
-                    detail="This verification code has expired. Please click 'Resend OTP' to receive a fresh code.",
-                )
+        if latest:
+            try:
+                from app.cache.redis_client import get_redis
+                rc = get_redis()
+                if rc:
+                    akey = f"otp_fail:{latest['id']}"
+                    cnt = await rc.incr(akey)
+                    await rc.expire(akey, 900)
+                    if int(cnt) >= 5:
+                        await exec_sql(
+                            "UPDATE public.platform_auth_otps SET status = 'used', updated_at = NOW() WHERE id = %s::uuid;",
+                            (latest["id"],),
+                            fetch=False,
+                        )
+                        raise HTTPException(
+                            status_code=429,
+                            detail="Too many failed OTP attempts. Please request a fresh verification code.",
+                        )
+            except HTTPException:
+                raise
+            except Exception:
+                pass
+            if latest.get("expires_at") is not None:
+                exp_dt = latest["expires_at"]
+                if exp_dt.tzinfo is None:
+                    exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+                if datetime.now(timezone.utc) > exp_dt:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="This verification code has expired. Please click 'Resend OTP' to receive a fresh code.",
+                    )
         raise HTTPException(
             status_code=400,
             detail="The 6-digit OTP code entered is incorrect. Please check your email and try again.",

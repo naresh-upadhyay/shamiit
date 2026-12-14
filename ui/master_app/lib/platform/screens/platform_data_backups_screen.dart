@@ -325,7 +325,7 @@ class _PlatformDataBackupsScreenState
 
   void _exportCsv() {
     final buf = StringBuffer();
-    buf.writeln('EduSHAMIIT Platform Data, Storage, DR Backups & Isolation Export');
+    buf.writeln('SHAMIIT Platform Data, Storage, DR Backups & Isolation Export');
     buf.writeln('Total Storage Used MB,${_kpis['total_used_mb'] ?? 0}');
     buf.writeln('Total Quota MB,${_kpis['total_quota_mb'] ?? 0}');
     buf.writeln('RLS Coverage %,${_kpis['rls_coverage_pct'] ?? 100}');
@@ -345,7 +345,7 @@ class _PlatformDataBackupsScreenState
         '"${b['backup_code']}","${b['scope']}","${b['backup_type']}",${b['size_mb']},"${b['status']}","${b['checksum_sha256'] ?? ''}","${b['retention_until']}"',
       );
     }
-    downloadFile(buf.toString(), 'edushamiit_data_backup_governance.csv');
+    downloadFile(buf.toString(), 'shamiit_data_backup_governance.csv');
     showPlatformToast(context, 'Data & Backup governance CSV exported.');
   }
 

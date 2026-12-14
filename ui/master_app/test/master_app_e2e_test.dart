@@ -668,4 +668,9 @@ void main() {
     await tester.pump();
     expect(find.text('Send OTP to Email'), findsOneWidget);
   });
+
+  test('AppConfig branding uses SHAMIIT Cloud and native downloadFile is safe', () {
+    expect(AppConfig.appName, equals('SHAMIIT Cloud'));
+    expect(() => downloadFile('a,b\n1,2\n', 'test_export.csv'), returnsNormally);
+  });
 }

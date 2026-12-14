@@ -202,7 +202,7 @@ class _PlatformConfigScreenState extends ConsumerState<PlatformConfigScreen>
       'summary': _summary,
       'settings': _settings,
     });
-    downloadFile(snap, 'edushamiit_global_config_snapshot.json');
+    downloadFile(snap, 'shamiit_global_config_snapshot.json');
     showPlatformToast(context, 'Global configuration JSON exported.');
   }
 
@@ -408,14 +408,14 @@ class _PlatformConfigScreenState extends ConsumerState<PlatformConfigScreen>
                   children: [
                     _fieldBox(
                       label: 'Platform Name',
-                      initial: '${branding['platform_name'] ?? 'EduSHAMIIT Cloud'}',
+                      initial: '${branding['platform_name'] ?? 'SHAMIIT Cloud'}',
                       width: 260,
                       onChanged: (v) => branding['platform_name'] = v,
                     ),
                     _fieldBox(
                       label: 'Support Email',
                       initial:
-                          '${branding['support_email'] ?? 'support@edushamiit.com'}',
+                          '${branding['support_email'] ?? 'support@shamiit.com'}',
                       width: 260,
                       onChanged: (v) => branding['support_email'] = v,
                     ),
@@ -1027,7 +1027,7 @@ class _PlatformConfigScreenState extends ConsumerState<PlatformConfigScreen>
           PlatformSectionCard(
             title: 'Global Feature Flags & Capability Kill-Switches',
             subtitle:
-                'Instant fleet-wide capability toggles across all EduSHAMIIT tenant instances',
+                'Instant fleet-wide capability toggles across all SHAMIIT partner & tenant instances',
             trailing: [
               PlatformPageHeader.primaryButton(
                 onPressed:

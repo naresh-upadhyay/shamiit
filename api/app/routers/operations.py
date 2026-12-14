@@ -99,7 +99,7 @@ class ConfigUpdateRequest(BaseModel):
 
 # ---------------- Support Tickets ----------------
 @router.get("/tickets")
-async def list_tickets(status: Optional[str] = None, user: dict = Depends(get_current_user)):
+async def list_tickets(status: Optional[str] = None, user: dict = Depends(require_permission("master.tickets.manage"))):
     where = ""
     params: list = []
     if status and status.lower() != "all":
@@ -123,7 +123,7 @@ async def list_tickets(status: Optional[str] = None, user: dict = Depends(get_cu
 
 
 @router.post("/tickets")
-async def create_ticket(body: TicketCreateRequest, user: dict = Depends(get_current_user)):
+async def create_ticket(body: TicketCreateRequest, user: dict = Depends(require_permission("master.tickets.manage"))):
     tno = f"TKT-M-{1000 + secrets.randbelow(8999)}"
     row = await exec_one(
         """
@@ -137,7 +137,7 @@ async def create_ticket(body: TicketCreateRequest, user: dict = Depends(get_curr
 
 
 @router.get("/tickets/{ticket_id}/messages")
-async def get_ticket_messages(ticket_id: str, user: dict = Depends(get_current_user)):
+async def get_ticket_messages(ticket_id: str, user: dict = Depends(require_permission("master.tickets.manage"))):
     rows = await exec_sql(
         "SELECT id::text, sender_name, message_type, content, created_at FROM public.ticket_messages WHERE ticket_id = %s::uuid ORDER BY created_at ASC;",
         (ticket_id,),
@@ -146,7 +146,7 @@ async def get_ticket_messages(ticket_id: str, user: dict = Depends(get_current_u
 
 
 @router.post("/tickets/{ticket_id}/reply")
-async def reply_ticket(ticket_id: str, body: TicketReplyRequest, user: dict = Depends(get_current_user)):
+async def reply_ticket(ticket_id: str, body: TicketReplyRequest, user: dict = Depends(require_permission("master.tickets.manage"))):
     row = await exec_one(
         """
         INSERT INTO public.ticket_messages (ticket_id, sender_id, sender_name, message_type, content)
@@ -170,7 +170,7 @@ async def list_announcements(user: dict = Depends(get_current_user)):
 
 
 @router.post("/announcements")
-async def create_announcement(body: AnnouncementCreateRequest, user: dict = Depends(get_current_user)):
+async def create_announcement(body: AnnouncementCreateRequest, user: dict = Depends(require_permission("master.config.manage"))):
     row = await exec_one(
         """
         INSERT INTO public.platform_announcements (title, body, category, priority, status, published_at, created_by)
@@ -193,11 +193,12 @@ async def list_notifications(user: dict = Depends(get_current_user)):
 
 @router.post("/notifications/{notif_id}/read")
 async def mark_notification_read(notif_id: str, user: dict = Depends(get_current_user)):
-    await exec_sql(
-        "UPDATE public.notifications SET is_read = TRUE, updated_at = NOW() WHERE id = %s::uuid;",
-        (notif_id,),
-        fetch=False,
+    res = await exec_one(
+        "UPDATE public.notifications SET is_read = TRUE, updated_at = NOW() WHERE id = %s::uuid AND (user_id = %s::uuid OR user_id IS NULL) RETURNING id::text;",
+        (notif_id, user["id"]),
     )
+    if not res:
+        raise HTTPException(status_code=404, detail="Notification not found")
     return {"success": True}
 
 
@@ -223,7 +224,7 @@ async def set_role_permissions(role_id: str, body: RoleUpdatePermsRequest, user:
 
 
 @router.get("/users")
-async def list_company_users(user: dict = Depends(get_current_user)):
+async def list_company_users(user: dict = Depends(require_permission("master.roles.manage"))):
     rows = await exec_sql(
         """
         SELECT u.id::text, u.employee_code, u.email, u.full_name, u.department, u.designation,
@@ -257,7 +258,7 @@ async def create_company_user(body: CompanyUserCreateRequest, user: dict = Depen
 
 
 @router.get("/audit-logs")
-async def list_audit_logs(limit: int = Query(50, ge=1, le=200), user: dict = Depends(get_current_user)):
+async def list_audit_logs(limit: int = Query(50, ge=1, le=200), user: dict = Depends(require_permission("master.roles.manage"))):
     rows = await exec_sql(
         "SELECT id::text, actor_email, action, resource_type, resource_id, severity, ip_address, metadata, created_at FROM public.master_audit_logs ORDER BY created_at DESC LIMIT %s;",
         (limit,),
@@ -265,10 +266,26 @@ async def list_audit_logs(limit: int = Query(50, ge=1, le=200), user: dict = Dep
     return {"success": True, "data": rows}
 
 
-# ---------------- Encrypted Vault Secrets & Global Config ----------------
+# ---------------- Canonical Vault Secrets & Global Config ----------------
 @router.get("/vault")
 async def list_vault_secrets(user: dict = Depends(require_permission("master.vault.manage"))):
-    rows = await exec_sql("SELECT id::text, secret_name, secret_path, secret_type, environment, masked_preview, description, is_active, updated_at FROM public.encrypted_vault_secrets ORDER BY secret_name;")
+    rows = await exec_sql(
+        """
+        SELECT DISTINCT ON (secret_name)
+               id::text, secret_name, secret_path, secret_type, environment, masked_preview, description, is_active, updated_at
+        FROM (
+            SELECT id, secret_key_name AS secret_name, COALESCE(path, 'secret/data') AS secret_path,
+                   secret_type, environment,
+                   COALESCE(masked_preview, '••••••••') AS masked_preview,
+                   description, (LOWER(COALESCE(status, 'active')) = 'active') AS is_active, updated_at, 1 AS prio
+            FROM public.platform_vault_secrets
+            UNION ALL
+            SELECT id, secret_name, secret_path, secret_type, environment, masked_preview, description, is_active, updated_at, 2 AS prio
+            FROM public.encrypted_vault_secrets
+        ) combined
+        ORDER BY secret_name, prio ASC, updated_at DESC;
+        """
+    )
     return {"success": True, "data": rows}
 
 
@@ -276,20 +293,30 @@ async def list_vault_secrets(user: dict = Depends(require_permission("master.vau
 async def upsert_vault_secret(body: VaultSecretRequest, user: dict = Depends(require_permission("master.vault.manage"))):
     val = body.secret_value.strip()
     masked = f"{val[:4]}••••{val[-3:]}" if len(val) >= 8 else "••••••••"
-    key = settings.APP_SECRET_KEY[:32]
+    sname = body.secret_name.strip()
+    enc_key = (settings.SUPABASE_JWT_SECRET or settings.JWT_SECRET or settings.APP_SECRET_KEY)[:64]
     row = await exec_one(
         """
-        INSERT INTO public.encrypted_vault_secrets (secret_name, secret_path, secret_type, environment, encrypted_value, masked_preview, description, created_by)
-        VALUES (%s, %s, %s, %s, pgp_sym_encrypt(%s, %s), %s, %s, %s::uuid)
-        ON CONFLICT (secret_name) DO UPDATE SET
+        INSERT INTO public.platform_vault_secrets (
+            secret_key_name, path, secret_type, environment, encrypted_value, masked_preview, description, status, scope, version, updated_by, updated_at
+        )
+        VALUES (%s, %s, %s, %s, pgp_sym_encrypt(%s, %s), %s, %s, 'Active', 'global', 1, %s::uuid, NOW())
+        ON CONFLICT (secret_key_name, scope, COALESCE(user_id, '00000000-0000-0000-0000-000000000000'::uuid)) DO UPDATE SET
             encrypted_value = pgp_sym_encrypt(%s, %s),
             masked_preview = EXCLUDED.masked_preview,
             description = EXCLUDED.description,
+            status = 'Active',
+            version = public.platform_vault_secrets.version + 1,
             updated_at = NOW()
-        RETURNING id::text, secret_name, secret_path, secret_type, environment, masked_preview;
+        RETURNING id::text, secret_key_name AS secret_name, path AS secret_path, secret_type, environment, masked_preview;
         """,
-        (body.secret_name.strip(), body.secret_path, body.secret_type, body.environment, val, key, masked, body.description, user["id"], val, key),
+        (sname, body.secret_path, body.secret_type.lower().replace(" ", "_"), body.environment.lower(), val, enc_key, masked, body.description, user["id"], val, enc_key),
     )
+    try:
+        from app.services.supabase_client import load_active_vault_secrets_sync
+        load_active_vault_secrets_sync()
+    except Exception:
+        pass
     return {"success": True, "data": row}
 
 
@@ -428,7 +455,7 @@ async def submit_public_contact(body: PublicContactRequest):
 
 
 @router.get("/contact-queries")
-async def list_contact_queries(user: dict = Depends(get_current_user)):
+async def list_contact_queries(user: dict = Depends(require_permission("master.tickets.manage"))):
     rows = await exec_sql(
         """
         SELECT id::text, reference_number, full_name, email, mobile_number AS phone,
@@ -470,11 +497,32 @@ async def public_live_chat(body: PublicLiveChatRequest):
         (cid, hq_id, body.visitor_name, body.message.strip()),
         fetch=False,
     )
-    ai_reply = (
-        f"Thanks for reaching out to SHAMIIT, {body.visitor_name}! "
-        "We offer Starter, Growth, and Enterprise Partner licenses for deploying multi-tenant EduSHAMIIT ecosystems. "
-        "Leave your work email or visit our Partner Onboarding form and our team will reach out shortly."
+    plans = await exec_sql(
+        "SELECT name, monthly_fee, max_institutes FROM public.partner_plans WHERE is_active = TRUE ORDER BY monthly_fee ASC LIMIT 5;"
     )
+    plan_summary = ", ".join(f"{p['name']} (INR {p['monthly_fee']}/mo, up to {p['max_institutes']} orgs)" for p in plans)
+    ai_reply = None
+    if settings.OPENAI_API_KEY and settings.OPENAI_API_KEY.startswith("sk-"):
+        try:
+            from openai import AsyncOpenAI
+            oai = AsyncOpenAI(api_key=settings.OPENAI_API_KEY)
+            resp = await oai.chat.completions.create(
+                model="gpt-4o-mini",
+                messages=[
+                    {"role": "system", "content": f"You are Shami Assistant on SHAMIIT Master Cloud (shamiit.com). Active Partner Plans: {plan_summary or 'Starter, Growth, Enterprise'}."},
+                    {"role": "user", "content": f"{body.visitor_name}: {body.message}"},
+                ],
+                max_tokens=240,
+            )
+            ai_reply = (resp.choices[0].message.content or "").strip() or None
+        except Exception:
+            ai_reply = None
+    if not ai_reply:
+        ai_reply = (
+            f"Thanks for reaching out to SHAMIIT, {body.visitor_name}! "
+            f"Our active B2B Partner licensing tiers are: {plan_summary or 'Starter, Growth & Enterprise Alliance'}. "
+            "Share your work email or complete Partner Onboarding and a success engineer will assist you shortly."
+        )
     msg = await exec_one(
         "INSERT INTO public.live_chat_messages (conversation_id, institute_id, sender_type, sender_name, body_text) VALUES (%s::uuid, %s::uuid, 'ai', 'Shami AI Concierge', %s) RETURNING id::text, body_text AS content, created_at;",
         (cid, hq_id, ai_reply),

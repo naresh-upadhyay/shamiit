@@ -383,7 +383,7 @@ async def generate_livekit_token(
 
     is_recording = False
     try:
-        livekit_url = os.environ.get("LIVEKIT_URL", "http://livekit:7880")
+        livekit_url = os.environ.get("LIVEKIT_URL", "http://master-livekit:7880")
         admin_claims = {
             "iss": api_key,
             "sub": "admin_backend",
@@ -898,7 +898,7 @@ async def start_live_class(
     )
 
     # 2. Pre-create LiveKit room
-    livekit_url = os.environ.get("LIVEKIT_URL", "http://livekit:7880")
+    livekit_url = os.environ.get("LIVEKIT_URL", "http://master-livekit:7880")
     api_key = os.environ.get("LIVEKIT_API_KEY", "devkey")
     api_secret = os.environ.get("LIVEKIT_API_SECRET", "secretkey_edushamiit_livekit_2026_secure")
     now = int(time.time())
@@ -926,7 +926,7 @@ async def start_live_class(
 
 async def _count_livekit_other_participants(room_name: str, exclude_user_id: Optional[str] = None) -> int:
     """Count non-egress active WebRTC participants currently connected in the LiveKit room."""
-    livekit_url = os.environ.get("LIVEKIT_URL", "http://livekit:7880")
+    livekit_url = os.environ.get("LIVEKIT_URL", "http://master-livekit:7880")
     api_key = os.environ.get("LIVEKIT_API_KEY", "devkey")
     api_secret = os.environ.get("LIVEKIT_API_SECRET", "secretkey_edushamiit_livekit_2026_secure")
     now = int(time.time())
@@ -1828,6 +1828,58 @@ async def stream_recording(
             },
         )
 
+    # Fast direct MinIO S3 Byte-Range streaming before Supabase/external fallback
+    if minio_client.s3:
+        s3_keys = []
+        raw_sk = (rec.get("storage_key") or "").strip().lstrip("/")
+        if raw_sk:
+            s3_keys.append(raw_sk)
+        if rec.get("id"):
+            s3_keys.append(f"{rec['id']}.mp4")
+        if rec.get("live_class_id"):
+            s3_keys.append(f"{rec['live_class_id']}.mp4")
+        for sk in s3_keys:
+            try:
+                head = minio_client.s3.head_object(Bucket=minio_client.bucket_name, Key=sk)
+                total_len = int(head.get("ContentLength") or 0)
+                if total_len > 0:
+                    range_hdr = request.headers.get("range")
+                    if range_hdr:
+                        m_rng = re.match(r"bytes=(\d+)-(\d*)", range_hdr.strip())
+                        if m_rng:
+                            r_start = int(m_rng.group(1))
+                            r_end = int(m_rng.group(2)) if m_rng.group(2) else min(r_start + (2 * 1024 * 1024) - 1, total_len - 1)
+                            r_end = min(r_end, total_len - 1)
+                            if r_start >= total_len or r_start > r_end:
+                                return Response(status_code=416, headers={"Content-Range": f"bytes */{total_len}"})
+                            obj = minio_client.s3.get_object(Bucket=minio_client.bucket_name, Key=sk, Range=f"bytes={r_start}-{r_end}")
+                            c_len = r_end - r_start + 1
+                            return StreamingResponse(
+                                obj["Body"].iter_chunks(chunk_size=262144),
+                                status_code=206,
+                                media_type=mime,
+                                headers={
+                                    "Content-Range": f"bytes {r_start}-{r_end}/{total_len}",
+                                    "Accept-Ranges": "bytes",
+                                    "Content-Length": str(c_len),
+                                    "Access-Control-Expose-Headers": "Content-Range, Accept-Ranges, Content-Length",
+                                    "Cache-Control": "no-cache",
+                                },
+                            )
+                    obj = minio_client.s3.get_object(Bucket=minio_client.bucket_name, Key=sk)
+                    return StreamingResponse(
+                        obj["Body"].iter_chunks(chunk_size=524288),
+                        status_code=200,
+                        media_type=mime,
+                        headers={
+                            "Accept-Ranges": "bytes",
+                            "Content-Length": str(total_len),
+                            "Access-Control-Expose-Headers": "Content-Range, Accept-Ranges, Content-Length",
+                        },
+                    )
+            except Exception:
+                continue
+
     # Proxy from storage service or redirect if external URL
     for target_url in _resolve_storage_candidate_urls(rec):
         if target_url.startswith("http") and "storage" in target_url:
@@ -2479,7 +2531,7 @@ async def leave_live_class_participant(
 # ============================================================================
 
 async def initiate_room_egress(room_name: str):
-    livekit_url = os.environ.get("LIVEKIT_URL", "http://livekit:7880")
+    livekit_url = os.environ.get("LIVEKIT_URL", "http://master-livekit:7880")
     api_key = os.environ.get("LIVEKIT_API_KEY", "devkey")
     api_secret = os.environ.get("LIVEKIT_API_SECRET", "secretkey_edushamiit_livekit_2026_secure")
 
@@ -2539,7 +2591,7 @@ async def cleanup_room_egress_and_delete(
     create_recording: bool = True,
     delete_room: bool = True,
 ):
-    livekit_url = os.environ.get("LIVEKIT_URL", "http://livekit:7880")
+    livekit_url = os.environ.get("LIVEKIT_URL", "http://master-livekit:7880")
     api_key = os.environ.get("LIVEKIT_API_KEY", "devkey")
     api_secret = os.environ.get("LIVEKIT_API_SECRET", "secretkey_edushamiit_livekit_2026_secure")
     

@@ -105,9 +105,23 @@ async def change_password(body: PasswordChangeRequest, user: dict = Depends(get_
         (body.new_password, user["id"]),
         fetch=False,
     )
-    u_row = await exec_one("SELECT auth_user_id::text FROM public.master_users WHERE id = %s::uuid;", (user["id"],))
-    if u_row and u_row.get("auth_user_id"):
-        await gotrue_update_password(u_row["auth_user_id"], body.new_password)
+    u_row = await exec_one(
+        """
+        SELECT COALESCE(u.auth_user_id, au.id)::text AS auth_uid, u.auth_user_id IS NULL AS needs_backfill
+        FROM public.master_users u
+        LEFT JOIN auth.users au ON LOWER(au.email) = LOWER(u.email) AND au.deleted_at IS NULL
+        WHERE u.id = %s::uuid;
+        """,
+        (user["id"],),
+    )
+    if u_row and u_row.get("auth_uid"):
+        await gotrue_update_password(u_row["auth_uid"], body.new_password)
+        if u_row.get("needs_backfill"):
+            await exec_sql(
+                "UPDATE public.master_users SET auth_user_id = %s::uuid WHERE id = %s::uuid;",
+                (u_row["auth_uid"], user["id"]),
+                fetch=False,
+            )
     await record_audit_log(
         actor_id=user["id"],
         actor_email=user["email"],

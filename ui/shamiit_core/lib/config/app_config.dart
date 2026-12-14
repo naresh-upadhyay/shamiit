@@ -11,8 +11,8 @@ class AppConfig {
   static String defaultTimezone = '(UTC+05:30) Asia/Kolkata';
   static String dateFormat = 'May 24, 2025 (MMM DD, YYYY)';
   static String timeFormat = '12 Hour (hh:mm AM/PM)';
-  static String footerDesc = 'An all-in-one institute management system designed to simplify administration, improve communication and enhance overall efficiency.';
-  static String footerCopyright = '© 2026 EduSHAMIIT. All rights reserved.';
+  static String footerDesc = 'A multi-tenant enterprise control plane designed to orchestrate partner organizations, custom domains, billing, and corporate operations.';
+  static String footerCopyright = '© 2026 SHAMIIT. All rights reserved.';
   static List<FooterLink> footerQuickLinks = [
     FooterLink(label: 'Home', url: '/'),
     FooterLink(label: 'Features', url: '/#features'),
@@ -25,12 +25,12 @@ class AppConfig {
     FooterLink(label: 'Help Center', url: '/help-center'),
   ];
   static List<FooterLink> footerModules = [
-    FooterLink(label: 'Student Management', url: '/'),
-    FooterLink(label: 'Attendance Management', url: '/'),
-    FooterLink(label: 'Examination Management', url: '/'),
-    FooterLink(label: 'Fee Management', url: '/'),
-    FooterLink(label: 'Transport Management', url: '/'),
-    FooterLink(label: 'Library Management', url: '/'),
+    FooterLink(label: 'Partner Directory', url: '/platform/institutes'),
+    FooterLink(label: 'Custom Domains & SSL', url: '/platform/domains'),
+    FooterLink(label: 'HR & Payroll Suite', url: '/platform/hr/payroll'),
+    FooterLink(label: 'SaaS Billing & Plans', url: '/platform/subscriptions'),
+    FooterLink(label: 'Infrastructure Monitor', url: '/platform/infra-monitor'),
+    FooterLink(label: 'Compliance & Vault', url: '/platform/compliance'),
   ];
   static List<FooterLink> footerSupport = [
     FooterLink(label: 'Help Center', url: '/help-center'),
@@ -42,7 +42,7 @@ class AppConfig {
   static List<FooterSocialLink> footerSocialLinks = [
     FooterSocialLink(platform: 'facebook', url: 'https://facebook.com'),
     FooterSocialLink(platform: 'instagram', url: 'https://instagram.com'),
-    FooterSocialLink(platform: 'email', url: 'mailto:support@instituteerp.com'),
+    FooterSocialLink(platform: 'email', url: 'mailto:support@shamiit.com'),
     FooterSocialLink(platform: 'youtube', url: 'https://youtube.com'),
   ];
 
@@ -158,8 +158,8 @@ class AppConfig {
 
   static Future<void> _resolveLocalSupabaseUrl({String? hostOverride}) async {
     final targetHost = hostOverride ?? _host;
-    final kongUrl = 'http://$targetHost:8000';
-    final gatewayUrl = 'http://$targetHost:8082';
+    final kongUrl = 'http://$targetHost:56321';
+    final gatewayUrl = 'http://$targetHost:9080';
     final results = await Future.wait([
       probeLocalServer(kongUrl, timeout: const Duration(milliseconds: 1200)),
       probeLocalServer(gatewayUrl, timeout: const Duration(milliseconds: 1200)),
@@ -171,7 +171,7 @@ class AppConfig {
     } else if (gatewayReachable) {
       _runtimeLocalSupabaseUrl = gatewayUrl;
     } else {
-      _runtimeLocalSupabaseUrl = kongUrl;
+      _runtimeLocalSupabaseUrl = gatewayUrl;
     }
   }
 
@@ -256,7 +256,7 @@ class AppConfig {
     if (_isProduction) {
       return _productionApiUrl.replaceAll(RegExp(r'/+$'), '');
     }
-    return 'http://$_host:8082';
+    return 'http://$_host:9080';
   }
 
   /// API base URL with /api prefix
@@ -275,14 +275,16 @@ class AppConfig {
     if (_isProduction) {
       return _productionSupabaseUrl.replaceAll(RegExp(r'/+$'), '');
     }
-    return _runtimeLocalSupabaseUrl ?? 'http://$_host:8000';
+    return _runtimeLocalSupabaseUrl ?? 'http://$_host:56321';
   }
 
-  /// Resolves LiveKit SFU WebSocket URL dynamically for live classes and proctoring.
+  /// Resolves LiveKit SFU WebSocket URL dynamically for live meetings and webinars.
   static String resolveSfuUrl(String? rawSfuUrl) {
     String sfuUrl = (rawSfuUrl ?? '').trim();
     if (sfuUrl.contains('//livekit:')) {
       sfuUrl = sfuUrl.replaceAll('//livekit:', '//localhost:');
+    } else if (sfuUrl.contains('//master-livekit:')) {
+      sfuUrl = sfuUrl.replaceAll('//master-livekit:', '//localhost:');
     }
 
     if (_isProduction) {
@@ -295,10 +297,10 @@ class AppConfig {
         final uri = Uri.parse(sfuUrl);
         final internalHosts = [
           'livekit',
+          'master-livekit',
           'localhost',
           '127.0.0.1',
           '10.0.2.2',
-          'eduapi.shamiit.com',
         ];
         if (internalHosts.contains(uri.host)) {
           return _replaceWithProdHost(uri, prodUri, wsScheme);
@@ -306,23 +308,23 @@ class AppConfig {
       } catch (_) {}
     } else {
       if (sfuUrl.isEmpty) {
-        return 'ws://$_host:8082';
+        return 'ws://$_host:9080';
       }
       try {
         final uri = Uri.parse(sfuUrl);
         final localTargets = [
           'livekit',
+          'master-livekit',
           'localhost',
           '127.0.0.1',
           '10.0.2.2',
-          'eduapi.shamiit.com',
         ];
-        if (localTargets.contains(uri.host) || uri.port == 7880) {
+        if (localTargets.contains(uri.host) || uri.port == 7880 || uri.port == 7980) {
           return uri
               .replace(
                 scheme: 'ws',
                 host: _host,
-                port: 8082,
+                port: 9080,
               )
               .toString();
         }
@@ -352,11 +354,11 @@ class AppConfig {
         } else if (_isProduction) {
           final internalHosts = [
             'kong',
+            'master-kong',
             'supabase-kong',
             '127.0.0.1',
             'localhost',
             '10.0.2.2',
-            'eduapi.shamiit.com'
           ];
           if (internalHosts.contains(uri.host)) {
             final prodUri = Uri.parse(_productionApiUrl);
@@ -367,15 +369,16 @@ class AppConfig {
         } else {
           final internalHosts = [
             'kong',
+            'master-kong',
             'supabase-kong',
             '127.0.0.1',
             'localhost',
             '10.0.2.2'
           ];
           if (internalHosts.contains(uri.host)) {
-            int targetPort = 8082; // Default to local Nginx gateway
+            int targetPort = 9080; // Default to local Nginx gateway
             if (uri.path.contains('/storage/v1/')) {
-              targetPort = 8082; // Route storage requests through Nginx to prevent CORS issues
+              targetPort = 9080; // Route storage requests through Nginx to prevent CORS issues
             } else if (uri.port != 0 && uri.port != 80 && uri.port != 443) {
               targetPort = uri.port;
             }
@@ -421,7 +424,7 @@ class AppConfig {
   }
 
   // ─── Global Constants ────────────────────────────────────────────────────
-  static const String appName = 'EduSHAMIIT AI';
+  static const String appName = 'SHAMIIT Cloud';
   static const String appVersion = '1.0.0';
   static const String aiAssistantName = 'Shami';
 

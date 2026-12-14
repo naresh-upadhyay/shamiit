@@ -180,71 +180,121 @@ class _PlatformSubscriptionsScreenState
         builder: (ctx, setS) => AlertDialog(
           insetPadding: const ResponsiveInsetPadding(maxWidth: 580),
           title: Text(isEdit ? 'Edit Plan • ${existing['name']}' : 'Create SaaS Subscription Plan', style: GoogleFonts.outfit(fontWeight: FontWeight.w700)),
-          content: SizedBox(
-            width: 580,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(children: [
-                    Expanded(child: TextField(controller: nameCtrl, decoration: complianceInputDecoration(ctx, 'Plan Name *'))),
-                    const SizedBox(width: 10),
-                    Expanded(child: TextField(controller: codeCtrl, enabled: !isEdit, decoration: complianceInputDecoration(ctx, 'Slug Code *'))),
-                    const SizedBox(width: 10),
-                    SizedBox(
-                      width: 130,
-                      child: AppSearchableDropdown<String>(
-                        label: 'Type',
-                        value: planType,
-                        items: const ['erp', 'mail'],
-                        itemLabel: (v) => v.toUpperCase(),
-                        compact: false,
-                        pinAllOption: false,
-                        onChanged: (v) => setS(() => planType = v ?? planType),
-                      ),
-                    ),
-                  ]),
-                  const SizedBox(height: 10),
-                  Row(children: [
-                    Expanded(flex: 2, child: TextField(controller: descCtrl, decoration: complianceInputDecoration(ctx, 'Value Proposition Description'))),
-                    const SizedBox(width: 10),
-                    Expanded(child: TextField(controller: offerCtrl, decoration: complianceInputDecoration(ctx, 'Offer Ribbon (e.g. Save 17%)'))),
-                  ]),
-                  const SizedBox(height: 10),
-                  Row(children: [
-                    Expanded(child: TextField(controller: moCtrl, keyboardType: TextInputType.number, decoration: complianceInputDecoration(ctx, 'Monthly INR *'))),
-                    const SizedBox(width: 10),
-                    Expanded(child: TextField(controller: yrCtrl, keyboardType: TextInputType.number, decoration: complianceInputDecoration(ctx, 'Yearly INR *'))),
-                    const SizedBox(width: 10),
-                    Expanded(child: TextField(controller: trialCtrl, keyboardType: TextInputType.number, decoration: complianceInputDecoration(ctx, 'Trial Days'))),
-                    const SizedBox(width: 10),
-                    Expanded(child: TextField(controller: graceCtrl, keyboardType: TextInputType.number, decoration: complianceInputDecoration(ctx, 'Grace Days'))),
-                  ]),
-                  const SizedBox(height: 10),
-                  Row(children: [
-                    Expanded(child: TextField(controller: stuCtrl, keyboardType: TextInputType.number, decoration: complianceInputDecoration(ctx, 'Max Students'))),
-                    const SizedBox(width: 10),
-                    Expanded(child: TextField(controller: teaCtrl, keyboardType: TextInputType.number, decoration: complianceInputDecoration(ctx, 'Max Teachers'))),
-                    const SizedBox(width: 10),
-                    Expanded(child: TextField(controller: stoCtrl, keyboardType: TextInputType.number, decoration: complianceInputDecoration(ctx, 'Storage MB'))),
-                  ]),
-                  const SizedBox(height: 12),
-                  Text('Included Platform Modules & Entitlements', style: GoogleFonts.dmSans(fontWeight: FontWeight.w700, fontSize: 12.5)),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: _featuresCatalog.where((f) => f['value_type'] == 'boolean').map((f) {
-                      final fk = f['feature_key'].toString();
-                      return FilterChip(
-                        label: Text('${f['feature_name']}', style: GoogleFonts.dmSans(fontSize: 11.5)),
-                        selected: enabledFeatures.contains(fk),
-                        onSelected: (v) => setS(() => v ? enabledFeatures.add(fk) : enabledFeatures.remove(fk)),
-                      );
-                    }).toList(),
-                  ),
-                ],
+          content: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 580),
+            child: SizedBox(
+              width: double.maxFinite,
+              child: SingleChildScrollView(
+                child: LayoutBuilder(
+                  builder: (ctx, constraints) {
+                    final narrow = constraints.maxWidth < 460;
+                    return Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (narrow) ...[
+                          TextField(controller: nameCtrl, decoration: complianceInputDecoration(ctx, 'Plan Name *')),
+                          const SizedBox(height: 10),
+                          TextField(controller: codeCtrl, enabled: !isEdit, decoration: complianceInputDecoration(ctx, 'Slug Code *')),
+                          const SizedBox(height: 10),
+                          AppSearchableDropdown<String>(
+                            label: 'Type',
+                            value: planType,
+                            items: const ['erp', 'mail'],
+                            itemLabel: (v) => v.toUpperCase(),
+                            compact: false,
+                            pinAllOption: false,
+                            onChanged: (v) => setS(() => planType = v ?? planType),
+                          ),
+                        ] else
+                          Row(children: [
+                            Expanded(child: TextField(controller: nameCtrl, decoration: complianceInputDecoration(ctx, 'Plan Name *'))),
+                            const SizedBox(width: 10),
+                            Expanded(child: TextField(controller: codeCtrl, enabled: !isEdit, decoration: complianceInputDecoration(ctx, 'Slug Code *'))),
+                            const SizedBox(width: 10),
+                            SizedBox(
+                              width: 130,
+                              child: AppSearchableDropdown<String>(
+                                label: 'Type',
+                                value: planType,
+                                items: const ['erp', 'mail'],
+                                itemLabel: (v) => v.toUpperCase(),
+                                compact: false,
+                                pinAllOption: false,
+                                onChanged: (v) => setS(() => planType = v ?? planType),
+                              ),
+                            ),
+                          ]),
+                        const SizedBox(height: 10),
+                        if (narrow) ...[
+                          TextField(controller: descCtrl, decoration: complianceInputDecoration(ctx, 'Value Proposition Description')),
+                          const SizedBox(height: 10),
+                          TextField(controller: offerCtrl, decoration: complianceInputDecoration(ctx, 'Offer Ribbon (e.g. Save 17%)')),
+                        ] else
+                          Row(children: [
+                            Expanded(flex: 2, child: TextField(controller: descCtrl, decoration: complianceInputDecoration(ctx, 'Value Proposition Description'))),
+                            const SizedBox(width: 10),
+                            Expanded(child: TextField(controller: offerCtrl, decoration: complianceInputDecoration(ctx, 'Offer Ribbon (e.g. Save 17%)'))),
+                          ]),
+                        const SizedBox(height: 10),
+                        if (narrow) ...[
+                          Row(children: [
+                            Expanded(child: TextField(controller: moCtrl, keyboardType: TextInputType.number, decoration: complianceInputDecoration(ctx, 'Monthly INR *'))),
+                            const SizedBox(width: 10),
+                            Expanded(child: TextField(controller: yrCtrl, keyboardType: TextInputType.number, decoration: complianceInputDecoration(ctx, 'Yearly INR *'))),
+                          ]),
+                          const SizedBox(height: 10),
+                          Row(children: [
+                            Expanded(child: TextField(controller: trialCtrl, keyboardType: TextInputType.number, decoration: complianceInputDecoration(ctx, 'Trial Days'))),
+                            const SizedBox(width: 10),
+                            Expanded(child: TextField(controller: graceCtrl, keyboardType: TextInputType.number, decoration: complianceInputDecoration(ctx, 'Grace Days'))),
+                          ]),
+                        ] else
+                          Row(children: [
+                            Expanded(child: TextField(controller: moCtrl, keyboardType: TextInputType.number, decoration: complianceInputDecoration(ctx, 'Monthly INR *'))),
+                            const SizedBox(width: 10),
+                            Expanded(child: TextField(controller: yrCtrl, keyboardType: TextInputType.number, decoration: complianceInputDecoration(ctx, 'Yearly INR *'))),
+                            const SizedBox(width: 10),
+                            Expanded(child: TextField(controller: trialCtrl, keyboardType: TextInputType.number, decoration: complianceInputDecoration(ctx, 'Trial Days'))),
+                            const SizedBox(width: 10),
+                            Expanded(child: TextField(controller: graceCtrl, keyboardType: TextInputType.number, decoration: complianceInputDecoration(ctx, 'Grace Days'))),
+                          ]),
+                        const SizedBox(height: 10),
+                        if (narrow) ...[
+                          TextField(controller: stuCtrl, keyboardType: TextInputType.number, decoration: complianceInputDecoration(ctx, 'Max End-User Seats')),
+                          const SizedBox(height: 10),
+                          Row(children: [
+                            Expanded(child: TextField(controller: teaCtrl, keyboardType: TextInputType.number, decoration: complianceInputDecoration(ctx, 'Max Staff / Admins'))),
+                            const SizedBox(width: 10),
+                            Expanded(child: TextField(controller: stoCtrl, keyboardType: TextInputType.number, decoration: complianceInputDecoration(ctx, 'Storage MB'))),
+                          ]),
+                        ] else
+                          Row(children: [
+                            Expanded(child: TextField(controller: stuCtrl, keyboardType: TextInputType.number, decoration: complianceInputDecoration(ctx, 'Max End-User Seats'))),
+                            const SizedBox(width: 10),
+                            Expanded(child: TextField(controller: teaCtrl, keyboardType: TextInputType.number, decoration: complianceInputDecoration(ctx, 'Max Staff / Admins'))),
+                            const SizedBox(width: 10),
+                            Expanded(child: TextField(controller: stoCtrl, keyboardType: TextInputType.number, decoration: complianceInputDecoration(ctx, 'Storage MB'))),
+                          ]),
+                        const SizedBox(height: 12),
+                        Text('Included Platform Modules & Entitlements', style: GoogleFonts.dmSans(fontWeight: FontWeight.w700, fontSize: 12.5)),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: _featuresCatalog.where((f) => f['value_type'] == 'boolean').map((f) {
+                            final fk = f['feature_key'].toString();
+                            return FilterChip(
+                              label: Text('${f['feature_name']}', style: GoogleFonts.dmSans(fontSize: 11.5)),
+                              selected: enabledFeatures.contains(fk),
+                              onSelected: (v) => setS(() => v ? enabledFeatures.add(fk) : enabledFeatures.remove(fk)),
+                            );
+                          }).toList(),
+                        ),
+                      ],
+                    );
+                  },
+                ),
               ),
             ),
           ),

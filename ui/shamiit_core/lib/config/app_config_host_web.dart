@@ -43,7 +43,7 @@ Future<bool> probeEduShamiitGateway(
     final body = jsonDecode(res.body);
     return body is Map &&
         body['status']?.toString().toLowerCase() == 'healthy' &&
-        res.body.toLowerCase().contains('edushamiit');
+        res.body.toLowerCase().contains('shamiit');
   } catch (_) {
     return false;
   }

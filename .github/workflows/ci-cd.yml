@@ -51,26 +51,27 @@ jobs:
           cache: "pip"
           cache-dependency-path: api/requirements.txt
 
-      - name: Install & compile backend sources
+      - name: Install, compile & run Master pytest suite
         run: |
           python -m pip install --upgrade pip
-          pip install -r api/requirements.txt
+          pip install -r api/requirements.txt pytest httpx
           python -m compileall -q api/app api/tests database/run_migrations.py
 
-      - name: Build immutable master-api image on GitHub Runner
+      - name: Build immutable master-api image & run E2E pytest inside container
         run: |
           docker build -t shamiit-master-api:latest ./api
-          docker run --rm -e TESTING=1 shamiit-master-api:latest python -c "import app.main; print('APP_IMPORT_OK')"
+          docker run --rm -e TESTING=1 shamiit-master-api:latest sh -c "python -c 'import app.main; print(\"APP_IMPORT_OK\")' && pip install -q pytest httpx && pytest tests/test_master_e2e.py -v"
           docker save shamiit-master-api:latest | gzip > master-api-image.tar.gz
           ls -lh master-api-image.tar.gz
 
       - name: Package lightweight infra manifests
         run: |
-          mkdir -p infra_pkg/volumes infra_pkg/nginx infra_pkg/database infra_pkg/scripts
+          mkdir -p infra_pkg/volumes infra_pkg/nginx infra_pkg/database infra_pkg/scripts infra_pkg/livekit
           cp docker-compose.yml .env.example infra_pkg/
           cp -r nginx/* infra_pkg/nginx/
           cp -r database/* infra_pkg/database/
           cp -r scripts/* infra_pkg/scripts/
+          cp -r livekit/* infra_pkg/livekit/
           cp -r volumes/db volumes/api infra_pkg/volumes/
           tar -czf infra-manifests.tar.gz -C infra_pkg .
           ls -lh infra-manifests.tar.gz
@@ -180,7 +181,8 @@ jobs:
             echo "Waiting to retry ssh-keyscan ($attempt/3)..."
             sleep 2
           done
-          SSH_OPTS="-4 -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=no -o ServerAliveInterval=15"
+          test -s ~/.ssh/known_hosts || { echo "ssh-keyscan failed to obtain host key"; exit 1; }
+          SSH_OPTS="-4 -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=yes -o ServerAliveInterval=15"
 
           run_ssh_retry() {
             local desc="$1"
@@ -202,7 +204,7 @@ jobs:
           run_ssh_retry "Preparing VPS directory & pre-deploy rollback snapshot" \
             ssh $SSH_OPTS "root@$TARGET_HOST" '
               set -e
-              mkdir -p /root/shamiit-master/.prev_cfg /root/shamiit-master/volumes/web /root/shamiit-master/volumes/uploads /root/shamiit-master/volumes/snippets /root/shamiit-master/volumes/functions
+              mkdir -p /root/shamiit-master/.prev_cfg /root/shamiit-master/volumes/web /root/shamiit-master/volumes/uploads /root/shamiit-master/volumes/assets/nginx_domains /root/shamiit-master/volumes/snippets /root/shamiit-master/volumes/functions
               if [ -f /root/shamiit-master/docker-compose.yml ]; then
                 cp /root/shamiit-master/docker-compose.yml /root/shamiit-master/.prev_cfg/docker-compose.yml
               fi
@@ -268,8 +270,13 @@ jobs:
         run: |
           set -e
           mkdir -p ~/.ssh
-          ssh-keyscan -T 15 -t ed25519 -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
-          ssh -o BatchMode=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=accept-new "root@$VPS_HOST" '
+          for attempt in 1 2 3 4 5 6; do
+            ssh-keyscan -T 15 -t ed25519 -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
+            if [ -s ~/.ssh/known_hosts ]; then break; fi
+            sleep 4
+          done
+          test -s ~/.ssh/known_hosts || { echo "ssh-keyscan failed to obtain host key"; exit 1; }
+          ssh -o BatchMode=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=yes "root@$VPS_HOST" '
             set -e
             cd /root/shamiit-master
             if ! docker image inspect shamiit-master-api:previous >/dev/null 2>&1; then
@@ -325,10 +332,8 @@ jobs:
             if [ -s ~/.ssh/known_hosts ]; then break; fi
             sleep 4
           done
-          if [ ! -s ~/.ssh/known_hosts ]; then
-            echo "::warning::ssh-keyscan failed to populate known_hosts after 6 attempts; falling back to StrictHostKeyChecking=no"
-          fi
-          SSH_OPTS="-4 -o BatchMode=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=no -o ServerAliveInterval=15"
+          test -s ~/.ssh/known_hosts || { echo "ssh-keyscan failed to obtain host key"; exit 1; }
+          SSH_OPTS="-4 -o BatchMode=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=yes -o ServerAliveInterval=15"
           ls -lh master-web-dist.tar.gz
           test -s master-web-dist.tar.gz
 
@@ -339,18 +344,14 @@ jobs:
               set -e
               cd /root/shamiit-master/volumes
               rm -rf web_next
-              mkdir -p web_next web web_previous
+              mkdir -p web_next
               tar -xzf - -C web_next
               test -s web_next/index.html
               test -s web_next/main.dart.js
               test -s web_next/flutter_bootstrap.js
-              if [ -f web/index.html ]; then
-                rm -rf web_previous/*
-                cp -a web/. web_previous/
-              fi
-              rm -rf web/*
-              cp -a web_next/. web/
-              rm -rf web_next
+              rm -rf web_previous
+              if [ -d web ]; then mv web web_previous; fi
+              mv web_next web
               cd /root/shamiit-master
               docker compose up -d --force-recreate --no-deps master-nginx
             ' >ui_swap.log 2>&1; then
@@ -427,16 +428,22 @@ jobs:
         run: |
           set -e
           mkdir -p ~/.ssh
-          ssh-keyscan -T 15 -t ed25519 -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
-          ssh -o BatchMode=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=accept-new "root@$VPS_HOST" '
+          for attempt in 1 2 3 4 5 6; do
+            ssh-keyscan -T 15 -t ed25519 -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
+            if [ -s ~/.ssh/known_hosts ]; then break; fi
+            sleep 4
+          done
+          test -s ~/.ssh/known_hosts || { echo "ssh-keyscan failed to obtain host key"; exit 1; }
+          ssh -o BatchMode=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=yes "root@$VPS_HOST" '
             set -e
             cd /root/shamiit-master/volumes
             if [ ! -f web_previous/index.html ]; then
               echo "No prior web_previous release exists (initial deploy)."
               exit 0
             fi
-            rm -rf web/*
-            cp -a web_previous/. web/
+            rm -rf web_failed
+            [ -d web ] && mv web web_failed || true
+            mv web_previous web
             cd /root/shamiit-master
             docker compose up -d --force-recreate --no-deps master-nginx
             READY=0
@@ -541,7 +548,7 @@ jobs:
         working-directory: ui/master_app
         run: |
           set -o pipefail
-          if ! flutter build apk --release --no-tree-shake-icons --android-skip-build-dependency-validation \
+          if ! flutter build apk --release --no-tree-shake-icons \
             --dart-define=API_BASE_URL=https://shamiit.com \
             --dart-define=SUPABASE_URL=https://shamiit.com \
             --dart-define=USE_LIVE_API=true >../../apk_build.log 2>&1; then

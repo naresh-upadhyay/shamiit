@@ -22,10 +22,11 @@ import socket
 import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 from app.services.db_pool import call_sp
 
+DOCKER_PROXY_URL = (os.environ.get("DOCKER_PROXY_URL") or "").strip()
 DOCKER_SOCK_PATH = "/var/run/docker.sock"
 
 # Module-level micro-caches & previous-sample accumulators (safe per-worker)
@@ -36,7 +37,7 @@ _DF_CACHE: Optional[Tuple[float, Dict[str, Any]]] = None
 _OVERVIEW_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
 
 # Prevent admins from locking out the control plane itself or primary DB via "stop"
-_PROTECTED_STOP_CONTAINERS = {"edushamiit-api", "supabase-db"}
+_PROTECTED_STOP_CONTAINERS = {"shamiit-master-api", "shamiit-master-db"}
 
 
 class _UnixHTTPConnection(http.client.HTTPConnection):
@@ -51,8 +52,29 @@ class _UnixHTTPConnection(http.client.HTTPConnection):
 
 
 def _docker_raw_request(path: str, method: str = "GET", timeout: float = 3.0) -> Tuple[int, bytes]:
+    proxy_url = (os.environ.get("DOCKER_PROXY_URL") or DOCKER_PROXY_URL or "").strip()
+    if proxy_url:
+        parsed = urlparse(proxy_url)
+        conn_tcp: Optional[http.client.HTTPConnection] = None
+        try:
+            conn_tcp = http.client.HTTPConnection(
+                parsed.hostname or "master-docker-proxy",
+                parsed.port or 2375,
+                timeout=timeout,
+            )
+            conn_tcp.request(method, path)
+            res = conn_tcp.getresponse()
+            return res.status, res.read()
+        except Exception as exc:
+            return 500, json.dumps({"message": str(exc)}).encode("utf-8")
+        finally:
+            if conn_tcp is not None:
+                try:
+                    conn_tcp.close()
+                except Exception:
+                    pass
     if not os.path.exists(DOCKER_SOCK_PATH):
-        return 503, b'{"message":"Docker socket not mounted"}'
+        return 503, b'{"message":"Docker proxy/socket not available"}'
     conn: Optional[_UnixHTTPConnection] = None
     try:
         conn = _UnixHTTPConnection(DOCKER_SOCK_PATH, timeout=timeout)
@@ -539,17 +561,17 @@ async def build_infra_payload(
     if docker_snap.get("available"):
         # Expose key architectural service nodes + container telemetry
         preferred_order = [
-            "edushamiit-nginx",
-            "edushamiit-api",
-            "supabase-kong",
-            "supabase-db",
-            "edushamiit-redis",
-            "supabase-auth",
-            "supabase-rest",
-            "supabase-storage",
-            "realtime-dev.supabase-realtime",
-            "edushamiit-livekit",
-            "edushamiit-mqtt",
+            "shamiit-master-nginx",
+            "shamiit-master-api",
+            "shamiit-master-kong",
+            "shamiit-master-db",
+            "shamiit-master-redis",
+            "shamiit-master-auth",
+            "shamiit-master-rest",
+            "shamiit-master-storage",
+            "shamiit-master-minio",
+            "shamiit-master-livekit",
+            "shamiit-master-egress",
         ]
         by_name = {c["name"]: c for c in containers}
         selected_cs: List[Dict[str, Any]] = []
@@ -589,17 +611,17 @@ async def build_infra_payload(
     # Services status list from real core services & health probes
     pg_health = data.get("pg_health") or {}
     core_service_specs = [
-        ("Web Gateway (Nginx)", "edushamiit-nginx", 8082),
-        ("FastAPI Core & Platform Engine", "edushamiit-api", 8000),
-        ("Supabase Kong Gateway", "supabase-kong", 8000),
-        ("PostgreSQL Primary Cluster", "supabase-db", 54322),
-        ("Redis Cache & Broker", "edushamiit-redis", 6379),
-        ("GoTrue Authentication", "supabase-auth", 9999),
-        ("PostgREST Data API", "supabase-rest", 3000),
-        ("Supabase Object Storage", "supabase-storage", 5000),
-        ("Realtime WebSockets", "realtime-dev.supabase-realtime", 4000),
-        ("Mosquitto MQTT Broker", "edushamiit-mqtt", 1883),
-        ("LiveKit WebRTC SFU", "edushamiit-livekit", 7881),
+        ("Web Gateway (Nginx)", "shamiit-master-nginx", 9080),
+        ("Master Control Plane API", "shamiit-master-api", 9000),
+        ("Supabase Kong Gateway", "shamiit-master-kong", 56321),
+        ("PostgreSQL Primary Cluster", "shamiit-master-db", 56322),
+        ("Redis Cache & Broker", "shamiit-master-redis", 6479),
+        ("GoTrue Authentication", "shamiit-master-auth", 9999),
+        ("PostgREST Data API", "shamiit-master-rest", 3000),
+        ("Supabase Object Storage", "shamiit-master-storage", 56325),
+        ("MinIO Egress Object Storage", "shamiit-master-minio", 9000),
+        ("LiveKit WebRTC SFU", "shamiit-master-livekit", 7880),
+        ("LiveKit Egress Service", "shamiit-master-egress", 7980),
     ]
     all_by_name = {c["name"]: c for c in (docker_snap.get("containers") or [])}
     services: List[Dict[str, Any]] = []
@@ -821,14 +843,17 @@ async def build_infra_payload(
 def _resolve_container_name(target: str) -> str:
     clean = (target or "").strip()
     aliases = {
-        "application_api_(node)": "edushamiit-api",
-        "web_server_(nginx)": "edushamiit-nginx",
-        "web gateway (nginx)": "edushamiit-nginx",
-        "fastapi core & platform engine": "edushamiit-api",
-        "database_host_(postgres)": "supabase-db",
-        "postgresql primary cluster": "supabase-db",
-        "cache_broker_(redis)": "edushamiit-redis",
-        "redis cache & broker": "edushamiit-redis",
+        "application_api_(node)": "shamiit-master-api",
+        "web_server_(nginx)": "shamiit-master-nginx",
+        "web gateway (nginx)": "shamiit-master-nginx",
+        "master control plane api": "shamiit-master-api",
+        "fastapi core & platform engine": "shamiit-master-api",
+        "database_host_(postgres)": "shamiit-master-db",
+        "postgresql primary cluster": "shamiit-master-db",
+        "cache_broker_(redis)": "shamiit-master-redis",
+        "redis cache & broker": "shamiit-master-redis",
+        "minio egress object storage": "shamiit-master-minio",
+        "livekit webrtc sfu": "shamiit-master-livekit",
     }
     return aliases.get(clean.lower(), clean)
 

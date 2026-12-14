@@ -13,6 +13,7 @@ import 'package:master_shamiit_com/platform/screens/platform_domains_screen.dart
 import 'package:master_shamiit_com/platform/screens/platform_institute_detail_screen.dart';
 import 'package:master_shamiit_com/platform/screens/platform_institute_register_screen.dart';
 import 'package:master_shamiit_com/platform/screens/platform_institutes_screen.dart';
+import 'package:master_shamiit_com/platform/screens/platform_login_screen.dart';
 import 'package:master_shamiit_com/platform/screens/platform_subscriptions_screen.dart';
 import 'package:master_shamiit_com/platform/screens/platform_support_sessions_screen.dart';
 import 'package:master_shamiit_com/platform/screens/platform_tickets_screen.dart';
@@ -117,7 +118,7 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
     routes: [
       GoRoute(path: '/', builder: (_, __) => const CompanyHomeScreen()),
       GoRoute(path: '/login', builder: (_, __) => const CompanyLoginScreen()),
-      GoRoute(path: '/platform/login', builder: (_, __) => const CompanyLoginScreen()),
+      GoRoute(path: '/platform/login', builder: (_, __) => const PlatformLoginScreen()),
       GoRoute(
         path: '/forgot-password',
         builder: (_, __) => const SharedForgotPasswordScreen(
@@ -470,11 +471,14 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
             path: '/platform/finance',
             pageBuilder: (_, state) {
               final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
+              final activeOrgId = ref.read(masterAuthProvider).user?.instituteId ??
+                  ref.read(platformAuthProvider).user?.instituteId ??
+                  '00000000-0000-0000-0000-000000000001';
               return NoTransitionPage(
                 key: ValueKey('plat_fin_$tab'),
                 child: FinanceSuiteScreen(
                   initialTab: tab,
-                  instituteId: '00000000-0000-0000-0000-000000000001',
+                  instituteId: activeOrgId,
                 ),
               );
             },

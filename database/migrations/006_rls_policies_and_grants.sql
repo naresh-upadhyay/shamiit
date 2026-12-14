@@ -1601,8 +1601,12 @@ CREATE POLICY view_messages ON public.messages FOR SELECT USING (((auth.uid() = 
    FROM public.group_members gm
   WHERE ((gm.group_id = messages.group_id) AND (gm.member_id = auth.uid())))))));
 
-GRANT USAGE ON SCHEMA public TO postgres, anon, authenticated, service_role, supabase_admin;
-GRANT ALL ON ALL TABLES IN SCHEMA public TO postgres, anon, authenticated, service_role, supabase_admin;
-GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO postgres, anon, authenticated, service_role, supabase_admin;
-GRANT ALL ON ALL FUNCTIONS IN SCHEMA public TO postgres, anon, authenticated, service_role, supabase_admin;
+GRANT USAGE ON SCHEMA public TO postgres, authenticated, service_role, supabase_admin;
+GRANT ALL ON ALL TABLES IN SCHEMA public TO postgres, service_role, supabase_admin;
+GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO postgres, service_role, supabase_admin;
+GRANT ALL ON ALL FUNCTIONS IN SCHEMA public TO postgres, service_role, supabase_admin;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO authenticated;
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM anon;
+REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC, anon, authenticated;
 COMMIT;

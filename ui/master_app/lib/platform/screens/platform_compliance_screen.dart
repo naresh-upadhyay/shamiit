@@ -138,7 +138,7 @@ class _PlatformComplianceScreenState
   Future<void> _exportCsvPack(String section) async {
     try {
       final buf = StringBuffer();
-      buf.writeln('EduSHAMIIT Platform Legal, DPDP Act 2023 & Governance Compliance Export');
+      buf.writeln('SHAMIIT Platform Legal, DPDP Act 2023 & Governance Compliance Export');
       buf.writeln('Score,${_kpis['compliance_score'] ?? 0}%');
       buf.writeln('Institute Acceptance Rate,${_kpis['institute_acceptance_rate'] ?? 0}%');
       buf.writeln('DPDP Open Requests,${_kpis['dpdp_open_count'] ?? 0}');
@@ -155,7 +155,7 @@ class _PlatformComplianceScreenState
       for (final r in _dpdpRequests) {
         buf.writeln('"${r['request_code']}","${r['institute_name']}","${r['subject_email']}","${r['subject_type']}","${r['request_type']}","${r['guardian_verification_status']}","${r['status']}",${r['days_remaining']}');
       }
-      downloadFile(buf.toString(), 'edushamiit_dpdp_compliance_$section.csv');
+      downloadFile(buf.toString(), 'shamiit_dpdp_compliance_$section.csv');
       if (mounted) showPlatformToast(context, 'Compliance audit CSV downloaded.');
     } catch (e) {
       if (mounted) showPlatformToast(context, 'Export failed: $e', isError: true);

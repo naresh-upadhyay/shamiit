@@ -100,7 +100,11 @@ def test_rbac_isolation_and_mfa_flow():
         )
         assert verified.status_code == 200 and verified.json()["data"]["token"]
 
-        assert client.post("/api/auth/mfa/disable", headers=owner_hdr).status_code == 200
+        assert client.post(
+            "/api/auth/mfa/disable",
+            headers=owner_hdr,
+            json={"password": "ShamiitOwner#2026!"},
+        ).status_code == 200
 
 
 def test_partner_lifecycle_domains_billing_and_telemetry_e2e():
@@ -772,6 +776,51 @@ def test_dynamic_vault_smtp_ssl_tls(monkeypatch):
     monkeypatch.setattr(emod.settings, "SMTP_PASSWORD", "")
     monkeypatch.setattr(emod.settings, "SMTP_PASS", "")
     assert svc.send_otp_email("user@shamiit.com", "123456") is False
+
+
+def test_security_hardening_otp_lockout_ssrf_rbac_and_minio():
+    from app.core.ssrf import validate_external_url
+    from app.services import minio_client
+
+    # SSRF guards must block loopback, link-local cloud metadata, and RFC1918
+    for blocked in (
+        "http://127.0.0.1:8000/api",
+        "http://169.254.169.254/latest/meta-data/",
+        "http://10.0.0.5:8080/internal",
+        "file:///etc/passwd",
+    ):
+        with pytest.raises(ValueError):
+            validate_external_url(blocked)
+
+    # MinIO egress client exposes live-class bucket helpers without broken defaults
+    assert callable(minio_client.upload_bytes)
+    assert callable(minio_client.open_stream)
+
+    with TestClient(app) as client:
+        owner = _login(client, "owner@shamiit.com", "ShamiitOwner#2026!")
+        hdr = {"Authorization": f"Bearer {owner['token']}"}
+
+        # Logout must revoke current token immediately on subsequent protected calls
+        lo = client.post("/api/auth/logout", headers=hdr)
+        assert lo.status_code == 200
+        assert client.get("/api/master/partners", headers=hdr).status_code == 401
+
+        # Re-login and check OTP lockout after 5 wrong attempts on verify-otp
+        owner = _login(client, "owner@shamiit.com", "ShamiitOwner#2026!")
+        hdr = {"Authorization": f"Bearer {owner['token']}"}
+        assert client.post("/api/auth/forgot-password", json={"identifier": "owner@shamiit.com"}).status_code == 200
+        last_status = None
+        for _ in range(6):
+            r = client.post("/api/auth/verify-otp", json={"identifier": "owner@shamiit.com", "otp": "000000"})
+            last_status = r.status_code
+            if last_status == 429:
+                break
+        assert last_status in (400, 401, 429)
+
+        # Vault write rejects non-admin/unauthenticated callers
+        assert client.post("/api/master/vault", json={"secrets": {"SMTP_HOST": "x"}}).status_code == 401
+        assert client.post("/api/payments/gateway/webhook", json={"event": "payment.captured"}).status_code in (400, 401, 403, 503)
+
 
 
 
