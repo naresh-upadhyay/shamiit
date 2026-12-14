@@ -130,15 +130,24 @@ async def _sync_partner_owner_and_federated_edge(
                 UPDATE public.partner_invitations
                 SET email = %s, full_name = COALESCE(NULLIF(%s, ''), full_name)
                 WHERE partner_id = %s::uuid AND accepted_at IS NULL;
-                UPDATE public.institute_admin_invitations
-                SET email = %s, full_name = COALESCE(NULLIF(%s, ''), full_name), updated_at = NOW()
-                WHERE institute_id = %s::uuid AND status = 'pending';
                 """,
-                (clean_new, clean_name, institute_id, clean_new, clean_name, institute_id),
+                (clean_new, clean_name, institute_id),
                 fetch=False,
             )
         except Exception as exc:
-            logger.warning("[partner_sync] invitation update warning: %s", exc)
+            logger.warning("[partner_sync] partner_invitations update warning: %s", exc)
+        try:
+            await exec_sql(
+                """
+                UPDATE public.institute_admin_invitations
+                SET email = %s, full_name = COALESCE(NULLIF(%s, ''), full_name)
+                WHERE institute_id = %s::uuid AND status = 'pending';
+                """,
+                (clean_new, clean_name, institute_id),
+                fetch=False,
+            )
+        except Exception as exc:
+            logger.warning("[partner_sync] institute_admin_invitations update warning: %s", exc)
 
         # 2. Keep Partner 360 Users tab (`public.profiles` for this partner) up to date
         try:
