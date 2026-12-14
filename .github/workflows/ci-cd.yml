@@ -171,18 +171,16 @@ jobs:
             echo "VPS_HOST secret missing!"
             exit 1
           fi
-          VPS_IPV4=$(getent ahostsv4 "$VPS_HOST" 2>/dev/null | awk '{print $1; exit}')
-          TARGET_HOST="${VPS_IPV4:-$VPS_HOST}"
-          echo "Resolved TARGET_HOST=${TARGET_HOST} (from VPS_HOST=${VPS_HOST})"
           mkdir -p ~/.ssh
-          for attempt in 1 2 3; do
-            ssh-keyscan -4 -T 8 -t ed25519 -H "$TARGET_HOST" >> ~/.ssh/known_hosts 2>/tmp/keyscan.err || true
+          for attempt in 1 2 3 4 5 6; do
+            ssh-keyscan -T 15 -t ed25519 -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/tmp/keyscan.err || true
             if [ -s ~/.ssh/known_hosts ]; then break; fi
-            echo "Waiting to retry ssh-keyscan ($attempt/3)..."
-            sleep 2
+            echo "Waiting to retry ssh-keyscan ($attempt/6)..."
+            sleep 4
           done
-          test -s ~/.ssh/known_hosts || { echo "ssh-keyscan failed to obtain host key"; exit 1; }
-          SSH_OPTS="-4 -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=yes -o ServerAliveInterval=15"
+          test -s ~/.ssh/known_hosts || { cat /tmp/keyscan.err 2>/dev/null || true; echo "ssh-keyscan failed to obtain host key"; exit 1; }
+          SSH_OPTS="-o BatchMode=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=yes -o ServerAliveInterval=15"
+          TARGET_HOST="$VPS_HOST"
 
           run_ssh_retry() {
             local desc="$1"
@@ -336,7 +334,7 @@ jobs:
             sleep 4
           done
           test -s ~/.ssh/known_hosts || { echo "ssh-keyscan failed to obtain host key"; exit 1; }
-          SSH_OPTS="-4 -o BatchMode=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=yes -o ServerAliveInterval=15"
+          SSH_OPTS="-o BatchMode=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=yes -o ServerAliveInterval=15"
           ls -lh master-web-dist.tar.gz
           test -s master-web-dist.tar.gz
 
