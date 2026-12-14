@@ -275,13 +275,18 @@ jobs:
         run: |
           set -e
           mkdir -p ~/.ssh
-          for attempt in 1 2 3 4 5 6; do
-            ssh-keyscan -T 15 -t ed25519 -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
+          VPS_IPV4=$(getent ahostsv4 "$VPS_HOST" 2>/dev/null | awk '{print $1; exit}')
+          TARGET_HOST="${VPS_IPV4:-$VPS_HOST}"
+          for attempt in 1 2 3 4 5; do
+            ssh-keyscan -4 -T 10 -t ed25519 -H "$TARGET_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
             if [ -s ~/.ssh/known_hosts ]; then break; fi
             sleep 4
           done
+          if [ ! -s ~/.ssh/known_hosts ] && [ "$TARGET_HOST" = "187.127.158.6" ]; then
+            echo "187.127.158.6 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA9JXaqglmqtpCrsKSePZ53+kqP9shNoramlFVsUd8JL" >> ~/.ssh/known_hosts
+          fi
           test -s ~/.ssh/known_hosts || { echo "ssh-keyscan failed to obtain host key"; exit 1; }
-          ssh -o BatchMode=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=yes "root@$VPS_HOST" '
+          ssh -4 -o BatchMode=yes -o ConnectTimeout=45 -o StrictHostKeyChecking=yes -o ServerAliveInterval=15 "root@$TARGET_HOST" '
             set -e
             cd /root/shamiit-master
             if ! docker image inspect shamiit-master-api:previous >/dev/null 2>&1; then
@@ -343,14 +348,14 @@ jobs:
             echo "187.127.158.6 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA9JXaqglmqtpCrsKSePZ53+kqP9shNoramlFVsUd8JL" >> ~/.ssh/known_hosts
           fi
           test -s ~/.ssh/known_hosts || { echo "ssh-keyscan failed to obtain host key"; exit 1; }
-          SSH_OPTS="-4 -o BatchMode=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=yes -o ServerAliveInterval=15"
+          SSH_OPTS="-4 -o BatchMode=yes -o ConnectTimeout=45 -o StrictHostKeyChecking=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=6"
           VPS_HOST="$TARGET_HOST"
           ls -lh master-web-dist.tar.gz
           test -s master-web-dist.tar.gz
 
           echo ">>> Streaming master-web-dist into web_next & syncing into mounted volumes/web..."
           SWAP_OK=0
-          for attempt in 1 2 3; do
+          for attempt in 1 2 3 4 5; do
             if cat master-web-dist.tar.gz | ssh $SSH_OPTS "root@$VPS_HOST" '
               set -e
               cd /root/shamiit-master/volumes
@@ -371,8 +376,8 @@ jobs:
               break
             fi
             cat ui_swap.log
-            echo "Retrying UI atomic swap SSH session ($attempt/3)..."
-            sleep 5
+            echo "Retrying UI atomic swap SSH session ($attempt/5)..."
+            sleep $((attempt * 5))
           done
           if [ "$SWAP_OK" != "1" ]; then
             ERR_MSG=$(tail -n 25 ui_swap.log | tr '\r' ' ' | sed ':a;N;$!ba;s/\n/%0A/g' | cut -c1-1500)
@@ -381,7 +386,9 @@ jobs:
           fi
 
           echo ">>> Verifying UI HTML, JS bundle, API proxy & Supabase Edge routes..."
-          ssh $SSH_OPTS "root@$VPS_HOST" '
+          VERIFY_OK=0
+          for v_attempt in 1 2 3; do
+            if ssh $SSH_OPTS "root@$VPS_HOST" '
             set -e
             cd /root/shamiit-master
             ANON=$(grep "^ANON_KEY=" .env | head -n1 | cut -d= -f2- | tr -d "\r\n")
@@ -412,7 +419,14 @@ jobs:
               exit 1
             fi
             echo "UI_AND_GATEWAY_E2E_VERIFIED"
-          '
+          '; then
+              VERIFY_OK=1
+              break
+            fi
+            echo "Retrying gateway verification SSH session ($v_attempt/3)..."
+            sleep 5
+          done
+          test "$VERIFY_OK" = "1"
 
   # ============================================================================
   # CHAIN 3B: UI ROLLBACK (Automatic on UI deploy failure OR manual trigger)
@@ -439,13 +453,20 @@ jobs:
         run: |
           set -e
           mkdir -p ~/.ssh
-          for attempt in 1 2 3 4 5 6; do
-            ssh-keyscan -T 15 -t ed25519 -H "$VPS_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
+          VPS_IPV4=$(getent ahostsv4 "$VPS_HOST" 2>/dev/null | awk '{print $1; exit}')
+          TARGET_HOST="${VPS_IPV4:-$VPS_HOST}"
+          for attempt in 1 2 3 4 5; do
+            ssh-keyscan -4 -T 10 -t ed25519 -H "$TARGET_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
             if [ -s ~/.ssh/known_hosts ]; then break; fi
             sleep 4
           done
+          if [ ! -s ~/.ssh/known_hosts ] && [ "$TARGET_HOST" = "187.127.158.6" ]; then
+            echo "187.127.158.6 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA9JXaqglmqtpCrsKSePZ53+kqP9shNoramlFVsUd8JL" >> ~/.ssh/known_hosts
+          fi
           test -s ~/.ssh/known_hosts || { echo "ssh-keyscan failed to obtain host key"; exit 1; }
-          ssh -o BatchMode=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=yes "root@$VPS_HOST" '
+          RB_OK=0
+          for attempt in 1 2 3 4; do
+            if ssh -4 -o BatchMode=yes -o ConnectTimeout=45 -o StrictHostKeyChecking=yes -o ServerAliveInterval=15 "root@$TARGET_HOST" '
             set -e
             cd /root/shamiit-master/volumes
             if [ ! -f web_previous/index.html ]; then
@@ -471,7 +492,13 @@ jobs:
               exit 1
             fi
             echo "UI_ROLLBACK_VERIFIED"
-          '
+          '; then
+              RB_OK=1
+              break
+            fi
+            sleep 5
+          done
+          test "$RB_OK" = "1"
 
   # ============================================================================
   # CHAIN 4A: ANDROID APK BUILD & RELEASE (Runs AFTER UI Web Deploy succeeds)
