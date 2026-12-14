@@ -44,7 +44,7 @@ class StorageClient:
             os.environ.get("MINIO_BUCKET")
             or os.environ.get("EGRESS_S3_BUCKET")
             or os.environ.get("STORAGE_BUCKET")
-            or "live-classes"
+            or "live-class-recordings"
         ).strip()
 
         if not self.access_key or not self.secret_key:

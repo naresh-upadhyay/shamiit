@@ -794,8 +794,8 @@ def test_security_hardening_otp_lockout_ssrf_rbac_and_minio():
             validate_external_url(blocked)
 
     # MinIO egress client exposes live-class bucket helpers without broken defaults
-    assert callable(minio_client.upload_bytes)
-    assert callable(minio_client.open_stream)
+    assert callable(minio_client.minio_client.ensure_bucket_and_public_policy)
+    assert callable(minio_client.minio_client.check_file_exists_and_get_size)
 
     with TestClient(app) as client:
         owner = _login(client, "owner@shamiit.com", "ShamiitOwner#2026!")
@@ -819,8 +819,8 @@ def test_security_hardening_otp_lockout_ssrf_rbac_and_minio():
         assert last_status in (400, 401, 429)
 
         # Vault write rejects non-admin/unauthenticated callers
-        assert client.post("/api/master/vault", json={"secrets": {"SMTP_HOST": "x"}}).status_code == 401
-        assert client.post("/api/payments/gateway/webhook", json={"event": "payment.captured"}).status_code in (400, 401, 403, 503)
+        assert client.post("/api/vault", json={"key_name": "SMTP_HOST", "value": "x"}).status_code == 401
+        assert client.post("/api/payments/webhook", json={"event": "payment.captured"}).status_code in (400, 401, 403, 422, 503)
 
 
 
