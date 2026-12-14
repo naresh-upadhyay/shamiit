@@ -75,6 +75,7 @@ class CommonGrid<T> extends StatefulWidget {
   final void Function(T item)? onRowTap;
   final String Function(T item)? itemKey;
   final ValueChanged<List<T>>? onSelectionChanged;
+  final int selectionResetVersion;
 
   const CommonGrid({
     super.key,
@@ -103,6 +104,7 @@ class CommonGrid<T> extends StatefulWidget {
     this.onRowTap,
     this.itemKey,
     this.onSelectionChanged,
+    this.selectionResetVersion = 0,
   });
 
   @override
@@ -172,20 +174,50 @@ class _CommonGridState<T> extends State<CommonGrid<T>> {
   @override
   void didUpdateWidget(covariant CommonGrid<T> oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!identical(widget.items, oldWidget.items)) {
+    if (widget.selectionResetVersion != oldWidget.selectionResetVersion) {
+      final hadSelection = _selectedKeys.isNotEmpty || _selectedByKey.isNotEmpty;
+      _selectedKeys.clear();
+      _selectedByKey.clear();
+      if (hadSelection) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) widget.onSelectionChanged?.call(const []);
+        });
+      }
+      return;
+    }
+    if (!identical(widget.items, oldWidget.items) ||
+        widget.totalItemsOverride != oldWidget.totalItemsOverride) {
       final currentMap = <String, T>{
         for (final item in widget.items) _keyOf(item): item,
       };
+      final oldKeys = <String>{
+        for (final item in oldWidget.items) _keyOf(item),
+      };
       final isServerPaged =
           widget.totalItemsOverride != null || widget.onPageChanged != null;
-      if (!isServerPaged) {
+      final oldPage = oldWidget.currentPageOverride ?? _currentPage;
+      final newPage = widget.currentPageOverride ?? _currentPage;
+      final beforeCount = _selectedKeys.length;
+      if (!isServerPaged || widget.totalItemsOverride == 0) {
         _selectedKeys.removeWhere((k) => !currentMap.containsKey(k));
         _selectedByKey.removeWhere((k, _) => !currentMap.containsKey(k));
+      } else if (oldPage == newPage) {
+        _selectedKeys.removeWhere(
+          (k) => oldKeys.contains(k) && !currentMap.containsKey(k),
+        );
+        _selectedByKey.removeWhere(
+          (k, _) => oldKeys.contains(k) && !currentMap.containsKey(k),
+        );
       }
       for (final k in _selectedKeys) {
         if (currentMap.containsKey(k)) {
           _selectedByKey[k] = currentMap[k] as T;
         }
+      }
+      if (_selectedKeys.length != beforeCount) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) widget.onSelectionChanged?.call(_selectedItems);
+        });
       }
     }
   }

@@ -23,6 +23,7 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
   int _total = 0;
   int _page = 1;
   int _pageSize = 20;
+  int _gridSelectionReset = 0;
   String _search = '';
   String _statusFilter = 'All';
   String _planFilter = 'All';
@@ -171,6 +172,7 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
         'reason': reason,
       });
       if (mounted) showPlatformToast(context, isSuspended ? 'Partner reactivated.' : 'Partner suspended.');
+      setState(() => _gridSelectionReset++);
       _load();
     } catch (e) {
       if (mounted) showPlatformToast(context, e.toString(), isError: true);
@@ -193,6 +195,7 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
         'reason': 'Bulk $action from Partner Directory',
       });
       if (mounted) showPlatformToast(context, 'Updated ${selected.length} partners.');
+      setState(() => _gridSelectionReset++);
       _load();
     } catch (e) {
       if (mounted) showPlatformToast(context, e.toString(), isError: true);
@@ -214,6 +217,7 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
         'reason': 'Bulk delete from Partner Directory',
       });
       if (mounted) showPlatformToast(context, 'Removed ${selected.length} partner(s).');
+      setState(() => _gridSelectionReset++);
       _load();
     } catch (e) {
       if (mounted) showPlatformToast(context, e.toString(), isError: true);
@@ -277,6 +281,7 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
         'billing_cycle': selectedCycle,
       });
       if (mounted) showPlatformToast(context, 'Assigned $selectedPlan to ${selected.length} partner(s).');
+      setState(() => _gridSelectionReset++);
       _load();
     } catch (e) {
       if (mounted) showPlatformToast(context, e.toString(), isError: true);
@@ -375,7 +380,8 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
                     'phone': phoneCtrl.text.trim(),
                     'address': addrCtrl.text.trim(),
                     'board': selectedBoard,
-                    if (domainCtrl.text.trim().isNotEmpty) 'custom_domain': domainCtrl.text.trim(),
+                    'custom_domain': domainCtrl.text.trim(),
+                    'academic_config': {'region': selectedRegion},
                   });
                   if (ctx.mounted) Navigator.pop(ctx, true);
                 } catch (e) {
@@ -406,6 +412,7 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
     try {
       await ApiService().delete('/platform/partners/${partner['id']}');
       if (mounted) showPlatformToast(context, 'Partner deleted.');
+      setState(() => _gridSelectionReset++);
       _load();
     } catch (e) {
       if (mounted) showPlatformToast(context, e.toString(), isError: true);
@@ -466,6 +473,7 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
               title: 'Registered B2B Partners',
               items: visibleInstitutes,
               itemKey: (s) => '${s['id'] ?? s['partner_code'] ?? s['institute_code']}',
+              selectionResetVersion: _gridSelectionReset,
               loading: _loading,
               enableSelection: true,
               onRowTap: (s) => context.go('/platform/institutes/${s['id']}'),

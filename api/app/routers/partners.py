@@ -301,11 +301,36 @@ async def create_partner(
         if not _DOMAIN_RE.match(domain_clean):
             raise HTTPException(status_code=400, detail="Invalid primary_domain format")
         dom_dup = await exec_one(
-            "SELECT id FROM public.partner_domains WHERE LOWER(domain) = %s;",
+            """
+            SELECT pd.id
+            FROM public.partner_domains pd
+            JOIN public.master_partners mp ON mp.id = pd.partner_id
+            WHERE LOWER(pd.domain) = %s
+              AND pd.is_active = TRUE
+              AND mp.deleted_at IS NULL
+              AND LOWER(COALESCE(mp.status, 'active')) NOT IN ('terminated', 'cancelled', 'archived');
+            """,
             (domain_clean,),
         )
         if dom_dup:
-            raise HTTPException(status_code=409, detail=f"Domain '{domain_clean}' is already bound to another partner")
+            raise HTTPException(status_code=409, detail=f"Domain '{domain_clean}' is already bound to another active partner")
+        await exec_sql(
+            """
+            DELETE FROM public.partner_domains pd
+            WHERE LOWER(pd.domain) = %s
+              AND (
+                pd.is_active = FALSE
+                OR NOT EXISTS (
+                  SELECT 1 FROM public.master_partners mp
+                  WHERE mp.id = pd.partner_id
+                    AND mp.deleted_at IS NULL
+                    AND LOWER(COALESCE(mp.status, 'active')) NOT IN ('terminated', 'cancelled', 'archived')
+                )
+              );
+            """,
+            (domain_clean,),
+            fetch=False,
+        )
 
     plan = await exec_one(
         "SELECT code, monthly_fee, annual_fee, default_revenue_share_pct, max_institutes, max_students FROM public.partner_plans WHERE code = %s;",
