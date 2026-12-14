@@ -274,13 +274,15 @@ async def list_vault_secrets(user: dict = Depends(require_permission("master.vau
         SELECT DISTINCT ON (secret_name)
                id::text, secret_name, secret_path, secret_type, environment, masked_preview, description, is_active, updated_at
         FROM (
-            SELECT id, secret_key_name AS secret_name, COALESCE(path, 'secret/data') AS secret_path,
+            SELECT id, secret_name, COALESCE(secret_path, 'platform/prod') AS secret_path,
                    secret_type, environment,
                    COALESCE(masked_preview, '••••••••') AS masked_preview,
-                   description, (LOWER(COALESCE(status, 'active')) = 'active') AS is_active, updated_at, 1 AS prio
+                   COALESCE(description, '') AS description,
+                   (LOWER(COALESCE(status, 'active')) = 'active') AS is_active, updated_at, 1 AS prio
             FROM public.platform_vault_secrets
             UNION ALL
-            SELECT id, secret_name, secret_path, secret_type, environment, masked_preview, description, is_active, updated_at, 2 AS prio
+            SELECT id, secret_name, COALESCE(secret_path, 'master/prod') AS secret_path,
+                   secret_type, environment, masked_preview, description, is_active, updated_at, 2 AS prio
             FROM public.encrypted_vault_secrets
         ) combined
         ORDER BY secret_name, prio ASC, updated_at DESC;
@@ -294,24 +296,53 @@ async def upsert_vault_secret(body: VaultSecretRequest, user: dict = Depends(req
     val = body.secret_value.strip()
     masked = f"{val[:4]}••••{val[-3:]}" if len(val) >= 8 else "••••••••"
     sname = body.secret_name.strip()
+    stype = body.secret_type.lower().replace(" ", "_")
+    if stype not in ("api_key", "database", "webhook", "oauth", "smtp", "encryption", "certificate", "other"):
+        stype = "other"
+    env = body.environment.lower()
+    if env not in ("production", "staging", "development", "sandbox"):
+        env = "production"
     enc_key = (settings.SUPABASE_JWT_SECRET or settings.JWT_SECRET or settings.APP_SECRET_KEY)[:64]
+
     row = await exec_one(
         """
-        INSERT INTO public.platform_vault_secrets (
-            secret_key_name, path, secret_type, environment, encrypted_value, masked_preview, description, status, scope, version, updated_by, updated_at
+        INSERT INTO public.encrypted_vault_secrets (
+            secret_name, secret_path, secret_type, environment, encrypted_value, masked_preview, description, is_active, created_by
         )
-        VALUES (%s, %s, %s, %s, pgp_sym_encrypt(%s, %s), %s, %s, 'Active', 'global', 1, %s::uuid, NOW())
-        ON CONFLICT (secret_key_name, scope, COALESCE(user_id, '00000000-0000-0000-0000-000000000000'::uuid)) DO UPDATE SET
+        VALUES (%s, %s, %s, %s, pgp_sym_encrypt(%s, %s), %s, %s, TRUE,
+                (SELECT id FROM public.master_users WHERE id = %s::uuid LIMIT 1))
+        ON CONFLICT (secret_name) DO UPDATE SET
             encrypted_value = pgp_sym_encrypt(%s, %s),
             masked_preview = EXCLUDED.masked_preview,
             description = EXCLUDED.description,
-            status = 'Active',
-            version = public.platform_vault_secrets.version + 1,
+            is_active = TRUE,
             updated_at = NOW()
-        RETURNING id::text, secret_key_name AS secret_name, path AS secret_path, secret_type, environment, masked_preview;
+        RETURNING id::text, secret_name, secret_path, secret_type, environment, masked_preview;
         """,
-        (sname, body.secret_path, body.secret_type.lower().replace(" ", "_"), body.environment.lower(), val, enc_key, masked, body.description, user["id"], val, enc_key),
+        (sname, body.secret_path, stype, env, val, enc_key, masked, body.description, user["id"], val, enc_key),
     )
+    # Mirror into canonical platform_vault_secrets for unified runtime sync
+    try:
+        await exec_sql(
+            """
+            INSERT INTO public.platform_vault_secrets (
+                secret_name, secret_path, secret_type, environment, status, description, encrypted_value, masked_preview, version, updated_by, updated_at
+            )
+            VALUES (%s, %s, %s, %s, 'active', %s, pgp_sym_encrypt(%s, %s), %s, 1,
+                    (SELECT id FROM public.platform_users WHERE id = %s::uuid LIMIT 1), NOW())
+            ON CONFLICT (secret_name) DO UPDATE SET
+                encrypted_value = pgp_sym_encrypt(%s, %s),
+                masked_preview = EXCLUDED.masked_preview,
+                description = EXCLUDED.description,
+                status = 'active',
+                version = public.platform_vault_secrets.version + 1,
+                updated_at = NOW();
+            """,
+            (sname, body.secret_path, stype, env, body.description, val, enc_key, masked, user["id"], val, enc_key),
+            fetch=False,
+        )
+    except Exception:
+        pass
     try:
         from app.services.supabase_client import load_active_vault_secrets_sync
         load_active_vault_secrets_sync()
