@@ -2,9 +2,9 @@
 """
 SHAMIIT Edge SSL Agent
 ======================
-Lightweight host daemon that issues, renews, and wires Let's Encrypt TLS
-certificates into Nginx `ssl_certs.map` / `ssl_keys.map` on demand for any
-registered Partner or Institute custom domain.
+Lightweight host daemon that clears conflicting static host vhosts (for custom
+Partner/Institute domains), issues/renews Let's Encrypt TLS certificates, and
+wires them into Nginx `ssl_certs.map` / `ssl_keys.map` on demand.
 """
 
 from __future__ import annotations
@@ -32,7 +32,18 @@ CERTS_STORE = SSL_DIR / "certs"
 CERTS_MAP = SSL_DIR / "ssl_certs.map"
 KEYS_MAP = SSL_DIR / "ssl_keys.map"
 LETSENCRYPT_LIVE = Path(os.environ.get("LETSENCRYPT_LIVE_DIR", "/etc/letsencrypt/live"))
+NGINX_DOMAINS_DIR = Path(os.environ.get("NGINX_DOMAINS_DIR", "/etc/nginx/conf.d/domains"))
+DISABLED_VHOSTS_DIR = SSL_DIR / "disabled_hestia_vhosts"
 DEFAULT_EMAIL = (os.environ.get("ACME_EMAIL") or "admin@shamiit.com").strip()
+
+_RESERVED_HOST_VHOSTS = {
+    "shamiit.com",
+    "www.shamiit.com",
+    "master.shamiit.com",
+    "panel.shamiit.com",
+    "eduapi.shamiit.com",
+    "pgsql.shamiit.com",
+}
 
 _DOMAIN_RE = re.compile(
     r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$"
@@ -54,6 +65,76 @@ def _normalize_domain(raw: str) -> str:
         dom = dom.split("://", 1)[1]
     dom = dom.split("/", 1)[0].split("?", 1)[0].split(":", 1)[0].rstrip(".")
     return dom
+
+
+def _is_hestia_placeholder_docroot(dom: str) -> bool:
+    """Return True if `/home/user/web/<dom>/public_html` is absent or only Hestia's Coming Soon page."""
+    docroot = Path(f"/home/user/web/{dom}/public_html")
+    if not docroot.exists():
+        return True
+    try:
+        entries = {p.name for p in docroot.iterdir()}
+    except Exception:
+        return False
+    if not entries:
+        return True
+    if not entries.issubset({"index.html", "robots.txt", ".htaccess"}):
+        return False
+    idx = docroot / "index.html"
+    if not idx.exists():
+        return True
+    try:
+        if idx.stat().st_size > 16384:
+            return False
+        snippet = idx.read_text(encoding="utf-8", errors="ignore")
+        return "Coming Soon" in snippet
+    except Exception:
+        return False
+
+
+def _is_protected_host_vhost(dom: str) -> bool:
+    if not dom or dom in _RESERVED_HOST_VHOSTS:
+        return True
+    if dom.startswith(("webmail.", "srv", "panel.", "eduapi.", "pgsql.")):
+        return True
+    # Protect real Hestia sites (Nextcloud, WordPress, Vite apps), while allowing
+    # empty/default Hestia "Coming Soon" vhosts like crm.shamiit.com to route dynamically.
+    return not _is_hestia_placeholder_docroot(dom)
+
+
+def _disable_shadowing_hestia_vhosts(dom: str) -> bool:
+    """
+    If Hestia previously created static placeholder vhosts (`/etc/nginx/conf.d/domains/<dom>.conf`
+    or `<dom>.ssl.conf`), move those symlinks out so host Nginx's dynamic `default_server`
+    gateway (`187.127.158.6.conf` -> `127.0.0.1:8082`) handles HTTP/HTTPS + ACME challenges.
+    """
+    if _is_protected_host_vhost(dom) or not NGINX_DOMAINS_DIR.exists():
+        return False
+    moved_any = False
+    DISABLED_VHOSTS_DIR.mkdir(parents=True, exist_ok=True)
+    for suffix in (".conf", ".ssl.conf"):
+        cand = NGINX_DOMAINS_DIR / f"{dom}{suffix}"
+        if cand.exists() or cand.is_symlink():
+            dest = DISABLED_VHOSTS_DIR / f"{dom}{suffix}"
+            try:
+                if dest.exists() or dest.is_symlink():
+                    dest.unlink()
+                shutil.move(str(cand), str(dest))
+                moved_any = True
+            except Exception:
+                try:
+                    cand.unlink()
+                    moved_any = True
+                except Exception:
+                    pass
+    if moved_any:
+        test_proc = subprocess.run(["nginx", "-t"], capture_output=True, text=True, timeout=10)
+        if test_proc.returncode == 0:
+            reload_proc = subprocess.run(["systemctl", "reload", "nginx"], capture_output=True, text=True, timeout=10)
+            if reload_proc.returncode != 0:
+                subprocess.run(["nginx", "-s", "reload"], capture_output=True, text=True, timeout=10)
+            time.sleep(0.4)
+    return moved_any
 
 
 def _read_x509_meta(cert_path: Path) -> Dict[str, str]:
@@ -118,11 +199,32 @@ def _sync_cert_to_nginx_store(domain: str) -> Optional[Tuple[Path, Path]]:
     return dest_cert, dest_key
 
 
+def _import_existing_hestia_cert(domain: str) -> Optional[Tuple[Path, Path]]:
+    hestia_ssl = Path(f"/home/user/conf/web/{domain}/ssl")
+    h_cert = hestia_ssl / f"{domain}.pem"
+    h_key = hestia_ssl / f"{domain}.key"
+    if not _cert_valid_for_days(h_cert, min_days=7) or not h_key.exists():
+        return None
+    dest_dir = CERTS_STORE / domain
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest_cert = dest_dir / "fullchain.pem"
+    dest_key = dest_dir / "privkey.pem"
+    shutil.copyfile(h_cert.resolve(), dest_cert)
+    shutil.copyfile(h_key.resolve(), dest_key)
+    os.chmod(dest_dir, 0o755)
+    os.chmod(dest_cert, 0o644)
+    try:
+        shutil.chown(dest_key, user="root", group="www-data")
+        os.chmod(dest_key, 0o640)
+    except Exception:
+        os.chmod(dest_key, 0o644)
+    return dest_cert, dest_key
+
+
 def rebuild_ssl_maps_and_reload() -> Tuple[bool, str, List[str]]:
     SSL_DIR.mkdir(parents=True, exist_ok=True)
     CERTS_STORE.mkdir(parents=True, exist_ok=True)
 
-    # First pull any existing Let's Encrypt live certs (e.g. renewed certs)
     if LETSENCRYPT_LIVE.exists():
         for d in sorted(LETSENCRYPT_LIVE.iterdir()):
             if d.is_dir() and _DOMAIN_RE.match(d.name.lower()):
@@ -164,7 +266,6 @@ def rebuild_ssl_maps_and_reload() -> Tuple[bool, str, List[str]]:
     reload_proc = subprocess.run(["systemctl", "reload", "nginx"], capture_output=True, text=True, timeout=10)
     if reload_proc.returncode != 0:
         subprocess.run(["nginx", "-s", "reload"], capture_output=True, text=True, timeout=10)
-    # Give Nginx workers a brief moment to cycle so immediate TLS probes see the new map
     time.sleep(0.6)
     return True, "ok", domains
 
@@ -184,6 +285,9 @@ def issue_letsencrypt_cert(domain: str, email: Optional[str] = None, force: bool
         use_email = "admin@shamiit.com"
 
     with _CERTBOT_LOCK:
+        # Clear any old Hestia static vhost shadowing this domain BEFORE ACME challenge & routing!
+        _disable_shadowing_hestia_vhosts(dom)
+
         existing_cert = CERTS_STORE / dom / "fullchain.pem"
         if not force and _cert_valid_for_days(existing_cert, min_days=20):
             ok, msg, _ = rebuild_ssl_maps_and_reload()
@@ -196,7 +300,7 @@ def issue_letsencrypt_cert(domain: str, email: Optional[str] = None, force: bool
                 "issuer": meta.get("issuer", ""),
                 "not_before": meta.get("notbefore", ""),
                 "not_after": meta.get("notafter", ""),
-                "message": "Existing Let's Encrypt certificate is active." if ok else msg,
+                "message": f"Existing Let's Encrypt certificate is active for https://{dom}." if ok else msg,
                 "error": None if ok else msg,
             }
 
@@ -231,6 +335,24 @@ def issue_letsencrypt_cert(domain: str, email: Optional[str] = None, force: bool
 
         elapsed = round(time.time() - t0, 2)
         if proc.returncode != 0:
+            # Fallback to existing valid Hestia certificate if Certbot hits ACME rate limits
+            imported = _import_existing_hestia_cert(dom)
+            if imported:
+                ok, msg, _ = rebuild_ssl_maps_and_reload()
+                meta = _read_x509_meta(imported[0])
+                return {
+                    "success": ok,
+                    "domain": dom,
+                    "tls_status": "active" if ok else "error",
+                    "reused": True,
+                    "elapsed_sec": elapsed,
+                    "issuer": meta.get("issuer", ""),
+                    "not_before": meta.get("notbefore", ""),
+                    "not_after": meta.get("notafter", ""),
+                    "message": f"Activated existing Let's Encrypt certificate for https://{dom}" if ok else msg,
+                    "error": None if ok else msg,
+                }
+
             raw_err = (proc.stderr or proc.stdout or "").strip()
             short_err = raw_err.splitlines()[-1] if raw_err else "Certbot failed"
             for line in raw_err.splitlines():
@@ -272,7 +394,7 @@ def issue_letsencrypt_cert(domain: str, email: Optional[str] = None, force: bool
 
 
 class SslAgentHandler(BaseHTTPRequestHandler):
-    server_version = "SHAMIIT-SSL-Agent/1.0"
+    server_version = "SHAMIIT-SSL-Agent/1.1"
 
     def log_message(self, format: str, *args: Any) -> None:
         pass
