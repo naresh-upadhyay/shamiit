@@ -175,17 +175,18 @@ jobs:
           VPS_IPV4=$(getent ahostsv4 "$VPS_HOST" 2>/dev/null | awk '{print $1; exit}')
           TARGET_HOST="${VPS_IPV4:-$VPS_HOST}"
           mkdir -p ~/.ssh
-          for attempt in 1 2 3; do
-            ssh-keyscan -4 -T 5 -t ed25519 -H "$TARGET_HOST" >> ~/.ssh/known_hosts 2>/tmp/keyscan.err || true
-            if [ -s ~/.ssh/known_hosts ]; then break; fi
-            echo "Waiting to retry ssh-keyscan ($attempt/3)..."
-            sleep 3
-          done
-          if [ ! -s ~/.ssh/known_hosts ] && [ "$TARGET_HOST" = "187.127.158.6" ]; then
+          if [ "$TARGET_HOST" = "187.127.158.6" ]; then
             echo "187.127.158.6 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA9JXaqglmqtpCrsKSePZ53+kqP9shNoramlFVsUd8JL" >> ~/.ssh/known_hosts
+          else
+            for attempt in 1 2 3; do
+              ssh-keyscan -4 -T 5 -t ed25519 -H "$TARGET_HOST" >> ~/.ssh/known_hosts 2>/tmp/keyscan.err || true
+              if [ -s ~/.ssh/known_hosts ]; then break; fi
+              echo "Waiting to retry ssh-keyscan ($attempt/3)..."
+              sleep 3
+            done
           fi
           test -s ~/.ssh/known_hosts || { cat /tmp/keyscan.err 2>/dev/null || true; echo "ssh-keyscan failed to obtain host key"; exit 1; }
-          SSH_OPTS="-4 -o BatchMode=yes -o ConnectTimeout=45 -o StrictHostKeyChecking=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=6"
+          SSH_OPTS="-4 -o BatchMode=yes -o ConnectTimeout=30 -o StrictHostKeyChecking=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=6 -o ControlMaster=auto -o ControlPersist=300 -o ControlPath=~/.ssh/cm-2a-%r@%h:%p"
 
           run_ssh_retry() {
             local desc="$1"
@@ -250,6 +251,7 @@ jobs:
 
           run_ssh_retry "Running live Master E2E pytest suite inside deployed VPS container" \
             ssh $SSH_OPTS "root@$TARGET_HOST" 'docker exec -e TESTING=1 -e PYTHONPATH=/app shamiit-master-api sh -c "pip install -q pytest httpx && python -m pytest tests/test_master_e2e.py -v"'
+          ssh -O exit -o ControlPath=~/.ssh/cm-2a-%r@%h:%p "root@$TARGET_HOST" >/dev/null 2>&1 || true
 
   # ============================================================================
   # CHAIN 2B: BACKEND ROLLBACK (Automatic on Backend failure OR manual trigger)
@@ -340,19 +342,21 @@ jobs:
           VPS_IPV4=$(getent ahostsv4 "$VPS_HOST" 2>/dev/null | awk '{print $1; exit}')
           TARGET_HOST="${VPS_IPV4:-$VPS_HOST}"
           mkdir -p ~/.ssh
-          for attempt in 1 2 3; do
-            ssh-keyscan -4 -T 5 -t ed25519 -H "$TARGET_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
-            if [ -s ~/.ssh/known_hosts ]; then break; fi
-            sleep 3
-          done
-          if [ ! -s ~/.ssh/known_hosts ] && [ "$TARGET_HOST" = "187.127.158.6" ]; then
+          if [ "$TARGET_HOST" = "187.127.158.6" ]; then
             echo "187.127.158.6 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA9JXaqglmqtpCrsKSePZ53+kqP9shNoramlFVsUd8JL" >> ~/.ssh/known_hosts
+          else
+            for attempt in 1 2 3; do
+              ssh-keyscan -4 -T 5 -t ed25519 -H "$TARGET_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
+              if [ -s ~/.ssh/known_hosts ]; then break; fi
+              sleep 3
+            done
           fi
           test -s ~/.ssh/known_hosts || { echo "ssh-keyscan failed to obtain host key"; exit 1; }
-          SSH_OPTS="-4 -o BatchMode=yes -o ConnectTimeout=45 -o StrictHostKeyChecking=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=6"
+          SSH_OPTS="-4 -o BatchMode=yes -o ConnectTimeout=30 -o StrictHostKeyChecking=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=6 -o ControlMaster=auto -o ControlPersist=300 -o ControlPath=~/.ssh/cm-3a-%r@%h:%p"
           VPS_HOST="$TARGET_HOST"
           ls -lh master-web-dist.tar.gz
           test -s master-web-dist.tar.gz
+          sleep 15
 
           echo ">>> Streaming master-web-dist into web_next & syncing into mounted volumes/web..."
           SWAP_OK=0
@@ -366,6 +370,7 @@ jobs:
               test -s web_next/index.html
               test -s web_next/main.dart.js
               test -s web_next/flutter_bootstrap.js
+              touch .ui_swap_active
               rm -rf web_previous
               if [ -d web ]; then mv web web_previous; fi
               mv web_next web
@@ -419,6 +424,7 @@ jobs:
               docker logs --tail 50 shamiit-master-nginx || true
               exit 1
             fi
+            rm -f /root/shamiit-master/volumes/.ui_swap_active
             echo "UI_AND_GATEWAY_E2E_VERIFIED"
           '; then
               VERIFY_OK=1
@@ -427,6 +433,7 @@ jobs:
             echo "Retrying gateway verification SSH session ($v_attempt/3)..."
             sleep 5
           done
+          ssh -O exit -o ControlPath=~/.ssh/cm-3a-%r@%h:%p "root@$VPS_HOST" >/dev/null 2>&1 || true
           test "$VERIFY_OK" = "1"
 
   # ============================================================================
@@ -456,20 +463,27 @@ jobs:
           mkdir -p ~/.ssh
           VPS_IPV4=$(getent ahostsv4 "$VPS_HOST" 2>/dev/null | awk '{print $1; exit}')
           TARGET_HOST="${VPS_IPV4:-$VPS_HOST}"
-          for attempt in 1 2 3 4 5; do
-            ssh-keyscan -4 -T 10 -t ed25519 -H "$TARGET_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
-            if [ -s ~/.ssh/known_hosts ]; then break; fi
-            sleep 4
-          done
-          if [ ! -s ~/.ssh/known_hosts ] && [ "$TARGET_HOST" = "187.127.158.6" ]; then
+          if [ "$TARGET_HOST" = "187.127.158.6" ]; then
             echo "187.127.158.6 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA9JXaqglmqtpCrsKSePZ53+kqP9shNoramlFVsUd8JL" >> ~/.ssh/known_hosts
+          else
+            for attempt in 1 2 3 4 5; do
+              ssh-keyscan -4 -T 10 -t ed25519 -H "$TARGET_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
+              if [ -s ~/.ssh/known_hosts ]; then break; fi
+              sleep 4
+            done
           fi
           test -s ~/.ssh/known_hosts || { echo "ssh-keyscan failed to obtain host key"; exit 1; }
+          MANUAL_RB="${{ github.event_name == 'workflow_dispatch' && (inputs.action == 'rollback-ui' || inputs.action == 'rollback-both') }}"
           RB_OK=0
           for attempt in 1 2 3 4; do
-            if ssh -4 -o BatchMode=yes -o ConnectTimeout=45 -o StrictHostKeyChecking=yes -o ServerAliveInterval=15 "root@$TARGET_HOST" '
+            if ssh -4 -o BatchMode=yes -o ConnectTimeout=30 -o StrictHostKeyChecking=yes -o ServerAliveInterval=15 "root@$TARGET_HOST" "export MANUAL_RB=${MANUAL_RB}; "'
             set -e
             cd /root/shamiit-master/volumes
+            if [ "$MANUAL_RB" != "true" ] && [ ! -f .ui_swap_active ]; then
+              echo "UI swap failed before replacing live web directory; skipping rollback to preserve active release."
+              exit 0
+            fi
+            rm -f .ui_swap_active
             if [ ! -f web_previous/index.html ]; then
               echo "No prior web_previous release exists (initial deploy)."
               exit 0
