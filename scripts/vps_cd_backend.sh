@@ -44,6 +44,14 @@ for mf in $(ls /root/shamiit-master/database/migrations/*.sql | sort); do
   fi
 done
 
+if [ -f /root/shamiit-master/deploy/shamiit_ssl_agent.py ]; then
+  if ! cmp -s /root/shamiit-master/deploy/shamiit_ssl_agent.py /usr/local/bin/shamiit_ssl_agent.py 2>/dev/null; then
+    install -m 0755 /root/shamiit-master/deploy/shamiit_ssl_agent.py /usr/local/bin/shamiit_ssl_agent.py
+    systemctl restart shamiit-ssl-agent >/dev/null 2>&1 || true
+    echo ">>> Updated & restarted /usr/local/bin/shamiit_ssl_agent.py"
+  fi
+fi
+
 docker compose up -d --no-build --remove-orphans master-api master-studio master-livekit master-egress
 
 echo ">>> Waiting for shamiit-master-api /health (up to 120s)..."

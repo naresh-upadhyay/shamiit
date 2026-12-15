@@ -66,12 +66,13 @@ jobs:
 
       - name: Package lightweight infra manifests
         run: |
-          mkdir -p infra_pkg/volumes infra_pkg/nginx infra_pkg/database infra_pkg/scripts infra_pkg/livekit
+          mkdir -p infra_pkg/volumes infra_pkg/nginx infra_pkg/database infra_pkg/scripts infra_pkg/livekit infra_pkg/deploy
           cp docker-compose.yml .env.example infra_pkg/
           cp -r nginx/* infra_pkg/nginx/
           cp -r database/* infra_pkg/database/
           cp -r scripts/* infra_pkg/scripts/
           cp -r livekit/* infra_pkg/livekit/
+          cp deploy/shamiit_ssl_agent.py infra_pkg/deploy/
           cp -r volumes/db volumes/api infra_pkg/volumes/
           tar -czf infra-manifests.tar.gz -C infra_pkg .
           ls -lh infra-manifests.tar.gz
