@@ -135,15 +135,15 @@ def test_partner_lifecycle_domains_billing_and_telemetry_e2e():
         inv_tok = pdata["invite_token_once"]
         assert pdata["status"] == "pending_activation"
 
-        # Duplicate email -> 409; Reserved domain -> 400; Duplicate domain -> 409
-        assert (
-            client.post(
-                "/api/master/partners",
-                headers=hdr,
-                json={"company_name": "Dup", "owner_name": "X", "owner_email": email},
-            ).status_code
-            == 409
+        # Shared owner email across multiple partners is allowed (200); reserved domain -> 400; duplicate active domain -> 409
+        shared_p = client.post(
+            "/api/master/partners",
+            headers=hdr,
+            json={"company_name": f"Shared Partner {slug}", "owner_name": "X", "owner_email": email},
         )
+        assert shared_p.status_code == 200, shared_p.text
+        shared_pid = shared_p.json()["data"]["id"]
+        assert client.delete(f"/api/platform/partners/{shared_pid}", headers=hdr).status_code == 200
         assert (
             client.post(
                 "/api/master/domains",
