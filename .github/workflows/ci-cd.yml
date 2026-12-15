@@ -151,7 +151,14 @@ jobs:
       github.event_name != 'pull_request' &&
       github.ref == 'refs/heads/main' &&
       (github.event_name != 'workflow_dispatch' || inputs.action == 'deploy-all')
+    outputs:
+      ssh_unreachable: ${{ steps.deploy.outputs.ssh_unreachable }}
     steps:
+      - name: Checkout deploy helpers
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+
       - name: Download Backend & Infra Artifacts from GitHub
         uses: actions/download-artifact@v4
         with:
@@ -164,94 +171,43 @@ jobs:
           ssh-private-key: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
 
       - name: Deploy Backend Image & Verify Health (Zero VPS Build Burden)
+        id: deploy
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
-        run: |
-          set -e
-          if [ -z "$VPS_HOST" ]; then
-            echo "VPS_HOST secret missing!"
-            exit 1
-          fi
-          VPS_IPV4=$(getent ahostsv4 "$VPS_HOST" 2>/dev/null | awk '{print $1; exit}')
-          TARGET_HOST="${VPS_IPV4:-$VPS_HOST}"
-          mkdir -p ~/.ssh
-          if [ "$TARGET_HOST" = "187.127.158.6" ]; then
-            echo "187.127.158.6 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA9JXaqglmqtpCrsKSePZ53+kqP9shNoramlFVsUd8JL" >> ~/.ssh/known_hosts
-          else
-            for attempt in 1 2 3; do
-              ssh-keyscan -4 -T 5 -t ed25519 -H "$TARGET_HOST" >> ~/.ssh/known_hosts 2>/tmp/keyscan.err || true
-              if [ -s ~/.ssh/known_hosts ]; then break; fi
-              echo "Waiting to retry ssh-keyscan ($attempt/3)..."
-              sleep 3
-            done
-          fi
-          test -s ~/.ssh/known_hosts || { cat /tmp/keyscan.err 2>/dev/null || true; echo "ssh-keyscan failed to obtain host key"; exit 1; }
-          SSH_OPTS="-4 -o BatchMode=yes -o ConnectTimeout=30 -o StrictHostKeyChecking=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=6 -o ControlMaster=auto -o ControlPersist=300 -o ControlPath=~/.ssh/cm-2a-%r@%h:%p"
+        run: bash scripts/ci_deploy_backend.sh
 
-          run_ssh_retry() {
-            local desc="$1"
-            shift
-            for attempt in 1 2 3; do
-              echo ">>> $desc (attempt $attempt/3)..."
-              if "$@" 2>/tmp/ssh_step.err; then
-                return 0
-              fi
-              cat /tmp/ssh_step.err
-              echo "SSH step failed ($desc), retrying in 5s..."
-              sleep 5
-            done
-            ERR_OUT=$(tail -n 12 /tmp/ssh_step.err /tmp/keyscan.err 2>/dev/null | tr '\r' ' ' | sed ':a;N;$!ba;s/\n/ | /g' | cut -c1-1000)
-            echo "::error::2A_FAILED ($desc) on $TARGET_HOST: $ERR_OUT"
-            return 1
-          }
+  cd-backend-deploy-retry:
+    name: "2A-2. CD: Backend Deploy Fallback Runner"
+    runs-on: ubuntu-latest
+    needs: [ci-backend, ci-flutter, cd-backend-deploy]
+    if: |
+      always() &&
+      github.event_name != 'pull_request' &&
+      github.ref == 'refs/heads/main' &&
+      needs.ci-backend.result == 'success' &&
+      needs.ci-flutter.result == 'success' &&
+      needs.cd-backend-deploy.outputs.ssh_unreachable == 'true'
+    steps:
+      - name: Checkout deploy helpers
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
 
-          run_ssh_retry "Preparing VPS directory & pre-deploy rollback snapshot" \
-            ssh $SSH_OPTS "root@$TARGET_HOST" '
-              set -e
-              mkdir -p /root/shamiit-master/.prev_cfg /root/shamiit-master/volumes/web /root/shamiit-master/volumes/uploads /root/shamiit-master/volumes/assets/nginx_domains /root/shamiit-master/volumes/snippets /root/shamiit-master/volumes/functions
-              if [ -f /root/shamiit-master/docker-compose.yml ]; then
-                cp /root/shamiit-master/docker-compose.yml /root/shamiit-master/.prev_cfg/docker-compose.yml
-              fi
-              if docker image inspect shamiit-master-api:latest >/dev/null 2>&1; then
-                docker tag shamiit-master-api:latest shamiit-master-api:previous
-                echo "Tagged running shamiit-master-api:latest -> :previous for instant rollback"
-              fi
-            '
+      - name: Download Backend & Infra Artifacts from GitHub
+        uses: actions/download-artifact@v4
+        with:
+          pattern: backend-*
+          merge-multiple: true
 
-          for attempt in 1 2 3; do
-            echo ">>> Streaming infra manifests & extracting cleanly (attempt $attempt/3)..."
-            if cat infra-manifests.tar.gz | ssh $SSH_OPTS "root@$TARGET_HOST" '
-              set -e
-              cd /root/shamiit-master
-              tar -xzf -
-              find /root/shamiit-master -type f -name "*.sh" -exec chmod +x {} +
-              find /root/shamiit-master -type f \( -name "*.sh" -o -name "*.sql" -o -name "*.conf" -o -name "*.yml" -o -name "*.yaml" \) -exec sed -i "s/\r$//" {} +
-              if [ ! -f .env ]; then
-                echo ">>> Bootstrapping production .env with unique secrets & signed Supabase JWT keys..."
-                python3 scripts/bootstrap_env.py
-              fi
-            '; then
-              break
-            fi
-            [ "$attempt" -eq 3 ] && exit 1
-            sleep 5
-          done
+      - name: Configure SSH
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
 
-          for attempt in 1 2 3; do
-            echo ">>> Streaming pre-built master-api Docker image into VPS Docker daemon (attempt $attempt/3)..."
-            if gunzip -c master-api-image.tar.gz | ssh $SSH_OPTS "root@$TARGET_HOST" 'docker load'; then
-              break
-            fi
-            [ "$attempt" -eq 3 ] && exit 1
-            sleep 5
-          done
-
-          run_ssh_retry "Starting/updating backend & Supabase services without building on VPS" \
-            ssh $SSH_OPTS "root@$TARGET_HOST" 'bash /root/shamiit-master/scripts/vps_cd_backend.sh'
-
-          run_ssh_retry "Running live Master E2E pytest suite inside deployed VPS container" \
-            ssh $SSH_OPTS "root@$TARGET_HOST" 'docker exec -e TESTING=1 -e PYTHONPATH=/app shamiit-master-api sh -c "pip install -q pytest httpx && python -m pytest tests/test_master_e2e.py -v"'
-          ssh -O exit -o ControlPath=~/.ssh/cm-2a-%r@%h:%p "root@$TARGET_HOST" >/dev/null 2>&1 || true
+      - name: Deploy Backend Image & Verify Health (Fallback Runner)
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+        run: bash scripts/ci_deploy_backend.sh
 
   # ============================================================================
   # CHAIN 2B: BACKEND ROLLBACK (Automatic on Backend failure OR manual trigger)
@@ -259,11 +215,12 @@ jobs:
   cd-backend-rollback:
     name: "2B. CD: Backend Auto-Rollback"
     runs-on: ubuntu-latest
-    needs: [cd-backend-deploy]
+    needs: [cd-backend-deploy, cd-backend-deploy-retry]
     if: |
       always() &&
       (
-        needs.cd-backend-deploy.result == 'failure' ||
+        needs.cd-backend-deploy-retry.result == 'failure' ||
+        (needs.cd-backend-deploy.result == 'failure' && needs.cd-backend-deploy-retry.result == 'skipped') ||
         (github.event_name == 'workflow_dispatch' && (inputs.action == 'rollback-backend' || inputs.action == 'rollback-both'))
       )
     steps:
@@ -280,18 +237,25 @@ jobs:
           mkdir -p ~/.ssh
           VPS_IPV4=$(getent ahostsv4 "$VPS_HOST" 2>/dev/null | awk '{print $1; exit}')
           TARGET_HOST="${VPS_IPV4:-$VPS_HOST}"
-          for attempt in 1 2 3 4 5; do
-            ssh-keyscan -4 -T 10 -t ed25519 -H "$TARGET_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
-            if [ -s ~/.ssh/known_hosts ]; then break; fi
-            sleep 4
-          done
-          if [ ! -s ~/.ssh/known_hosts ] && [ "$TARGET_HOST" = "187.127.158.6" ]; then
+          if [ "$TARGET_HOST" = "187.127.158.6" ]; then
             echo "187.127.158.6 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA9JXaqglmqtpCrsKSePZ53+kqP9shNoramlFVsUd8JL" >> ~/.ssh/known_hosts
+          else
+            for attempt in 1 2 3 4 5; do
+              ssh-keyscan -4 -T 10 -t ed25519 -H "$TARGET_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
+              if [ -s ~/.ssh/known_hosts ]; then break; fi
+              sleep 4
+            done
           fi
           test -s ~/.ssh/known_hosts || { echo "ssh-keyscan failed to obtain host key"; exit 1; }
-          ssh -4 -o BatchMode=yes -o ConnectTimeout=45 -o StrictHostKeyChecking=yes -o ServerAliveInterval=15 "root@$TARGET_HOST" '
+          MANUAL_RB="${{ github.event_name == 'workflow_dispatch' && (inputs.action == 'rollback-backend' || inputs.action == 'rollback-both') }}"
+          ssh -4 -o BatchMode=yes -o ConnectTimeout=30 -o StrictHostKeyChecking=yes -o ServerAliveInterval=15 "root@$TARGET_HOST" "export MANUAL_RB=${MANUAL_RB}; "'
             set -e
             cd /root/shamiit-master
+            if [ "$MANUAL_RB" != "true" ] && [ ! -f .backend_deploy_active ]; then
+              echo "Backend deploy failed before modifying running services; skipping rollback to preserve active release."
+              exit 0
+            fi
+            rm -f .backend_deploy_active
             if ! docker image inspect shamiit-master-api:previous >/dev/null 2>&1; then
               echo "No shamiit-master-api:previous image present on VPS to roll back to!"
               exit 1
@@ -319,11 +283,19 @@ jobs:
   cd-ui-deploy:
     name: "3A. CD: UI Atomic Swap & Edge Verification"
     runs-on: ubuntu-latest
-    needs: [cd-backend-deploy]
+    needs: [cd-backend-deploy, cd-backend-deploy-retry]
     if: |
-      needs.cd-backend-deploy.result == 'success' &&
+      always() &&
+      (needs.cd-backend-deploy.result == 'success' || needs.cd-backend-deploy-retry.result == 'success') &&
       (github.event_name != 'workflow_dispatch' || inputs.action == 'deploy-all')
+    outputs:
+      ssh_unreachable: ${{ steps.deploy_ui.outputs.ssh_unreachable }}
     steps:
+      - name: Checkout deploy helpers
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+
       - name: Download Web Release Artifact from GitHub
         uses: actions/download-artifact@v4
         with:
@@ -335,106 +307,40 @@ jobs:
           ssh-private-key: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
 
       - name: Stream Web Dist & Verify Live UI + Nginx Gateway
+        id: deploy_ui
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
-        run: |
-          set -e
-          VPS_IPV4=$(getent ahostsv4 "$VPS_HOST" 2>/dev/null | awk '{print $1; exit}')
-          TARGET_HOST="${VPS_IPV4:-$VPS_HOST}"
-          mkdir -p ~/.ssh
-          if [ "$TARGET_HOST" = "187.127.158.6" ]; then
-            echo "187.127.158.6 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA9JXaqglmqtpCrsKSePZ53+kqP9shNoramlFVsUd8JL" >> ~/.ssh/known_hosts
-          else
-            for attempt in 1 2 3; do
-              ssh-keyscan -4 -T 5 -t ed25519 -H "$TARGET_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
-              if [ -s ~/.ssh/known_hosts ]; then break; fi
-              sleep 3
-            done
-          fi
-          test -s ~/.ssh/known_hosts || { echo "ssh-keyscan failed to obtain host key"; exit 1; }
-          SSH_OPTS="-4 -o BatchMode=yes -o ConnectTimeout=30 -o StrictHostKeyChecking=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=6 -o ControlMaster=auto -o ControlPersist=300 -o ControlPath=~/.ssh/cm-3a-%r@%h:%p"
-          VPS_HOST="$TARGET_HOST"
-          ls -lh master-web-dist.tar.gz
-          test -s master-web-dist.tar.gz
-          sleep 15
+        run: bash scripts/ci_deploy_ui.sh
 
-          echo ">>> Streaming master-web-dist into web_next & syncing into mounted volumes/web..."
-          SWAP_OK=0
-          for attempt in 1 2 3 4 5; do
-            if cat master-web-dist.tar.gz | ssh $SSH_OPTS "root@$VPS_HOST" '
-              set -e
-              cd /root/shamiit-master/volumes
-              rm -rf web_next
-              mkdir -p web_next
-              tar -xzf - -C web_next
-              test -s web_next/index.html
-              test -s web_next/main.dart.js
-              test -s web_next/flutter_bootstrap.js
-              touch .ui_swap_active
-              rm -rf web_previous
-              if [ -d web ]; then mv web web_previous; fi
-              mv web_next web
-              cd /root/shamiit-master
-              docker compose up -d --force-recreate --no-deps master-nginx
-            ' >ui_swap.log 2>&1; then
-              cat ui_swap.log
-              SWAP_OK=1
-              break
-            fi
-            cat ui_swap.log
-            echo "Retrying UI atomic swap SSH session ($attempt/5)..."
-            sleep $((attempt * 5))
-          done
-          if [ "$SWAP_OK" != "1" ]; then
-            ERR_MSG=$(tail -n 25 ui_swap.log | tr '\r' ' ' | sed ':a;N;$!ba;s/\n/%0A/g' | cut -c1-1500)
-            echo "::error::UI atomic swap failed: $ERR_MSG"
-            exit 1
-          fi
+  cd-ui-deploy-retry:
+    name: "3A-2. CD: UI Deploy Fallback Runner"
+    runs-on: ubuntu-latest
+    needs: [cd-backend-deploy, cd-backend-deploy-retry, cd-ui-deploy]
+    if: |
+      always() &&
+      (needs.cd-backend-deploy.result == 'success' || needs.cd-backend-deploy-retry.result == 'success') &&
+      needs.cd-ui-deploy.outputs.ssh_unreachable == 'true' &&
+      (github.event_name != 'workflow_dispatch' || inputs.action == 'deploy-all')
+    steps:
+      - name: Checkout deploy helpers
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
 
-          echo ">>> Verifying UI HTML, JS bundle, API proxy & Supabase Edge routes..."
-          VERIFY_OK=0
-          for v_attempt in 1 2 3; do
-            if ssh $SSH_OPTS "root@$VPS_HOST" '
-            set -e
-            cd /root/shamiit-master
-            ANON=$(grep "^ANON_KEY=" .env | head -n1 | cut -d= -f2- | tr -d "\r\n")
-            READY=0
-            for i in $(seq 1 15); do
-              if curl -fsS --max-time 5 http://127.0.0.1:9080/ | grep -q "SHAMIIT" \
-                && curl -fsSI --max-time 5 http://127.0.0.1:9080/main.dart.js | grep -q "200" \
-                && curl -fsSI --max-time 5 http://127.0.0.1:9080/flutter_bootstrap.js | grep -q "200" \
-                && curl -fsS --max-time 5 http://127.0.0.1:9080/health | grep -q "healthy" \
-                && curl -fsS --max-time 5 http://127.0.0.1:9080/api/public/overview | grep -q "growth_partner" \
-                && [ "$(curl -s -o /dev/null -w "%{http_code}" --max-time 5 -H "apikey: $ANON" http://127.0.0.1:9080/auth/v1/health)" = "200" ] \
-                && curl -fsS --max-time 5 http://127.0.0.1:9080/storage/v1/status >/dev/null; then
-                READY=1
-                break
-              fi
-              sleep 2
-            done
-            if [ "$READY" != "1" ]; then
-              echo "UI/Nginx verification failed; printing endpoint status & nginx logs:"
-              curl -s -o /dev/null -w "/ -> %{http_code}\n" http://127.0.0.1:9080/ || true
-              curl -s -o /dev/null -w "/main.dart.js -> %{http_code}\n" http://127.0.0.1:9080/main.dart.js || true
-              curl -s -o /dev/null -w "/flutter_bootstrap.js -> %{http_code}\n" http://127.0.0.1:9080/flutter_bootstrap.js || true
-              curl -s -o /dev/null -w "/health -> %{http_code}\n" http://127.0.0.1:9080/health || true
-              curl -s -o /dev/null -w "/api/public/overview -> %{http_code}\n" http://127.0.0.1:9080/api/public/overview || true
-              curl -s -o /dev/null -w "/auth/v1/health -> %{http_code}\n" -H "apikey: $ANON" http://127.0.0.1:9080/auth/v1/health || true
-              curl -s -o /dev/null -w "/storage/v1/status -> %{http_code}\n" http://127.0.0.1:9080/storage/v1/status || true
-              docker logs --tail 50 shamiit-master-nginx || true
-              exit 1
-            fi
-            rm -f /root/shamiit-master/volumes/.ui_swap_active
-            echo "UI_AND_GATEWAY_E2E_VERIFIED"
-          '; then
-              VERIFY_OK=1
-              break
-            fi
-            echo "Retrying gateway verification SSH session ($v_attempt/3)..."
-            sleep 5
-          done
-          ssh -O exit -o ControlPath=~/.ssh/cm-3a-%r@%h:%p "root@$VPS_HOST" >/dev/null 2>&1 || true
-          test "$VERIFY_OK" = "1"
+      - name: Download Web Release Artifact from GitHub
+        uses: actions/download-artifact@v4
+        with:
+          name: ui-web-dist
+
+      - name: Configure SSH
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+
+      - name: Stream Web Dist & Verify Live UI + Nginx Gateway (Fallback Runner)
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+        run: bash scripts/ci_deploy_ui.sh
 
   # ============================================================================
   # CHAIN 3B: UI ROLLBACK (Automatic on UI deploy failure OR manual trigger)
@@ -442,11 +348,12 @@ jobs:
   cd-ui-rollback:
     name: "3B. CD: UI Instant Rollback"
     runs-on: ubuntu-latest
-    needs: [cd-ui-deploy]
+    needs: [cd-ui-deploy, cd-ui-deploy-retry]
     if: |
       always() &&
       (
-        needs.cd-ui-deploy.result == 'failure' ||
+        needs.cd-ui-deploy-retry.result == 'failure' ||
+        (needs.cd-ui-deploy.result == 'failure' && needs.cd-ui-deploy-retry.result == 'skipped') ||
         (github.event_name == 'workflow_dispatch' && (inputs.action == 'rollback-ui' || inputs.action == 'rollback-both'))
       )
     steps:
@@ -521,12 +428,13 @@ jobs:
   cd-android-apk:
     name: "4A. CD: Android Release APK & Downloadable Artifacts"
     runs-on: ubuntu-latest
-    needs: [cd-ui-deploy]
+    needs: [cd-ui-deploy, cd-ui-deploy-retry]
     if: |
       always() &&
       github.event_name != 'pull_request' &&
       (
         needs.cd-ui-deploy.result == 'success' ||
+        needs.cd-ui-deploy-retry.result == 'success' ||
         (github.event_name == 'workflow_dispatch' && inputs.action == 'build-android-only')
       )
     steps:
@@ -657,23 +565,31 @@ jobs:
   pipeline-status:
     name: "5. Pipeline Status & Rollback Audit"
     runs-on: ubuntu-latest
-    needs: [ci-backend, ci-flutter, cd-backend-deploy, cd-backend-rollback, cd-ui-deploy, cd-ui-rollback, cd-android-apk]
+    needs: [ci-backend, ci-flutter, cd-backend-deploy, cd-backend-deploy-retry, cd-backend-rollback, cd-ui-deploy, cd-ui-deploy-retry, cd-ui-rollback, cd-android-apk]
     if: always()
     steps:
       - name: Summarize & enforce pipeline status
         run: |
+          BACKEND_OK="failure"
+          if [ "${{ needs.cd-backend-deploy.result }}" == "success" ] || [ "${{ needs.cd-backend-deploy-retry.result }}" == "success" ]; then
+            BACKEND_OK="success"
+          fi
+          UI_OK="failure"
+          if [ "${{ needs.cd-ui-deploy.result }}" == "success" ] || [ "${{ needs.cd-ui-deploy-retry.result }}" == "success" ]; then
+            UI_OK="success"
+          fi
           echo "### SHAMIIT Master CI/CD Execution Summary" >> "$GITHUB_STEP_SUMMARY"
           echo "- Backend CI: \`${{ needs.ci-backend.result }}\`" >> "$GITHUB_STEP_SUMMARY"
           echo "- Flutter CI: \`${{ needs.ci-flutter.result }}\`" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Backend Deploy: \`${{ needs.cd-backend-deploy.result }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Backend Deploy: \`$BACKEND_OK\` (primary=${{ needs.cd-backend-deploy.result }}, fallback=${{ needs.cd-backend-deploy-retry.result }})" >> "$GITHUB_STEP_SUMMARY"
           echo "- Backend Rollback: \`${{ needs.cd-backend-rollback.result }}\`" >> "$GITHUB_STEP_SUMMARY"
-          echo "- UI Deploy: \`${{ needs.cd-ui-deploy.result }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- UI Deploy: \`$UI_OK\` (primary=${{ needs.cd-ui-deploy.result }}, fallback=${{ needs.cd-ui-deploy-retry.result }})" >> "$GITHUB_STEP_SUMMARY"
           echo "- UI Rollback: \`${{ needs.cd-ui-rollback.result }}\`" >> "$GITHUB_STEP_SUMMARY"
           echo "- Android APK Release: \`${{ needs.cd-android-apk.result }}\`" >> "$GITHUB_STEP_SUMMARY"
           if [ "${{ needs.cd-android-apk.result }}" == "success" ]; then
             echo "- Direct APK Download: https://github.com/${{ github.repository }}/releases/tag/shamiit-master-android-latest" >> "$GITHUB_STEP_SUMMARY"
           fi
-          if [ "${{ needs.ci-backend.result }}" == "failure" ] || [ "${{ needs.ci-flutter.result }}" == "failure" ] || [ "${{ needs.cd-backend-deploy.result }}" == "failure" ] || [ "${{ needs.cd-ui-deploy.result }}" == "failure" ] || [ "${{ needs.cd-android-apk.result }}" == "failure" ]; then
+          if [ "${{ needs.ci-backend.result }}" == "failure" ] || [ "${{ needs.ci-flutter.result }}" == "failure" ] || [ "$BACKEND_OK" != "success" ] || [ "$UI_OK" != "success" ] || [ "${{ needs.cd-android-apk.result }}" == "failure" ]; then
             echo "Pipeline step failed — marking workflow run failed for alerting."
             exit 1
           fi

@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [ -z "${VPS_HOST:-}" ]; then
+  echo "VPS_HOST secret missing!"
+  exit 1
+fi
+
+VPS_IPV4=$(getent ahostsv4 "$VPS_HOST" 2>/dev/null | awk '{print $1; exit}' || true)
+TARGET_HOST="${VPS_IPV4:-$VPS_HOST}"
+mkdir -p ~/.ssh
+
+# Pre-flight TCP :22 check so an Azure runner on a blackholed route fails fast
+# and hands off cleanly to the fallback runner job.
+TCP_OK=0
+for probe in 1 2; do
+  if timeout 12 bash -c "</dev/tcp/$TARGET_HOST/22" 2>/dev/null; then
+    TCP_OK=1
+    break
+  fi
+  echo "TCP port 22 pre-flight timed out ($probe/2) from this runner..."
+  sleep 4
+done
+
+if [ "$TCP_OK" != "1" ]; then
+  if [ -n "${GITHUB_OUTPUT:-}" ]; then
+    echo "ssh_unreachable=true" >> "$GITHUB_OUTPUT"
+  fi
+  echo "::warning::Port 22 unreachable from this runner VM; handing off to fallback runner."
+  exit 1
+fi
+
+if [ "$TARGET_HOST" = "187.127.158.6" ]; then
+  echo "187.127.158.6 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA9JXaqglmqtpCrsKSePZ53+kqP9shNoramlFVsUd8JL" >> ~/.ssh/known_hosts
+else
+  for attempt in 1 2 3; do
+    ssh-keyscan -4 -T 5 -t ed25519 -H "$TARGET_HOST" >> ~/.ssh/known_hosts 2>/tmp/keyscan.err || true
+    if [ -s ~/.ssh/known_hosts ]; then break; fi
+    sleep 3
+  done
+fi
+test -s ~/.ssh/known_hosts || { cat /tmp/keyscan.err 2>/dev/null || true; echo "ssh-keyscan failed to obtain host key"; exit 1; }
+
+CM_SOCK="/tmp/cm-2a-$$"
+SSH_OPTS="-4 -o BatchMode=yes -o ConnectTimeout=25 -o StrictHostKeyChecking=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=6 -o ControlMaster=auto -o ControlPersist=300 -o ControlPath=${CM_SOCK}"
+cleanup() {
+  ssh -O exit -o "ControlPath=${CM_SOCK}" "root@$TARGET_HOST" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
+run_ssh_retry() {
+  local desc="$1"
+  shift
+  for attempt in 1 2 3; do
+    echo ">>> $desc (attempt $attempt/3)..."
+    if "$@" 2>/tmp/ssh_step.err; then
+      return 0
+    fi
+    cat /tmp/ssh_step.err
+    echo "SSH step failed ($desc), retrying in 5s..."
+    sleep 5
+  done
+  ERR_OUT=$(tail -n 12 /tmp/ssh_step.err /tmp/keyscan.err 2>/dev/null | tr '\r' ' ' | sed ':a;N;$!ba;s/\n/ | /g' | cut -c1-1000)
+  echo "::error::2A_FAILED ($desc) on $TARGET_HOST: $ERR_OUT"
+  return 1
+}
+
+run_ssh_retry "Preparing VPS directory & pre-deploy rollback snapshot" \
+  ssh $SSH_OPTS "root@$TARGET_HOST" '
+    set -e
+    mkdir -p /root/shamiit-master/.prev_cfg /root/shamiit-master/volumes/web /root/shamiit-master/volumes/uploads /root/shamiit-master/volumes/assets/nginx_domains /root/shamiit-master/volumes/snippets /root/shamiit-master/volumes/functions
+    if [ -f /root/shamiit-master/docker-compose.yml ]; then
+      cp /root/shamiit-master/docker-compose.yml /root/shamiit-master/.prev_cfg/docker-compose.yml
+    fi
+    if docker image inspect shamiit-master-api:latest >/dev/null 2>&1; then
+      docker tag shamiit-master-api:latest shamiit-master-api:previous
+      echo "Tagged running shamiit-master-api:latest -> :previous for instant rollback"
+    fi
+    touch /root/shamiit-master/.backend_deploy_active
+  '
+
+for attempt in 1 2 3; do
+  echo ">>> Streaming infra manifests & extracting cleanly (attempt $attempt/3)..."
+  if cat infra-manifests.tar.gz | ssh $SSH_OPTS "root@$TARGET_HOST" '
+    set -e
+    cd /root/shamiit-master
+    tar -xzf -
+    find /root/shamiit-master -type f -name "*.sh" -exec chmod +x {} +
+    find /root/shamiit-master -type f \( -name "*.sh" -o -name "*.sql" -o -name "*.conf" -o -name "*.yml" -o -name "*.yaml" \) -exec sed -i "s/\r$//" {} +
+    if [ ! -f .env ]; then
+      echo ">>> Bootstrapping production .env with unique secrets & signed Supabase JWT keys..."
+      python3 scripts/bootstrap_env.py
+    fi
+  '; then
+    break
+  fi
+  [ "$attempt" -eq 3 ] && exit 1
+  sleep 5
+done
+
+for attempt in 1 2 3; do
+  echo ">>> Streaming pre-built master-api Docker image into VPS Docker daemon (attempt $attempt/3)..."
+  if gunzip -c master-api-image.tar.gz | ssh $SSH_OPTS "root@$TARGET_HOST" 'docker load'; then
+    break
+  fi
+  [ "$attempt" -eq 3 ] && exit 1
+  sleep 5
+done
+
+run_ssh_retry "Starting/updating backend & Supabase services without building on VPS" \
+  ssh $SSH_OPTS "root@$TARGET_HOST" 'bash /root/shamiit-master/scripts/vps_cd_backend.sh'
+
+run_ssh_retry "Running live Master E2E pytest suite inside deployed VPS container" \
+  ssh $SSH_OPTS "root@$TARGET_HOST" 'docker exec -e TESTING=1 -e PYTHONPATH=/app shamiit-master-api sh -c "pip install -q pytest httpx && python -m pytest tests/test_master_e2e.py -v" && rm -f /root/shamiit-master/.backend_deploy_active'
