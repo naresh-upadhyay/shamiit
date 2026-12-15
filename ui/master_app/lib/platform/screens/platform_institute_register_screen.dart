@@ -484,9 +484,11 @@ class _PlatformInstituteRegisterScreenState
                   Text('Name: ${_availability!['name_available'] == true ? 'Available' : 'Already Taken'}', style: GoogleFonts.dmSans(fontSize: 12, fontWeight: FontWeight.w700)),
                   Text('Code: ${_availability!['code_available'] == true ? 'Available' : 'Conflict'}', style: GoogleFonts.dmSans(fontSize: 12, fontWeight: FontWeight.w700)),
                   Text('Domain: ${_availability!['domain_available'] == true ? 'Available' : 'Taken'}', style: GoogleFonts.dmSans(fontSize: 12, fontWeight: FontWeight.w700)),
-                  if (_availability!.containsKey('owner_email_available') && _adminEmailCtrl.text.trim().isNotEmpty)
+                  if (_adminEmailCtrl.text.trim().isNotEmpty)
                     Text(
-                      'Owner Email: ${_availability!['owner_email_available'] == true ? 'Available' : 'In Use (${_availability!['owner_email_conflict_partner'] ?? 'Existing Partner'})'}',
+                      (_availability!['shared_owner_partners'] is List && (_availability!['shared_owner_partners'] as List).isNotEmpty)
+                          ? 'Owner Email: Ready (Also owns ${(_availability!['shared_owner_partners'] as List).join(', ')})'
+                          : 'Owner Email: Ready',
                       style: GoogleFonts.dmSans(fontSize: 12, fontWeight: FontWeight.w700),
                     ),
                 ],

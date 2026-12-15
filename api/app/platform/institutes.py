@@ -329,17 +329,15 @@ async def check_institute_availability(
     )
     out = dict(data or {})
     clean_email = (owner_email or "").strip().lower()
+    out["owner_email_available"] = True
     if clean_email:
-        from app.services.db_pool import exec_one as _exec_one
-        existing_owner = await _exec_one(
-            "SELECT company_name FROM public.master_partners WHERE LOWER(TRIM(owner_email)) = %s AND deleted_at IS NULL LIMIT 1;",
+        from app.services.db_pool import exec_sql as _exec_sql
+        existing_rows = await _exec_sql(
+            "SELECT company_name FROM public.master_partners WHERE LOWER(TRIM(owner_email)) = %s AND deleted_at IS NULL;",
             (clean_email,),
         )
-        out["owner_email_available"] = existing_owner is None
-        if existing_owner:
-            out["owner_email_conflict_partner"] = existing_owner.get("company_name")
-    else:
-        out["owner_email_available"] = True
+        if existing_rows:
+            out["shared_owner_partners"] = [r.get("company_name") for r in existing_rows if r.get("company_name")]
     return {"success": True, "data": out}
 
 

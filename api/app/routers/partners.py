@@ -289,12 +289,6 @@ async def create_partner(
     user: dict = Depends(require_permission("master.partners.write")),
 ):
     owner_email = body.owner_email.strip().lower()
-    dup = await exec_one(
-        "SELECT id FROM public.master_partners WHERE LOWER(owner_email) = %s AND deleted_at IS NULL;",
-        (owner_email,),
-    )
-    if dup:
-        raise HTTPException(status_code=409, detail="A partner with this owner email already exists")
 
     domain_clean = _normalize_domain(body.primary_domain or "")
     if domain_clean:
