@@ -408,3 +408,18 @@ def test_05_master_domain_modules_e2e_crud_and_edge_cases(master_env):
     assert client.get("/api/admin/institutes/gateway/stats", headers=hdr).status_code == 200
     assert client.get("/api/v1/sms/statistics", headers=hdr).status_code == 200
     assert client.put(f"/api/admin/announcements/{uuid.uuid4()}", headers=hdr, json={"title": "Missing"}).status_code == 404
+
+    # 7. OpenAPI & DELETE valid-payload regression checks
+    assert client.post("/api/admin/institutes/infra/services/control", headers=hdr, json={"server_name": "s1", "service_name": "svc", "action": "invalid"}).status_code == 400
+    assert client.post("/api/platform/ai-chat/send", headers=hdr, json={"message": "Status check"}).status_code in (200, 400, 422, 503)
+    assert client.get(f"/api/platform/subscriptions/{master_env['ids']['institute_id']}/entitlement", headers=hdr).status_code == 200
+    assert client.post("/api/devices/bulk-command", headers=hdr, json={"device_ids": ["bad-uuid"], "command_type": "ping", "payload": {}}).status_code == 422
+    assert client.post(f"/api/notices/{uuid.uuid4()}/remind", headers=hdr).status_code in (200, 404)
+    assert client.post("/api/contact/admin/offices", headers=hdr, json={"id": str(uuid.uuid4()), "name": "Missing", "code": "MIS1"}).status_code == 404
+    assert client.put(f"/api/contact/admin/templates/{uuid.uuid4()}", headers=hdr, json={"template_code": "X", "template_name": "X", "channel": "EMAIL", "language": "en", "body": "Hi"}).status_code == 404
+    assert client.put(f"/api/contact/admin/sla-policies/{uuid.uuid4()}", headers=hdr, json={"policy_name": "X"}).status_code == 404
+    assert client.put(f"/api/contact/admin/automation-rules/{uuid.uuid4()}", headers=hdr, json={"rule_name": "X", "trigger_event": "on_create"}).status_code == 404
+    assert client.post("/api/v1/work/items", headers=hdr, json={"title": "Bad assignee UUID", "assignee_ids": ["not-a-uuid"]}).status_code == 422
+    assert client.delete(f"/api/campus/facilities/{uuid.uuid4()}", headers=hdr).status_code == 404
+    assert client.delete(f"/api/v1/work/sprints/{uuid.uuid4()}/capacity/members/{uuid.uuid4()}", headers=hdr).status_code in (200, 400, 404)
+    assert client.delete(f"/api/auth/user/{uuid.uuid4()}", headers=hdr).status_code in (200, 403, 404)
