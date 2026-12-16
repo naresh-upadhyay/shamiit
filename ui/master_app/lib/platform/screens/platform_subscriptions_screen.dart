@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shamiit_core/shamiit_core.dart';
+import 'package:shamiit_core/utils/js_helper.dart';
 
 
 
@@ -490,6 +491,74 @@ class _PlatformSubscriptionsScreenState
     if (ok == true) {
       if (mounted) showPlatformToast(context, 'Payment recorded & subscription renewed.');
       await _load();
+    }
+  }
+
+  Future<void> _payOnlineWithRazorpay(Map<String, dynamic> inv) async {
+    try {
+      final orderRes = await ApiService().post('/platform/billing/razorpay/create-order', {
+        'institute_id': '${inv['institute_id']}',
+        'invoice_id': '${inv['id']}',
+        'billing_cycle': '${inv['billing_cycle'] ?? 'monthly'}',
+      });
+      final order = (orderRes['data'] as Map<String, dynamic>?) ?? {};
+      final keyId = '${order['key_id'] ?? ''}'.trim();
+      final orderId = '${order['order_id'] ?? ''}'.trim();
+      final amountPaise = (order['amount_paise'] as num?)?.toInt() ?? 0;
+      if (keyId.isEmpty || orderId.isEmpty || amountPaise <= 0) {
+        if (mounted) {
+          showPlatformToast(context, 'Unable to initialize Razorpay order. Check Vault keys.', isError: true);
+        }
+        return;
+      }
+
+      final prefill = (order['prefill'] as Map?) ?? {};
+      final gwRes = await openRazorpayCheckout(
+        keyId: keyId,
+        orderId: orderId,
+        amountPaise: amountPaise,
+        currency: '${order['currency'] ?? 'INR'}',
+        companyName: 'SHAMIIT Innovation & Technologies LLP',
+        description: 'Invoice ${inv['invoice_number']} • ${inv['institute_name'] ?? ''}',
+        prefillName: prefill['name']?.toString(),
+        prefillEmail: prefill['email']?.toString(),
+      );
+
+      if (gwRes['status'] != 'success') {
+        final msg = (gwRes['error'] ?? 'Razorpay checkout cancelled').toString();
+        if (mounted) showPlatformToast(context, msg, isError: gwRes['status'] == 'failed');
+        return;
+      }
+
+      await ApiService().post('/platform/billing/razorpay/verify-payment', {
+        'institute_id': '${inv['institute_id']}',
+        'invoice_id': '${inv['id']}',
+        'razorpay_order_id': gwRes['razorpay_order_id'],
+        'razorpay_payment_id': gwRes['razorpay_payment_id'],
+        'razorpay_signature': gwRes['razorpay_signature'],
+        'billing_cycle': '${inv['billing_cycle'] ?? 'monthly'}',
+        'amount': inv['total_amount'],
+      });
+      if (mounted) {
+        showPlatformToast(context, 'Payment verified & invoice ${inv['invoice_number']} settled via Razorpay!');
+      }
+      await _load();
+    } catch (e) {
+      if (!mounted) return;
+      final msg = e.toString();
+      if (msg.toLowerCase().contains('not configured') || msg.contains('503')) {
+        final fallback = await showPlatformConfirmDialog(
+          context,
+          title: 'Razorpay Keys Not Configured in Vault',
+          message: 'Add RAZORPAY_KEY_ID and RAZORPAY_SECRET in Platform Vault Secrets to accept live/test Razorpay checkouts. Record an offline/UTR payment instead?',
+          confirmLabel: 'Record Offline Payment',
+        );
+        if (fallback && mounted) {
+          await _recordManualPayment(inv);
+        }
+      } else {
+        showPlatformToast(context, msg, isError: true);
+      }
     }
   }
 
@@ -1376,17 +1445,24 @@ class _PlatformSubscriptionsScreenState
                     CommonGridColumn(label: 'Status', sortKey: 'status', width: 110, cellBuilder: (i) => PlatformStatusBadge('${i['status']}')),
                     CommonGridColumn(
                       label: 'Actions',
-                      width: 225,
+                      width: 280,
                       cellBuilder: (i) {
                         final st = '${i['status']}'.toLowerCase();
                         return Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            if (st != 'paid' && st != 'void')
+                            if (st != 'paid' && st != 'void') ...[
+                              FilledButton.tonalIcon(
+                                onPressed: () => _payOnlineWithRazorpay(i),
+                                icon: const Icon(Icons.lock_outline_rounded, size: 14),
+                                label: const Text('Pay Online', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                                style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4), minimumSize: Size.zero, tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                              ),
                               TextButton(
                                 onPressed: () => _recordManualPayment(i),
-                                child: const Text('Pay'),
+                                child: const Text('Record'),
                               ),
+                            ],
                             if (st == 'issued' || st == 'overdue')
                               IconButton(
                                 tooltip: 'Send Dunning Reminder',
@@ -1420,7 +1496,14 @@ class _PlatformSubscriptionsScreenState
                     subtitle: '${formatInr(i['total_amount'] as num?)} • Due: ${'${i['due_date'] ?? ''}'.split('T').first}',
                     trailing: [PlatformStatusBadge('${i['status']}')],
                     child: i['status'] != 'paid'
-                        ? PlatformPageHeader.primaryButton(onPressed: () => _recordManualPayment(i), icon: Icons.payments_outlined, label: 'Record Payment')
+                        ? Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              PlatformPageHeader.primaryButton(onPressed: () => _payOnlineWithRazorpay(i), icon: Icons.lock_outline_rounded, label: 'Pay Online (Razorpay)'),
+                              PlatformPageHeader.secondaryButton(context: context, onPressed: () => _recordManualPayment(i), icon: Icons.payments_outlined, label: 'Record Offline'),
+                            ],
+                          )
                         : const SizedBox.shrink(),
                   ),
                 )

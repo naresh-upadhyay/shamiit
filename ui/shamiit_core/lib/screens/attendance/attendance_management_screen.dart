@@ -292,23 +292,10 @@ class _AttendanceManagementScreenState
           final actionButtons = PopupMenuButton<String>(
             tooltip: 'Take Attendance Options',
             onSelected: (val) {
-              if (val == 'daily') notifier.setTab(0);
               if (val == 'staff') notifier.setTab(1);
               if (val == 'bulk') notifier.setTab(3);
             },
             itemBuilder: (context) => [
-              PopupMenuItem(
-                value: 'daily',
-                child: Row(
-                  children: [
-                    Icon(Icons.calendar_today_rounded,
-                        size: 16, color: Theme.of(context).colorScheme.primary),
-                    const SizedBox(width: 10),
-                    const Text('Mark Daily Class Attendance',
-                        style: TextStyle(fontSize: 13)),
-                  ],
-                ),
-              ),
               if (state.isManager)
                 PopupMenuItem(
                   value: 'staff',

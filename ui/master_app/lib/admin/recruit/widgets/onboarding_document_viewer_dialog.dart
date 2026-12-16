@@ -114,7 +114,7 @@ class _OnboardingDocumentViewerDialogState
 
     try {
       final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('auth_token');
+      final token = (prefs.getString('platform_auth_token') ?? prefs.getString('shamiit_master_token') ?? prefs.getString('auth_token'));
       final instituteId = prefs.getString('institute_id') ?? '';
 
       final uri = Uri.parse(
@@ -296,7 +296,7 @@ class _OnboardingDocumentViewerDialogState
 
     try {
       final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('auth_token');
+      final token = (prefs.getString('platform_auth_token') ?? prefs.getString('shamiit_master_token') ?? prefs.getString('auth_token'));
       final instituteId = prefs.getString('institute_id') ?? '';
 
       final downloadUrl = Uri.parse(

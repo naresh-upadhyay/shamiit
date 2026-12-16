@@ -12,11 +12,11 @@ class StaffPayslipDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    final staffName = payslip['staff_name']?.toString() ?? 'Faculty Member';
+    final staffName = payslip['staff_name']?.toString() ?? 'Staff Member';
     final empId = payslip['employee_id']?.toString() ?? 'EMP-001';
-    final designation = payslip['designation']?.toString() ?? 'Senior Faculty';
+    final designation = payslip['designation']?.toString() ?? 'Corporate Associate';
     final department =
-        payslip['department']?.toString() ?? 'Academic & Teaching';
+        payslip['department']?.toString() ?? 'Corporate Operations';
     final fallbackMonth = DateFormat('yyyy-MM').format(DateTime.now());
     final payslipNum =
         payslip['payslip_number']?.toString() ?? 'PS-$fallbackMonth-0001';
@@ -55,8 +55,11 @@ class StaffPayslipDialog extends StatelessWidget {
     final accNum = payslip['account_number']?.toString() ?? '•••• •••• 0400';
     final ifsc = payslip['ifsc_code']?.toString() ?? 'SBIN0001234';
     final pan = payslip['pan_number']?.toString() ?? 'ABCDE1234F';
-    final instName = payslip['institution_name']?.toString() ??
-        'EduSHAMIIT International Institute';
+    final rawInst = payslip['institution_name']?.toString().trim() ?? '';
+    final instName = (rawInst.isEmpty ||
+            rawInst.toLowerCase().contains('edushamiit'))
+        ? 'SHAMIIT Innovation & Technologies LLP'
+        : rawInst;
     final status = payslip['payment_status']?.toString() ??
         payslip['status']?.toString() ??
         'Paid';
@@ -117,7 +120,7 @@ class StaffPayslipDialog extends StatelessWidget {
                         ),
                       ],
                     ),
-                    child: const Icon(Icons.school_rounded,
+                    child: const Icon(Icons.business_center_rounded,
                         color: Colors.white, size: 24),
                   ),
                   const SizedBox(width: 14),

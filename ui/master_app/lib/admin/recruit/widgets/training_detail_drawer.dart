@@ -748,7 +748,7 @@ class _TrainingDetailDrawerState extends State<TrainingDetailDrawer>
                                 '${AppConfig.apiBaseUrl}/training/programs/${widget.programId}/materials/upload');
                             final req = http.MultipartRequest('POST', uri);
                             final prefs = await SharedPreferences.getInstance();
-                            final token = prefs.getString('auth_token') ??
+                            final token = (prefs.getString('platform_auth_token') ?? prefs.getString('shamiit_master_token') ?? prefs.getString('auth_token')) ??
                                 prefs.getString('token');
                             final instituteId = prefs.getString('institute_id') ??
                                 prefs.getString('current_institute_id');
@@ -891,7 +891,7 @@ class _TrainingDetailDrawerState extends State<TrainingDetailDrawer>
             : '${AppConfig.apiBaseUrl}/training/programs/${widget.programId}/materials/$mid/download';
 
         final prefs = await SharedPreferences.getInstance();
-        final token = prefs.getString('auth_token') ?? prefs.getString('token');
+        final token = (prefs.getString('platform_auth_token') ?? prefs.getString('shamiit_master_token') ?? prefs.getString('auth_token')) ?? prefs.getString('token');
         final instituteId = prefs.getString('institute_id') ??
             prefs.getString('current_institute_id');
         final headers = <String, String>{};
@@ -1334,7 +1334,7 @@ class _TrainingDetailDrawerState extends State<TrainingDetailDrawer>
       final uri =
           Uri.parse('${AppConfig.apiBaseUrl}/training/certificates/$cid/pdf');
       final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('auth_token') ?? prefs.getString('token');
+      final token = (prefs.getString('platform_auth_token') ?? prefs.getString('shamiit_master_token') ?? prefs.getString('auth_token')) ?? prefs.getString('token');
       final instituteId =
           prefs.getString('institute_id') ?? prefs.getString('current_institute_id');
       final headers = <String, String>{};
@@ -1390,7 +1390,7 @@ class _TrainingDetailDrawerState extends State<TrainingDetailDrawer>
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                'EDUSHAMIIT INTERNATIONAL INSTITUTE',
+                'SHAMIIT INNOVATION & TECHNOLOGIES LLP',
                 style: TextStyle(
                     letterSpacing: 2,
                     fontSize: 12,

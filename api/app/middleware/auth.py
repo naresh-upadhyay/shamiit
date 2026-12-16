@@ -58,25 +58,29 @@ def get_public_supabase_url(supabase_url: str) -> str:
         
     if host:
         host = host.rstrip("/")
-        # If it's a complete URL, replace the base domain part
-        for prefix in ["http://kong:8000", "http://supabase-kong:8000", "http://127.0.0.1:8000", "http://localhost:8000"]:
-            if supabase_url.startswith(prefix):
-                return supabase_url.replace(prefix, host)
-        # If it's just the base URL prefix itself being resolved
-        if supabase_url in ["http://kong:8000", "http://supabase-kong:8000", "http://127.0.0.1:8000", "http://localhost:8000"]:
+        internal_prefixes = [
+            "http://master-kong:8000", "https://master-kong:8000", "http://master-kong:8443",
+            "http://kong:8000", "https://kong:8000", "http://kong:8443",
+            "http://supabase-kong:8000", "https://supabase-kong:8000",
+            "http://127.0.0.1:8000", "http://localhost:8000",
+        ]
+        for prefix in internal_prefixes:
+            if supabase_url.lower().startswith(prefix):
+                return host + supabase_url[len(prefix):]
+        if supabase_url.lower().rstrip("/") in internal_prefixes:
             return host
-            
         return supabase_url
 
-    # 3. Local dev fallback substitutions (if host is not resolved at all)
     url = supabase_url.rstrip("/")
-    for prefix in ["http://kong:8000", "http://supabase-kong:8000"]:
-        if url.startswith(prefix):
-            return url.replace(prefix, "http://127.0.0.1:8000")
-    if url in ["http://kong:8000", "http://supabase-kong:8000"]:
-        return "http://127.0.0.1:8000"
+    for prefix in [
+        "http://master-kong:8000", "https://master-kong:8000", "http://master-kong:8443",
+        "http://kong:8000", "https://kong:8000", "http://kong:8443",
+        "http://supabase-kong:8000", "https://supabase-kong:8000",
+        "http://127.0.0.1:8000", "http://localhost:8000",
+    ]:
+        if url.lower().startswith(prefix):
+            return url[len(prefix):] or ""
     return url
-
 
 import uuid as _uuid
 
@@ -217,11 +221,12 @@ async def _enrich_user_profile_context(user: dict, *, raise_on_inactive: bool = 
                 user["role"] = "super_admin" if mu.get("is_company_owner") else mu.get("role_code", "admin")
 
         prof_rows = await exec_sql(
-            "SELECT id::text AS profile_id, institute_id::text AS institute_id, role, status, full_name FROM public.profiles WHERE id = %s::UUID OR user_id = %s::UUID LIMIT 1",
-            (user.get("id"), uid),
+            "SELECT id::text AS profile_id, institute_id::text AS institute_id, role, status, full_name FROM public.profiles WHERE id = %s::UUID OR user_id = %s::text OR (%s <> '' AND LOWER(email) = LOWER(%s)) ORDER BY CASE WHEN id = %s::UUID THEN 0 WHEN user_id = %s::text THEN 1 ELSE 2 END LIMIT 1",
+            (user.get("id"), uid, str(user.get("email") or ""), str(user.get("email") or ""), user.get("id"), uid),
         )
         if prof_rows:
             pr = prof_rows[0]
+            user["profile_id"] = pr["profile_id"]
             if not user.get("institute_id") and pr.get("institute_id"):
                 user["institute_id"] = pr["institute_id"]
             if pr.get("role") and str(user.get("role") or "").lower() in ("", "authenticated"):

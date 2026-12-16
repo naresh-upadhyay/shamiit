@@ -76,7 +76,7 @@ class _DocumentDetailDrawerState extends State<DocumentDetailDrawer>
     final messenger = ScaffoldMessenger.of(context);
     try {
       final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('auth_token');
+      final token = (prefs.getString('platform_auth_token') ?? prefs.getString('shamiit_master_token') ?? prefs.getString('auth_token'));
 
       final queryParams = <String, String>{
         if (token != null) 'token': token,
@@ -187,7 +187,7 @@ class _DocumentDetailDrawerState extends State<DocumentDetailDrawer>
     if (confirm == true) {
       try {
         final prefs = await SharedPreferences.getInstance();
-        final token = prefs.getString('auth_token');
+        final token = (prefs.getString('platform_auth_token') ?? prefs.getString('shamiit_master_token') ?? prefs.getString('auth_token'));
 
         var uri = Uri.parse(
             '${AppConfig.apiBaseUrl}/hr/documents/${widget.documentId}/replace');

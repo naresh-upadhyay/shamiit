@@ -1835,7 +1835,7 @@ class _StaffAttendanceTabState extends ConsumerState<StaffAttendanceTab> {
         children: [
           // Left: Showing count
           Text(
-            'Showing $startItem to $endItem of $totalCount Faculty & Staff',
+            'Showing $startItem to $endItem of $totalCount Corporate Staff',
             style: TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w600,

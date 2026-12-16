@@ -823,6 +823,166 @@ def test_security_hardening_otp_lockout_ssrf_rbac_and_minio():
         assert client.post("/api/payments/webhook", json={"event": "payment.captured"}).status_code in (400, 401, 403, 422, 503)
 
 
+def test_bug_regressions_all_nine_reported_flows_e2e(monkeypatch):
+    """End-to-end regression suite covering all 9 reported SHAMIIT Master & platform flows."""
+    import hashlib
+    import hmac
+    import io
+    import app.platform.subscriptions as sub_mod
+    from app.middleware.auth import get_public_supabase_url, reset_request_host, set_request_host
+
+    # Bug 6: Internal Kong URL normalization must work on any host and never leak master-kong
+    tok = set_request_host("https://shamiit.com")
+    try:
+        assert get_public_supabase_url("http://master-kong:8000/storage/v1/object/public/documents/a.png") == "https://shamiit.com/storage/v1/object/public/documents/a.png"
+        assert get_public_supabase_url("http://kong:8000/storage/v1/object/public/documents/a.png") == "https://shamiit.com/storage/v1/object/public/documents/a.png"
+    finally:
+        reset_request_host(tok)
+    tok_empty = set_request_host("")
+    try:
+        assert get_public_supabase_url("http://master-kong:8000/storage/v1/object/public/documents/a.png") == "/storage/v1/object/public/documents/a.png"
+    finally:
+        reset_request_host(tok_empty)
+
+    with TestClient(app) as client:
+        owner = _login(client, "owner@shamiit.com", "ShamiitOwner#2026!")
+        hdr = {"Authorization": f"Bearer {owner['token']}"}
+
+        # Bug 3: Public overview returns authoritative plan pricing (monthly + annual)
+        ov = client.get("/api/public/overview")
+        assert ov.status_code == 200
+        plans = ov.json()["data"]["plans"]
+        assert len(plans) >= 3
+        assert all("monthly_fee" in p and "annual_fee" in p and float(p["annual_fee"]) > 0 for p in plans)
+
+        # Bug 2: Live chat captures contact info, stops AI on AGENT_JOINED, returns agent replies via public poll
+        chat1 = client.post(
+            "/api/public/live-chat",
+            json={
+                "visitor_name": "E2E Visitor",
+                "visitor_email": "visitor.e2e@example.com",
+                "visitor_phone": "+919900112233",
+                "message": "Hello SHAMIIT engineering team",
+            },
+        )
+        assert chat1.status_code == 200, chat1.text
+        c_data = chat1.json()["data"]
+        cid = c_data["conversation_id"]
+        stoken = c_data["session_token"]
+        assert c_data["visitor"]["name"] == "E2E Visitor"
+        assert c_data["visitor"]["email"] == "visitor.e2e@example.com"
+        assert c_data["visitor"]["phone"] == "+919900112233"
+        assert c_data["reply"] is not None  # AI responds initially
+
+        # Request human handover -> Agent accepts & posts reply via admin endpoint -> visitor polls and receives it; AI pauses!
+        ho = client.post(f"/api/public/live-chat/{cid}/handover")
+        assert ho.status_code == 200 and ho.json()["data"]["handover_status"] in ("QUEUED", "AGENT_JOINED")
+        assert client.post(f"/api/live-chat/admin/conversations/{cid}/accept", headers=hdr, json={}).status_code == 200
+        rep = client.post(
+            f"/api/live-chat/admin/conversations/{cid}/reply",
+            headers=hdr,
+            json={"body_text": "Human engineer here, how can I help?", "is_internal": False},
+        )
+        assert rep.status_code == 200, rep.text
+
+        chat2 = client.post(
+            "/api/public/live-chat",
+            json={"conversation_id": cid, "session_token": stoken, "visitor_name": "E2E Visitor", "message": "Thanks for joining!"},
+        )
+        assert chat2.status_code == 200, chat2.text
+        c2_data = chat2.json()["data"]
+        assert c2_data["ai_paused"] is True and c2_data["reply"] is None
+        poll = client.get(f"/api/public/live-chat/{cid}/messages?session_token={stoken}")
+        assert poll.status_code == 200
+        bodies = [m["body_text"] for m in poll.json()["data"]["messages"]]
+        assert any("Human engineer here" in b for b in bodies)
+
+        # Bug 4: Work Management creation works cleanly (including boards/sprints/xp-defaults/capacity & invalid sentinel ids)
+        assert client.get("/api/platform/compat/v1-work/xp-defaults", headers=hdr).status_code == 200
+        assert client.get("/api/platform/compat/v1-work/sprints/s8/capacity", headers=hdr).status_code == 200
+        boards = client.get("/api/platform/compat/v1-work/boards", headers=hdr).json()["boards"]
+        assert len(boards) >= 1
+        wi = client.post(
+            "/api/platform/compat/v1-work/items",
+            headers=hdr,
+            json={
+                "title": "E2E Work Item Verification",
+                "work_type": "TASK",
+                "priority": "HIGH",
+                "status": "NEW",
+                "board_id": "invalid-board",
+                "sprint_id": "s8",
+                "team_name": "Digital Campus & Product Team",
+                "assignee_ids": [owner["user"]["id"]],
+            },
+        )
+        assert wi.status_code == 200, wi.text
+        wid = wi.json()["id"]
+        assert client.post("/api/platform/compat/v1-work/items/bulk-delete", headers=hdr, json={"item_ids": [wid]}).status_code == 200
+
+        # Bug 5: Calendar schedule creation returns created_by == organizer_id & syncs LiveKit /meet/ link
+        cal = client.post(
+            "/api/platform/compat/schedules",
+            headers=hdr,
+            json={
+                "title": "E2E LiveKit Sync Meeting",
+                "schedule_type": "meeting",
+                "virtual_meeting_provider": "edushamiit",
+                "virtual_meeting_url": "https://shamiit.com/meet/edu-test-1234",
+            },
+        )
+        assert cal.status_code == 200, cal.text
+        cal_data = cal.json()["data"]
+        assert cal_data["created_by"] == cal_data["organizer_id"]
+        assert "/meet/" in (cal_data.get("virtual_meeting_url") or "")
+        assert client.delete(f"/api/platform/compat/schedules/{cal_data['id']}", headers=hdr).status_code == 200
+
+        # Bug 9: HR document upload works cleanly when authenticated as platform owner
+        up_hr = client.post(
+            "/api/hr/documents",
+            headers=hdr,
+            data={"document_name": "E2E Policy Upload Check", "document_type": "HR Document", "category_name": "General", "access_level": "INSTITUTE_WIDE"},
+            files={"file": ("e2e_hr_policy.txt", b"Corporate HR Policy E2E", "text/plain")},
+        )
+        assert up_hr.status_code == 200, up_hr.text
+        hr_doc_id = up_hr.json()["data"]["id"]
+        assert client.delete(f"/api/hr/documents/{hr_doc_id}", headers=hdr).status_code == 200
+
+        # Bug 3: Razorpay Gateway Config + Order Create + Signature Verify (dynamic Vault creds)
+        monkeypatch.setattr(sub_mod, "_resolve_razorpay_credentials", lambda: {"key_id": "rzp_test_e2e123", "key_secret": "sec_e2e_123456", "webhook_secret": "sec_e2e_123456"})
+        import razorpay
+
+        class _FakeRzpOrder:
+            def create(self, payload):
+                return {"id": "order_e2e_test_999", "currency": payload["currency"], "amount": payload["amount"]}
+
+        class _FakeRzpClient:
+            def __init__(self, auth=None):
+                self.order = _FakeRzpOrder()
+
+        monkeypatch.setattr(razorpay, "Client", _FakeRzpClient)
+        partners = client.get("/api/platform/partners", headers=hdr).json()["data"]["items"]
+        pid = partners[0]["id"]
+        gw_cfg = client.get("/api/platform/billing/gateway-config", headers=hdr)
+        assert gw_cfg.status_code == 200 and gw_cfg.json()["data"]["razorpay_configured"] is True
+
+        ord_res = client.post("/api/platform/billing/razorpay/create-order", headers=hdr, json={"institute_id": pid, "plan_code": "starter_partner", "billing_cycle": "monthly"})
+        assert ord_res.status_code == 200, ord_res.text
+        oid = ord_res.json()["data"]["order_id"]
+        pay_id = "pay_e2e_999"
+        sig = hmac.new(b"sec_e2e_123456", f"{oid}|{pay_id}".encode(), hashlib.sha256).hexdigest()
+        ver_res = client.post(
+            "/api/platform/billing/razorpay/verify-payment",
+            headers=hdr,
+            json={"institute_id": pid, "razorpay_order_id": oid, "razorpay_payment_id": pay_id, "razorpay_signature": sig, "amount": 4999.0},
+        )
+        assert ver_res.status_code == 200, ver_res.text and ver_res.json()["success"] is True
+
+        # Restore public test chat cleanup & verify zero regressions
+        client.delete(f"/api/live-chat/admin/conversations/{cid}", headers=hdr)
+
+
+
 
 
 

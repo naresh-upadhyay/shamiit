@@ -344,7 +344,7 @@ class LiveChatApiService {
 
   Future<void> exportConversations({String format = 'csv', String tab = 'ALL'}) async {
     final prefs = await SharedPreferences.getInstance();
-    final token = prefs.getString('auth_token');
+    final token = (prefs.getString('platform_auth_token') ?? prefs.getString('shamiit_master_token') ?? prefs.getString('auth_token'));
     final uri = Uri.parse('${AppConfig.apiBaseUrl}/live-chat/admin/export').replace(queryParameters: {'format': format, 'tab': tab});
     final res = await http.get(uri, headers: {if (token != null) 'Authorization': 'Bearer $token'}).timeout(AppConfig.apiTimeout);
     if (res.statusCode < 200 || res.statusCode >= 300) throw Exception('Export failed');

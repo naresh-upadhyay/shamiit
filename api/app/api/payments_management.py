@@ -2486,13 +2486,25 @@ async def _dispatch_salary_payslip_emails(payslips: list, institute_id: str, cha
     try:
         target_channels = [c.upper() for c in (channels or ["EMAIL", "SMS"])]
         queued_total = 0
+        org_name = "SHAMIIT Innovation & Technologies LLP"
+        try:
+            cfg_rows = await exec_sql("SELECT company_name, system_title FROM public.system_config WHERE id = 'global' LIMIT 1;")
+            if cfg_rows:
+                cand = (cfg_rows[0].get("company_name") or "").strip()
+                if cand and "edushamiit" not in cand.lower():
+                    org_name = cand
+        except Exception:
+            pass
         for p in payslips:
             staff_id = _clean_uuid(p.get("staff_id") or p.get("id"))
             payout_id = _clean_uuid(p.get("payout_id"))
             staff_name = p.get("staff_name") or "Staff Member"
             emp_id = p.get("employee_id") or ""
-            dept = p.get("department") or "Academic & Teaching"
-            desig = p.get("designation") or "Faculty"
+            dept = p.get("department") or "Corporate Operations"
+            desig = p.get("designation") or "Associate"
+            comp_label = (p.get("institution_name") or org_name).strip()
+            if "edushamiit international" in comp_label.lower():
+                comp_label = org_name
             month_str = p.get("month_str") or "Payroll Cycle"
             ps_num = p.get("payslip_number") or ""
             net_amt = float(p.get("net_pay") or 0.0)
@@ -2537,8 +2549,8 @@ async def _dispatch_salary_payslip_emails(payslips: list, institute_id: str, cha
 <body>
   <div class="card">
     <div class="header">
-      <h2>EduSHAMIIT International Institute</h2>
-      <p>Institutional Payroll Advice • Period: {month_str} • Payslip: {ps_num}</p>
+      <h2>{comp_label}</h2>
+      <p>Corporate Payroll Advice • Period: {month_str} • Payslip: {ps_num}</p>
     </div>
     <div class="content">
       <p style="font-size: 14px; margin-top: 0;">Dear <b>{staff_name}</b>,</p>
@@ -2560,11 +2572,11 @@ async def _dispatch_salary_payslip_emails(payslips: list, institute_id: str, cha
         </tbody>
       </table>
       <div class="net-box">
-        <div><div class="net-label">Net Take-Home Salary Credited</div><div style="font-size: 11px; color: #15803d; margin-top: 2px;">Direct Institutional Bank Transfer (NEFT/RTGS)</div></div>
+        <div><div class="net-label">Net Take-Home Salary Credited</div><div style="font-size: 11px; color: #15803d; margin-top: 2px;">Direct Corporate Bank Transfer (NEFT/RTGS)</div></div>
         <div class="net-amt">₹ {net_amt:,.2f}</div>
       </div>
     </div>
-    <div class="footer">This is an automated institutional salary advice from EduSHAMIIT ERP SSOT.</div>
+    <div class="footer">This is an automated corporate salary advice from {comp_label} Payroll.</div>
   </div>
 </body>
 </html>"""

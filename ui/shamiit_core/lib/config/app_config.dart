@@ -361,7 +361,12 @@ class AppConfig {
             '10.0.2.2',
           ];
           if (internalHosts.contains(uri.host)) {
-            final prodUri = Uri.parse(_productionApiUrl);
+            final prodBase = (kIsWeb &&
+                    _runtimeWebSameOrigin != null &&
+                    _runtimeWebSameOrigin!.isNotEmpty)
+                ? _runtimeWebSameOrigin!
+                : _productionApiUrl;
+            final prodUri = Uri.parse(prodBase);
             result = _replaceWithProdHost(uri, prodUri, prodUri.scheme);
           } else {
             result = trimmed;

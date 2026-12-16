@@ -246,8 +246,7 @@ class _UploadDocumentDialogState extends State<UploadDocumentDialog> {
     });
 
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('auth_token');
+      final token = await ApiService.getEffectiveToken();
 
       var uri = Uri.parse('${AppConfig.apiBaseUrl}/hr/documents');
       var request = http.MultipartRequest('POST', uri);

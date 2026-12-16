@@ -666,7 +666,10 @@ String _buildStaffPayslipHtmlTemplate({required Map<String, dynamic> payslip}) {
   final accNum = payslip['account_number']?.toString() ?? '100200300400';
   final ifsc = payslip['ifsc_code']?.toString() ?? 'SBIN0001234';
   final pan = payslip['pan_number']?.toString() ?? 'ABCDE1234F';
-  final instName = payslip['institution_name']?.toString() ?? 'EduSHAMIIT International Institute';
+  final rawInst = payslip['institution_name']?.toString().trim() ?? '';
+  final instName = (rawInst.isEmpty || rawInst.toLowerCase().contains('edushamiit'))
+      ? 'SHAMIIT Innovation & Technologies LLP'
+      : rawInst;
 
   final fmt = NumberFormat('#,##,###.00');
   final netInWords = _numberToIndianWords(net);
@@ -944,7 +947,7 @@ String _buildStaffPayslipHtmlTemplate({required Map<String, dynamic> payslip}) {
       <span style="font-size: 18px;">📄</span>
       <div>
         <div style="font-size: 13px; font-weight: 800;">Official Salary Payslip</div>
-        <div style="font-size: 10px; color: #94a3b8;">EduSHAMIIT Institutional Payroll</div>
+        <div style="font-size: 10px; color: #94a3b8;">$instName • Corporate Payroll</div>
       </div>
     </div>
     <div style="display: flex; gap: 8px;">
@@ -960,10 +963,10 @@ String _buildStaffPayslipHtmlTemplate({required Map<String, dynamic> payslip}) {
     <!-- Institution Header -->
     <div class="inst-header">
       <div class="brand-section">
-        <div class="brand-logo">E</div>
+        <div class="brand-logo">S</div>
         <div class="brand-titles">
           <h1>$instName</h1>
-          <p>Institutional Payroll & Human Resources Center | Finance Suite</p>
+          <p>Corporate Payroll & Human Resources Center | Finance Suite</p>
         </div>
       </div>
       <div class="payslip-badge-block">
@@ -1098,7 +1101,7 @@ String _buildStaffPayslipHtmlTemplate({required Map<String, dynamic> payslip}) {
     <!-- Advance Repayment Callout if applicable -->
     ${advDed > 0 ? '''
     <div class="loan-alert">
-      ✓ Note: Salary advance loan deduction of ₹ ${fmt.format(advDed)} has been credited to employee's active loan balance (FIFO) under EduSHAMIIT Ledger.
+      ✓ Note: Salary advance loan deduction of ₹ ${fmt.format(advDed)} has been credited to employee's active loan balance (FIFO) under $instName Payroll Ledger.
     </div>
     ''' : ''}
 
@@ -1117,7 +1120,7 @@ String _buildStaffPayslipHtmlTemplate({required Map<String, dynamic> payslip}) {
 
     <!-- Legal Footer -->
     <div class="payslip-footer-note">
-      This is a computer-generated salary advice authenticated via EduSHAMIIT Financial ERP SSOT. System timestamp: $pDate.
+      This is a computer-generated salary advice authenticated via $instName Corporate Payroll. System timestamp: $pDate.
     </div>
   </div>
 </body>
@@ -1952,6 +1955,98 @@ void releaseHardwareMediaTracks({bool releaseVideo = true, bool releaseAudio = t
   } catch (e) {
     debugPrint('[JSHelper] releaseHardwareMediaTracks error: $e');
   }
+}
+
+Future<Map<String, dynamic>> openRazorpayCheckout({
+  required String keyId,
+  required String orderId,
+  required int amountPaise,
+  required String currency,
+  required String companyName,
+  required String description,
+  String? prefillName,
+  String? prefillEmail,
+  String? prefillContact,
+}) {
+  final completer = Completer<Map<String, dynamic>>();
+  late StreamSubscription<html.Event> sub;
+  final eventName = '__shamiit_rzp_${DateTime.now().microsecondsSinceEpoch}';
+
+  void finish(Map<String, dynamic> res) {
+    if (!completer.isCompleted) {
+      sub.cancel();
+      completer.complete(res);
+    }
+  }
+
+  sub = html.window.on[eventName].listen((evt) {
+    try {
+      final ce = evt as html.CustomEvent;
+      final raw = ce.detail?.toString() ?? '{}';
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) {
+        finish(decoded);
+      } else {
+        finish({'status': 'error', 'error': 'Invalid Razorpay callback payload'});
+      }
+    } catch (e) {
+      finish({'status': 'error', 'error': e.toString()});
+    }
+  });
+
+  try {
+    final optsJson = jsonEncode({
+      'key': keyId,
+      'amount': amountPaise,
+      'currency': currency,
+      'name': companyName,
+      'description': description,
+      'order_id': orderId,
+      'prefill': {
+        'name': prefillName ?? '',
+        'email': prefillEmail ?? '',
+        'contact': prefillContact ?? '',
+      },
+      'theme': {'color': '#10B981'},
+    });
+    final script = '''
+      (function(opts, evName) {
+        try {
+          if (typeof window.Razorpay !== 'function') {
+            window.dispatchEvent(new CustomEvent(evName, { detail: JSON.stringify({ status: 'error', error: 'Razorpay checkout script not loaded' }) }));
+            return;
+          }
+          opts.modal = {
+            ondismiss: function() {
+              window.dispatchEvent(new CustomEvent(evName, { detail: JSON.stringify({ status: 'dismissed', error: 'Payment window closed before completion' }) }));
+            }
+          };
+          opts.handler = function(resp) {
+            window.dispatchEvent(new CustomEvent(evName, {
+              detail: JSON.stringify({
+                status: 'success',
+                razorpay_payment_id: (resp && resp.razorpay_payment_id) ? resp.razorpay_payment_id : '',
+                razorpay_order_id: (resp && resp.razorpay_order_id) ? resp.razorpay_order_id : opts.order_id,
+                razorpay_signature: (resp && resp.razorpay_signature) ? resp.razorpay_signature : ''
+              })
+            }));
+          };
+          var rzp = new window.Razorpay(opts);
+          rzp.on('payment.failed', function(errResp) {
+            var msg = (errResp && errResp.error && errResp.error.description) ? errResp.error.description : 'Payment failed';
+            window.dispatchEvent(new CustomEvent(evName, { detail: JSON.stringify({ status: 'failed', error: msg }) }));
+          });
+          rzp.open();
+        } catch (err) {
+          window.dispatchEvent(new CustomEvent(evName, { detail: JSON.stringify({ status: 'error', error: String(err) }) }));
+        }
+      })(${optsJson}, ${jsonEncode(eventName)});
+    ''';
+    js.context.callMethod('eval', [script]);
+  } catch (e) {
+    finish({'status': 'error', 'error': e.toString()});
+  }
+  return completer.future;
 }
 
 

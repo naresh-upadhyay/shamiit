@@ -1221,6 +1221,37 @@ async def compat_work_sprints(board_id: Optional[str] = Query(None), _: dict = D
     return {"success": True, "sprints": sprints, "data": sprints}
 
 
+@router.get("/v1-work/sprints/active")
+async def compat_work_active_sprint(
+    team: Optional[str] = Query(None),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=200),
+    _: dict = Depends(get_platform_user),
+):
+    sprints = await call_sp("fn_platform_compat_work_sprints", "%s::UUID", (None,)) or []
+    active = next((s for s in sprints if str(s.get("status") or "").lower() == "active"), sprints[0] if sprints else None)
+    sid = str(active["id"]) if isinstance(active, dict) and active.get("id") else None
+    items_res = await call_sp(
+        "fn_platform_compat_work_items",
+        "%s::UUID, %s::UUID, %s, %s, %s, %s, %s::INT, %s::INT",
+        (None, _safe_uuid(sid), None, None, None, None, page_size, (page - 1) * page_size),
+    ) or {}
+    return {
+        "success": True,
+        "sprint": active,
+        "items": items_res.get("items") or [],
+        "total": items_res.get("total", 0),
+        "team": team,
+    }
+
+
+@router.get("/v1-work/sprints/{sprint_id}")
+async def compat_work_get_sprint(sprint_id: str, _: dict = Depends(get_platform_user)):
+    sprints = await call_sp("fn_platform_compat_work_sprints", "%s::UUID", (None,)) or []
+    match = next((s for s in sprints if str(s.get("id") or "") == str(sprint_id)), None)
+    return {"success": True, "sprint": match, "data": match}
+
+
 @router.post("/v1-work/sprints")
 @router.patch("/v1-work/sprints/{sprint_id}")
 async def compat_work_sprint_upsert(payload: dict, sprint_id: Optional[str] = None, actor: dict = Depends(get_platform_user)):
@@ -1250,6 +1281,22 @@ async def compat_work_teams(_: dict = Depends(get_platform_user)):
     return {"success": True, "teams": teams, "data": teams}
 
 
+@router.get("/v1-work/teams/{team_id}")
+async def compat_work_get_team(team_id: str, _: dict = Depends(get_platform_user)):
+    teams = await call_sp("fn_platform_compat_work_teams") or []
+    match = next((t for t in teams if str(t.get("id") or "") == str(team_id)), None)
+    return {"success": True, "team": match, "data": match, "members": (match or {}).get("members", [])}
+
+
+@router.get("/admin-system-config/public")
+async def compat_admin_system_config_public():
+    from app.services.db_pool import exec_one
+    cfg = await exec_one(
+        "SELECT system_title, company_name, support_email, primary_color, theme_mode FROM public.system_config WHERE id = 'global' LIMIT 1;"
+    ) or {}
+    return {"success": True, "data": cfg}
+
+
 @router.get("/v1-work/users")
 async def compat_work_users(_: dict = Depends(get_platform_user)):
     users = await call_sp("fn_platform_compat_msg_users_search", "%s, %s::UUID", ("", None)) or []
@@ -1271,6 +1318,60 @@ async def compat_work_lookups(_: dict = Depends(get_platform_user)):
 @router.get("/v1-work/academic-options")
 async def compat_work_academic_options(_: dict = Depends(get_platform_user)):
     return {"success": True, "classes": [], "sections": [], "subjects": []}
+
+
+@router.get("/v1-work/xp-defaults")
+async def compat_work_xp_defaults(_: dict = Depends(get_platform_user)):
+    from app.services.db_pool import exec_sql
+    defaults = {
+        "TASK": {"xp_amount": 20, "label": "Task Completion"},
+        "STORY": {"xp_amount": 40, "label": "Story Delivery"},
+        "BUG": {"xp_amount": 30, "label": "Defect Resolution"},
+        "EPIC": {"xp_amount": 100, "label": "Epic Milestone"},
+        "IMPROVEMENT": {"xp_amount": 25, "label": "Platform Improvement"},
+        "ISSUE": {"xp_amount": 20, "label": "Incident Mitigation"},
+    }
+    try:
+        rows = await exec_sql(
+            "SELECT UPPER(work_type) AS wt, COALESCE(xp_amount, 20)::int AS xp FROM public.work_xp_defaults WHERE institute_id = '00000000-0000-0000-0000-000000000001'::uuid;"
+        )
+        for r in rows or []:
+            wt = r.get("wt")
+            if wt:
+                defaults[wt] = {"xp_amount": r.get("xp", 20), "label": wt.title()}
+    except Exception:
+        pass
+    return {"success": True, "defaults": defaults}
+
+
+@router.get("/v1-work/sprints/{sprint_id}/capacity")
+async def compat_work_sprint_capacity(sprint_id: str, _: dict = Depends(get_platform_user)):
+    clean_sid = _safe_uuid(sprint_id)
+    if not clean_sid:
+        return {"success": True, "sprint_id": sprint_id, "total_capacity_hours": 160, "allocated_hours": 0, "members": []}
+    from app.services.db_pool import exec_sql
+    rows = await exec_sql(
+        """
+        SELECT COALESCE(u.id::text, '') AS user_id,
+               COALESCE(u.full_name, 'Platform Staff') AS full_name,
+               COALESCE(SUM(w.estimated_hours), 0)::float AS allocated_hours,
+               COALESCE(SUM(w.remaining_hours), 0)::float AS remaining_hours,
+               COUNT(w.id)::int AS item_count
+        FROM public.platform_work_items w
+        LEFT JOIN public.platform_users u ON u.id = w.assignee_id
+        WHERE w.sprint_id = %s::uuid AND w.deleted_at IS NULL
+        GROUP BY u.id, u.full_name;
+        """,
+        (clean_sid,),
+    ) or []
+    total_alloc = sum(float(r.get("allocated_hours") or 0) for r in rows)
+    return {
+        "success": True,
+        "sprint_id": clean_sid,
+        "total_capacity_hours": max(160.0, total_alloc),
+        "allocated_hours": total_alloc,
+        "members": rows,
+    }
 
 
 # ============================================================================
@@ -1467,10 +1568,11 @@ async def _sync_platform_schedule_to_live_class(
         ),
     )
 
-    if not ev.get("meeting_url"):
+    prov = str(payload.get("virtual_meeting_provider") or "").strip().lower()
+    if not ev.get("meeting_url") or prov in ("edushamiit", "livekit") or not vurl:
         await exec_one(
-            "UPDATE public.platform_calendar_events SET meeting_url = %s WHERE id = %s::uuid RETURNING id;",
-            (meeting_link, clean_sid),
+            "UPDATE public.platform_calendar_events SET meeting_url = %s, meeting_provider = COALESCE(NULLIF(%s, ''), meeting_provider, 'edushamiit') WHERE id = %s::uuid RETURNING id;",
+            (meeting_link, prov, clean_sid),
         )
     return row
 

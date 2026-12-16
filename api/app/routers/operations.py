@@ -82,9 +82,12 @@ class PublicContactRequest(BaseModel):
 
 class PublicLiveChatRequest(BaseModel):
     conversation_id: Optional[str] = None
+    session_token: Optional[str] = None
     visitor_name: str = "Website Visitor"
     visitor_email: str = ""
-    message: str
+    visitor_phone: str = ""
+    message: str = ""
+    request_handover: bool = False
 
 
 class ConfigUpdateRequest(BaseModel):
@@ -462,7 +465,17 @@ async def list_master_api_logs(
 async def get_public_overview():
     cfg = await exec_one("SELECT system_title, company_name, support_email, primary_color FROM public.system_config WHERE id = 'global';")
     counts = await exec_one("SELECT COUNT(*) FILTER (WHERE deleted_at IS NULL AND status IN ('active','trial')) AS partners, COALESCE(SUM(institutes_count_reported) FILTER (WHERE deleted_at IS NULL), 0) AS institutes FROM public.master_partners;")
-    plans = await exec_sql("SELECT code, name, description, monthly_fee, max_institutes, features FROM public.partner_plans WHERE is_active = TRUE ORDER BY monthly_fee;")
+    plans = await exec_sql(
+        """
+        SELECT pp.code, pp.name, pp.description, pp.monthly_fee, pp.annual_fee,
+               pp.default_revenue_share_pct, pp.max_institutes, pp.max_students,
+               COALESCE(sp.trial_days, 14) AS trial_days, pp.features
+        FROM public.partner_plans pp
+        LEFT JOIN public.subscription_plans sp ON LOWER(sp.code) = LOWER(pp.code)
+        WHERE pp.is_active = TRUE
+        ORDER BY pp.monthly_fee;
+        """
+    )
     return {"success": True, "data": {"config": cfg or {}, "stats": counts or {}, "plans": plans}}
 
 
@@ -482,6 +495,28 @@ async def submit_public_contact(body: PublicContactRequest):
         """,
         (ref_no, body.full_name.strip(), body.email.strip().lower(), body.phone, subj, body.message.strip(), body.inquiry_type, body.inquiry_type, meta),
     )
+    try:
+        from app.api.contact import _enqueue_contact_email
+        ack_html = (
+            f"<div style='font-family:sans-serif;line-height:1.6'>"
+            f"<h3>Thank you for contacting SHAMIIT, {body.full_name.strip()}!</h3>"
+            f"<p>We have received your inquiry (Reference: <b>{ref_no}</b>) regarding <b>{subj}</b>.</p>"
+            f"<p>A SHAMIIT advisor will respond shortly.</p>"
+            f"<p style='color:#64748b;font-size:12px'>SHAMIIT Innovation &amp; Technologies LLP</p></div>"
+        )
+        await _enqueue_contact_email(
+            institute_id="00000000-0000-0000-0000-000000000001",
+            actor_id=None,
+            recipient_name=body.full_name.strip(),
+            recipient_email=body.email.strip().lower(),
+            subject=f"[{ref_no}] We received your SHAMIIT inquiry",
+            body_text=f"Thank you for contacting SHAMIIT (Ref: {ref_no}). We received your message regarding {subj}.",
+            body_html=ack_html,
+            message_type="CONTACT_ACK",
+            reference_id=row["id"] if row else None,
+        )
+    except Exception:
+        pass
     return {"success": True, "data": row}
 
 
@@ -499,63 +534,239 @@ async def list_contact_queries(user: dict = Depends(require_permission("master.t
     return {"success": True, "data": rows}
 
 
+async def _fetch_public_chat_bundle(conversation_id: str) -> Dict[str, Any]:
+    conv = await exec_one(
+        """
+        SELECT c.id::text AS id, c.reference_number, c.mode, c.status, c.handover_status,
+               c.assigned_agent_id::text AS assigned_agent_id,
+               v.session_token, v.full_name AS visitor_name, v.email AS visitor_email, v.mobile_number AS visitor_phone,
+               COALESCE(p.full_name, c.metadata->>'assigned_agent_name') AS assigned_agent_name
+        FROM public.live_chat_conversations c
+        JOIN public.live_chat_visitors v ON v.id = c.visitor_id
+        LEFT JOIN public.profiles p ON p.id = c.assigned_agent_id
+        WHERE c.id = %s::uuid
+        LIMIT 1;
+        """,
+        (conversation_id,),
+    )
+    if not conv:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    msgs = await exec_sql(
+        """
+        SELECT id::text AS id, sender_type, sender_name, body_text AS content, body_text, created_at
+        FROM public.live_chat_messages
+        WHERE conversation_id = %s::uuid
+        ORDER BY created_at ASC, id ASC
+        LIMIT 200;
+        """,
+        (conversation_id,),
+    ) or []
+    return {
+        "conversation_id": conv["id"],
+        "reference_number": conv["reference_number"],
+        "session_token": conv["session_token"],
+        "status": conv["status"],
+        "mode": conv["mode"],
+        "handover_status": conv["handover_status"],
+        "assigned_agent_name": conv.get("assigned_agent_name"),
+        "ai_paused": str(conv.get("handover_status") or "").upper() in ("AGENT_JOINED", "BOT_PAUSED", "QUEUED") or str(conv.get("mode") or "").lower() == "human",
+        "visitor": {
+            "name": conv.get("visitor_name") or "Website Visitor",
+            "email": conv.get("visitor_email") or "",
+            "phone": conv.get("visitor_phone") or "",
+        },
+        "messages": msgs,
+    }
+
+
+@router.get("/public/live-chat/{conversation_id}/messages")
+async def get_public_live_chat_messages(conversation_id: str, session_token: Optional[str] = Query(None)):
+    bundle = await _fetch_public_chat_bundle(conversation_id)
+    if session_token and bundle["session_token"] and session_token.strip() != bundle["session_token"]:
+        raise HTTPException(status_code=403, detail="Invalid chat session token")
+    return {"success": True, "data": bundle}
+
+
+@router.post("/public/live-chat/{conversation_id}/handover")
+async def request_public_live_chat_handover(conversation_id: str):
+    conv = await exec_one(
+        "SELECT id::text, institute_id::text, handover_status FROM public.live_chat_conversations WHERE id = %s::uuid LIMIT 1;",
+        (conversation_id,),
+    )
+    if not conv:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    hq_id = conv["institute_id"] or "00000000-0000-0000-0000-000000000001"
+    if str(conv.get("handover_status") or "").upper() != "AGENT_JOINED":
+        await exec_sql(
+            """
+            UPDATE public.live_chat_conversations
+            SET mode = 'human', handover_status = 'QUEUED', updated_at = NOW(), last_activity_at = NOW()
+            WHERE id = %s::uuid;
+            """,
+            (conversation_id,),
+            fetch=False,
+        )
+        await exec_sql(
+            """
+            INSERT INTO public.live_chat_messages (conversation_id, institute_id, sender_type, sender_name, body_text)
+            VALUES (%s::uuid, %s::uuid, 'system', 'SHAMIIT Concierge', 'Live engineer handover requested. An advisor will reply here shortly.');
+            """,
+            (conversation_id, hq_id),
+            fetch=False,
+        )
+    bundle = await _fetch_public_chat_bundle(conversation_id)
+    return {"success": True, "data": bundle}
+
+
 @router.post("/public/live-chat")
 async def public_live_chat(body: PublicLiveChatRequest):
     cid = body.conversation_id
     hq_id = "00000000-0000-0000-0000-000000000001"
+    clean_name = (body.visitor_name or "Website Visitor").strip() or "Website Visitor"
+    clean_email = (body.visitor_email or "").strip().lower() or None
+    clean_phone = (body.visitor_phone or "").strip() or None
+    clean_msg = (body.message or "").strip()
+
     if not cid:
         ref_no = f"SHM-LC-{secrets.randbelow(900000) + 100000}"
-        meta = json.dumps({"visitor_name": body.visitor_name, "visitor_email": body.visitor_email})
+        sess_tok = f"vis_{secrets.token_hex(12)}"
+        meta = json.dumps({"visitor_name": clean_name, "visitor_email": clean_email, "visitor_phone": clean_phone})
         vis = await exec_one(
             """
-            INSERT INTO public.live_chat_visitors (institute_id, session_token, anonymous_code, full_name, email)
-            VALUES (%s::uuid, %s, %s, %s, %s)
+            INSERT INTO public.live_chat_visitors (institute_id, session_token, anonymous_code, full_name, email, mobile_number)
+            VALUES (%s::uuid, %s, %s, %s, %s, %s)
             RETURNING id::text;
             """,
-            (hq_id, f"vis_{secrets.token_hex(12)}", f"VIS-{secrets.token_hex(4).upper()}", body.visitor_name, body.visitor_email),
+            (hq_id, sess_tok, f"VIS-{secrets.token_hex(4).upper()}", clean_name, clean_email, clean_phone),
         )
+        init_mode = "human" if body.request_handover else "ai"
+        init_handover = "QUEUED" if body.request_handover else "AI_ACTIVE"
         conv = await exec_one(
             """
-            INSERT INTO public.live_chat_conversations (institute_id, visitor_id, reference_number, mode, status, source_channel, metadata)
-            VALUES (%s::uuid, %s::uuid, %s, 'ai', 'open', 'website_widget', %s::jsonb)
-            RETURNING id::text;
+            INSERT INTO public.live_chat_conversations (institute_id, visitor_id, reference_number, mode, status, handover_status, source_channel, metadata, last_activity_at)
+            VALUES (%s::uuid, %s::uuid, %s, %s, 'open', %s, 'website_widget', %s::jsonb, NOW())
+            RETURNING id::text, mode, handover_status;
             """,
-            (hq_id, vis["id"], ref_no, meta),
+            (hq_id, vis["id"], ref_no, init_mode, init_handover, meta),
         )
         cid = conv["id"]
-    await exec_sql(
-        "INSERT INTO public.live_chat_messages (conversation_id, institute_id, sender_type, sender_name, body_text) VALUES (%s::uuid, %s::uuid, 'visitor', %s, %s);",
-        (cid, hq_id, body.visitor_name, body.message.strip()),
-        fetch=False,
-    )
-    plans = await exec_sql(
-        "SELECT name, monthly_fee, max_institutes FROM public.partner_plans WHERE is_active = TRUE ORDER BY monthly_fee ASC LIMIT 5;"
-    )
-    plan_summary = ", ".join(f"{p['name']} (INR {p['monthly_fee']}/mo, up to {p['max_institutes']} orgs)" for p in plans)
-    ai_reply = None
-    if settings.OPENAI_API_KEY and settings.OPENAI_API_KEY.startswith("sk-"):
-        try:
-            from openai import AsyncOpenAI
-            oai = AsyncOpenAI(api_key=settings.OPENAI_API_KEY)
-            resp = await oai.chat.completions.create(
-                model="gpt-4o-mini",
-                messages=[
-                    {"role": "system", "content": f"You are Shami Assistant on SHAMIIT Master Cloud (shamiit.com). Active Partner Plans: {plan_summary or 'Starter, Growth, Enterprise'}."},
-                    {"role": "user", "content": f"{body.visitor_name}: {body.message}"},
-                ],
-                max_tokens=240,
-            )
-            ai_reply = (resp.choices[0].message.content or "").strip() or None
-        except Exception:
-            ai_reply = None
-    if not ai_reply:
-        ai_reply = (
-            f"Thanks for reaching out to SHAMIIT, {body.visitor_name}! "
-            f"Our active B2B Partner licensing tiers are: {plan_summary or 'Starter, Growth & Enterprise Alliance'}. "
-            "Share your work email or complete Partner Onboarding and a success engineer will assist you shortly."
+    else:
+        existing = await exec_one(
+            "SELECT c.id::text, c.visitor_id::text, c.mode, c.handover_status FROM public.live_chat_conversations c WHERE c.id = %s::uuid LIMIT 1;",
+            (cid,),
         )
-    msg = await exec_one(
-        "INSERT INTO public.live_chat_messages (conversation_id, institute_id, sender_type, sender_name, body_text) VALUES (%s::uuid, %s::uuid, 'ai', 'Shami AI Concierge', %s) RETURNING id::text, body_text AS content, created_at;",
-        (cid, hq_id, ai_reply),
-    )
-    return {"success": True, "data": {"conversation_id": cid, "reply": msg}}
+        if not existing:
+            raise HTTPException(status_code=404, detail="Conversation not found")
+        if clean_name != "Website Visitor" or clean_email or clean_phone:
+            await exec_sql(
+                """
+                UPDATE public.live_chat_visitors
+                SET full_name = COALESCE(NULLIF(%s, 'Website Visitor'), full_name),
+                    email = COALESCE(%s, email),
+                    mobile_number = COALESCE(%s, mobile_number),
+                    updated_at = NOW(), last_seen_at = NOW()
+                WHERE id = %s::uuid;
+                """,
+                (clean_name, clean_email, clean_phone, existing["visitor_id"]),
+                fetch=False,
+            )
+            await exec_sql(
+                """
+                UPDATE public.live_chat_conversations
+                SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_strip_nulls(jsonb_build_object(
+                    'visitor_name', NULLIF(%s, 'Website Visitor'),
+                    'visitor_email', %s,
+                    'visitor_phone', %s
+                ))
+                WHERE id = %s::uuid;
+                """,
+                (clean_name, clean_email, clean_phone, cid),
+                fetch=False,
+            )
+
+    conv_state = await exec_one(
+        "SELECT mode, handover_status FROM public.live_chat_conversations WHERE id = %s::uuid LIMIT 1;",
+        (cid,),
+    ) or {"mode": "ai", "handover_status": "AI_ACTIVE"}
+
+    if clean_msg:
+        vis_msg = await exec_one(
+            """
+            INSERT INTO public.live_chat_messages (conversation_id, institute_id, sender_type, sender_name, body_text)
+            VALUES (%s::uuid, %s::uuid, 'visitor', %s, %s)
+            RETURNING id::text, sender_type, sender_name, body_text AS content, created_at;
+            """,
+            (cid, hq_id, clean_name, clean_msg),
+        )
+        await exec_sql(
+            """
+            UPDATE public.live_chat_conversations
+            SET last_message_preview = %s,
+                last_activity_at = NOW(),
+                unread_agent_count = COALESCE(unread_agent_count, 0) + 1,
+                updated_at = NOW()
+            WHERE id = %s::uuid;
+            """,
+            (clean_msg[:180], cid),
+            fetch=False,
+        )
+        try:
+            from app.api.live_chat import live_chat_ws_manager
+            await live_chat_ws_manager.broadcast_conversation(cid, {"type": "message.created", "conversation_id": cid, "message": vis_msg})
+        except Exception:
+            pass
+
+    if body.request_handover and str(conv_state.get("handover_status") or "").upper() != "AGENT_JOINED":
+        await exec_sql(
+            "UPDATE public.live_chat_conversations SET mode = 'human', handover_status = 'QUEUED', updated_at = NOW() WHERE id = %s::uuid;",
+            (cid,),
+            fetch=False,
+        )
+        conv_state["mode"] = "human"
+        conv_state["handover_status"] = "QUEUED"
+
+    handover_up = str(conv_state.get("handover_status") or "AI_ACTIVE").upper()
+    mode_low = str(conv_state.get("mode") or "ai").lower()
+    ai_paused = handover_up in ("AGENT_JOINED", "BOT_PAUSED", "QUEUED") or mode_low == "human"
+
+    msg = None
+    if clean_msg and not ai_paused:
+        plans = await exec_sql(
+            "SELECT name, monthly_fee, annual_fee, max_institutes FROM public.partner_plans WHERE is_active = TRUE ORDER BY monthly_fee ASC LIMIT 5;"
+        )
+        plan_summary = ", ".join(f"{p['name']} (INR {p['monthly_fee']}/mo, up to {p['max_institutes']} orgs)" for p in plans)
+        ai_reply = None
+        if settings.OPENAI_API_KEY and settings.OPENAI_API_KEY.startswith("sk-"):
+            try:
+                from openai import AsyncOpenAI
+                oai = AsyncOpenAI(api_key=settings.OPENAI_API_KEY)
+                resp = await oai.chat.completions.create(
+                    model="gpt-4o-mini",
+                    messages=[
+                        {"role": "system", "content": f"You are Shami Assistant on SHAMIIT Master Cloud (shamiit.com). Active Partner Plans: {plan_summary or 'Starter, Growth, Enterprise'}."},
+                        {"role": "user", "content": f"{clean_name}: {clean_msg}"},
+                    ],
+                    max_tokens=240,
+                )
+                ai_reply = (resp.choices[0].message.content or "").strip() or None
+            except Exception:
+                ai_reply = None
+        if not ai_reply:
+            ai_reply = (
+                f"Thanks for reaching out to SHAMIIT, {clean_name}! "
+                f"Our active B2B Partner licensing tiers are: {plan_summary or 'Starter, Growth & Enterprise Alliance'}. "
+                "Share your work email/phone or click 'Talk to Live Agent' to connect directly with our engineering team."
+            )
+        msg = await exec_one(
+            "INSERT INTO public.live_chat_messages (conversation_id, institute_id, sender_type, sender_name, body_text) VALUES (%s::uuid, %s::uuid, 'ai', 'Shami AI Concierge', %s) RETURNING id::text, sender_type, sender_name, body_text AS content, created_at;",
+            (cid, hq_id, ai_reply),
+        )
+        await exec_sql(
+            "UPDATE public.live_chat_conversations SET last_message_preview = %s, last_activity_at = NOW(), ai_handled = TRUE, updated_at = NOW() WHERE id = %s::uuid;",
+            (ai_reply[:180], cid),
+            fetch=False,
+        )
+
+    bundle = await _fetch_public_chat_bundle(cid)
+    bundle["reply"] = msg
+    return {"success": True, "data": bundle}

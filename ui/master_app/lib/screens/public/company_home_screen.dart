@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -22,15 +23,26 @@ class _CompanyHomeScreenState extends State<CompanyHomeScreen> {
   bool _annualBilling = false;
 
   bool _chatOpen = false;
+  bool _showContactForm = false;
+  bool _chatSending = false;
   String? _convId;
+  String? _sessionToken;
+  String _handoverStatus = 'AI_ACTIVE';
+  String? _assignedAgentName;
+  Timer? _chatPollTimer;
   final List<Map<String, String>> _chatMsgs = [
     {
       'role': 'ai',
+      'sender_name': 'Shami AI Concierge',
       'text':
-          'Welcome to SHAMIIT Innovations (LLPIN: ABZ-3395)! Ask about software engineering, AI automation, EduSHAMIIT B2B Partner licensing, or pricing tiers.'
+          'Welcome to SHAMIIT Innovations (LLPIN: ABZ-3395)! Share your contact details to stay connected or ask about software engineering, AI automation, B2B Partner licensing, and pricing.'
     }
   ];
   final _chatCtrl = TextEditingController();
+  final _chatNameCtrl = TextEditingController();
+  final _chatEmailCtrl = TextEditingController();
+  final _chatPhoneCtrl = TextEditingController();
+  final _chatScrollCtrl = ScrollController();
   final _nameCtrl = TextEditingController();
   final _emailCtrl = TextEditingController();
   final _companyCtrl = TextEditingController();
@@ -80,13 +92,100 @@ class _CompanyHomeScreenState extends State<CompanyHomeScreen> {
 
   @override
   void dispose() {
+    _chatPollTimer?.cancel();
     _scrollCtrl.dispose();
     _chatCtrl.dispose();
+    _chatNameCtrl.dispose();
+    _chatEmailCtrl.dispose();
+    _chatPhoneCtrl.dispose();
+    _chatScrollCtrl.dispose();
     _nameCtrl.dispose();
     _emailCtrl.dispose();
     _companyCtrl.dispose();
     _msgCtrl.dispose();
     super.dispose();
+  }
+
+  void _startChatPolling() {
+    _chatPollTimer?.cancel();
+    if (_convId == null || !_chatOpen) return;
+    _chatPollTimer = Timer.periodic(const Duration(seconds: 3), (_) {
+      _pollChatMessages();
+    });
+  }
+
+  void _syncChatStateFromBundle(Map<String, dynamic> data) {
+    final rawMsgs = data['messages'] as List<dynamic>? ?? [];
+    final serverMsgs = <Map<String, String>>[];
+    for (final m in rawMsgs) {
+      if (m is! Map) continue;
+      final role = (m['sender_type'] ?? 'ai').toString().toLowerCase();
+      final sname = (m['sender_name'] ??
+              (role == 'agent'
+                  ? 'SHAMIIT Engineer'
+                  : (role == 'visitor' ? 'You' : 'Shami AI Concierge')))
+          .toString();
+      final body = (m['content'] ?? m['body_text'] ?? '').toString();
+      if (body.trim().isEmpty) continue;
+      serverMsgs.add({
+        'role': role,
+        'sender_name': sname,
+        'text': body,
+      });
+    }
+    if (!mounted) return;
+    setState(() {
+      if (data['conversation_id'] != null) {
+        _convId = data['conversation_id'].toString();
+      }
+      if (data['session_token'] != null) {
+        _sessionToken = data['session_token'].toString();
+      }
+      if (data['handover_status'] != null) {
+        _handoverStatus = data['handover_status'].toString().toUpperCase();
+      }
+      _assignedAgentName = data['assigned_agent_name']?.toString();
+      if (serverMsgs.isNotEmpty) {
+        _chatMsgs
+          ..clear()
+          ..addAll(serverMsgs);
+      }
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_chatScrollCtrl.hasClients) {
+        _chatScrollCtrl.jumpTo(_chatScrollCtrl.position.maxScrollExtent);
+      }
+    });
+  }
+
+  Future<void> _pollChatMessages() async {
+    final cid = _convId;
+    if (cid == null || !_chatOpen || !mounted) return;
+    try {
+      final tok = _sessionToken != null ? '?session_token=${Uri.encodeQueryComponent(_sessionToken!)}' : '';
+      final res = await MasterApiService().get('/api/public/live-chat/$cid/messages$tok');
+      final data = res['data'] as Map<String, dynamic>?;
+      if (data != null && mounted) {
+        _syncChatStateFromBundle(data);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _requestHumanAgent() async {
+    try {
+      if (_convId == null) {
+        await _sendChat(requestHandover: true, overrideMessage: 'Please connect me with a live SHAMIIT engineer.');
+        return;
+      }
+      final res = await MasterApiService().post('/api/public/live-chat/$_convId/handover', {});
+      final data = res['data'] as Map<String, dynamic>?;
+      if (data != null && mounted) {
+        _syncChatStateFromBundle(data);
+        _startChatPolling();
+      }
+    } catch (e) {
+      if (mounted) showMasterToast(context, e.toString(), isError: true);
+    }
   }
 
   void _scrollTo(GlobalKey key) {
@@ -159,30 +258,37 @@ class _CompanyHomeScreenState extends State<CompanyHomeScreen> {
     }
   }
 
-  Future<void> _sendChat() async {
-    final text = _chatCtrl.text.trim();
-    if (text.isEmpty) return;
-    _chatCtrl.clear();
-    setState(() => _chatMsgs.add({'role': 'visitor', 'text': text}));
+  Future<void> _sendChat({bool requestHandover = false, String? overrideMessage}) async {
+    final text = (overrideMessage ?? _chatCtrl.text).trim();
+    if (text.isEmpty || _chatSending) return;
+    if (overrideMessage == null) _chatCtrl.clear();
+    final vName = _chatNameCtrl.text.trim().isNotEmpty ? _chatNameCtrl.text.trim() : 'Website Visitor';
+    final vEmail = _chatEmailCtrl.text.trim();
+    final vPhone = _chatPhoneCtrl.text.trim();
+    setState(() {
+      _chatSending = true;
+      _chatMsgs.add({'role': 'visitor', 'sender_name': vName, 'text': text});
+    });
     try {
       final res = await MasterApiService().post('/api/public/live-chat', {
         if (_convId != null) 'conversation_id': _convId,
-        'visitor_name': 'Website Visitor',
+        if (_sessionToken != null) 'session_token': _sessionToken,
+        'visitor_name': vName,
+        'visitor_email': vEmail,
+        'visitor_phone': vPhone,
+        'request_handover': requestHandover,
         'message': text,
       });
       if (!mounted) return;
       final data = res['data'] as Map<String, dynamic>? ?? {};
-      setState(() {
-        _convId = data['conversation_id']?.toString();
-        _chatMsgs.add({
-          'role': 'ai',
-          'text': data['reply']?['content']?.toString() ?? 'Thanks for reaching out to SHAMIIT!'
-        });
-      });
+      _syncChatStateFromBundle(data);
+      _startChatPolling();
     } catch (_) {
       if (mounted) {
-        setState(() => _chatMsgs.add({'role': 'ai', 'text': 'Please reach our partner desk at info@shamiit.com.'}));
+        setState(() => _chatMsgs.add({'role': 'ai', 'sender_name': 'Shami AI Concierge', 'text': 'Please reach our partner desk at support@shamiit.com.'}));
       }
+    } finally {
+      if (mounted) setState(() => _chatSending = false);
     }
   }
 
@@ -636,7 +742,10 @@ class _CompanyHomeScreenState extends State<CompanyHomeScreen> {
                                 children: _plans.map((p) {
                                   final isGrowth = '${p['code']}' == 'growth_partner';
                                   final rawMonthly = double.tryParse('${p['monthly_fee'] ?? 0}') ?? 0;
-                                  final displayFee = _annualBilling ? (rawMonthly * 0.83).round() : rawMonthly.round();
+                                  final rawAnnual = double.tryParse('${p['annual_fee'] ?? 0}') ?? 0;
+                                  final displayFee = _annualBilling
+                                      ? (rawAnnual > 0 ? (rawAnnual / 12).round() : (rawMonthly * 0.83).round())
+                                      : rawMonthly.round();
                                   final feats = (p['features'] as List? ?? []).map((e) => '$e').toList();
                                   return Container(
                                     width: w,
@@ -846,8 +955,8 @@ class _CompanyHomeScreenState extends State<CompanyHomeScreen> {
               children: [
                 if (_chatOpen)
                   Container(
-                    width: width < 400 ? width - 36 : 360,
-                    height: 390,
+                    width: width < 420 ? width - 32 : 390,
+                    height: 470,
                     margin: const EdgeInsets.only(bottom: 12),
                     decoration: BoxDecoration(
                       color: surface,
@@ -858,46 +967,178 @@ class _CompanyHomeScreenState extends State<CompanyHomeScreen> {
                     child: Column(
                       children: [
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
                           decoration: BoxDecoration(
                             color: primary,
                             borderRadius: const BorderRadius.vertical(top: Radius.circular(17)),
                           ),
                           child: Row(
                             children: [
-                              const Icon(Icons.smart_toy_rounded, color: Colors.white, size: 18),
-                              const SizedBox(width: 8),
-                              const Expanded(
-                                child: Text('Shami AI Concierge', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+                              Icon(
+                                _handoverStatus == 'AGENT_JOINED' ? Icons.support_agent_rounded : Icons.smart_toy_rounded,
+                                color: Colors.white,
+                                size: 18,
                               ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      _handoverStatus == 'AGENT_JOINED'
+                                          ? '${_assignedAgentName ?? 'SHAMIIT Engineer'} (Live)'
+                                          : (_handoverStatus == 'QUEUED' ? 'Connecting to Engineer...' : 'Shami AI & Live Concierge'),
+                                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13),
+                                    ),
+                                    Text(
+                                      _handoverStatus == 'AGENT_JOINED'
+                                          ? 'Human agent active • AI paused'
+                                          : 'Ask AI or request human engineering help',
+                                      style: const TextStyle(color: Colors.white70, fontSize: 10.5),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: 'Your Contact Details',
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(),
+                                icon: Icon(_showContactForm ? Icons.expand_less_rounded : Icons.person_outline_rounded, color: Colors.white, size: 18),
+                                onPressed: () => setState(() => _showContactForm = !_showContactForm),
+                              ),
+                              const SizedBox(width: 8),
+                              if (_handoverStatus != 'AGENT_JOINED' && _handoverStatus != 'QUEUED')
+                                Tooltip(
+                                  message: 'Talk to Live Agent',
+                                  child: InkWell(
+                                    onTap: _requestHumanAgent,
+                                    borderRadius: BorderRadius.circular(8),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                      decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.2), borderRadius: BorderRadius.circular(8)),
+                                      child: const Text('Live Agent', style: TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w700)),
+                                    ),
+                                  ),
+                                ),
+                              const SizedBox(width: 6),
                               IconButton(
                                 padding: EdgeInsets.zero,
                                 constraints: const BoxConstraints(),
                                 icon: const Icon(Icons.close_rounded, color: Colors.white, size: 18),
-                                onPressed: () => setState(() => _chatOpen = false),
+                                onPressed: () {
+                                  _chatPollTimer?.cancel();
+                                  setState(() => _chatOpen = false);
+                                },
                               ),
                             ],
                           ),
                         ),
+                        if (_showContactForm || _convId == null)
+                          Container(
+                            padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+                            decoration: BoxDecoration(
+                              color: isDark ? const Color(0xFF111827) : const Color(0xFFF8FAFC),
+                              border: Border(bottom: BorderSide(color: border)),
+                            ),
+                            child: Column(
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: TextField(
+                                        controller: _chatNameCtrl,
+                                        decoration: const InputDecoration(hintText: 'Your Name', isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 7)),
+                                        style: const TextStyle(fontSize: 12),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: TextField(
+                                        controller: _chatPhoneCtrl,
+                                        decoration: const InputDecoration(hintText: 'Phone / WhatsApp', isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 7)),
+                                        style: const TextStyle(fontSize: 12),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 6),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: TextField(
+                                        controller: _chatEmailCtrl,
+                                        decoration: const InputDecoration(hintText: 'Work Email (for follow-up)', isDense: true, contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 7)),
+                                        style: const TextStyle(fontSize: 12),
+                                      ),
+                                    ),
+                                    if (_showContactForm) ...[
+                                      const SizedBox(width: 6),
+                                      TextButton(
+                                        onPressed: () => setState(() => _showContactForm = false),
+                                        child: const Text('Done', style: TextStyle(fontSize: 11.5)),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
                         Expanded(
                           child: ListView.builder(
+                            controller: _chatScrollCtrl,
                             padding: const EdgeInsets.all(12),
                             itemCount: _chatMsgs.length,
                             itemBuilder: (_, i) {
                               final m = _chatMsgs[i];
-                              final isUser = m['role'] == 'visitor';
+                              final role = (m['role'] ?? 'ai').toLowerCase();
+                              final isUser = role == 'visitor';
+                              final isAgent = role == 'agent';
+                              final isSys = role == 'system';
+                              if (isSys) {
+                                return Center(
+                                  child: Container(
+                                    margin: const EdgeInsets.symmetric(vertical: 6),
+                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                    decoration: BoxDecoration(color: border.withValues(alpha: 0.5), borderRadius: BorderRadius.circular(12)),
+                                    child: Text(m['text'] ?? '', textAlign: TextAlign.center, style: TextStyle(fontSize: 10.5, color: muted)),
+                                  ),
+                                );
+                              }
                               return Align(
                                 alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
                                 child: Container(
+                                  constraints: const BoxConstraints(maxWidth: 295),
                                   margin: const EdgeInsets.only(bottom: 8),
                                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
                                   decoration: BoxDecoration(
                                     color: isUser
                                         ? primary.withValues(alpha: 0.16)
-                                        : (isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9)),
+                                        : isAgent
+                                            ? const Color(0xFF10B981).withValues(alpha: 0.14)
+                                            : (isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9)),
+                                    border: isAgent ? Border.all(color: const Color(0xFF10B981).withValues(alpha: 0.45)) : null,
                                     borderRadius: BorderRadius.circular(12),
                                   ),
-                                  child: Text(m['text'] ?? '', style: const TextStyle(fontSize: 12.5)),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      if (!isUser)
+                                        Padding(
+                                          padding: const EdgeInsets.only(bottom: 3),
+                                          child: Text(
+                                            isAgent
+                                                ? '${m['sender_name'] ?? 'SHAMIIT Engineer'} • Live Agent'
+                                                : (m['sender_name'] ?? 'Shami AI Concierge'),
+                                            style: TextStyle(
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.w800,
+                                              color: isAgent ? const Color(0xFF059669) : primary,
+                                            ),
+                                          ),
+                                        ),
+                                      Text(m['text'] ?? '', style: const TextStyle(fontSize: 12.5)),
+                                    ],
+                                  ),
                                 ),
                               );
                             },
@@ -911,11 +1152,21 @@ class _CompanyHomeScreenState extends State<CompanyHomeScreen> {
                                 child: TextField(
                                   controller: _chatCtrl,
                                   onSubmitted: (_) => _sendChat(),
-                                  decoration: const InputDecoration(hintText: 'Ask Shami AI...', isDense: true),
+                                  decoration: InputDecoration(
+                                    hintText: _handoverStatus == 'AGENT_JOINED'
+                                        ? 'Reply to live agent...'
+                                        : 'Ask Shami AI or type message...',
+                                    isDense: true,
+                                  ),
                                 ),
                               ),
                               const SizedBox(width: 6),
-                              IconButton.filled(onPressed: _sendChat, icon: const Icon(Icons.send_rounded, size: 17)),
+                              IconButton.filled(
+                                onPressed: _chatSending ? null : () => _sendChat(),
+                                icon: _chatSending
+                                    ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                                    : const Icon(Icons.send_rounded, size: 17),
+                              ),
                             ],
                           ),
                         ),
@@ -923,9 +1174,17 @@ class _CompanyHomeScreenState extends State<CompanyHomeScreen> {
                     ),
                   ),
                 FloatingActionButton.extended(
-                  onPressed: () => setState(() => _chatOpen = !_chatOpen),
+                  onPressed: () {
+                    setState(() => _chatOpen = !_chatOpen);
+                    if (_chatOpen && _convId != null) {
+                      _pollChatMessages();
+                      _startChatPolling();
+                    } else {
+                      _chatPollTimer?.cancel();
+                    }
+                  },
                   icon: Icon(_chatOpen ? Icons.close_rounded : Icons.smart_toy_rounded),
-                  label: Text(_chatOpen ? 'Close AI' : 'Ask Partner AI Concierge'),
+                  label: Text(_chatOpen ? 'Close Chat' : 'Ask Partner AI Concierge'),
                 ),
               ],
             ),

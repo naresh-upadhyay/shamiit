@@ -236,7 +236,7 @@ class _AuditLogScreenState extends State<AuditLogScreen> {
   Future<void> _exportLogs([String format = 'csv']) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('auth_token');
+      final token = (prefs.getString('platform_auth_token') ?? prefs.getString('shamiit_master_token') ?? prefs.getString('auth_token'));
 
       final queryParams = <String, String>{
         if (token != null) 'token': token,

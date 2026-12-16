@@ -687,8 +687,15 @@ def _normalize_vault_secret_map(entries):
         if upper in ("SMTP_PASS", "SMTP_PASSWORD"):
             resolved["SMTP_PASS"] = val_str
             resolved["SMTP_PASSWORD"] = val_str
-        elif upper in ("SMTP_HOST", "SMTP_PORT", "SMTP_USER", "EMAIL_FROM", "SMTP_SENDER_NAME", "SMTP_ENCRYPTION"):
+        elif upper in (
+            "SMTP_HOST", "SMTP_PORT", "SMTP_USER", "EMAIL_FROM",
+            "SMTP_SENDER_NAME", "SMTP_ENCRYPTION",
+            "RAZORPAY_KEY_ID", "RAZORPAY_SECRET", "RAZORPAY_WEBHOOK_SECRET",
+            "WEBHOOK_SECRET", "OPENAI_API_KEY", "GEMINI_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY",
+        ):
             resolved[upper] = val_str
+        elif upper == "RAZORPAY_KEY_SECRET":
+            resolved["RAZORPAY_SECRET"] = val_str
         elif name in ("JWT Signing Key", "JWT_SIGNING_KEY"):
             resolved["JWT_SECRET"] = val_str
         elif name in ("DB Connection String", "DB_CONNECTION_STRING"):
@@ -734,14 +741,12 @@ def load_active_vault_secrets_sync() -> dict:
     try:
         rows = exec_sql_sync(
             """
-            SELECT COALESCE(m.secret_key_name, ds.name) AS key_name,
-                   ds.decrypted_secret AS val,
-                   COALESCE(m.updated_at, ds.updated_at, ds.created_at) AS ts
-            FROM vault.decrypted_secrets ds
-            LEFT JOIN public.vault_secret_metadata m ON m.secret_id = ds.id
-            WHERE COALESCE(m.scope, 'global') = 'global'
-              AND LOWER(COALESCE(m.status, 'active')) = 'active'
-              AND ds.decrypted_secret IS NOT NULL;
+            SELECT secret_key_name AS key_name,
+                   decrypted_value AS val,
+                   '' AS ts
+            FROM public.get_all_decrypted_secrets()
+            WHERE COALESCE(scope, 'global') = 'global'
+              AND decrypted_value IS NOT NULL;
             """
         )
         for r in rows or []:

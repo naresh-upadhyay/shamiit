@@ -40,7 +40,7 @@ class _OfferLetterPreviewDialogState extends State<OfferLetterPreviewDialog> {
     setState(() => _isDownloadingPdf = true);
     try {
       final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('auth_token');
+      final token = (prefs.getString('platform_auth_token') ?? prefs.getString('shamiit_master_token') ?? prefs.getString('auth_token'));
       final uri = Uri.parse(
           '${AppConfig.apiBaseUrl}/recruitment/offers/${widget.offer['id']}/pdf');
 
@@ -393,7 +393,7 @@ class _OfferLetterPreviewDialogState extends State<OfferLetterPreviewDialog> {
                                     borderRadius: BorderRadius.circular(10),
                                   ),
                                   child: const Center(
-                                    child: Icon(Icons.school_rounded,
+                                    child: Icon(Icons.business_center_rounded,
                                         color: Colors.white, size: 24),
                                   ),
                                 ),
@@ -404,14 +404,14 @@ class _OfferLetterPreviewDialogState extends State<OfferLetterPreviewDialog> {
                                         CrossAxisAlignment.start,
                                     children: [
                                       Text(
-                                        'EduSHAMIIT ACADEMY',
+                                        'SHAMIIT INNOVATION & TECHNOLOGIES LLP',
                                         style: TextStyle(
-                                            fontSize: 15,
+                                            fontSize: 14,
                                             fontWeight: FontWeight.bold,
                                             letterSpacing: 0.5),
                                       ),
                                       Text(
-                                        'Human Resources & Faculty Development Directorate',
+                                        'Human Resources & Talent Operations Directorate',
                                         style: TextStyle(
                                             fontSize: 10,
                                             color: Color(0xFF64748B)),
@@ -641,7 +641,7 @@ class _OfferLetterPreviewDialogState extends State<OfferLetterPreviewDialog> {
                                   style: TextStyle(
                                       fontWeight: FontWeight.bold,
                                       fontSize: 12)),
-                              Text('EduSHAMIIT ERP System',
+                              Text('SHAMIIT Innovation & Technologies LLP • HRMS',
                                   style: TextStyle(
                                       fontSize: 11,
                                       color: isDark

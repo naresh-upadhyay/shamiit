@@ -69,6 +69,8 @@ _PUBLIC_PATH_PREFIXES = (
     "/api/master/domains/tls-check",
     "/api/live-classes/guest/upcoming-sessions",
     "/api/admin/system-config/public",
+    "/api/platform/compat/admin-system-config/public",
+    "/api/v1/platform/compat/admin-system-config/public",
     "/api/notices/template/download",
     "/api/hr/overview/health",
     "/api/v1/hr/overview/health",

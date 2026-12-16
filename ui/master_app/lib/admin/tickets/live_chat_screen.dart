@@ -170,7 +170,7 @@ class _LiveChatSupportScreenState extends ConsumerState<LiveChatSupportScreen> {
     if (!mounted) return;
     try {
       final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('auth_token');
+      final token = (prefs.getString('platform_auth_token') ?? prefs.getString('shamiit_master_token') ?? prefs.getString('auth_token'));
       if (token == null || token.isEmpty || !mounted) return;
       _inboxWsSub?.cancel();
       try {
@@ -211,7 +211,7 @@ class _LiveChatSupportScreenState extends ConsumerState<LiveChatSupportScreen> {
     _convWsId = convId;
     try {
       final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('auth_token');
+      final token = (prefs.getString('platform_auth_token') ?? prefs.getString('shamiit_master_token') ?? prefs.getString('auth_token'));
       if (token == null || token.isEmpty || !mounted) return;
       _convWsSub?.cancel();
       try {

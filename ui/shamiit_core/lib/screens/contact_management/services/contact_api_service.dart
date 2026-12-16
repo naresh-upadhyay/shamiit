@@ -248,7 +248,7 @@ class ContactApiService {
 
   Future<void> exportQueries({String format = 'csv', String tab = 'ALL', String? search}) async {
     final prefs = await SharedPreferences.getInstance();
-    final token = prefs.getString('auth_token');
+    final token = (prefs.getString('platform_auth_token') ?? prefs.getString('shamiit_master_token') ?? prefs.getString('auth_token'));
     final uri = Uri.parse('${AppConfig.apiBaseUrl}/contact/admin/export').replace(
       queryParameters: {
         'format': format,
@@ -271,7 +271,7 @@ class ContactApiService {
 
   Future<void> downloadAttachment(String attachmentId, String filename, {String? referenceNumber}) async {
     final prefs = await SharedPreferences.getInstance();
-    final token = prefs.getString('auth_token');
+    final token = (prefs.getString('platform_auth_token') ?? prefs.getString('shamiit_master_token') ?? prefs.getString('auth_token'));
     final uri = Uri.parse('${AppConfig.apiBaseUrl}/contact/attachments/$attachmentId/download').replace(
       queryParameters: {
         if (referenceNumber != null && referenceNumber.isNotEmpty) 'reference_number': referenceNumber,

@@ -172,7 +172,7 @@ class MessageQueueApiService {
   Future<WebSocketChannel?> connectWebSocket({String? instituteId}) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('auth_token') ?? '';
+      final token = (prefs.getString('platform_auth_token') ?? prefs.getString('shamiit_master_token') ?? prefs.getString('auth_token')) ?? '';
       final apiUri = Uri.parse(AppConfig.apiBaseUrl);
       final scheme = apiUri.scheme == 'https' ? 'wss' : 'ws';
       final wsUri = Uri(

@@ -62,7 +62,7 @@ class _CertificatesDialogState extends State<CertificatesDialog> {
     try {
       final uri = Uri.parse('${AppConfig.apiBaseUrl}/training/certificates/$cid/pdf');
       final prefs = await SharedPreferences.getInstance();
-      final token = prefs.getString('auth_token') ?? prefs.getString('token');
+      final token = (prefs.getString('platform_auth_token') ?? prefs.getString('shamiit_master_token') ?? prefs.getString('auth_token')) ?? prefs.getString('token');
       final instituteId = prefs.getString('institute_id') ?? prefs.getString('current_institute_id');
       final headers = <String, String>{};
       if (token != null && token.isNotEmpty) headers['Authorization'] = 'Bearer $token';

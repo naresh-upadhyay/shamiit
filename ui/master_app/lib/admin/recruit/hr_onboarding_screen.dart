@@ -2882,7 +2882,7 @@ class _HROnboardingScreenState extends State<HROnboardingScreen> {
           ),
           const SizedBox(height: 10),
           Text(
-            'Automate, track and simplify your new hire onboarding process with EduSHAMIIT ERP.',
+            'Automate, track and simplify your new hire onboarding process with SHAMIIT HRMS.',
             style: TextStyle(
               fontSize: 12,
               color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
