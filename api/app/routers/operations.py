@@ -534,6 +534,11 @@ async def list_contact_queries(user: dict = Depends(require_permission("master.t
     return {"success": True, "data": rows}
 
 
+@router.get("/transport/routes")
+async def compat_master_transport_routes(_: dict = Depends(get_current_user)):
+    return {"success": True, "routes": [], "data": []}
+
+
 async def _fetch_public_chat_bundle(conversation_id: str) -> Dict[str, Any]:
     conv = await exec_one(
         """

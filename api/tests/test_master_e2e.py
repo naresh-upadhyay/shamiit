@@ -937,6 +937,12 @@ def test_bug_regressions_all_nine_reported_flows_e2e(monkeypatch):
         assert "/meet/" in (cal_data.get("virtual_meeting_url") or "")
         assert client.delete(f"/api/platform/compat/schedules/{cal_data['id']}", headers=hdr).status_code == 200
 
+        # Verify /api/transport/routes compat + documents storage bucket is public
+        assert client.get("/api/transport/routes", headers=hdr).status_code == 200
+        buckets = client.get("/api/storage/buckets", headers=hdr).json()["data"]
+        doc_bucket = next((b for b in buckets if b["name"] == "documents"), None)
+        assert doc_bucket is not None and doc_bucket["public"] is True
+
         # Bug 9: HR document upload works cleanly when authenticated as platform owner
         up_hr = client.post(
             "/api/hr/documents",
