@@ -24,14 +24,9 @@ venv/
 **/.dart_tool/
 coverage/
 
-# Runtime volumes & generated artifacts
-volumes/web/
-volumes/uploads/
-volumes/storage/
-volumes/snippets/
-volumes/functions/
-!volumes/db/
-!volumes/api/
+# Runtime volumes & generated artifacts (never push volumes to GitHub)
+volumes/
+**/volumes/
 *.log
 scratch/
 nginx/certs/

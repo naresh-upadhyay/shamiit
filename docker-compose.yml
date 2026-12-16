@@ -24,15 +24,15 @@ services:
       JWT_SECRET: ${SUPABASE_JWT_SECRET}
       JWT_EXP: ${JWT_EXPIRY:-604800}
     volumes:
-      - ./volumes/db/app-migrations.sh:/docker-entrypoint-initdb.d/z-app-migrations.sh:Z
-      - ./volumes/db/roles.sql:/docker-entrypoint-initdb.d/init-scripts/90-roles.sql:Z
-      - ./volumes/db/jwt.sql:/docker-entrypoint-initdb.d/init-scripts/91-jwt.sql:Z
-      - ./volumes/db/webhooks.sql:/docker-entrypoint-initdb.d/init-scripts/92-webhooks.sql:Z
+      - ./infrastructure/supabase/db/app-migrations.sh:/docker-entrypoint-initdb.d/z-app-migrations.sh:Z
+      - ./infrastructure/supabase/db/roles.sql:/docker-entrypoint-initdb.d/init-scripts/90-roles.sql:Z
+      - ./infrastructure/supabase/db/jwt.sql:/docker-entrypoint-initdb.d/init-scripts/91-jwt.sql:Z
+      - ./infrastructure/supabase/db/webhooks.sql:/docker-entrypoint-initdb.d/init-scripts/92-webhooks.sql:Z
       - ./database/migrations:/docker-entrypoint-initdb.d/app-migrations:Z
-      - ./volumes/db/_supabase.sql:/docker-entrypoint-initdb.d/init-scripts/97-_supabase.sql:Z
-      - ./volumes/db/logs.sql:/docker-entrypoint-initdb.d/init-scripts/98-logs.sql:Z
-      - ./volumes/db/pooler.sql:/docker-entrypoint-initdb.d/init-scripts/99-pooler.sql:Z
-      - ./volumes/db/realtime.sql:/docker-entrypoint-initdb.d/init-scripts/99-realtime.sql:Z
+      - ./infrastructure/supabase/db/_supabase.sql:/docker-entrypoint-initdb.d/init-scripts/97-_supabase.sql:Z
+      - ./infrastructure/supabase/db/logs.sql:/docker-entrypoint-initdb.d/init-scripts/98-logs.sql:Z
+      - ./infrastructure/supabase/db/pooler.sql:/docker-entrypoint-initdb.d/init-scripts/99-pooler.sql:Z
+      - ./infrastructure/supabase/db/realtime.sql:/docker-entrypoint-initdb.d/init-scripts/99-realtime.sql:Z
       - master_db_data:/var/lib/postgresql/data:Z
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "postgres", "-h", "localhost"]
@@ -206,8 +206,8 @@ services:
       timeout: 5s
       retries: 5
     volumes:
-      - ./volumes/api/kong.yml:/home/kong/temp.yml:ro,z
-      - ./volumes/api/kong-entrypoint.sh:/home/kong/kong-entrypoint.sh:ro,z
+      - ./infrastructure/supabase/api/kong.yml:/home/kong/temp.yml:ro,z
+      - ./infrastructure/supabase/api/kong-entrypoint.sh:/home/kong/kong-entrypoint.sh:ro,z
     environment:
       KONG_DATABASE: "off"
       KONG_DECLARATIVE_CONFIG: /usr/local/kong/kong.yml
