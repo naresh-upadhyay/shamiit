@@ -352,7 +352,7 @@ async def upsert_vault_secret(body: VaultSecretRequest, user: dict = Depends(req
 
 
 @router.get("/config")
-async def get_system_config():
+async def get_system_config(user: dict = Depends(require_permission("master.config.manage"))):
     cfg = await exec_one("SELECT * FROM public.system_config WHERE id = 'global';")
     return {"success": True, "data": cfg or {}}
 

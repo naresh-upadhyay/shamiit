@@ -303,7 +303,14 @@ class DynamicCustomDomainCorsMiddleware:
 
 @app.exception_handler(HTTPException)
 async def http_exception_handler(request: Request, exc: HTTPException):
-    return _with_cors_headers(request, JSONResponse(status_code=exc.status_code, content={"success": False, "detail": exc.detail}))
+    status_code = exc.status_code
+    detail = exc.detail
+    if status_code == 500:
+        from app.services.pg_error_mapper import translate_wrapped_http_detail
+        mapped = translate_wrapped_http_detail(detail)
+        if mapped:
+            status_code, detail = mapped
+    return _with_cors_headers(request, JSONResponse(status_code=status_code, content={"success": False, "detail": detail}))
 
 
 @app.exception_handler(RequestValidationError)
@@ -326,11 +333,24 @@ async def rate_limit_middleware(request: Request, call_next):
             return _with_cors_headers(request, JSONResponse(status_code=exc.status_code, content={"success": False, "detail": exc.detail}))
         except Exception:
             pass
-    return await call_next(request)
+    try:
+        return await call_next(request)
+    except Exception as exc:
+        from app.services.pg_error_mapper import translate_db_exception
+        mapped = translate_db_exception(exc)
+        if mapped:
+            status_code, detail = mapped
+            return _with_cors_headers(request, JSONResponse(status_code=status_code, content={"success": False, "detail": detail}))
+        raise
 
 
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
+    from app.services.pg_error_mapper import translate_db_exception
+    mapped = translate_db_exception(exc)
+    if mapped:
+        status_code, detail = mapped
+        return _with_cors_headers(request, JSONResponse(status_code=status_code, content={"success": False, "detail": detail}))
     payload: dict = {"success": False, "detail": "Internal Server Error"}
     if settings.DEBUG and (settings.ENVIRONMENT or "production").lower() != "production":
         payload["traceback"] = traceback.format_exc()
@@ -406,11 +426,19 @@ app.include_router(hr_overview.router, prefix="/api/hr/overview", tags=["HR Over
 app.include_router(hr_overview.router, prefix="/api/v1/hr/overview", tags=["HR Overview v1"])
 app.include_router(work_management.router, prefix="/api/v1/work", tags=["Work Management v1"])
 app.include_router(work_management.router, prefix="/api/work", tags=["Work Management"])
+attendance.router.routes = [
+    r for r in attendance.router.routes
+    if "/attendance/insights/student" not in getattr(r, "path", "")
+]
 app.include_router(attendance.router, prefix="/api/attendance", tags=["Staff Attendance & Leave"])
 app.include_router(attendance.router, prefix="/api/v1/attendance", tags=["Staff Attendance & Leave v1"])
 app.include_router(attendance.router, prefix="/api", tags=["Staff Attendance & Leave Core"])
 app.include_router(payments.router, prefix="/api/payments", tags=["Payments"])
 app.include_router(payments.router, prefix="/api/v1/payments", tags=["Payments v1"])
+payments_management.router.routes = [
+    r for r in payments_management.router.routes
+    if "/student-fees" not in getattr(r, "path", "")
+]
 app.include_router(payments_management.router, prefix="/api/payments-management", tags=["Corporate Payroll & Payments"])
 app.include_router(payments_management.router, prefix="/api/v1/payments-management", tags=["Corporate Payroll & Payments v1"])
 app.include_router(payments_management.router, prefix="/api/payment-management", tags=["Corporate Payroll & Payments Singular"])

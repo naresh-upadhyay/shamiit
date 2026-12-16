@@ -187,8 +187,10 @@ async def update_announcement(id: str, announcement: AnnouncementUpdate, user=De
     try:
         res = await sb.table("notifications").update(payload).eq("id", id).aexecute()
         if not res.data:
-            raise HTTPException(status_code=500, detail="Failed to update announcement")
+            raise HTTPException(status_code=404, detail="Announcement not found")
         return {"success": True, "data": res.data[0]}
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Database write failed: {e}")
 

@@ -128,7 +128,9 @@ async def ensure_storage_buckets() -> None:
     try:
         async with httpx.AsyncClient(timeout=6.0) as client:
             for b in buckets:
-                await client.post(f"{base}/storage/v1/bucket", headers=_service_headers(), json=b)
+                res = await client.post(f"{base}/storage/v1/bucket", headers=_service_headers(), json=b)
+                if res.status_code in (400, 409):
+                    await client.put(f"{base}/storage/v1/bucket/{b['id']}", headers=_service_headers(), json=b)
     except Exception as exc:
         logger.warning("Bucket creation skipped: %s", exc)
 
