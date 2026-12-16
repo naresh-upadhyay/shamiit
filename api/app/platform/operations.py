@@ -935,6 +935,17 @@ async def upload_platform_ticket_attachment(
     try:
         async with httpx.AsyncClient(timeout=30.0) as client:
             upload_response = await client.post(storage_url, headers=headers, content=file_bytes)
+            if upload_response.status_code in (400, 404) and "bucket" in upload_response.text.lower():
+                await client.post(
+                    f"{supabase_url}/storage/v1/bucket",
+                    headers={
+                        "apikey": settings.SUPABASE_SERVICE_ROLE_KEY,
+                        "Authorization": f"Bearer {settings.SUPABASE_SERVICE_ROLE_KEY}",
+                        "Content-Type": "application/json",
+                    },
+                    json={"id": "documents", "name": "documents", "public": False},
+                )
+                upload_response = await client.post(storage_url, headers=headers, content=file_bytes)
         if upload_response.status_code not in (200, 201):
             raise HTTPException(status_code=500, detail=f"Storage upload failed: {upload_response.text}")
     except HTTPException:

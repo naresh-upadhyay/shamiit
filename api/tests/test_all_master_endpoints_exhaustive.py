@@ -11,6 +11,7 @@ Enumerates every registered route on FastAPI `app.routes` (all 69 modules) and v
 """
 from __future__ import annotations
 
+import io
 import os
 import re
 import secrets
@@ -423,3 +424,93 @@ def test_05_master_domain_modules_e2e_crud_and_edge_cases(master_env):
     assert client.delete(f"/api/campus/facilities/{uuid.uuid4()}", headers=hdr).status_code == 404
     assert client.delete(f"/api/v1/work/sprints/{uuid.uuid4()}/capacity/members/{uuid.uuid4()}", headers=hdr).status_code in (200, 400, 404)
     assert client.delete(f"/api/auth/user/{uuid.uuid4()}", headers=hdr).status_code in (200, 403, 404)
+
+
+def test_06_zero_skip_crud_upload_webhook_maintenance_schedule_and_compliance_lifecycle(master_env):
+    client: TestClient = master_env["client"]
+    hdr = master_env["owner_hdr"]
+    inst_id = master_env["ids"]["institute_id"]
+    suffix = secrets.token_hex(3).upper()
+    png_bytes = (
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02"
+        b"\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc```\x00\x00\x00\x04\x00\x01"
+        b"\xf6\x178U\x00\x00\x00\x00IEND\xaeB`\x82"
+    )
+
+    # 1. Campus image upload (import re) & bulk-import malformed JSON validation
+    up_img = client.post(
+        "/api/campus/upload-image",
+        headers=hdr,
+        files={"file": ("campus.png", io.BytesIO(png_bytes), "image/png")},
+    )
+    assert up_img.status_code in (200, 400, 422), up_img.text
+    assert up_img.status_code != 500
+    bad_bulk = client.post(
+        "/api/campus/rooms/bulk-import",
+        headers={**hdr, "Content-Type": "application/json"},
+        content=b"{not-valid-json",
+    )
+    assert bad_bulk.status_code == 400, bad_bulk.text
+
+    # 2. Payment webhook malformed JSON clean 400 rejection
+    bad_wh = client.post(
+        "/api/payments/webhook",
+        headers={"Content-Type": "application/json"},
+        content=b"{broken",
+    )
+    assert bad_wh.status_code == 400, bad_wh.text
+
+    # 3. Maintenance plan POST -> GET -> PUT -> DELETE (AS next_num fix)
+    mp_post = client.post(
+        "/api/maintenance/plans",
+        headers=hdr,
+        json={"title": f"RegPlan {suffix}", "frequency": "Monthly", "next_due_date": "2026-12-30"},
+    )
+    assert mp_post.status_code in (200, 201), mp_post.text
+    mp_js = mp_post.json() or {}
+    mp_id = mp_js.get("id") or (mp_js.get("data") or {}).get("id")
+    if mp_id:
+        assert client.get("/api/maintenance/plans", headers=hdr).status_code == 200
+        assert client.put(f"/api/maintenance/plans/{mp_id}", headers=hdr, json={"title": f"RegPlanUpd {suffix}"}).status_code == 200
+        assert client.delete(f"/api/maintenance/plans/{mp_id}", headers=hdr).status_code == 200
+
+    # 4. Device schedule details query (scheduled_at column fix)
+    assert client.get(f"/api/devices/schedules/{uuid.uuid4()}", headers=hdr).status_code == 404
+
+    # 5. Platform ticket + multipart attachment upload (auto-creates documents bucket if needed) -> DELETE
+    t_post = client.post(
+        "/api/platform/tickets",
+        headers=hdr,
+        json={"subject": f"RegTicket {suffix}", "description": "Attachment check", "category": "Others", "priority": "Low", "institute_id": inst_id},
+    )
+    assert t_post.status_code in (200, 201), t_post.text
+    t_js = t_post.json() or {}
+    t_id = t_js.get("id") or (t_js.get("ticket") or {}).get("id") or (t_js.get("data") or {}).get("id")
+    if t_id:
+        try:
+            att = client.post(
+                f"/api/platform/tickets/{t_id}/attachments",
+                headers=hdr,
+                files={"file": ("evidence.png", io.BytesIO(png_bytes), "image/png")},
+            )
+            assert att.status_code in (200, 201), att.text
+        finally:
+            assert client.delete(f"/api/platform/tickets/{t_id}", headers=hdr).status_code in (200, 204)
+
+    # 6. Compliance true-upsert POST with explicit UUID -> DELETE across all 6 compliance resources
+    compliance_cases = [
+        ("/api/platform/compliance/agreements", {"agreement_id": str(uuid.uuid4()), "code": f"REG_AGR_{suffix}", "agreement_type": "msa_saas", "title": f"Reg Agr {suffix}", "summary": "S", "is_mandatory": True, "status": "active"}),
+        ("/api/platform/compliance/breach-incidents", {"incident_id": str(uuid.uuid4()), "title": f"Reg Inc {suffix}", "severity": "low", "status": "investigating", "affected_institute_ids": [inst_id], "affected_records_estimate": 1, "includes_children_data": False, "summary": "S", "containment_actions": "None", "dpdp_board_notified": False, "principals_notified": False}),
+        ("/api/platform/compliance/dpdp-requests", {"request_id": str(uuid.uuid4()), "institute_id": inst_id, "subject_email": f"dpdp_{suffix.lower()}@example.org", "subject_type": "parent_guardian", "request_type": "access", "status": "submitted", "description": "D", "guardian_verification_status": "not_required", "resolution_notes": "N"}),
+        ("/api/platform/compliance/retention-policies", {"policy_id": str(uuid.uuid4()), "policy_code": f"RET_{suffix}", "data_category": "General", "retention_days": 90, "post_expiry_action": "anonymize", "legal_basis": "DPDP", "applies_to_minors": False, "is_active": True}),
+        ("/api/platform/compliance/ropa", {"ropa_id": str(uuid.uuid4()), "activity_code": f"ROPA_{suffix}", "activity_name": f"Reg Ropa {suffix}", "platform_role": "data_processor", "purpose_of_processing": "P", "lawful_basis": "Consent", "data_subjects": "Users", "personal_data_categories": "Identity", "processes_children_data": False, "parental_consent_required": False, "retention_period": "1y", "security_controls": "TLS", "cross_border_transfer": "None", "status": "active"}),
+        ("/api/platform/compliance/subprocessors", {"subprocessor_id": str(uuid.uuid4()), "vendor_name": f"RegVendor_{suffix}", "service_purpose": "Storage", "data_categories": "Docs", "data_region": "Mumbai", "transfer_mechanism": "India", "certifications": "ISO27001", "risk_level": "low", "status": "active", "notice_period_days": 30, "contact_email": "v@example.org"}),
+    ]
+    for base, payload in compliance_cases:
+        c_post = client.post(base, headers=hdr, json=payload)
+        assert c_post.status_code == 200, (base, c_post.text)
+        c_js = c_post.json() or {}
+        c_id = c_js.get("id") or (c_js.get("data") or {}).get("id")
+        assert c_id, (base, c_js)
+        c_del = client.delete(f"{base}/{c_id}", headers=hdr)
+        assert c_del.status_code == 200, (base, c_del.text)
