@@ -463,7 +463,7 @@ async def create_sprint(body: WorkSprintRequest, user: dict = Depends(get_curren
 
 @router.post("/work/items")
 async def create_work_item(body: WorkItemRequest, user: dict = Depends(get_current_user)):
-    key = f"SHM-{100 + secrets.randbelow(899)}"
+    key = f"SHM-{secrets.token_hex(4).upper()}"
     wt = (body.item_type or "Task").title()
     if wt not in ("Task", "Epic", "Story", "Bug", "Issue", "ChangeRequest"):
         wt = "Task"
