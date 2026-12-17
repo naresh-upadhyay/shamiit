@@ -176,7 +176,7 @@ class _AdminSystemConfigScreenState
   void initState() {
     super.initState();
     _activeTab = widget.initialTab.clamp(0, 8);
-    _tabSyncSub = listenTabSyncForPath('/admin/config', (tab) {
+    _tabSyncSub = listenTabSyncForPath('/platform/config', (tab) {
       if (!mounted) return;
       final clamped = tab.clamp(0, 8);
       if (_activeTab != clamped) {
@@ -1668,7 +1668,7 @@ class _AdminSystemConfigScreenState
             return InkWell(
               onTap: () {
                 setState(() => _activeTab = idx);
-                updateTabUrl('/admin/config', idx);
+                updateTabUrl('/platform/config', idx);
               },
               borderRadius: BorderRadius.circular(8),
               child: AnimatedContainer(

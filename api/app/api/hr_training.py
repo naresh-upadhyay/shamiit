@@ -593,7 +593,7 @@ async def get_training_dashboard_stats(
             p.id,
             p.full_name,
             COALESCE(p.employee_id, 'Emp' || SUBSTRING(p.id::text, 1, 4)) as employee_code,
-            COALESCE(p.department, 'Academics') as department,
+            COALESCE(p.department, 'Operations') as department,
             COALESCE(p.avatar_url, '') as avatar_url,
             COUNT(e.id)::int as total_enrolled,
             COUNT(e.id) FILTER (WHERE e.status = 'COMPLETED')::int as completed_count,
@@ -1393,7 +1393,7 @@ async def get_training_leaderboard(
             p.id,
             p.full_name,
             COALESCE(p.employee_id, 'Emp' || SUBSTRING(p.id::text, 1, 4)) as employee_code,
-            COALESCE(p.department, 'Academics') as department,
+            COALESCE(p.department, 'Operations') as department,
             COALESCE(p.designation, 'Staff') as designation,
             COALESCE(p.avatar_url, '') as avatar_url,
             COUNT(e.id)::int as total_enrolled,
@@ -1423,9 +1423,9 @@ async def get_training_leaderboard(
 
     dept_counts = {}
     for r in rows:
-        dept = r.get("department") or "Academics"
+        dept = r.get("department") or "Operations"
         dept_counts[dept] = dept_counts.get(dept, 0) + (r.get("completed_count") or 0)
-    leading_dept = max(dept_counts, key=dept_counts.get) if dept_counts and any(dept_counts.values()) else "Academics"
+    leading_dept = max(dept_counts, key=dept_counts.get) if dept_counts and any(dept_counts.values()) else "Operations"
 
     stats = {
         "total_evaluated_staff": total_evaluated_staff,
