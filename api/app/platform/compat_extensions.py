@@ -1074,9 +1074,12 @@ async def compat_syscfg_upload(
 
 
 @router.get("/admin-system-config/communication-lookups")
-async def compat_syscfg_comm_lookups(actor: dict = Depends(require_platform_permission("platform.configuration.read"))):
+async def compat_syscfg_comm_lookups(
+    institute_id: Optional[str] = Query(None),
+    actor: dict = Depends(require_platform_permission("platform.configuration.read")),
+):
     from app.api.system_config import get_system_config_communication_lookups
-    return await get_system_config_communication_lookups(user=await _as_admin_user(actor))
+    return await get_system_config_communication_lookups(institute_id=institute_id, user=await _as_admin_user(actor))
 
 
 @router.get("/admin-system-config/sms-gateway/sims")

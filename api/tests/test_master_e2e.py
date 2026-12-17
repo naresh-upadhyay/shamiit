@@ -1060,6 +1060,7 @@ def test_calendar_delete_and_full_compat_parity_e2e():
         assert client.get("/api/platform/compat/auth/users/template", headers=hdr).status_code == 200
         assert client.post("/api/platform/compat/admin-institutes/gateway/simulate-traffic", headers=hdr, json={"count": 3}).status_code == 200
         assert client.get("/api/platform/compat/admin-system-config", headers=hdr).status_code == 200
+        assert client.get("/api/platform/compat/admin-system-config/communication-lookups", headers=hdr).status_code == 200
         assert client.get("/api/platform/compat/admin-system-config/backups/overview", headers=hdr).status_code == 200
         assert client.get("/api/platform/compat/admin-system-config/integrations/overview", headers=hdr).status_code == 200
         assert client.get("/api/platform/compat/admin-system-config/advanced/telemetry", headers=hdr).status_code == 200
