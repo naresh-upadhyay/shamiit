@@ -430,7 +430,7 @@ class _SharedLoginScreenState extends ConsumerState<SharedLoginScreen> {
 
   Widget _buildMobileHeader(SystemConfig? config) {
     final logoUrl = config?.systemLogo;
-    final name = config?.systemName ?? 'Institute ERP';
+    final name = config?.systemName ?? 'SHAMIIT';
     return InkWell(
       onTap: () => context.go('/'),
       child: Column(
@@ -495,7 +495,7 @@ class _SharedLoginScreenState extends ConsumerState<SharedLoginScreen> {
 
   Widget _buildLeftBanner({bool isMobile = false}) {
     final config = ref.watch(systemConfigProvider);
-    final systemName = config?.systemName ?? 'Institute ERP';
+    final systemName = config?.systemName ?? 'SHAMIIT';
     final screenWidth = MediaQuery.of(context).size.width;
     final horizontalPadding = (screenWidth * 0.04).clamp(24.0, 48.0);
 
@@ -1343,7 +1343,7 @@ class _SharedLoginScreenState extends ConsumerState<SharedLoginScreen> {
                       ),
                       const SizedBox(width: 6),
                       Text(
-                        'Institute ERP © 2025. All rights reserved.',
+                        'SHAMIIT © 2026. All rights reserved.',
                         style: GoogleFonts.dmSans(
                           fontSize: 11,
                           color: isMobile

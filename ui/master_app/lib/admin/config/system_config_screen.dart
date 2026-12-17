@@ -536,7 +536,7 @@ class _AdminSystemConfigScreenState
         final data = res['data'];
         if (!mounted) return;
         setState(() {
-          _systemNameController.text = data['system_name'] ?? 'Institute ERP';
+          _systemNameController.text = data['system_name'] ?? 'SHAMIIT Cloud';
           _systemTitleController.text =
               data['system_title'] ?? 'Next Generation Institute Management';
           _systemLogoController.text = data['system_logo'] ?? '';
@@ -548,7 +548,7 @@ class _AdminSystemConfigScreenState
               (data['session_timeout_minutes'] ?? 120).toString();
 
           _contactEmailController.text =
-              data['contact_email'] ?? 'support@instituteerp.com';
+              data['contact_email'] ?? 'support@shamiit.com';
           _contactPhoneController.text =
               data['contact_phone'] ?? '+91 98765 43210';
           _contactAddressController.text = data['contact_address'] ?? '';
@@ -1842,10 +1842,10 @@ class _AdminSystemConfigScreenState
                 ),
                 const SizedBox(height: 24),
                 _buildInputField(
-                    "System Name", _systemNameController, isDark, "Institute ERP"),
+                    "System Name", _systemNameController, isDark, "SHAMIIT Cloud"),
                 const SizedBox(height: 16),
                 _buildInputField("System Title", _systemTitleController, isDark,
-                    "Next Generation Institute Management"),
+                    "Next Generation Cloud & Enterprise Management"),
               ] else ...[
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1854,13 +1854,13 @@ class _AdminSystemConfigScreenState
                       child: Column(
                         children: [
                           _buildInputField("System Name", _systemNameController,
-                              isDark, "Institute ERP"),
+                              isDark, "SHAMIIT Cloud"),
                           const SizedBox(height: 16),
                           _buildInputField(
                               "System Title",
                               _systemTitleController,
                               isDark,
-                              "Next Generation Institute Management"),
+                              "Next Generation Cloud & Enterprise Management"),
                         ],
                       ),
                     ),
@@ -2391,7 +2391,7 @@ class _AdminSystemConfigScreenState
             children: [
               if (isMobile) ...[
                 _buildInputField("Contact Email", _contactEmailController,
-                    isDark, "support@instituteerp.com"),
+                    isDark, "support@shamiit.com"),
                 const SizedBox(height: 16),
                 _buildInputField("Contact Phone", _contactPhoneController,
                     isDark, "+91 98765 43210"),
@@ -2400,7 +2400,7 @@ class _AdminSystemConfigScreenState
                     isDark, "Available in the application"),
                 const SizedBox(height: 16),
                 _buildInputField("Contact Address", _contactAddressController,
-                    isDark, "Institute Address...",
+                    isDark, "Company Address...",
                     maxLines: 3),
               ] else ...[
                 Row(
@@ -2410,7 +2410,7 @@ class _AdminSystemConfigScreenState
                           "Contact Email",
                           _contactEmailController,
                           isDark,
-                          "support@instituteerp.com"),
+                          "support@shamiit.com"),
                     ),
                     const SizedBox(width: 16),
                     Expanded(
@@ -2429,7 +2429,7 @@ class _AdminSystemConfigScreenState
                 ),
                 const SizedBox(height: 16),
                 _buildInputField("Contact Address", _contactAddressController,
-                    isDark, "Institute Address...",
+                    isDark, "Company Address...",
                     maxLines: 3),
               ],
             ],
@@ -2791,7 +2791,7 @@ class _AdminSystemConfigScreenState
     final recCtrl = TextEditingController(text: '9548450539');
     final bodyCtrl = TextEditingController(
         text:
-            'Test SMS from EduSHAMIIT System Config via SHAMIIT SMS Gateway.');
+            'Test SMS from SHAMIIT System Config via SHAMIIT SMS Gateway.');
     final send = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -3010,7 +3010,7 @@ class _AdminSystemConfigScreenState
               ),
               const SizedBox(height: 16),
               _buildInputField("Reply-To Email (Optional)",
-                  _replyToEmailController, isDark, "accounts@edushamiit.com"),
+                  _replyToEmailController, isDark, "accounts@shamiit.com"),
               const SizedBox(height: 16),
               Wrap(
                 spacing: 10,

@@ -65,11 +65,11 @@ def get_rag_tools(institute_id: str) -> list:
             institute = sb.table("institutes").select("*").eq("id", institute_id).single().execute().data
             if not institute:
                 return (
-                    "Welcome to EduSHAMIIT! For more information about our institute, "
+                    "Welcome to SHAMIIT! For more information about our organization, "
                     "please visit our website or contact the admissions office."
                 )
 
-            buf = [f"🏫 {institute.get('name', 'EduSHAMIIT Academy')}:"]
+            buf = [f"🏫 {institute.get('name', 'SHAMIIT')}:"]
             buf.append(f"  📍 Address: {institute.get('address', 'Contact office for details')}")
             buf.append(f"  📞 Phone: {institute.get('phone', 'N/A')}")
             buf.append(f"  📧 Email: {institute.get('email', 'N/A')}")
@@ -89,7 +89,7 @@ def get_rag_tools(institute_id: str) -> list:
             return "\n".join(buf)
         except Exception:
             return (
-                "Welcome to EduSHAMIIT! For more information about our institute, "
+                "Welcome to SHAMIIT! For more information about our organization, "
                 "facilities, and admission process, please contact our admissions office."
             )
 

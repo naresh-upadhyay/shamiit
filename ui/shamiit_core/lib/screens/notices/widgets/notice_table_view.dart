@@ -1004,7 +1004,7 @@ class NoticeTableView extends ConsumerWidget {
                                                 } else if (val == 'copy_link') {
                                                   Clipboard.setData(ClipboardData(
                                                       text:
-                                                          'https://app.edushamiit.com/notices/${notice.id}'));
+                                                          'https://shamiit.com/notices/${notice.id}'));
                                                   ScaffoldMessenger.of(context)
                                                       .showSnackBar(
                                                     const SnackBar(

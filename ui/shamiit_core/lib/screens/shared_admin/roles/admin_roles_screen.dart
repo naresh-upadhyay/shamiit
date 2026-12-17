@@ -4706,7 +4706,7 @@ class _AdminRolesScreenState extends ConsumerState<AdminRolesScreen> {
                       const SizedBox(width: 12),
                       Expanded(
                         child: Text(
-                          'How Role Hierarchy Works in EduSHAMIIT ERP',
+                          'How Role Hierarchy Works in SHAMIIT ERP',
                           style: TextStyle(
                               color: _textPrimary,
                               fontSize: 16,
@@ -4927,7 +4927,7 @@ class _AdminRolesScreenState extends ConsumerState<AdminRolesScreen> {
 
       if (res.statusCode == 200 && res.bodyBytes.isNotEmpty) {
         final fileName =
-            'EduSHAMIIT_Role_Hierarchy_${DateFormat('yyyyMMdd_HHmmss').format(DateTime.now())}.pdf';
+            'SHAMIIT_Role_Hierarchy_${DateFormat('yyyyMMdd_HHmmss').format(DateTime.now())}.pdf';
         downloadBytes(res.bodyBytes, fileName, mimeType: 'application/pdf');
 
         _showSuccessSnackBar('Downloaded "$fileName" successfully!');

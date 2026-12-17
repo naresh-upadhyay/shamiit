@@ -66,8 +66,8 @@ async def analyze_image(image_b64: str, question: str = "Describe this image", u
                 headers = {
                     "Authorization": f"Bearer {openrouter_key}",
                     "Content-Type": "application/json",
-                    "HTTP-Referer": "https://edushamiit.com",
-                    "X-Title": "EduSHAMIIT Vision"
+                    "HTTP-Referer": "https://shamiit.com",
+                    "X-Title": "SHAMIIT Vision"
                 }
                 payload = {
                     "model": v_model,

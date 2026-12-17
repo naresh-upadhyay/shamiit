@@ -120,7 +120,7 @@ class _SharedPrivacyPolicyScreenState extends State<SharedPrivacyPolicyScreen> {
   Widget build(BuildContext context) {
     final screenWidth = MediaQuery.of(context).size.width;
     final isDesktop = screenWidth >= 950;
-    final name = widget.systemName ?? 'Institute ERP';
+    final name = widget.systemName ?? 'SHAMIIT';
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
@@ -572,7 +572,7 @@ class _SharedPrivacyPolicyScreenState extends State<SharedPrivacyPolicyScreen> {
       case 9:
         return 'We may update this Privacy Policy from time to time to reflect operational, legal, or regulatory adjustments. We will notify you of any material changes by posting the updated policy on this screen with a revised effective date.';
       case 10:
-        return 'This Privacy Policy and any data disputes arising from the use of Institute ERP are governed by and construed in accordance with the laws of India, without regard to its conflict of law principles.';
+        return 'This Privacy Policy and any data disputes arising from the use of SHAMIIT are governed by and construed in accordance with the laws of India, without regard to its conflict of law principles.';
       case 11:
         return 'If you have any questions, feedback, or concerns regarding our privacy practices, please contact our dedicated data protection officer:';
       default:

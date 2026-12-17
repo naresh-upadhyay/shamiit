@@ -777,7 +777,7 @@ async def update_onboarding_stage(
     if payload.send_email and cand_email and "@" in cand_email:
         try:
             institute_res = await exec_sql("SELECT name FROM public.institutes WHERE id = %s;", (target_institute_id,))
-            institute_name = institute_res[0]["name"] if institute_res else "EduSHAMIIT International Institute"
+            institute_name = institute_res[0]["name"] if institute_res else "SHAMIIT"
             email_svc = get_email_service()
             email_svc.send_onboarding_stage_transition_email(
                 to_email=cand_email,
@@ -1158,7 +1158,7 @@ async def download_onboarding_document(
     from reportlab.pdfgen import canvas
     c = canvas.Canvas(pdf_bytes, pagesize=letter)
     c.setFont("Helvetica-Bold", 18)
-    c.drawString(100, 720, "EduSHAMIIT ERP - Onboarding Document")
+    c.drawString(100, 720, "SHAMIIT ERP - Onboarding Document")
     c.setFont("Helvetica", 12)
     c.drawString(100, 680, f"Document: {doc['document_name']}")
     c.drawString(100, 655, f"Candidate: {doc['candidate_name'] or 'Employee'} ({doc['onboarding_code'] or 'EMP'})")
@@ -1168,7 +1168,7 @@ async def download_onboarding_document(
     c.setStrokeColorRGB(0.3, 0.3, 0.9)
     c.line(100, 560, 500, 560)
     c.setFont("Helvetica-Oblique", 11)
-    c.drawString(100, 530, "This is an official document stored in the EduSHAMIIT ERP Compliance Registry.")
+    c.drawString(100, 530, "This is an official document stored in the SHAMIIT ERP Compliance Registry.")
     c.showPage()
     c.save()
     pdf_bytes.seek(0)
@@ -1451,7 +1451,7 @@ async def send_reminder(
     if send_email_flag and cand_email and "@" in cand_email:
         try:
             institute_res = await exec_sql("SELECT name FROM public.institutes WHERE id = %s;", (target_institute_id,))
-            institute_name = institute_res[0]["name"] if institute_res else "EduSHAMIIT International Institute"
+            institute_name = institute_res[0]["name"] if institute_res else "SHAMIIT"
             email_svc = get_email_service()
             email_sent = email_svc.send_onboarding_reminder_email(
                 to_email=cand_email,

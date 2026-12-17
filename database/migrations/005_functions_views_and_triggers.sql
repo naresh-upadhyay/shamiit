@@ -2480,7 +2480,7 @@ BEGIN
         'institute_id', v_institute_id,
         'institution', jsonb_build_object(
             'id', v_institute.id,
-            'name', COALESCE(v_institute.name, 'Institute ERP'),
+            'name', COALESCE(v_institute.name, 'SHAMIIT'),
             'email', COALESCE(v_cfg->>'contact_email', v_institute.owner_email),
             'phone', COALESCE(v_cfg->>'contact_phone', v_institute.phone),
             'address', COALESCE(v_cfg->>'contact_address', v_institute.address),
@@ -9429,7 +9429,7 @@ BEGIN
         'history', v_hist,
         'institution', CASE
             WHEN v_sch.name IS NOT NULL THEN jsonb_build_object('name', v_sch.name, 'phone', v_sch.phone, 'owner_email', v_sch.owner_email)
-            ELSE jsonb_build_object('name', 'Institute ERP')
+            ELSE jsonb_build_object('name', 'SHAMIIT')
         END
     );
 END;
@@ -9569,9 +9569,9 @@ BEGIN
         'institute_id', v_institute_id,
         'institution', jsonb_build_object(
             'id', v_institute.id,
-            'name', COALESCE(v_institute.name, 'Institute ERP'),
+            'name', COALESCE(v_institute.name, 'SHAMIIT'),
             'logo_url', v_institute.logo_url,
-            'support_email', COALESCE(v_sys.contact_email, v_institute.owner_email, 'support@instituteerp.com'),
+            'support_email', COALESCE(v_sys.contact_email, v_institute.owner_email, 'support@shamiit.com'),
             'support_phone', COALESCE(v_sys.contact_phone, v_institute.phone, '+91 98765 43210')
         ),
         'config', jsonb_build_object(
@@ -10914,7 +10914,7 @@ BEGIN
 
         -- Build merged dynamic variables
         v_vars := jsonb_build_object(
-            'institution_name', COALESCE(v_institute_name, 'EduSHAMIIT'),
+            'institution_name', COALESCE(v_institute_name, 'SHAMIIT'),
             'student_name', COALESCE(v_rec->>'student_name', v_rec_name),
             'parent_name', COALESCE(v_rec->>'parent_name', v_rec_name),
             'teacher_name', COALESCE(v_rec->>'teacher_name', v_rec_name),
@@ -11732,17 +11732,17 @@ BEGIN
         ELSIF v_ch = 'WHATSAPP' THEN
             v_sender := COALESCE(NULLIF(v_cfg.whatsapp_sender_number, ''), NULLIF(v_sys->>'whatsapp_sender_number', ''));
         ELSIF v_ch = 'IN_APP' THEN
-            v_sender := 'EduSHAMIIT System';
+            v_sender := 'SHAMIIT System';
             v_is_configured := TRUE;
         ELSE
-            v_sender := COALESCE(NULLIF(v_cfg.sender_name, ''), 'EduSHAMIIT');
+            v_sender := COALESCE(NULLIF(v_cfg.sender_name, ''), 'SHAMIIT');
         END IF;
     ELSE
         v_provider := v_ch;
         v_sender := CASE
             WHEN v_ch = 'EMAIL' THEN COALESCE(v_sys->>'sender_email', v_sys->>'smtp_user')
             WHEN v_ch = 'SMS' THEN COALESCE(v_sys->>'sms_sender_number', v_sys->>'twilio_sender')
-            WHEN v_ch = 'IN_APP' THEN 'EduSHAMIIT System'
+            WHEN v_ch = 'IN_APP' THEN 'SHAMIIT System'
             ELSE 'EduSHAMIIT'
         END;
         v_is_configured := (v_ch IN ('EMAIL', 'IN_APP'));
@@ -11769,7 +11769,7 @@ BEGIN
         'smtp_port', COALESCE(v_cfg.smtp_port, NULLIF(v_sys->>'smtp_port', '')::INT, 587),
         'smtp_encryption', COALESCE(NULLIF(v_cfg.smtp_encryption, ''), v_sys->>'smtp_encryption', 'STARTTLS'),
         'smtp_user', COALESCE(NULLIF(v_cfg.smtp_user, ''), v_sys->>'smtp_user'),
-        'sender_name', COALESCE(NULLIF(v_cfg.sender_name, ''), v_sys->>'sender_name', 'EduSHAMIIT ERP'),
+        'sender_name', COALESCE(NULLIF(v_cfg.sender_name, ''), v_sys->>'sender_name', 'SHAMIIT ERP'),
         'reply_to_email', COALESCE(NULLIF(v_cfg.reply_to_email, ''), v_sys->>'reply_to_email')
     );
 END;
@@ -12881,7 +12881,7 @@ BEGIN
             SELECT 1 FROM public.institutes WHERE LOWER(TRIM(custom_domain)) = v_clean_dom AND deleted_at IS NULL
         ) END,
         'suggested_code', v_code_sug,
-        'suggested_domain', v_slug || '.edushamiit.in'
+        'suggested_domain', v_slug || '.shamiit.com'
     );
 END;
 $$;
@@ -13335,7 +13335,7 @@ BEGIN
             'institute_id', l.target_institute_id,
             'user_id', l.actor_id,
             'user_name', COALESCE(l.actor_name, 'Platform System'),
-            'user_email', COALESCE(l.actor_email, 'system@edushamiit.cloud'),
+            'user_email', COALESCE(l.actor_email, 'system@shamiit.cloud'),
             'user_role', l.actor_type,
             'event_type', INITCAP(REPLACE(split_part(l.action, '_', 1), '_', ' ')),
             'module', INITCAP(REPLACE(l.resource, '_', ' ')),
@@ -14577,7 +14577,7 @@ BEGIN
         'status', CASE WHEN LOWER(pu.status) = 'active' THEN 'Active' WHEN LOWER(pu.status) = 'locked' THEN 'Locked' ELSE 'Inactive' END,
         'is_active', (LOWER(pu.status) = 'active'),
         'institute_id', '',
-        'institute_name', 'EduSHAMIIT Cloud',
+        'institute_name', 'SHAMIIT Cloud',
         'mfa_enabled', COALESCE(pu.mfa_enabled, FALSE),
         'last_login_at', pu.last_login_at,
         'created_at', pu.created_at
@@ -19715,7 +19715,7 @@ BEGIN
     INSERT INTO public.platform_notifications (title, message, category, severity, target_scope, channels, status, sent_at, created_by)
     VALUES (
         format('%s-Day Sub-processor Registry Notice: %s', v_sp.notice_period_days, v_sp.vendor_name),
-        format('DPDP DPA Section 8 Notice: EduSHAMIIT has scheduled a sub-processor update for %s (%s) hosted in %s. Objection window: %s days.', v_sp.vendor_name, v_sp.service_purpose, v_sp.data_region, v_sp.notice_period_days),
+        format('DPDP DPA Section 8 Notice: SHAMI Innovation & Technologies LLP (SHAMIIT) has scheduled a sub-processor update for %s (%s) hosted in %s. Objection window: %s days.', v_sp.vendor_name, v_sp.service_purpose, v_sp.data_region, v_sp.notice_period_days),
         'security',
         'info',
         'all_institutes',
@@ -23130,7 +23130,7 @@ BEGIN
             'locked', FALSE, 'visible', TRUE,
             'style', jsonb_build_object('background_color', p_primary_color, 'accent_color', p_accent_color, 'text_color', '#FFFFFF', 'font_family', 'Poppins', 'font_size', 18, 'font_weight', 'bold', 'border_radius', 8, 'wave_banner', TRUE, 'align', 'center', 'padding', 10),
             'props', jsonb_build_object('report_heading', CASE WHEN v_is_univ THEN 'SEMESTER GRADE TRANSCRIPT (CBCS)' ELSE 'REPORT CARD' END, 'show_logo', TRUE, 'show_affiliation', TRUE, 'show_qr', COALESCE((p_content_options ->> 'include_qr')::BOOLEAN, TRUE)),
-            'data_binding', jsonb_build_object('field', 'institution.name', 'fallback', 'EduSHAMIIT Institution', 'formatter', 'uppercase'),
+            'data_binding', jsonb_build_object('field', 'institution.name', 'fallback', 'SHAMIIT', 'formatter', 'uppercase'),
             'conditions', jsonb_build_object('logic', 'AND', 'rules', '[]'::jsonb),
             'advanced', jsonb_build_object('keep_together', TRUE, 'print_visible', TRUE, 'screen_visible', TRUE)
         ),
@@ -24265,7 +24265,7 @@ BEGIN
     ) VALUES (
         p_institute_id,
         p_user_id,
-        COALESCE(v_user_email, 'system@instituteerp.com'),
+        COALESCE(v_user_email, 'system@shamiit.com'),
         COALESCE(v_user_name, 'System User'),
         COALESCE(v_user_role, 'staff'),
         p_event_type,
@@ -30574,7 +30574,7 @@ DECLARE
   v_user_id UUID;
   v_institute_id UUID;
   v_user_name TEXT := 'System';
-  v_user_email TEXT := 'system@instituteerp.com';
+  v_user_email TEXT := 'system@shamiit.com';
   v_user_role TEXT := 'System';
   v_action TEXT;
   v_event_type TEXT;
@@ -30632,7 +30632,7 @@ BEGIN
   VALUES (
     v_institute_id,
     v_user_id,
-    COALESCE(v_user_email, 'system@instituteerp.com'),
+    COALESCE(v_user_email, 'system@shamiit.com'),
     COALESCE(v_user_name, 'System User'),
     COALESCE(v_user_role, 'User'),
     v_event_type,
@@ -30942,7 +30942,7 @@ BEGIN
         p_broadcast_id,
         COALESCE(NULLIF(p_platform_key, ''), 'custom_rtmp'),
         COALESCE(NULLIF(p_name, ''), 'Custom Stream Destination'),
-        COALESCE(NULLIF(p_rtmp_url, ''), 'rtmp://live.edushamiit.internal/stream'),
+        COALESCE(NULLIF(p_rtmp_url, ''), 'rtmp://live.shamiit.internal/stream'),
         COALESCE(p_stream_key, ''),
         TRUE,
         (COALESCE(p_rtmp_url, '') ~* '^rtmps?://' AND COALESCE(LENGTH(TRIM(p_stream_key)), 0) >= 4),
@@ -38929,7 +38929,7 @@ BEGIN
         p_broadcast_id,
         a.platform_key,
         a.platform_name,
-        COALESCE(NULLIF(a.server_url, ''), 'rtmp://live.edushamiit.internal/stream'),
+        COALESCE(NULLIF(a.server_url, ''), 'rtmp://live.shamiit.internal/stream'),
         COALESCE(a.stream_key, ''),
         COALESCE(a.is_enabled, FALSE),
         COALESCE(a.is_connected, FALSE),
@@ -38943,7 +38943,7 @@ BEGIN
         ) VALUES
             (p_broadcast_id, 'youtube', 'YouTube Live', 'rtmp://a.rtmp.youtube.com/live2', '', FALSE, FALSE, 'ready'),
             (p_broadcast_id, 'facebook', 'Facebook Live', 'rtmps://live-api-s.facebook.com:443/rtmp/', '', FALSE, FALSE, 'ready'),
-            (p_broadcast_id, 'custom_rtmp', 'Custom RTMP', 'rtmp://live.edushamiit.internal/stream', '', FALSE, TRUE, 'ready');
+            (p_broadcast_id, 'custom_rtmp', 'Custom RTMP', 'rtmp://live.shamiit.internal/stream', '', FALSE, TRUE, 'ready');
     END IF;
 END;
 $$;

@@ -674,7 +674,7 @@ async def submit_contact_query(payload: ContactQueryCreate, request: Request):
                 "institution_name": inst_name,
                 "campus_name": resolved_campus_name,
                 "assigned_staff": res.get("assigned_team") or "Support Desk",
-                "support_email": res.get("support_email") or "support@instituteerp.com",
+                "support_email": res.get("support_email") or "support@shamiit.com",
                 "support_phone": res.get("support_phone") or "+91 98765 43210",
             }
             if tpl_rows:

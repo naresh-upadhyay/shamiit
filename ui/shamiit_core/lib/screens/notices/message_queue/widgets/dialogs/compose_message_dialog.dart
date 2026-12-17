@@ -123,7 +123,7 @@ class _ComposeMessageDialogState extends ConsumerState<ComposeMessageDialog> {
       'class_name': sample['class_name'] ?? 'Class 10',
       'section_name': sample['section_name'] ?? 'A',
       'admission_number': sample['admission_number'] ?? 'ADM-001',
-      'institution_name': 'EduSHAMIIT Academy',
+      'institution_name': 'SHAMIIT',
       'campus_name': 'Main Campus',
       'academic_year': '2026-2027',
       'fee_amount': '4,500.00',

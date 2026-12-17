@@ -152,7 +152,7 @@ class AiChatState {
   static ChatMessage createInitialGreeting([String? sessionId]) => ChatMessage(
         isUser: false,
         sessionId: sessionId,
-        text: '👋 Hey! I\'m **Shami**, your EduSHAMIIT AI companion.\n\n'
+        text: '👋 Hey! I\'m **Shami**, your SHAMIIT AI companion.\n\n'
             'I can help you with:\n'
             '• 📅 Your timetable & schedule\n'
             '• 📝 Homework & exam updates\n'
@@ -1367,7 +1367,7 @@ class AiChatNotifier extends StateNotifier<AiChatState> {
   // ── Export ───────────────────────────────────────────────
   String exportChat() {
     final buf = StringBuffer()
-      ..writeln('EduSHAMIIT — Shami AI Chat Export')
+      ..writeln('SHAMIIT — Shami AI Chat Export')
       ..writeln('Generated: ${DateTime.now().toIso8601String()}')
       ..writeln('Session: ${state.sessionId}')
       ..writeln('─' * 40);

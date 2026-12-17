@@ -976,7 +976,7 @@ async def export_xp_report(
         buf = io.BytesIO()
         c = canvas.Canvas(buf, pagesize=letter)
         c.setFont("Helvetica-Bold", 14)
-        c.drawString(40, 750, f"EduSHAMIIT Performance & XP Report ({rtype})")
+        c.drawString(40, 750, f"SHAMIIT Performance & XP Report ({rtype})")
         c.setFont("Helvetica", 9)
         c.drawString(40, 735, f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M')} | Institution: {institute_id}")
         y = 705

@@ -116,7 +116,7 @@ class _CreatePolicyDialogState extends State<CreatePolicyDialog> with SingleTick
     } else {
       _codeController.text = 'POL-${DateTime.now().year}-${(DateTime.now().millisecondsSinceEpoch % 90000) + 10000}';
       _contentController.text = '''<h3>1. Purpose & Scope</h3>
-<p>This policy outlines institutional standards and compliance requirements for all personnel at EduSHAMIIT.</p>
+<p>This policy outlines corporate standards and compliance requirements for all personnel at SHAMIIT.</p>
 
 <h3>2. Responsibilities</h3>
 <ul>

@@ -137,7 +137,7 @@ class _InstituteOnboardingWizardDialogState
       final bytes = await ApiService().getBytes('/admin/institutes/onboarding-template');
       await getDownloadHelper().downloadBytes(
         bytes,
-        'EduSHAMIIT_Master_Institute_Onboarding_Workbook.xlsx',
+        'SHAMIIT_Master_Institute_Onboarding_Workbook.xlsx',
       );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

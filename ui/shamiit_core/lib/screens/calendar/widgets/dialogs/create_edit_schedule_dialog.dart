@@ -2934,7 +2934,7 @@ class _CreateEditScheduleDialogState extends State<CreateEditScheduleDialog>
                     items: [
                       DropdownMenuItem(
                           value: 'edushamiit',
-                          child: Text('EduSHAMIIT LiveKit Classroom (In-App)',
+                          child: Text('SHAMIIT LiveKit Meeting (In-App)',
                               overflow: TextOverflow.ellipsis,
                               maxLines: 1,
                               style: itemStyle)),

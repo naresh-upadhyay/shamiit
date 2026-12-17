@@ -90,7 +90,7 @@ class _PartnerActivationScreenState extends State<PartnerActivationScreen> {
                       children: [
                         const Icon(Icons.check_circle_rounded, color: Color(0xFF10B981), size: 48),
                         const SizedBox(height: 12),
-                        const Text('Your EduSHAMIIT Partner account is now active.'),
+                        const Text('Your SHAMIIT Partner account is now active.'),
                         const SizedBox(height: 16),
                         FilledButton(onPressed: () => context.go('/'), child: const Text('Return to Home')),
                       ],

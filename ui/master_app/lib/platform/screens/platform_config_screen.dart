@@ -422,7 +422,7 @@ class _PlatformConfigScreenState extends ConsumerState<PlatformConfigScreen>
                     _fieldBox(
                       label: 'Platform Tagline',
                       initial:
-                          '${branding['tagline'] ?? 'Enterprise Multi-Tenant Institute ERP SaaS'}',
+                          '${branding['tagline'] ?? 'SHAMI Innovation & Technologies LLP Control Plane'}',
                       width: 360,
                       onChanged: (v) => branding['tagline'] = v,
                     ),

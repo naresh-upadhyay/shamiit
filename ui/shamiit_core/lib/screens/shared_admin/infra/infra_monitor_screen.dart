@@ -132,7 +132,7 @@ class _AdminInfraMonitorScreenState extends State<AdminInfraMonitorScreen>
   final Set<String> _busyContainers = {};
 
   final List<String> _terminalOutput = [
-    "EduSHAMIIT Live SRE Shell ready. Type 'help' or click a quick probe below.",
+    "SHAMIIT Live SRE Shell ready. Type 'help' or click a quick probe below.",
   ];
   bool _runningCommand = false;
   Timer? _refreshTimer;
@@ -520,7 +520,7 @@ class _AdminInfraMonitorScreenState extends State<AdminInfraMonitorScreen>
     final lowerCmd = cleanCmd.toLowerCase();
 
     setState(() {
-      _terminalOutput.add("sre@edushamiit:~# $cleanCmd");
+      _terminalOutput.add("sre@shamiit:~# $cleanCmd");
     });
     _terminalInputController.clear();
     _scrollTerminalToBottom();
@@ -533,7 +533,7 @@ class _AdminInfraMonitorScreenState extends State<AdminInfraMonitorScreen>
     setState(() => _runningCommand = true);
     try {
       final res = await ApiService().post('/admin/institutes/infra/terminal/run', {
-        'server_name': _selectedNode?['name'] ?? 'edushamiit-api',
+        'server_name': _selectedNode?['name'] ?? 'shamiit-master-api',
         'command': cleanCmd,
       });
       final out = (res['output'] ?? res['data']?['output'] ?? res['message'] ?? '').toString();
@@ -1116,7 +1116,7 @@ class _AdminInfraMonitorScreenState extends State<AdminInfraMonitorScreen>
 
     return PlatformSectionCard(
       title: name,
-      subtitle: '${node['project'] ?? 'edushamiit'} • ${node['status_text'] ?? node['region'] ?? ''}',
+      subtitle: '${node['project'] ?? 'shamiit'} • ${node['status_text'] ?? node['region'] ?? ''}',
       trailing: [
         PlatformStatusBadge(health.toUpperCase()),
         IconButton(
@@ -1806,7 +1806,7 @@ class _AdminInfraMonitorScreenState extends State<AdminInfraMonitorScreen>
         ),
         const SizedBox(height: 16),
         PlatformSectionCard(
-          title: 'Core EduSHAMIIT Pipeline Topology',
+          title: 'Core SHAMIIT Pipeline Topology',
           subtitle: 'Live health mapped directly from container engine, Postgres, and Redis probes',
           child: SingleChildScrollView(
             scrollDirection: Axis.horizontal,
@@ -2230,7 +2230,7 @@ class _AdminInfraMonitorScreenState extends State<AdminInfraMonitorScreen>
                     'api top',
                     'df',
                     'free',
-                    'docker logs edushamiit-api 25',
+                    'docker logs shamiit-master-api 25',
                   ])
                     ActionChip(
                       label: Text(qcmd, style: GoogleFonts.jetBrainsMono(fontSize: 11)),

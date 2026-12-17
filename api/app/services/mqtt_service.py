@@ -21,7 +21,7 @@ class EnterpriseMqttService:
     def __init__(self):
         self.broker_host = os.getenv("MQTT_BROKER_HOST", "mosquitto")
         self.broker_port = int(os.getenv("MQTT_BROKER_PORT", "1883"))
-        self.client_id = f"edushamiit-core-backend-{uuid.uuid4().hex[:8]}"
+        self.client_id = f"shamiit-core-backend-{uuid.uuid4().hex[:8]}"
         self.client: Optional[mqtt.Client] = None
         self.is_connected = False
         self._loop_running = False
@@ -207,7 +207,7 @@ class EnterpriseMqttService:
             "timestamp": time.time(),
             "command": command_type,
             "payload": payload,
-            "sender": "EduSHAMIIT_Control_Console"
+            "sender": "SHAMIIT_Control_Console"
         }
 
         if not self.is_connected and not self._loop_running:
@@ -291,7 +291,7 @@ class EnterpriseMqttService:
             "timestamp": time.time(),
             "command": command,
             "payload": payload or {},
-            "sender": "EduSHAMIIT_Gateway_Manager"
+            "sender": "SHAMIIT_Gateway_Manager"
         }
 
         if not self.is_connected and not self._loop_running:

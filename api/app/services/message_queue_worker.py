@@ -428,7 +428,7 @@ async def _dispatch_whatsapp(job: Dict[str, Any]) -> Dict[str, Any]:
                     "source": source_num.lstrip("+"),
                     "destination": recipient,
                     "message": json.dumps({"type": "text", "text": body}),
-                    "src.name": "EduSHAMIIT",
+                    "src.name": "SHAMIIT",
                 },
             )
         if resp.status_code in (200, 202):
@@ -472,7 +472,7 @@ async def _dispatch_in_app(job: Dict[str, Any]) -> Dict[str, Any]:
     if not uid:
         return {
             "status": "FAILED",
-            "provider_name": "EduSHAMIIT In-App Engine",
+            "provider_name": "SHAMIIT In-App Engine",
             "failure_category": "INVALID_RECIPIENT",
             "failure_code": "NO_USER_ID",
             "failure_message": "In-App notification requires a valid recipient_user_id.",
@@ -504,7 +504,7 @@ async def _dispatch_in_app(job: Dict[str, Any]) -> Dict[str, Any]:
     notif_id = str(rows[0]["id"]) if rows else str(uuid.uuid4())
     return {
         "status": "DELIVERED",
-        "provider_name": "EduSHAMIIT In-App Engine",
+        "provider_name": "SHAMIIT In-App Engine",
         "provider_message_id": notif_id,
         "http_status": 201,
         "provider_response": {"notification_id": notif_id, "delivered_to_user_id": str(uid)},

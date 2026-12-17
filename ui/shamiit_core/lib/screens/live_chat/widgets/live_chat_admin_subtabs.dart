@@ -853,7 +853,7 @@ class _LiveChatAiAssistantSubtabState extends State<LiveChatAiAssistantSubtab> {
                         fontSize: 16.5, fontWeight: FontWeight.bold)),
                 const SizedBox(height: 4),
                 Text(
-                    'Reuses EduSHAMIIT multi-provider LLM router & usage logs with a strictly isolated public prompt and public-only Knowledge Base.',
+                    'Reuses SHAMIIT multi-provider LLM router & usage logs with a strictly isolated public prompt and public-only Knowledge Base.',
                     style:
                         GoogleFonts.dmSans(fontSize: 12, color: Colors.grey)),
                 const SizedBox(height: 12),
@@ -2926,7 +2926,7 @@ class _LiveChatCannedResponsesSubtabState
         .replaceAll('{{agent_name}}', 'Support Specialist')
         .replaceAll('{{institution_name}}', 'Shami Innovation Academy')
         .replaceAll('{{conversation_reference}}', 'CHT-2026-00428')
-        .replaceAll('{{support_email}}', 'support@instituteerp.com')
+        .replaceAll('{{support_email}}', 'support@shamiit.com')
         .replaceAll('{{support_phone}}', '+91 98765 43210');
 
     showDialog(

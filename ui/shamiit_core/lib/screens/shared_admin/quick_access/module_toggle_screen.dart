@@ -1113,8 +1113,8 @@ class _ModuleToggleScreenState extends State<ModuleToggleScreen> {
         text: isNew ? 'v1.0.0' : module['version'] ?? 'v1.0.0');
     final devController = TextEditingController(
         text: isNew
-            ? 'Institute ERP Team'
-            : module['developed_by'] ?? 'Institute ERP Team');
+            ? 'SHAMIIT Team'
+            : module['developed_by'] ?? 'SHAMIIT Team');
 
     String selectedCategory = isNew ? 'Core' : module['category'] ?? 'Core';
     String selectedType = isNew ? 'Feature' : module['type'] ?? 'Feature';
@@ -2431,7 +2431,7 @@ class _ModuleToggleScreenState extends State<ModuleToggleScreen> {
     final desc = module['description'] ?? 'No description provided.';
     final type = module['type'] ?? 'Feature';
     final version = module['version'] ?? 'v1.0.0';
-    final dev = module['developed_by'] ?? 'Institute ERP Team';
+    final dev = module['developed_by'] ?? 'SHAMIIT Team';
     final created = module['created_at'] != null
         ? module['created_at'].toString().split('T')[0]
         : 'Unknown';
@@ -3298,7 +3298,7 @@ class _ModuleToggleScreenState extends State<ModuleToggleScreen> {
               _buildDetailSidebarRow('Created On', 'May 15, 2023 10:30 AM',
                   textSecondary, textPrimary),
               _buildDetailSidebarRow(
-                  'Created By', 'Institute ERP Team', textSecondary, textPrimary),
+                  'Created By', 'SHAMIIT Team', textSecondary, textPrimary),
               _buildDetailSidebarRow('Status', cat['status'] ?? 'Active',
                   textSecondary, textPrimary),
               const SizedBox(height: 16),

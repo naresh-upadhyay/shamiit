@@ -2819,7 +2819,7 @@ BEGIN
       'firmware_update_available', v_gw.firmware_update_available,
       'serial_number', COALESCE(v_gw.serial_number, 'SN-GW-2025-' || SUBSTRING(v_gw.gateway_code FROM 4)),
       'model', COALESCE(v_gw.model, 'EdgeRouter IoT X-400'),
-      'manufacturer', COALESCE(v_gw.manufacturer, 'EduSHAMIIT Embedded'),
+      'manufacturer', COALESCE(v_gw.manufacturer, 'SHAMIIT Embedded'),
       'hardware_version', COALESCE(v_gw.hardware_version, 'HW-Rev3'),
       'last_heartbeat', TO_CHAR(COALESCE(v_gw.last_heartbeat_at, NOW()), 'DD Mon YYYY, HH:MI AM')
     ),
@@ -4032,7 +4032,7 @@ BEGIN
       gw.firmware_update_available,
       COALESCE(gw.serial_number, 'SN-GW-2025-' || SUBSTRING(gw.gateway_code FROM 4)) AS serial_number,
       COALESCE(gw.model, 'EdgeRouter IoT X-400') AS model,
-      COALESCE(gw.manufacturer, 'EduSHAMIIT Embedded') AS manufacturer,
+      COALESCE(gw.manufacturer, 'SHAMIIT Embedded') AS manufacturer,
       COALESCE(gw.hardware_version, 'HW-Rev3') AS hardware_version,
       TO_CHAR(COALESCE(gw.last_heartbeat_at, NOW()), 'DD Mon YYYY, HH:MI AM') AS last_heartbeat,
       gw.created_at
@@ -8452,7 +8452,7 @@ BEGIN
     'online', true, 0,
     14.2, 35.0, 36.5,
     3600, '0 days, 01:00:00 (100.0%)', 'v2.4.0',
-    'SN-GW-2025-' || v_gw_code, 'EdgeRouter IoT X-400', 'EduSHAMIIT Embedded', 'HW-Rev3',
+    'SN-GW-2025-' || v_gw_code, 'EdgeRouter IoT X-400', 'SHAMIIT Embedded', 'HW-Rev3',
     NOW(), NOW(), NOW()
   );
 

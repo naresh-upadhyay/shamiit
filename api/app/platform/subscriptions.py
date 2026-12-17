@@ -487,7 +487,7 @@ async def export_billing_csv(
     return StreamingResponse(
         iter([buf.getvalue()]),
         media_type="text/csv",
-        headers={"Content-Disposition": "attachment; filename=edushamiit_billing_ledger.csv"},
+        headers={"Content-Disposition": "attachment; filename=shamiit_billing_ledger.csv"},
     )
 
 

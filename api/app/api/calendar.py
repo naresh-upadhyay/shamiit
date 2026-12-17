@@ -2600,14 +2600,14 @@ async def export_calendar(
         return Response(
             content=output.getvalue(),
             media_type="text/csv",
-            headers={"Content-Disposition": "attachment; filename=edushamiit_calendar.csv"}
+            headers={"Content-Disposition": "attachment; filename=shamiit_calendar.csv"}
         )
     else:
         # Generate iCalendar (.ics)
         lines = [
             "BEGIN:VCALENDAR",
             "VERSION:2.0",
-            "PRODID:-//EduSHAMIIT ERP//Universal Calendar//EN",
+            "PRODID:-//SHAMIIT ERP//Universal Calendar//EN",
             "CALSCALE:GREGORIAN",
             "METHOD:PUBLISH"
         ]
@@ -2616,7 +2616,7 @@ async def export_calendar(
             et = str(r.get("end_time")).replace("-", "").replace(":", "").replace(" ", "T")[:15] + "Z"
             lines.extend([
                 "BEGIN:VEVENT",
-                f"UID:{r.get('id')}@edushamiit.com",
+                f"UID:{r.get('id')}@shamiit.com",
                 f"DTSTAMP:{datetime.utcnow().strftime('%Y%m%dT%H%M%SZ')}",
                 f"DTSTART:{st}",
                 f"DTEND:{et}",
@@ -2630,7 +2630,7 @@ async def export_calendar(
         return Response(
             content="\r\n".join(lines),
             media_type="text/calendar",
-            headers={"Content-Disposition": "attachment; filename=edushamiit_calendar.ics"}
+            headers={"Content-Disposition": "attachment; filename=shamiit_calendar.ics"}
         )
 
 

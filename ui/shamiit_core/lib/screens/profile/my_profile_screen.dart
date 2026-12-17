@@ -1436,7 +1436,7 @@ class _MyProfileScreenState extends ConsumerState<MyProfileScreen>
       final bytes = utf8.encode(jsonStr);
 
       getDownloadHelper()
-          .downloadBytes(bytes, 'edushamiit_profile_data_export.json');
+          .downloadBytes(bytes, 'shamiit_profile_data_export.json');
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

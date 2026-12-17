@@ -193,14 +193,14 @@ def generate_lms_pdf_bytes(slug: str) -> bytes:
     """Generate rich printable PDF study notes & worksheets via ReportLab."""
     clean = slug.replace(".pdf", "").lower().strip()
     buf = io.BytesIO()
-    doc = SimpleDocTemplate(buf, pagesize=A4, title=f"EduSHAMIIT LMS - {clean}")
+    doc = SimpleDocTemplate(buf, pagesize=A4, title=f"SHAMIIT LMS - {clean}")
     styles = getSampleStyleSheet()
     title_style = ParagraphStyle("LmsTitle", parent=styles["Title"], textColor=colors.HexColor("#1D4ED8"), fontSize=20)
     h2_style = ParagraphStyle("LmsH2", parent=styles["Heading2"], textColor=colors.HexColor("#0F172A"), spaceBefore=12)
     body_style = ParagraphStyle("LmsBody", parent=styles["BodyText"], fontSize=11, leading=16)
 
     story = [
-        Paragraph("EduSHAMIIT Enterprise LMS — Study Resource", styles["Normal"]),
+        Paragraph("SHAMIIT Enterprise LMS — Study Resource", styles["Normal"]),
         Spacer(1, 8),
     ]
 

@@ -143,7 +143,7 @@ class _PlatformSubscriptionsScreenState
         if (_instituteFilterId != null && '${inv['institute_id']}' != _instituteFilterId) continue;
         buf.writeln('"${inv['invoice_number']}","${inv['institute_name']}","${inv['plan_name'] ?? '-'}","${inv['billing_cycle']}",${inv['subtotal'] ?? 0},${inv['tax_amount'] ?? 0},${inv['total_amount'] ?? 0},"${inv['status']}","${inv['due_date'] ?? ''}","${inv['paid_at'] ?? ''}"');
       }
-      downloadFile(buf.toString(), 'edushamiit_billing_ledger.csv');
+      downloadFile(buf.toString(), 'shamiit_billing_ledger.csv');
       if (mounted) showPlatformToast(context, 'Billing ledger exported.');
     } catch (e) {
       if (mounted) showPlatformToast(context, 'Export failed: $e', isError: true);
@@ -864,7 +864,7 @@ class _PlatformSubscriptionsScreenState
               runSpacing: 6,
               children: [
                 ChoiceChip(selected: _planCatalogFilter == 'all', label: Text('All Plans (${_plans.length})'), onSelected: (_) => setState(() => _planCatalogFilter = 'all')),
-                ChoiceChip(selected: _planCatalogFilter == 'erp', label: const Text('Institute ERP Tiers'), onSelected: (_) => setState(() => _planCatalogFilter = 'erp')),
+                ChoiceChip(selected: _planCatalogFilter == 'erp', label: const Text('Partner Licensing Tiers'), onSelected: (_) => setState(() => _planCatalogFilter = 'erp')),
                 ChoiceChip(selected: _planCatalogFilter == 'mail', label: const Text('Mail Add-ons'), onSelected: (_) => setState(() => _planCatalogFilter = 'mail')),
               ],
             ),

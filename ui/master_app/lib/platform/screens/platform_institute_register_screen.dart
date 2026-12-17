@@ -927,7 +927,7 @@ class _PlatformInstituteRegisterScreenState
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  _nameCtrl.text.trim().isEmpty ? 'New EduSHAMIIT Partner' : _nameCtrl.text.trim(),
+                  _nameCtrl.text.trim().isEmpty ? 'New SHAMIIT Partner' : _nameCtrl.text.trim(),
                   style: GoogleFonts.outfit(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(height: 4),

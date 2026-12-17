@@ -221,7 +221,7 @@ def parse_pptx_file(file_path: Optional[str], fallback_title: str) -> List[Dict[
             {
                 "id": 1,
                 "title": title,
-                "subtitle": "EduSHAMIIT Institute ERP • Academic & Strategic Overview",
+                "subtitle": "SHAMIIT Enterprise ERP • Executive & Strategic Overview",
                 "bullets": [],
                 "notes": "Welcome parents, staff, and leadership committee members.",
                 "layout": "title"
@@ -514,7 +514,7 @@ def _slides_to_pptx_file(slides_list: List[Dict[str, Any]], output_path: str, ti
 
         if layout == 0:
             if len(slide.placeholders) > 1:
-                slide.placeholders[1].text = subtitle or body_text or "EduSHAMIIT Presentation"
+                slide.placeholders[1].text = subtitle or body_text or "SHAMIIT Presentation"
         else:
             if len(slide.placeholders) > 1:
                 tf = slide.placeholders[1].text_frame
@@ -975,7 +975,7 @@ def render_access_denied_html(title: str, reason: str, error_code: int = 403) ->
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>{title} • EduSHAMIIT Security</title>
+  <title>{title} • SHAMIIT Security</title>
   <style>
     body {{
       background: #0B132B;
@@ -1051,7 +1051,7 @@ def render_access_denied_html(title: str, reason: str, error_code: int = 403) ->
     <h1>{title}</h1>
     <p>{reason}</p>
     <a href="/admin/documents" class="btn">Return to Documents Vault</a>
-    <div class="security-note">EduSHAMIIT Unified Security &amp; Access Control Protocol</div>
+    <div class="security-note">SHAMIIT Unified Security &amp; Access Control Protocol</div>
   </div>
 </body>
 </html>"""
@@ -1101,8 +1101,8 @@ def render_collaborative_document_html(
     save_btn_html = '<button class="btn btn-primary" onclick="saveDocument()">💾 Save &amp; Version</button>' if can_edit else '<span style="background: rgba(59, 130, 246, 0.15); color: #60A5FA; border: 1px solid rgba(59, 130, 246, 0.3); padding: 6px 14px; border-radius: 8px; font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; gap: 6px;">👁️ View Only</span>'
     toolbar_style = "" if can_edit else 'style="display: none;"'
     editable_attr = 'contenteditable="true"' if can_edit else 'contenteditable="false"'
-    status_text = 'All changes saved to EduSHAMIIT' if can_edit else 'View Only Mode • Read Access'
-    footer_text = 'EduSHAMIIT Unified Collaborative Word Suite • Live Autosave Active' if can_edit else 'EduSHAMIIT Unified Collaborative Word Suite • View Only Mode'
+    status_text = 'All changes saved to SHAMIIT' if can_edit else 'View Only Mode • Read Access'
+    footer_text = 'SHAMIIT Unified Collaborative Word Suite • Live Autosave Active' if can_edit else 'SHAMIIT Unified Collaborative Word Suite • View Only Mode'
 
     user_json = json.dumps(current_user).replace("</script>", "<\\/script>")
     doc_json = json.dumps({
@@ -1120,7 +1120,7 @@ def render_collaborative_document_html(
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>{doc_title} - EduSHAMIIT Live Document Editor</title>
+  <title>{doc_title} - SHAMIIT Live Document Editor</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -1684,7 +1684,7 @@ def render_collaborative_presentation_html(
     save_btn_html = '<button class="btn btn-primary" onclick="savePresentation()">💾 Save &amp; Version</button>' if can_edit else '<span style="background: rgba(59, 130, 246, 0.15); color: #60A5FA; border: 1px solid rgba(59, 130, 246, 0.3); padding: 6px 14px; border-radius: 8px; font-size: 12px; font-weight: 700; display: inline-flex; align-items: center; gap: 6px;">👁️ View Only</span>'
     add_slide_btn_html = '<button class="btn btn-outline" onclick="addSlide()">➕ Add Slide</button>' if can_edit else ''
     del_slide_btn_html = '<button class="btn btn-outline" onclick="deleteCurrentSlide()">🗑️ Delete Slide</button>' if can_edit else ''
-    status_text = 'All changes saved to EduSHAMIIT' if can_edit else 'View Only Mode • Read Access'
+    status_text = 'All changes saved to SHAMIIT' if can_edit else 'View Only Mode • Read Access'
     editable_attr = 'contenteditable="true"' if can_edit else 'contenteditable="false"'
     notes_readonly = '' if can_edit else 'readonly'
 
@@ -1705,7 +1705,7 @@ def render_collaborative_presentation_html(
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>{doc_title} - EduSHAMIIT Presentation Studio</title>
+  <title>{doc_title} - SHAMIIT Presentation Studio</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -1946,7 +1946,7 @@ def render_collaborative_presentation_html(
         </div>
         <div class="save-status">
           <span class="status-dot" id="status-dot"></span>
-          <span id="status-text">All changes saved to EduSHAMIIT</span>
+          <span id="status-text">All changes saved to SHAMIIT</span>
         </div>
       </div>
     </div>
@@ -2023,7 +2023,7 @@ def render_collaborative_presentation_html(
     let ws = null;
 
     if (!slides || !slides.length) {{
-      slides = [{{ id: 1, title: 'Annual Institute Keynote', subtitle: 'EduSHAMIIT Presentation', bullets: ['Key objective', 'Summary notes'], notes: '' }}];
+      slides = [{{ id: 1, title: 'Annual Corporate Keynote', subtitle: 'SHAMIIT Presentation', bullets: ['Key objective', 'Summary notes'], notes: '' }}];
     }}
 
     function renderSidebar() {{
@@ -2329,7 +2329,7 @@ def render_collaborative_pdf_html(
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>{doc_title} - EduSHAMIIT Document Viewer</title>
+  <title>{doc_title} - SHAMIIT Document Viewer</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet">
@@ -2395,8 +2395,8 @@ def render_collaborative_spreadsheet_html(
     <div class="tool-divider"></div>
     ''' if can_edit else ''
     formula_readonly = '' if can_edit else 'readonly'
-    status_text = 'All changes saved to EduSHAMIIT' if can_edit else 'View Only Mode • Read Access'
-    footer_text = 'EduSHAMIIT Unified Collaboration Engine • Autosave Active' if can_edit else 'EduSHAMIIT Unified Collaboration Engine • View Only Mode'
+    status_text = 'All changes saved to SHAMIIT' if can_edit else 'View Only Mode • Read Access'
+    footer_text = 'SHAMIIT Unified Collaboration Engine • Autosave Active' if can_edit else 'SHAMIIT Unified Collaboration Engine • View Only Mode'
     
     initial_data_json = json.dumps(initial_data).replace("</script>", "<\\/script>")
     user_json = json.dumps(current_user).replace("</script>", "<\\/script>")
@@ -2415,7 +2415,7 @@ def render_collaborative_spreadsheet_html(
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>{doc_title} - EduSHAMIIT Collaborative Live Editor</title>
+  <title>{doc_title} - SHAMIIT Collaborative Live Editor</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">

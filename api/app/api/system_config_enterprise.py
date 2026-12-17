@@ -161,7 +161,7 @@ CONNECTOR_CATALOG: List[Dict[str, Any]] = [
         "probe_url": None,
         "config_fields": [
             {"key": "endpoint_url", "label": "S3 Endpoint URL", "hint": "https://s3.ap-south-1.amazonaws.com"},
-            {"key": "bucket_name", "label": "Target Bucket Name", "hint": "edushamiit-dr-vault"},
+            {"key": "bucket_name", "label": "Target Bucket Name", "hint": "shamiit-dr-vault"},
             {"key": "region", "label": "Region", "hint": "ap-south-1"},
         ],
         "secret_fields": [
@@ -866,11 +866,11 @@ async def _dispatch_signed_webhook(endpoint_row: Dict[str, Any], event_type: str
 
     req_headers = {
         "Content-Type": "application/json",
-        "User-Agent": "EduSHAMIIT-Webhook/2.0",
-        "X-EduSHAMIIT-Event": event_type,
-        "X-EduSHAMIIT-Delivery": event_id,
-        "X-EduSHAMIIT-Timestamp": ts,
-        "X-EduSHAMIIT-Signature-256": ",".join(sig_parts),
+        "User-Agent": "SHAMIIT-Webhook/2.0",
+        "X-SHAMIIT-Event": event_type,
+        "X-SHAMIIT-Delivery": event_id,
+        "X-SHAMIIT-Timestamp": ts,
+        "X-SHAMIIT-Signature-256": ",".join(sig_parts),
     }
 
     t0 = time.perf_counter()
@@ -968,7 +968,7 @@ async def _dispatch_signed_webhook(endpoint_row: Dict[str, Any], event_type: str
         "latency_ms": latency_ms,
         "response_body": resp_body,
         "error_message": err_msg,
-        "signature_header": req_headers["X-EduSHAMIIT-Signature-256"],
+        "signature_header": req_headers["X-SHAMIIT-Signature-256"],
     }
 
 
@@ -990,7 +990,7 @@ async def test_webhook_delivery(
         "test": True,
         "triggered_by": user.get("email"),
         "institution_id": target_sid,
-        "message": "Signed test delivery from EduSHAMIIT Integrations Hub",
+        "message": "Signed test delivery from SHAMIIT Integrations Hub",
     }
     res = await _dispatch_signed_webhook(rows[0], body.event_type or "webhook.test", payload, attempt_count=1)
     return {"success": res["status"] == "delivered", "data": res}
@@ -1032,9 +1032,9 @@ async def replay_webhook_delivery(
 async def webhook_echo_receiver(request: Request):
     """Built-in safe webhook verification receiver for testing HMAC signatures."""
     raw_body = await request.body()
-    sig_hdr = request.headers.get("X-EduSHAMIIT-Signature-256", "")
-    evt = request.headers.get("X-EduSHAMIIT-Event", "unknown")
-    delivery_id = request.headers.get("X-EduSHAMIIT-Delivery", "")
+    sig_hdr = request.headers.get("X-SHAMIIT-Signature-256") or request.headers.get("X-EduSHAMIIT-Signature-256", "")
+    evt = request.headers.get("X-SHAMIIT-Event") or request.headers.get("X-EduSHAMIIT-Event", "unknown")
+    delivery_id = request.headers.get("X-SHAMIIT-Delivery") or request.headers.get("X-EduSHAMIIT-Delivery", "")
     return {
         "received": True,
         "event": evt,

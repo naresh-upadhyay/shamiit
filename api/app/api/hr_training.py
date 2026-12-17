@@ -1031,7 +1031,7 @@ async def add_program_material(
     if not prog_check:
         raise HTTPException(status_code=404, detail="Training program not found.")
 
-    file_url = payload.file_url or payload.external_link or f"https://edushamiit.edu/materials/{uuid.uuid4().hex[:8]}.pdf"
+    file_url = payload.file_url or payload.external_link or f"https://shamiit.com/materials/{uuid.uuid4().hex[:8]}.pdf"
     insert_sql = """
         INSERT INTO public.hr_training_materials (
             institute_id, program_id, title, material_type, file_url, external_link, file_size_display, uploaded_by, created_at
@@ -1798,7 +1798,7 @@ async def revoke_training_certificate(
     return res[0]["data"]
 
 
-def _generate_certificate_pdf_bytes(cert: dict, institute_name: str = "EduSHAMIIT Academy") -> bytes:
+def _generate_certificate_pdf_bytes(cert: dict, institute_name: str = "SHAMIIT") -> bytes:
     from reportlab.lib.pagesizes import letter, landscape
     from reportlab.pdfgen import canvas
     from reportlab.lib import colors
@@ -1837,7 +1837,7 @@ def _generate_certificate_pdf_bytes(cert: dict, institute_name: str = "EduSHAMII
 
     c.setFont('Helvetica', 9)
     c.setFillColor(colors.HexColor('#6B7280'))
-    c.drawCentredString(width / 2.0, height - 85, 'CENTER FOR TEACHER TRAINING & PROFESSIONAL DEVELOPMENT')
+    c.drawCentredString(width / 2.0, height - 85, 'CENTER FOR CORPORATE TRAINING & PROFESSIONAL DEVELOPMENT')
 
     # 5. Main Title
     c.setFont('Helvetica-Bold', 26)
@@ -1945,7 +1945,7 @@ async def download_certificate_pdf(
         raise HTTPException(status_code=404, detail="Certificate not found.")
 
     cert = res[0]["data"]
-    institute_name = cert.get("institute_name") or "EduSHAMIIT International Institute"
+    institute_name = cert.get("institute_name") or "SHAMIIT"
     pdf_bytes = _generate_certificate_pdf_bytes(cert, institute_name=institute_name)
     cert_no = cert.get("certificate_number") or "CERT"
 

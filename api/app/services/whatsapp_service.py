@@ -22,7 +22,7 @@ async def send_whatsapp_message(phone: str, message: str) -> dict:
                     "source": source_number,
                     "destination": phone,
                     "message": message,
-                    "src.name": "EduSHAMIIT"
+                    "src.name": "SHAMIIT"
                 },
                 timeout=10.0
             )

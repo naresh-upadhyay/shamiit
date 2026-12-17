@@ -2034,7 +2034,7 @@ async def download_lms_certificate_pdf(
 
     cv.setFillColor(rl_colors.HexColor("#1E3A8A"))
     cv.setFont("Helvetica-Bold", 15)
-    cv.drawCentredString(w / 2, h - 85, str(cert.get("institute_name") or "EduSHAMIIT Institute ERP").upper())
+    cv.drawCentredString(w / 2, h - 85, str(cert.get("institute_name") or "SHAMIIT").upper())
 
     cv.setFillColor(rl_colors.HexColor("#0F172A"))
     cv.setFont("Helvetica-Bold", 32)
@@ -2360,7 +2360,7 @@ async def export_lms_content_health_report(
         head_style = ParagraphStyle("HealthHead", parent=styles["Normal"], fontName="Helvetica-Bold", fontSize=8.5, leading=11)
         kpis = data.get("kpis") or {}
         story = [
-            Paragraph("EduSHAMIIT LMS Content Health & Quality Report", styles["Heading1"]),
+            Paragraph("SHAMIIT LMS Content Health & Quality Report", styles["Heading1"]),
             Paragraph(
                 f"Health Score: {kpis.get('health_score', 100)}% &nbsp;|&nbsp; Critical: {kpis.get('critical_issues', 0)} &nbsp;|&nbsp; Warnings: {kpis.get('warnings', 0)} &nbsp;|&nbsp; Resolved: {kpis.get('resolved_issues', 0)}",
                 styles["Normal"],

@@ -505,7 +505,7 @@ class TriggerAutomationRequest(BaseModel):
 
 class TemplateRequest(BaseModel):
     template_name: str
-    application_name: str = "EduSHAMIIT"
+    application_name: str = "SHAMIIT"
     category: str = "Notification"
     message_body: str
     required_variables: Optional[List[str]] = None

@@ -1670,7 +1670,7 @@ class _OnboardingDetailDrawerState extends State<OnboardingDetailDrawer>
                 backgroundColor: Theme.of(context).colorScheme.primary,
                 child: const Icon(Icons.email_outlined,
                     color: Colors.white, size: 18)),
-            title: const Text('Welcome to EduSHAMIIT Email',
+            title: const Text('Welcome to SHAMIIT Email',
                 style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
             subtitle: Text(
                 'Sent to ${onb['candidate_email'] ?? 'candidate'} upon offer acceptance',

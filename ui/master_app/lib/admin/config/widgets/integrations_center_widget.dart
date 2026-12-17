@@ -420,7 +420,7 @@ class _IntegrationsCenterWidgetState extends State<IntegrationsCenterWidget> {
                     controller: urlCtrl,
                     decoration: InputDecoration(
                       labelText: 'Destination URL (HTTPS / HTTP)',
-                      hintText: 'https://hooks.yourinstitute.edu/edushamiit',
+                      hintText: 'https://hooks.yourcompany.com/shamiit',
                       border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(10)),
                       isDense: true,
@@ -968,7 +968,7 @@ class _IntegrationsCenterWidgetState extends State<IntegrationsCenterWidget> {
                                 fontWeight: FontWeight.w600,
                                 color: textCol)),
                         Text(
-                            'Real-time signed event push (X-EduSHAMIIT-Signature-256) with 24h dual-secret zero-downtime rotation & delivery replay.',
+                            'Real-time signed event push (X-SHAMIIT-Signature-256) with 24h dual-secret zero-downtime rotation & delivery replay.',
                             style: GoogleFonts.inter(
                                 fontSize: 12, color: subCol)),
                       ],

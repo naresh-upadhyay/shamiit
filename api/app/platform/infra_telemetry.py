@@ -928,7 +928,7 @@ async def run_safe_infra_diagnostic(command: str, server_name: Optional[str] = N
         return {
             "success": True,
             "output": "\n".join([
-                "EduSHAMIIT SRE Diagnostic Console (Real Live Engine):",
+                "SHAMIIT SRE Diagnostic Console (Real Live Engine):",
                 "  docker ps                 - List all Docker containers & live states",
                 "  docker stats              - Live CPU%, Memory MB, Net I/O of running containers",
                 "  docker logs <name> [tail] - Stream real container logs (default 40 lines)",

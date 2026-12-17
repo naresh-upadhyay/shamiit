@@ -36,7 +36,7 @@ def generate_ics_invite(
     uid: Optional[str] = None
 ) -> str:
     """Generate RFC 5545 compliant iCalendar content with METHOD:REQUEST for automatic calendar parsing in Gmail/Outlook."""
-    uid = uid or f"edushamiit-interview-{uuid.uuid4()}@edushamiit.com"
+    uid = uid or f"shamiit-interview-{uuid.uuid4()}@shamiit.com"
     dtstamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
     if start_dt.tzinfo is not None:
@@ -60,7 +60,7 @@ def generate_ics_invite(
 
     ics_lines = [
         "BEGIN:VCALENDAR",
-        "PRODID:-//EduSHAMIIT ERP//Recruitment Calendar//EN",
+        "PRODID:-//SHAMIIT ERP//Recruitment Calendar//EN",
         "VERSION:2.0",
         "CALSCALE:GREGORIAN",
         "METHOD:REQUEST",
@@ -560,7 +560,7 @@ class EmailService:
         <body>
             <div class="container">
                 <div class="header">
-                    <h1>EduSHAMIIT</h1>
+                    <h1>SHAMIIT</h1>
                 </div>
                 
                 <div class="content">
@@ -576,11 +576,11 @@ class EmailService:
                     </div>
                     
                     <p class="message">
-                        Your password has been successfully reset. You can now log in to your EduSHAMIIT account with your new password.
+                        Your password has been successfully reset. You can now log in to your SHAMIIT account with your new password.
                     </p>
                     
                     <div style="text-align: center;">
-                        <a href="#" class="button">Log In to EduSHAMIIT</a>
+                        <a href="https://shamiit.com" class="button">Log In to SHAMIIT</a>
                     </div>
                     
                     <div class="warning">
@@ -591,14 +591,14 @@ class EmailService:
                 
                 <div class="footer">
                     <p>This is an automated message. Please do not reply to this email.</p>
-                    <p>&copy; 2026 EduSHAMIIT. All rights reserved.</p>
+                    <p>&copy; 2026 SHAMI Innovation &amp; Technologies LLP (SHAMIIT). All rights reserved.</p>
                 </div>
             </div>
         </body>
         </html>
         """
         
-        subject = "EduSHAMIIT Password Reset Successful"
+        subject = "SHAMIIT Password Reset Successful"
         return self._send_email(to_email, subject, html_content)
 
     def send_login_otp_email(self, to_email: str, otp: str, user_name: Optional[str] = None) -> bool:
@@ -611,7 +611,7 @@ class EmailService:
         <head>
             <meta charset="UTF-8">
             <meta name="viewport" content="width=device-width, initial-scale=1.0">
-            <title>EduSHAMIIT Login Verification</title>
+            <title>SHAMIIT Login Verification</title>
             <style>
                 body {{
                     font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
@@ -830,7 +830,7 @@ class EmailService:
               <table width="100%" cellpadding="0" cellspacing="0" border="0">
                 <tr>
                   <td>
-                    <div style="font-size:11px;font-weight:600;letter-spacing:2px;text-transform:uppercase;color:rgba(255,255,255,0.6);margin-bottom:6px;">EduSHAMIIT SaaS Platform</div>
+                    <div style="font-size:11px;font-weight:600;letter-spacing:2px;text-transform:uppercase;color:rgba(255,255,255,0.6);margin-bottom:6px;">SHAMIIT Cloud Platform</div>
                     <div style="font-size:22px;font-weight:700;color:#ffffff;line-height:1.3;">Subscription Renewal Notice</div>
                   </td>
                   <td align="right">
@@ -858,7 +858,7 @@ class EmailService:
             <td style="padding:36px 40px 0 40px;">
               <p style="margin:0 0 6px 0;font-size:16px;font-weight:600;color:#1e1b4b;">Dear {owner_name},</p>
               <p style="margin:0 0 28px 0;font-size:14px;color:#475569;line-height:1.7;">
-                We are writing to inform you that the EduSHAMIIT subscription for your institution is
+                We are writing to inform you that the SHAMIIT Cloud subscription for your organization is
                 scheduled to expire soon. Please review your current plan details below and take action
                 to ensure uninterrupted access for your students, faculty, and administrative staff.
               </p>
@@ -925,7 +925,7 @@ class EmailService:
               <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:16px 20px;margin-bottom:28px;">
                 <div style="font-size:13px;font-weight:700;color:#166534;margin-bottom:8px;">Recommended Next Steps</div>
                 <ul style="margin:0;padding-left:18px;font-size:13px;color:#15803d;line-height:1.8;">
-                  <li>Log in to the EduSHAMIIT Admin Dashboard to renew your subscription.</li>
+                  <li>Log in to the SHAMIIT Control Plane Dashboard to renew your subscription.</li>
                   <li>Choose from our Starter, Growth, or Enterprise plans for the best value.</li>
                   <li>Contact our billing team if you need a custom quotation or invoice.</li>
                 </ul>
@@ -935,7 +935,7 @@ class EmailService:
               <table width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:36px;">
                 <tr>
                   <td align="center">
-                    <a href="http://localhost:50555/#/admin/institutes"
+                    <a href="https://shamiit.com/platform/institutes"
                        style="display:inline-block;background:linear-gradient(135deg,#4f46e5,#312e81);color:#ffffff;text-decoration:none;padding:14px 40px;border-radius:8px;font-size:15px;font-weight:700;letter-spacing:0.5px;box-shadow:0 4px 14px rgba(79,70,229,0.35);">
                       Renew Subscription Now
                     </a>
@@ -943,7 +943,7 @@ class EmailService:
                 </tr>
                 <tr>
                   <td align="center" style="padding-top:10px;">
-                    <a href="mailto:support@edushamiit.com" style="font-size:12px;color:#6366f1;text-decoration:none;">Or contact billing support</a>
+                    <a href="mailto:support@shamiit.com" style="font-size:12px;color:#6366f1;text-decoration:none;">Or contact billing support</a>
                   </td>
                 </tr>
               </table>
@@ -956,10 +956,10 @@ class EmailService:
               <table width="100%" cellpadding="0" cellspacing="0" border="0">
                 <tr>
                   <td style="font-size:11px;color:#94a3b8;line-height:1.6;">
-                    This is an automated notification from the <strong>EduSHAMIIT Billing &amp; Subscription System</strong>.<br/>
+                    This is an automated notification from the <strong>SHAMIIT Billing &amp; Subscription System</strong>.<br/>
                     You are receiving this because you are the registered owner of <strong>{institute_name}</strong>.<br/>
-                    &copy; 2026 EduSHAMIIT Inc. &nbsp;|&nbsp;
-                    <a href="mailto:support@edushamiit.com" style="color:#6366f1;text-decoration:none;">support@edushamiit.com</a>
+                    &copy; 2026 SHAMI Innovation &amp; Technologies LLP (SHAMIIT) &nbsp;|&nbsp;
+                    <a href="mailto:support@shamiit.com" style="color:#6366f1;text-decoration:none;">support@shamiit.com</a>
                   </td>
                 </tr>
               </table>
@@ -1079,7 +1079,7 @@ class EmailService:
                 <tr>
                   <td align="center">
                     <span style="display:inline-block;background:rgba(255,255,255,0.12);color:#E0E7FF;padding:6px 14px;border-radius:20px;font-size:11px;font-weight:600;letter-spacing:1px;text-transform:uppercase;margin-bottom:12px;">
-                      ✦ EduSHAMIIT Recruitment
+                      ✦ SHAMIIT Recruitment
                     </span>
                     <h1 style="margin: 10px 0 4px 0; color: #FFFFFF; font-size: 24px; font-weight: 700; letter-spacing: -0.5px;">
                       {institute_name}
@@ -1204,7 +1204,7 @@ class EmailService:
             <td style="background-color: #F8FAFC; border-top: 1px solid #E2E8F0; padding: 20px 32px; text-align: center;">
               <p style="margin: 0; font-size: 12px; color: #94A3B8; line-height: 1.5;">
                 This email was sent to <strong>{to_email}</strong> regarding your application for {job_title}.<br/>
-                &copy; 2026 {institute_name} • Powered by EduSHAMIIT Enterprise ERP
+                &copy; 2026 {institute_name} • Powered by SHAMI Innovation &amp; Technologies LLP (SHAMIIT)
               </p>
             </td>
           </tr>
@@ -1527,7 +1527,7 @@ class EmailService:
 
               <div style="margin-top: 20px; padding-top: 16px; border-top: 1px solid #E2E8F0;">
                 <p style="margin: 0 0 8px 0; font-size: 13px; color: #64748B; line-height: 1.5;">
-                  📋 <strong>Evaluation Form:</strong> After the interview, please log in to the <strong>EduSHAMIIT Recruitment Portal</strong> to record your independent feedback scores across core competencies.
+                  📋 <strong>Evaluation Form:</strong> After the interview, please log in to the <strong>SHAMIIT Recruitment Portal</strong> to record your independent feedback scores across core competencies.
                 </p>
               </div>
 
@@ -1544,7 +1544,7 @@ class EmailService:
             <td style="background-color: #F8FAFC; border-top: 1px solid #E2E8F0; padding: 20px 32px; text-align: center;">
               <p style="margin: 0; font-size: 12px; color: #94A3B8; line-height: 1.5;">
                 This internal assignment notice was dispatched to panel member <strong>{to_email}</strong>.<br/>
-                &copy; 2026 {institute_name} • EduSHAMIIT Enterprise ERP
+                &copy; 2026 {institute_name} • SHAMIIT Enterprise ERP
               </p>
             </td>
           </tr>
@@ -1597,7 +1597,7 @@ class EmailService:
                 <tr>
                   <td align="center">
                     <span style="display:inline-block;background:rgba(255,255,255,0.12);color:#E0E7FF;padding:6px 16px;border-radius:20px;font-size:11px;font-weight:700;letter-spacing:1px;text-transform:uppercase;margin-bottom:12px;">
-                      ✦ EduSHAMIIT Recruitment • Application Received
+                      ✦ SHAMIIT Recruitment • Application Received
                     </span>
                     <h1 style="margin: 10px 0 4px 0; color: #FFFFFF; font-size: 24px; font-weight: 700; letter-spacing: -0.5px;">
                       {institute_name}
@@ -1777,7 +1777,7 @@ class EmailService:
             <td style="background-color: #F8FAFC; border-top: 1px solid #E2E8F0; padding: 20px 32px; text-align: center;">
               <p style="margin: 0; font-size: 12px; color: #94A3B8; line-height: 1.5;">
                 This notification was sent to <strong>{to_email}</strong> regarding application {application_reference}.<br/>
-                &copy; 2026 {institute_name} • Powered by EduSHAMIIT Enterprise ERP
+                &copy; 2026 {institute_name} • Powered by SHAMI Innovation &amp; Technologies LLP (SHAMIIT)
               </p>
             </td>
           </tr>
@@ -2080,7 +2080,7 @@ class EmailService:
             <td style="background-color: #F8FAFC; border-top: 1px solid #E2E8F0; padding: 20px 32px; text-align: center;">
               <p style="margin: 0; font-size: 12px; color: #94A3B8; line-height: 1.5;">
                 This communication was sent to <strong>{to_email}</strong> regarding application {ref_text or f'for {job_title}'}.<br/>
-                &copy; 2026 {institute_name} • Powered by EduSHAMIIT Enterprise ERP
+                &copy; 2026 {institute_name} • Powered by SHAMI Innovation &amp; Technologies LLP (SHAMIIT)
               </p>
             </td>
           </tr>
@@ -2204,7 +2204,7 @@ class EmailService:
           </tr>
           <tr>
             <td style="background-color: #F8FAFC; border-top: 1px solid #E2E8F0; padding: 18px 32px; text-align: center;">
-              <p style="margin: 0; font-size: 12px; color: #94A3B8;">&copy; 2026 {institute_name} • EduSHAMIIT Enterprise Recruitment</p>
+              <p style="margin: 0; font-size: 12px; color: #94A3B8;">&copy; 2026 {institute_name} • SHAMIIT Enterprise Recruitment</p>
             </td>
           </tr>
         </table>
@@ -2315,7 +2315,7 @@ class EmailService:
           </tr>
           <tr>
             <td style="background-color: #F8FAFC; border-top: 1px solid #E2E8F0; padding: 18px 32px; text-align: center;">
-              <p style="margin: 0; font-size: 12px; color: #94A3B8;">&copy; 2026 {institute_name} • EduSHAMIIT Enterprise Recruitment</p>
+              <p style="margin: 0; font-size: 12px; color: #94A3B8;">&copy; 2026 {institute_name} • SHAMIIT Enterprise Recruitment</p>
             </td>
           </tr>
         </table>
@@ -2506,7 +2506,7 @@ class EmailService:
           </tr>
           <tr>
             <td style="background-color: #F8FAFC; border-top: 1px solid #E2E8F0; padding: 20px 32px; text-align: center;">
-              <p style="margin: 0; font-size: 12px; color: #94A3B8;">&copy; 2026 {institute_name} • EduSHAMIIT Enterprise Recruitment</p>
+              <p style="margin: 0; font-size: 12px; color: #94A3B8;">&copy; 2026 {institute_name} • SHAMIIT Enterprise Recruitment</p>
             </td>
           </tr>
         </table>
@@ -2688,7 +2688,7 @@ class EmailService:
           </tr>
           <tr>
             <td style="background-color: #F8FAFC; border-top: 1px solid #E2E8F0; padding: 18px 32px; text-align: center;">
-              <p style="margin: 0; font-size: 12px; color: #94A3B8;">&copy; 2026 {institute_name} • EduSHAMIIT Enterprise HR</p>
+              <p style="margin: 0; font-size: 12px; color: #94A3B8;">&copy; 2026 {institute_name} • SHAMIIT Enterprise HR</p>
             </td>
           </tr>
         </table>
@@ -2792,7 +2792,7 @@ class EmailService:
           </tr>
           <tr>
             <td style="background-color: #F8FAFC; border-top: 1px solid #E2E8F0; padding: 18px 32px; text-align: center;">
-              <p style="margin: 0; font-size: 12px; color: #94A3B8;">&copy; 2026 {institute_name} • EduSHAMIIT Enterprise Onboarding</p>
+              <p style="margin: 0; font-size: 12px; color: #94A3B8;">&copy; 2026 {institute_name} • SHAMIIT Enterprise Onboarding</p>
             </td>
           </tr>
         </table>
@@ -2813,7 +2813,7 @@ class EmailService:
         deadline: Optional[str] = None,
         is_mandatory: bool = True,
         reminder_count: int = 1,
-        institute_name: str = "EduSHAMIIT International Institute",
+        institute_name: str = "SHAMIIT",
         custom_message: Optional[str] = None,
         portal_url: Optional[str] = None
     ) -> bool:
@@ -2822,7 +2822,7 @@ class EmailService:
         to an employee for pending digital sign-off.
         """
         subject = f"Action Required: Reminder #{reminder_count} - Sign-off on {policy_title} (v{version_number})"
-        portal_link = portal_url or "http://localhost:51780/admin/hr/policies"
+        portal_link = portal_url or "https://shamiit.com/admin/hr/policies"
 
         deadline_badge = f'<span style="background-color: #FEF2F2; color: #DC2626; border: 1px solid #FCA5A5; font-size: 12px; font-weight: 700; padding: 3px 8px; border-radius: 6px;">{deadline}</span>' if deadline else '<span style="color: #64748B; font-size: 12.5px;">Immediate Action Required</span>'
         priority_badge = '<span style="background-color: #EF4444; color: #FFFFFF; font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 4px; text-transform: uppercase; letter-spacing: 0.5px;">Mandatory</span>' if is_mandatory else '<span style="background-color: #3B82F6; color: #FFFFFF; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 4px; text-transform: uppercase;">Standard</span>'
@@ -2898,7 +2898,7 @@ class EmailService:
               <div style="background-color: #F1F5F9; border-radius: 8px; padding: 14px 18px; margin: 20px 0;">
                 <div style="font-size: 12.5px; font-weight: 700; color: #334155; margin-bottom: 8px;">How to complete your sign-off:</div>
                 <ol style="margin: 0; padding-left: 20px; font-size: 13px; color: #475569; line-height: 1.6;">
-                  <li>Log in to the <strong>EduSHAMIIT Portal</strong> with your staff credentials.</li>
+                  <li>Log in to the <strong>SHAMIIT Portal</strong> with your staff credentials.</li>
                   <li>Go to <strong>Organization &gt; HR Management &gt; Policies &amp; Documents</strong>.</li>
                   <li>Click on <strong>My Acknowledgements</strong> or locate the pending document.</li>
                   <li>Review the policy text and click <strong>Sign Off</strong> to record your digital signature.</li>
@@ -2928,10 +2928,10 @@ class EmailService:
           <tr>
             <td style="background-color: #F8FAFC; border-top: 1px solid #E2E8F0; padding: 18px 36px; text-align: center;">
               <p style="margin: 0; font-size: 12px; color: #94A3B8;">
-                &copy; 2026 {institute_name} • EduSHAMIIT Enterprise ERP Compliance Engine
+                &copy; 2026 {institute_name} • SHAMIIT Enterprise ERP Compliance Engine
               </p>
               <p style="margin: 4px 0 0 0; font-size: 11px; color: #CBD5E1;">
-                This automated compliance reminder was generated securely by EduSHAMIIT HR Management.
+                This automated compliance reminder was generated securely by SHAMIIT HR Management.
               </p>
             </td>
           </tr>
@@ -2952,7 +2952,7 @@ class EmailService:
         category_name: str = "HR & Institutional",
         deadline: Optional[str] = None,
         is_mandatory: bool = True,
-        institute_name: str = "EduSHAMIIT International Institute",
+        institute_name: str = "SHAMIIT",
         custom_message: Optional[str] = None,
         portal_url: Optional[str] = None
     ) -> bool:
@@ -2961,7 +2961,7 @@ class EmailService:
         a new policy or version requirement to employees.
         """
         subject = f"Action Required: Digital Sign-off Requested for {policy_title} (v{version_number})"
-        portal_link = portal_url or "http://localhost:51780/admin/hr/policies"
+        portal_link = portal_url or "https://shamiit.com/admin/hr/policies"
 
         deadline_badge = f'<span style="background-color: #FEF2F2; color: #DC2626; border: 1px solid #FCA5A5; font-size: 12px; font-weight: 700; padding: 3px 8px; border-radius: 6px;">{deadline}</span>' if deadline else '<span style="color: #64748B; font-size: 12.5px;">Standard Review Period</span>'
         priority_badge = '<span style="background-color: #EF4444; color: #FFFFFF; font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 4px; text-transform: uppercase; letter-spacing: 0.5px;">Mandatory</span>' if is_mandatory else '<span style="background-color: #3B82F6; color: #FFFFFF; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 4px; text-transform: uppercase;">Standard</span>'
@@ -3004,7 +3004,7 @@ class EmailService:
                 Dear <strong>{employee_name}</strong>,
               </p>
               <p style="margin: 0 0 20px 0; font-size: 14px; color: #475569; line-height: 1.6;">
-                A new institutional policy document has been published and assigned to you for mandatory digital sign-off. Please review the updated terms and guidelines in the EduSHAMIIT portal.
+                A new corporate policy document has been published and assigned to you for mandatory digital sign-off. Please review the updated terms and guidelines in the SHAMIIT portal.
               </p>
 
               {custom_note_html}
@@ -3056,7 +3056,7 @@ class EmailService:
           <tr>
             <td style="background-color: #F8FAFC; border-top: 1px solid #E2E8F0; padding: 18px 36px; text-align: center;">
               <p style="margin: 0; font-size: 12px; color: #94A3B8;">
-                &copy; 2026 {institute_name} • EduSHAMIIT Enterprise ERP Compliance Engine
+                &copy; 2026 {institute_name} • SHAMIIT Enterprise ERP Compliance Engine
               </p>
             </td>
           </tr>

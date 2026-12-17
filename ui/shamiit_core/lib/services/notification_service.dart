@@ -78,15 +78,15 @@ class NotificationService {
     if (!_isInitialized) await init();
 
     // Default channel settings
-    channelId ??= 'EduSHAMIIT_default';
-    channelName ??= 'EduSHAMIIT Notifications';
-    channelDescription ??= 'Notifications from EduSHAMIIT Student Portal';
+    channelId ??= 'SHAMIIT_default';
+    channelName ??= 'SHAMIIT Notifications';
+    channelDescription ??= 'Notifications from SHAMIIT Portal';
 
     // Create/update channel for Android
     const androidDetails = AndroidNotificationDetails(
-      'EduSHAMIIT_default',
-      'EduSHAMIIT Notifications',
-      channelDescription: 'Notifications from EduSHAMIIT Student Portal',
+      'SHAMIIT_default',
+      'SHAMIIT Notifications',
+      channelDescription: 'Notifications from SHAMIIT Portal',
       importance: Importance.high,
       priority: Priority.high,
       playSound: true,
@@ -123,9 +123,9 @@ class NotificationService {
     if (!_isInitialized) await init();
 
     const androidDetails = AndroidNotificationDetails(
-      'EduSHAMIIT_scheduled',
+      'SHAMIIT_scheduled',
       'Scheduled Notifications',
-      channelDescription: 'Scheduled notifications from EduSHAMIIT',
+      channelDescription: 'Scheduled notifications from SHAMIIT',
       importance: Importance.high,
       priority: Priority.high,
     );

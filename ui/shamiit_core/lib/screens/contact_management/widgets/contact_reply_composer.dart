@@ -134,10 +134,10 @@ class _ContactReplyComposerState extends State<ContactReplyComposer> {
       'visitor_name': widget.query.fullName,
       'enquiry_reference': widget.query.referenceNumber,
       'enquiry_subject': widget.query.subject,
-      'institution_name': 'EduSHAMIIT',
+      'institution_name': 'SHAMIIT',
       'campus_name': widget.query.campusName ?? 'Main Campus',
       'assigned_staff': widget.query.assigneeDisplay ?? widget.staffName,
-      'support_email': 'support@instituteerp.com',
+      'support_email': 'support@shamiit.com',
       'support_phone': '+91 98765 43210',
     };
     var rendered = body;

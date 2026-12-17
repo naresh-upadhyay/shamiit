@@ -282,9 +282,9 @@ async def save_system_config(payload: SystemConfigSave, user=Depends(require_sup
         "auto_logout_minutes": payload.auto_logout_minutes,
         "session_timeout_minutes": payload.session_timeout_minutes,
         "login_page_message": payload.login_page_message,
-        "contact_email": payload.contact_email or 'support@instituteerp.com',
+        "contact_email": payload.contact_email or 'support@shamiit.com',
         "contact_phone": payload.contact_phone or '+91 98765 43210',
-        "contact_address": payload.contact_address or 'Institute ERP Solutions Pvt. Ltd., Plot No. 123, Tech Park, Sector 62, Noida, Uttar Pradesh - 201309, India',
+        "contact_address": payload.contact_address or 'SHAMI Innovation & Technologies LLP, Plot No. 123, Tech Park, Sector 62, Noida, Uttar Pradesh - 201309, India',
         "live_chat_info": payload.live_chat_info or 'Available in the application',
         "updated_at": datetime.now(timezone.utc).isoformat()
     }
@@ -717,7 +717,7 @@ class SmsTestPayload(BaseModel):
     institute_id: Optional[str] = None
     sender_number: str
     recipient_number: str
-    message_body: Optional[str] = "Test SMS from EduSHAMIIT System Configuration via SHAMIIT SMS Gateway."
+    message_body: Optional[str] = "Test SMS from SHAMIIT System Configuration via SHAMIIT SMS Gateway."
 
 
 @router.get("/communication-lookups")
@@ -808,11 +808,11 @@ async def test_system_email_smtp(
                 srv.ehlo()
             srv.login(smtp_user, pwd)
             if payload.send_test_email and payload.recipient_email:
-                msg = MIMEText("SMTP configuration test succeeded from EduSHAMIIT System Configuration.", "plain", "utf-8")
+                msg = MIMEText("SMTP configuration test succeeded from SHAMIIT System Configuration.", "plain", "utf-8")
                 sender = payload.sender_email or smtp_user
-                msg["From"] = f"{payload.sender_name or 'EduSHAMIIT'} <{sender}>"
+                msg["From"] = f"{payload.sender_name or 'SHAMIIT'} <{sender}>"
                 msg["To"] = payload.recipient_email
-                msg["Subject"] = Header("EduSHAMIIT SMTP Test", "utf-8")
+                msg["Subject"] = Header("SHAMIIT SMTP Test", "utf-8")
                 srv.send_message(msg)
 
     try:
@@ -847,7 +847,7 @@ async def send_test_sms_via_queue(
                 "channel": "SMS",
                 "message_type": "DEFAULT",
                 "message_title": "System Config SMS Gateway Test",
-                "message_body": payload.message_body or "Test SMS from EduSHAMIIT Message Queue",
+                "message_body": payload.message_body or "Test SMS from SHAMIIT Message Queue",
                 "sender_identity": payload.sender_number,
                 "priority": "HIGH",
                 "schedule_mode": "INSTANT",

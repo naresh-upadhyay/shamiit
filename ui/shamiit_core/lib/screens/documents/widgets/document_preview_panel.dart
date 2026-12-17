@@ -844,7 +844,7 @@ class DocumentPreviewPanel extends StatelessWidget {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'EduSHAMIIT',
+                          'SHAMIIT',
                           style: TextStyle(
                             fontFamily: AppFonts.heading,
                             fontSize: 11,
@@ -853,7 +853,7 @@ class DocumentPreviewPanel extends StatelessWidget {
                           ),
                         ),
                         Text(
-                          'Institute ERP',
+                          'SHAMIIT Cloud',
                           style: TextStyle(
                             fontFamily: AppFonts.body,
                             fontSize: 9,

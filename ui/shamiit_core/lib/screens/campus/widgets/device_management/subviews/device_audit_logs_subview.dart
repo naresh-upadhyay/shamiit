@@ -537,7 +537,7 @@ class _DeviceAuditLogsSubviewState extends State<DeviceAuditLogsSubview> {
           'fan': 'auto'
         },
         metadata: {
-          'mqtt_topic': 'edushamiit/campus/academic/a101/ac/set',
+          'mqtt_topic': 'shamiit/campus/corporate/a101/ac/set',
           'qos': 1,
           'ack_latency_ms': 42
         },
@@ -569,7 +569,7 @@ class _DeviceAuditLogsSubviewState extends State<DeviceAuditLogsSubview> {
         },
         metadata: {
           'scope': 'Corporate HQ Wing (A)',
-          'granted_by': 'priya.verma@instituteerp.com'
+          'granted_by': 'priya.verma@shamiit.com'
         },
         hash:
             '92de0cbcd480b03d53657a79cfdfe6eab69f99cc81a7a3eeb89b82d3163f65b3',
@@ -644,7 +644,7 @@ class _DeviceAuditLogsSubviewState extends State<DeviceAuditLogsSubview> {
         result: 'Success',
         source: 'Mobile',
         ipAddress: '192.168.2.45',
-        userAgent: 'EduSHAMIIT Mobile iOS/Android v3.2',
+        userAgent: 'SHAMIIT Mobile iOS/Android v3.2',
         deviceCode: 'DEV-PRJ-000145',
         previousState: {'input': 'VGA', 'brightness': 60},
         newState: {'input': 'HDMI 1', 'brightness': 80},

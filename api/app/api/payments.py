@@ -26,7 +26,7 @@ class DirectPaymentRequest(BaseModel):
     gateway_payment_id: Optional[str] = None
     gateway_order_id: Optional[str] = None
     gateway_signature: Optional[str] = None
-    description: Optional[str] = "EduSHAMIIT Fee Payment"
+    description: Optional[str] = "SHAMIIT Payment"
 
 
 class BulkPaymentRequest(BaseModel):
@@ -41,13 +41,13 @@ class BulkPaymentRequest(BaseModel):
     gateway_payment_id: Optional[str] = None
     gateway_order_id: Optional[str] = None
     gateway_signature: Optional[str] = None
-    description: Optional[str] = "EduSHAMIIT Bulk Fee Payment"
+    description: Optional[str] = "SHAMIIT Bulk Payment"
 
 
 router = APIRouter()
 
-MERCHANT_ID    = os.getenv("UPI_MERCHANT_ID",    "eduSHAMIIT@ybl")
-MERCHANT_NAME  = os.getenv("UPI_MERCHANT_NAME",  "EduSHAMIIT")
+MERCHANT_ID    = os.getenv("UPI_MERCHANT_ID",    "shamiit@ybl")
+MERCHANT_NAME  = os.getenv("UPI_MERCHANT_NAME",  "SHAMIIT")
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "")
 DEFAULT_CURRENCY = "INR"
 UPI_LINK_TTL_MINS = 30   # UPI links expire in 30 minutes

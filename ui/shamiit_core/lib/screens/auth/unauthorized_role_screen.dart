@@ -27,7 +27,7 @@ class SharedUnauthorizedRoleScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final authState = ref.watch(authProvider);
     final config = ref.watch(systemConfigProvider);
-    final systemName = config?.systemName ?? 'Institute ERP';
+    final systemName = config?.systemName ?? 'SHAMIIT';
 
     final userData = authState.userData ?? {};
     final userName = userData['name']?.toString() ??

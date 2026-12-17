@@ -1067,7 +1067,7 @@ class _ProcessStaffPayoutDialogState extends ConsumerState<ProcessStaffPayoutDia
           ],
           const SizedBox(height: 6),
           Text(
-            '✓ Deducted loan amount is automatically credited to the oldest active loan (FIFO) under EduSHAMIIT Ledger.',
+            '✓ Deducted loan amount is automatically credited to the oldest active loan (FIFO) under SHAMIIT Ledger.',
             style: TextStyle(fontSize: 10, color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B), fontStyle: FontStyle.italic),
           ),
         ],

@@ -905,7 +905,7 @@ class _HRTrainingScreenState extends State<HRTrainingScreen> {
             activeTab: HRTab.training,
             title: 'Training & Learning',
             subtitle:
-                'Facilitate teacher development, professional upskilling, and compliance certifications.',
+                'Facilitate corporate staff development, professional upskilling, and compliance certifications.',
             icon: Icons.school_rounded,
             onRefresh: _loadAllData,
             isRefreshing: _isLoading,

@@ -5283,7 +5283,7 @@ class _ContactDetailsPaneState extends ConsumerState<_ContactDetailsPane> {
                         onPressed: () {
                           setDialogState(() {
                             smsCtrl.text =
-                                'Dear ${conversation.name}, reminder that the upcoming term fee invoice is available on the EduSHAMIIT portal.';
+                                'Dear ${conversation.name}, reminder that the upcoming term fee invoice is available on the SHAMIIT portal.';
                           });
                         },
                       ),

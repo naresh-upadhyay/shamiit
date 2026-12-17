@@ -1,5 +1,5 @@
 """
-Enterprise Recruitment Management API for EduSHAMIIT ERP.
+Enterprise Recruitment Management API for SHAMIIT ERP.
 End-to-End Production-Ready REST API handling Job Openings, Candidate Pipeline,
 Stage Progression, Stage Details Workspace, Upcoming Interviews, Multi-Interviewer Feedback,
 Assessments, Offer Generation, Atomic Vacancy-Checked Hiring, and Comprehensive Analytics.
@@ -1384,7 +1384,7 @@ async def create_candidate(
                     to_email=cand_email,
                     candidate_name=data.full_name,
                     job_title=job_info["job_title"],
-                    institute_name=job_info.get("institute_name") or "EduSHAMIIT",
+                    institute_name=job_info.get("institute_name") or "SHAMIIT",
                     application_reference=app_ref,
                     applied_date=applied_dt_str,
                     department=job_info.get("department"),
@@ -1783,7 +1783,7 @@ async def move_stage(
     # Candidate Stage Transition Email Dispatch
     cand_email = app.get("candidate_email")
     if cand_email and "@" in cand_email:
-        institute_name = app.get("institute_name") or "EduSHAMIIT"
+        institute_name = app.get("institute_name") or "SHAMIIT"
         email_svc = get_email_service()
         dispatch_background_email(
             email_svc.send_candidate_stage_transition_email,
@@ -1852,7 +1852,7 @@ async def reject_application(
     # Candidate Rejection Email Dispatch
     cand_email = app.get("candidate_email")
     if cand_email and "@" in cand_email:
-        institute_name = app.get("institute_name") or "EduSHAMIIT"
+        institute_name = app.get("institute_name") or "SHAMIIT"
         email_svc = get_email_service()
         dispatch_background_email(
             email_svc.send_candidate_stage_transition_email,
@@ -2084,7 +2084,7 @@ async def schedule_interview(
         SELECT a.*, c.full_name, c.email as candidate_email, c.phone as candidate_phone,
                c.qualification, c.specialization, c.experience_years, c.skills,
                c.resume_url, c.current_organization, c.current_designation,
-               j.job_title, COALESCE(s.name, 'EduSHAMIIT') as institute_name
+               j.job_title, COALESCE(s.name, 'SHAMIIT') as institute_name
         FROM public.recruitment_applications a
         JOIN public.recruitment_candidates c ON a.candidate_id = c.id
         JOIN public.recruitment_jobs j ON a.job_id = j.id
@@ -2266,7 +2266,7 @@ async def schedule_interview(
                 to_email=candidate_email,
                 candidate_name=app["full_name"],
                 job_title=app["job_title"],
-                institute_name=app.get("institute_name", "EduSHAMIIT"),
+                institute_name=app.get("institute_name", "SHAMIIT"),
                 interview_round=data.interview_round,
                 scheduled_date=date_formatted,
                 time_start=start_fmt,
@@ -2316,7 +2316,7 @@ async def schedule_interview(
                             candidate_email=candidate_email or "N/A",
                             candidate_phone=app.get("candidate_phone"),
                             job_title=app["job_title"],
-                            institute_name=app.get("institute_name", "EduSHAMIIT"),
+                            institute_name=app.get("institute_name", "SHAMIIT"),
                             interview_round=data.interview_round,
                             scheduled_date=date_formatted,
                             time_start=start_fmt,
@@ -2495,7 +2495,7 @@ async def create_assessment(
     # Candidate Invitation Email Dispatch
     cand_email = app.get("candidate_email")
     if data.send_email and cand_email and "@" in cand_email:
-        institute_name = app.get("institute_name") or "EduSHAMIIT"
+        institute_name = app.get("institute_name") or "SHAMIIT"
         email_svc = get_email_service()
         due_disp = data.assessment_date.strftime('%A, %d %B %Y') if data.assessment_date else None
 
@@ -2573,7 +2573,7 @@ async def update_assessment_result(
     # Email Candidate Outcome if requested
     cand_email = ass.get("candidate_email")
     if data.send_email and cand_email and "@" in cand_email and data.result in ['Passed', 'Failed']:
-        institute_name = ass.get("institute_name") or "EduSHAMIIT"
+        institute_name = ass.get("institute_name") or "SHAMIIT"
         email_svc = get_email_service()
 
         dispatch_background_email(
@@ -2674,7 +2674,7 @@ async def create_offer(
     # If send_immediately is true, dispatch email right now
     candidate_email = app.get("candidate_email")
     if data.send_immediately and candidate_email and "@" in candidate_email:
-        institute_name = app.get("institute_name") or "EduSHAMIIT"
+        institute_name = app.get("institute_name") or "SHAMIIT"
         email_svc = get_email_service()
 
         salary_disp = f"{offer['salary']}" if offer.get("salary") is not None else None
@@ -2740,7 +2740,7 @@ async def send_offer(
     # Dispatch Offer Notification Email
     candidate_email = offer.get("candidate_email")
     if candidate_email and "@" in candidate_email:
-        institute_name = offer.get("institute_name") or "EduSHAMIIT"
+        institute_name = offer.get("institute_name") or "SHAMIIT"
         email_svc = get_email_service()
 
         salary_disp = f"{offer['salary']}" if offer.get("salary") is not None else None
@@ -2847,7 +2847,7 @@ async def get_offer_letter_pdf(
         raise HTTPException(status_code=404, detail="Offer not found.")
     offer = offer_rows[0]
 
-    institute_name = offer.get("institute_name") or "EduSHAMIIT"
+    institute_name = offer.get("institute_name") or "SHAMIIT"
     salary_disp = f"{offer['salary']}" if offer.get("salary") is not None else None
     joining_disp = offer['joining_date'].strftime('%A, %d %B %Y') if offer.get('joining_date') else None
     expiry_disp = offer['offer_expiry_date'].strftime('%A, %d %B %Y') if offer.get('offer_expiry_date') else None
@@ -3107,7 +3107,7 @@ async def hire_candidate(
     cand_email = cand.get("email")
     if cand_email and "@" in cand_email:
         s_rows = await exec_sql("SELECT name FROM public.institutes WHERE id = %s", (institute_id,))
-        institute_name = s_rows[0]["name"] if s_rows else "EduSHAMIIT"
+        institute_name = s_rows[0]["name"] if s_rows else "SHAMIIT"
         email_svc = get_email_service()
 
         joining_date_disp = data.joining_date.strftime('%A, %d %B %Y') if data.joining_date else datetime.now().strftime('%A, %d %B %Y')
@@ -3188,7 +3188,7 @@ async def bulk_action(
                         to_email=cand_email,
                         candidate_name=app["full_name"],
                         job_title=app["job_title"],
-                        institute_name=app.get("institute_name") or "EduSHAMIIT",
+                        institute_name=app.get("institute_name") or "SHAMIIT",
                         to_stage=target_stage,
                         from_stage=app.get("current_stage"),
                         application_reference=app.get("application_reference")
@@ -3230,7 +3230,7 @@ async def bulk_action(
                         to_email=cand_email,
                         candidate_name=app["full_name"],
                         job_title=app["job_title"],
-                        institute_name=app.get("institute_name") or "EduSHAMIIT",
+                        institute_name=app.get("institute_name") or "SHAMIIT",
                         to_stage="Rejected",
                         from_stage=app.get("current_stage"),
                         application_reference=app.get("application_reference")
@@ -3898,7 +3898,7 @@ async def submit_public_application(data: PublicApplicationSubmit):
     # 9. Send Application Confirmation Email to Candidate
     cand_email = data.email.strip().lower() if data.email else None
     if cand_email and "@" in cand_email:
-        institute_name = job.get("institute_name") or "EduSHAMIIT"
+        institute_name = job.get("institute_name") or "SHAMIIT"
         applied_dt_str = datetime.now().strftime("%A, %d %B %Y at %I:%M %p")
         email_svc = get_email_service()
 

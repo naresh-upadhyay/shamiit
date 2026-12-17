@@ -688,7 +688,7 @@ class DocumentsNotifier extends StateNotifier<DocumentsState> {
         'document_ids': state.selectedDocumentIds.toList(),
       });
       final timestamp = DateTime.now().millisecondsSinceEpoch;
-      final filename = 'EduSHAMIIT_Documents_$timestamp.zip';
+      final filename = 'SHAMIIT_Documents_$timestamp.zip';
       await getDownloadHelper().downloadBytes(bytes, filename);
       state = state.copyWith(
         isLoading: false,

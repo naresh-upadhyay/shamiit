@@ -319,7 +319,7 @@ class _MqConfigPanelState extends ConsumerState<MqConfigPanel> {
       text: ch.channel == 'SMS' ? '9548450539' : '',
     );
     final bodyCtrl = TextEditingController(
-      text: 'Test ${ch.channel} message from EduSHAMIIT Message Queue.',
+      text: 'Test ${ch.channel} message from SHAMIIT Message Queue.',
     );
     final sent = await showDialog<bool>(
       context: context,

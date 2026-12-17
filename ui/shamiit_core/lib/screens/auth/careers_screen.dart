@@ -279,7 +279,7 @@ class _SharedCareersScreenState extends State<SharedCareersScreen> {
     final screenWidth = MediaQuery.of(context).size.width;
     final isDesktop = screenWidth >= 1050;
     final showDesktopNavbar = screenWidth >= 1150;
-    final name = widget.systemName ?? 'EduSHAMIIT';
+    final name = widget.systemName ?? 'SHAMIIT';
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
@@ -635,7 +635,7 @@ class _SharedCareersScreenState extends State<SharedCareersScreen> {
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 700),
             child: Text(
-              'Be a part of our mission to provide quality education and shape the future. Explore exciting career opportunities at EduSHAMIIT.',
+              'Be a part of our mission to build transformative technology and shape the future. Explore exciting career opportunities at SHAMIIT.',
               style: GoogleFonts.outfit(
                 fontSize: isDesktop ? 15 : 13,
                 color: Colors.white.withValues(alpha: 0.85),

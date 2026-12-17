@@ -332,8 +332,8 @@ async def compat_my_profile_2fa_setup(actor: dict = Depends(get_platform_user)):
 
     secret = base64.b32encode(secrets.token_bytes(20)).decode("ascii").rstrip("=")
     res = await call_sp("fn_platform_mfa_manage", "%s::UUID, %s, %s, %s::BOOLEAN", (actor["id"], "setup", secret, None))
-    account_label = f"{quote('EduSHAMIIT Platform')}:{quote(str(actor.get('email') or 'owner'))}"
-    uri = f"otpauth://totp/{account_label}?secret={secret}&issuer=EduSHAMIIT%20Platform&algorithm=SHA1&digits=6&period=30"
+    account_label = f"{quote('SHAMIIT Platform')}:{quote(str(actor.get('email') or 'owner'))}"
+    uri = f"otpauth://totp/{account_label}?secret={secret}&issuer=SHAMIIT%20Platform&algorithm=SHA1&digits=6&period=30"
     backup_codes = [secrets.token_hex(4).upper() for _ in range(8)]
     qr_code_base64 = None
     try:
@@ -1972,7 +1972,7 @@ async def compat_ai_stream(payload: dict, actor: dict = Depends(get_platform_use
             recent_msgs.append(HumanMessage(content=content))
 
     system_prompt = (
-        "You are EduSHAMIIT Cloud AI, the executive Platform Owner assistant for the multi-tenant SaaS platform.\n"
+        "You are SHAMIIT Cloud AI, the executive Platform Owner assistant for SHAMI Innovation & Technologies LLP (shamiit.com).\n"
         f"Current authenticated operator: {actor.get('full_name', 'Platform Owner')} ({actor.get('email', '')}).\n"
         "You answer conversationally, concisely, and accurately in markdown.\n"
         "- Never invent student PII or academic class/homework data (you only oversee SaaS tenant operations, subscriptions, billing, infrastructure, compliance, and platform governance).\n"
@@ -2085,7 +2085,7 @@ async def compat_users_stats(_: dict = Depends(require_platform_permission("plat
 
 @router.get("/auth/my-institute")
 async def compat_auth_my_institute(_: dict = Depends(get_platform_user)):
-    return {"success": True, "data": {"id": "", "name": "EduSHAMIIT Cloud", "status": "Active"}}
+    return {"success": True, "data": {"id": "", "name": "SHAMIIT Cloud", "status": "Active"}}
 
 
 @router.get("/auth/users")

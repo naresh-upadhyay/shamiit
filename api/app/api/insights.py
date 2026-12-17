@@ -254,7 +254,7 @@ async def chat_with_ai_assistant(payload: ChatPayload, user=Depends(require_supe
     gemini_model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash-lite")
     
     context = (
-        "You are Shami, an intelligent AI administrative assistant for the EduSHAMIIT ERP system.\n"
+        "You are Shami, an intelligent AI executive assistant for the SHAMIIT ERP system.\n"
         "Answer the user's question directly, clearly, and concisely based only on verified system state."
     )
     

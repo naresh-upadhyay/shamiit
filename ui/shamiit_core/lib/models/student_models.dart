@@ -2537,7 +2537,7 @@ class StudentMyBusData {
 
   StudentMyBusData({
     required this.assigned,
-    this.instituteName = 'EduSHAMIIT',
+    this.instituteName = 'SHAMIIT',
     this.overview,
     this.vehicleDetails,
     this.driverDetails,
@@ -2548,7 +2548,7 @@ class StudentMyBusData {
 
   factory StudentMyBusData.fromJson(Map<String, dynamic> json) => StudentMyBusData(
         assigned: _tBool(json['assigned']),
-        instituteName: (json['institute_name'] ?? 'EduSHAMIIT').toString(),
+        instituteName: (json['institute_name'] ?? 'SHAMIIT').toString(),
         overview: json['overview'] is Map<String, dynamic>
             ? StudentTransportOverview.fromJson(json['overview'])
             : null,
@@ -2595,7 +2595,7 @@ class BusPassData {
     required this.qrToken,
     this.issuedAt,
     this.expiresAt,
-    this.instituteName = 'EduSHAMIIT',
+    this.instituteName = 'SHAMIIT',
     required this.studentId,
     required this.studentName,
     this.className = '',
@@ -2617,7 +2617,7 @@ class BusPassData {
         qrToken: (json['qr_token'] ?? '').toString(),
         issuedAt: _tDate(json['issued_at']),
         expiresAt: _tDate(json['expires_at']),
-        instituteName: (json['institute_name'] ?? 'EduSHAMIIT').toString(),
+        instituteName: (json['institute_name'] ?? 'SHAMIIT').toString(),
         studentId: (json['student_id'] ?? '').toString(),
         studentName: (json['student_name'] ?? '').toString(),
         className: (json['class_name'] ?? '').toString(),

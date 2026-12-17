@@ -122,7 +122,7 @@ class _VendorContractsSubviewState extends ConsumerState<VendorContractsSubview>
               Text('Document Storage URL:', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: textMuted)),
               const SizedBox(height: 4),
               SelectableText(
-                v.agreementUrl ?? 'https://assets.edushamiit.org/contracts/Vendor_Contract.pdf',
+                v.agreementUrl ?? 'https://assets.shamiit.com/contracts/Vendor_Contract.pdf',
                 style: TextStyle(fontSize: 11.5, color: Theme.of(context).colorScheme.primary, decoration: TextDecoration.underline),
               ),
               if (v.notes != null && v.notes!.isNotEmpty) ...[

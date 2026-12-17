@@ -166,7 +166,7 @@ CREATE TABLE IF NOT EXISTS public.broadcast_settings (
     low_latency_mode boolean DEFAULT true,
     dvr_enabled boolean DEFAULT true,
     enable_chat_relay boolean DEFAULT true,
-    custom_rtmp_url character varying(500) DEFAULT 'rtmp://live.edushamiit.internal/stream'::character varying,
+    custom_rtmp_url character varying(500) DEFAULT 'rtmp://live.shamiit.internal/stream'::character varying,
     custom_stream_key character varying(255) DEFAULT 'shamiit_live_key_sec_884920'::character varying,
     metadata jsonb DEFAULT '{}'::jsonb,
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP,
@@ -2915,7 +2915,7 @@ CREATE TABLE IF NOT EXISTS public.payment_bridge_settings (
     auto_start_on_boot boolean DEFAULT true NOT NULL,
     max_local_queue_size integer DEFAULT 1000 NOT NULL,
     notification_retention_days integer DEFAULT 30 NOT NULL,
-    server_url character varying(255) DEFAULT 'https://erp.edushamiit.in/api/v1/payments'::character varying NOT NULL,
+    server_url character varying(255) DEFAULT 'https://shamiit.com/api/v1/payments'::character varying NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL
 );
@@ -2943,7 +2943,7 @@ CREATE TABLE IF NOT EXISTS public.payment_intents (
     total_amount_paise bigint NOT NULL,
     unique_paise integer DEFAULT 0 NOT NULL,
     currency character varying(10) DEFAULT 'INR'::character varying NOT NULL,
-    upi_vpa character varying(100) DEFAULT 'edushamiit@ybl'::character varying NOT NULL,
+    upi_vpa character varying(100) DEFAULT 'shamiit@ybl'::character varying NOT NULL,
     status character varying(50) DEFAULT 'PENDING'::character varying NOT NULL,
     expires_at timestamp with time zone,
     metadata jsonb DEFAULT '{}'::jsonb,
@@ -18086,7 +18086,7 @@ BEGIN
       'firmware_update_available', v_gw.firmware_update_available,
       'serial_number', COALESCE(v_gw.serial_number, 'SN-GW-2025-' || SUBSTRING(v_gw.gateway_code FROM 4)),
       'model', COALESCE(v_gw.model, 'EdgeRouter IoT X-400'),
-      'manufacturer', COALESCE(v_gw.manufacturer, 'EduSHAMIIT Embedded'),
+      'manufacturer', COALESCE(v_gw.manufacturer, 'SHAMIIT Embedded'),
       'hardware_version', COALESCE(v_gw.hardware_version, 'HW-Rev3'),
       'last_heartbeat', TO_CHAR(COALESCE(v_gw.last_heartbeat_at, NOW()), 'DD Mon YYYY, HH:MI AM')
     ),
@@ -20678,7 +20678,7 @@ BEGIN
       gw.firmware_update_available,
       COALESCE(gw.serial_number, 'SN-GW-2025-' || SUBSTRING(gw.gateway_code FROM 4)) AS serial_number,
       COALESCE(gw.model, 'EdgeRouter IoT X-400') AS model,
-      COALESCE(gw.manufacturer, 'EduSHAMIIT Embedded') AS manufacturer,
+      COALESCE(gw.manufacturer, 'SHAMIIT Embedded') AS manufacturer,
       COALESCE(gw.hardware_version, 'HW-Rev3') AS hardware_version,
       TO_CHAR(COALESCE(gw.last_heartbeat_at, NOW()), 'DD Mon YYYY, HH:MI AM') AS last_heartbeat,
       gw.created_at
@@ -24498,7 +24498,7 @@ BEGIN
                cert.xp_earned, cert.status,
                COALESCE(p.full_name, 'Student') AS student_name,
                COALESCE(c.title, 'Course') AS course_title,
-               COALESCE(s.name, 'EduSHAMIIT Institution') AS institute_name
+               COALESCE(s.name, 'SHAMIIT') AS institute_name
         FROM public.lms_certificates cert
         JOIN public.profiles p ON p.id = cert.student_id
         JOIN public.courses c ON c.id = cert.course_id
@@ -31414,7 +31414,7 @@ BEGIN
     v_mstr := COALESCE(v_pay.month_str, v_mstr);
 
     v_title := 'Salary Payslip ' || v_ps_num || ' (' || v_mstr || ') - ' || v_staff.full_name;
-    v_subj := '[' || COALESCE(v_institute_name, 'EduSHAMIIT') || '] Salary Advice ' || v_mstr || ' - ' || v_ps_num;
+    v_subj := '[' || COALESCE(v_institute_name, 'SHAMIIT') || '] Salary Advice ' || v_mstr || ' - ' || v_ps_num;
     v_body := COALESCE(NULLIF(TRIM(p_custom_message), ''),
         'Dear {{teacher_name}}, your salary payslip ' || v_ps_num || ' for ' || v_mstr ||
         ' (Net Pay: Rs. {{fee_amount}}, Status: ' || COALESCE(v_pay.payment_status, 'Processed') ||
@@ -31426,7 +31426,7 @@ BEGIN
         'due_date', v_mstr,
         'academic_year', v_mstr,
         'payslip_number', v_ps_num,
-        'institution_name', COALESCE(v_institute_name, 'EduSHAMIIT')
+        'institution_name', COALESCE(v_institute_name, 'SHAMIIT')
     );
 
     FOREACH v_ch IN ARRAY COALESCE(p_channels, ARRAY['EMAIL', 'SMS'])
@@ -39028,7 +39028,7 @@ BEGIN
     v_meeting_link := COALESCE(
         p_payload->>'meeting_link',
         p_payload->>'virtual_meeting_url',
-        'https://meet.edushamiit.com/cls/' || LOWER(v_room_code)
+        '/meet/' || LOWER(v_room_code)
     );
 
     v_new_id := gen_random_uuid();
@@ -40007,7 +40007,7 @@ BEGIN
         -- Title Block (Bottom-Right)
         INSERT INTO public.whiteboard_objects (whiteboard_id, page_id, institute_id, object_id, object_type, object_data, z_index, created_by)
         VALUES (v_wb_id, v_page_id, p_institute_id, 'eng_tblk_' || substr(gen_random_uuid()::text, 1, 8), 'rectangle',
-            jsonb_build_object('x', 650, 'y', 510, 'width', 375, 'height', 135, 'color', '#1E3A8A', 'bgColor', '#EFF6FF', 'textColor', '#1E3A8A', 'text', 'PROJECT: CAD-ENG TECHNICAL DRAWING' || E'\n' || 'SCALE: 1:25 | REV: A.02 | SHEET: 1 OF 1' || E'\n' || 'APPROVED: SENIOR DESIGN ENGINEER' || E'\n' || 'DATE: 20-NOV-2026 | EDUSHAMIIT CAD', 'bold', true, 'rounded', false, 'strokeWidth', 2), 3, p_user_id);
+            jsonb_build_object('x', 650, 'y', 510, 'width', 375, 'height', 135, 'color', '#1E3A8A', 'bgColor', '#EFF6FF', 'textColor', '#1E3A8A', 'text', 'PROJECT: CAD-ENG TECHNICAL DRAWING' || E'\n' || 'SCALE: 1:25 | REV: A.02 | SHEET: 1 OF 1' || E'\n' || 'APPROVED: SENIOR DESIGN ENGINEER' || E'\n' || 'DATE: 20-NOV-2026 | SHAMIIT CAD', 'bold', true, 'rounded', false, 'strokeWidth', 2), 3, p_user_id);
 
         -- Front Elevation Component
         INSERT INTO public.whiteboard_objects (whiteboard_id, page_id, institute_id, object_id, object_type, object_data, z_index, created_by)
@@ -40735,7 +40735,7 @@ BEGIN
         v_new_scheduled_at, v_orig.duration_minutes, v_orig.target_class,
         'scheduled', FALSE, 0, v_orig.max_participants,
         UPPER(SUBSTRING(MD5(RANDOM()::TEXT), 1, 8)),
-        'https://meet.edushamiit.com/c/' || LOWER(SUBSTRING(MD5(RANDOM()::TEXT), 1, 8)),
+        '/meet/' || LOWER(SUBSTRING(MD5(RANDOM()::TEXT), 1, 8)),
         v_orig.recording_enabled, p_user_id, NOW(), NOW()
     );
 
@@ -43185,7 +43185,7 @@ BEGIN
         'viewer_count', v_viewer_count,
         'max_participants', v_max_participants,
         'meeting_code', COALESCE(c.room_code, '10A-MATH'),
-        'meeting_link', COALESCE(c.meeting_link, 'https://meet.edushamiit.com/c/' || LOWER(COALESCE(c.room_code, 'live'))),
+        'meeting_link', COALESCE(c.meeting_link, '/meet/' || LOWER(COALESCE(c.room_code, 'live'))),
         'host_name', COALESCE(p.full_name, 'Instructor'),
         'host_role', COALESCE(p.role, 'Teacher'),
         'host_avatar', COALESCE(p.avatar_url, ''),
@@ -44893,7 +44893,7 @@ BEGIN
             COALESCE(LOWER(p_payload->>'status') = 'live', FALSE),
             COALESCE(LOWER(p_payload->>'status'), 'scheduled'),
             v_room_code,
-            'https://meet.edushamiit.com/cls/' || LOWER(v_room_code),
+            '/meet/' || LOWER(v_room_code),
             COALESCE((p_payload->>'recording_enabled')::BOOLEAN, TRUE),
             COALESCE((p_payload->>'waiting_room_enabled')::BOOLEAN, FALSE),
             COALESCE((p_payload->>'allow_student_share')::BOOLEAN, FALSE),
@@ -45345,7 +45345,7 @@ BEGIN
     'online', true, 0,
     14.2, 35.0, 36.5,
     3600, '0 days, 01:00:00 (100.0%)', 'v2.4.0',
-    'SN-GW-2025-' || v_gw_code, 'EdgeRouter IoT X-400', 'EduSHAMIIT Embedded', 'HW-Rev3',
+    'SN-GW-2025-' || v_gw_code, 'EdgeRouter IoT X-400', 'SHAMIIT Embedded', 'HW-Rev3',
     NOW(), NOW(), NOW()
   );
 
@@ -47800,7 +47800,7 @@ BEGIN
             'scheduled_time', TO_CHAR(COALESCE(v_session.scheduled_at, NOW()), 'HH12:MI AM') || ' - ' ||
                               TO_CHAR(COALESCE(v_session.scheduled_at, NOW()) + (COALESCE(v_session.duration_minutes, 45) || ' minutes')::interval, 'HH12:MI AM'),
             'duration_minutes', COALESCE(v_session.duration_minutes, 45),
-            'meeting_link', COALESCE(v_session.meeting_link, 'https://meet.edushamiit.com/cls/' || LOWER(v_session.room_code)),
+            'meeting_link', COALESCE(v_session.meeting_link, '/meet/' || LOWER(v_session.room_code)),
             'host_name', COALESCE(v_teacher.full_name, 'R. Kumar (Teacher)'),
             'host_role', COALESCE(v_teacher.role, 'Teacher')
         )

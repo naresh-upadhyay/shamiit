@@ -483,7 +483,7 @@ class _LmsCompletionCertificatesTabState extends State<LmsCompletionCertificates
                       initialValue: templates.any((t) => t['id'].toString() == selTemplate) ? selTemplate : null,
                       allowClear: true,
                       decoration: const InputDecoration(labelText: 'ERP Certificate Template (Optional)', border: OutlineInputBorder()),
-                      items: [const DropdownMenuItem(value: null, child: Text('Default EduSHAMIIT Certificate')), ...templates.map((t) => DropdownMenuItem(value: t['id'].toString(), child: Text(t['name'].toString())))],
+                      items: [const DropdownMenuItem(value: null, child: Text('Default SHAMIIT Certificate')), ...templates.map((t) => DropdownMenuItem(value: t['id'].toString(), child: Text(t['name'].toString())))],
                       onChanged: (v) => setSt(() => selTemplate = v),
                     ),
                 ],

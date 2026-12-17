@@ -7806,7 +7806,7 @@ async def create_import_export_schedule(payload: Dict[str, Any], current_user: d
         recurrence = payload.get("recurrence", "Daily")
         cron = payload.get("cron", "0 0 * * *")
         destination = payload.get("destination", "Storage & Email")
-        recipient = payload.get("recipient", "admin@edushamiit.edu")
+        recipient = payload.get("recipient", "admin@shamiit.com")
 
         await exec_sql(
             """

@@ -542,7 +542,7 @@ class BroadcastSettingsData {
       dvrEnabled: json['dvrEnabled'] as bool? ?? true,
       enableChatRelay: json['enableChatRelay'] as bool? ?? true,
       customRtmpUrl: json['customRtmpUrl'] as String? ??
-          'rtmp://live.edushamiit.internal/stream',
+          'rtmp://live.shamiit.internal/stream',
       customStreamKey: json['customStreamKey'] as String? ?? '',
     );
   }

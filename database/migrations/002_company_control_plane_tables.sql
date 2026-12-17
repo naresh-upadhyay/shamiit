@@ -1942,9 +1942,9 @@ CREATE TABLE public.system_configurations (
     advanced_settings jsonb DEFAULT '{}'::jsonb NOT NULL,
     created_at timestamp with time zone DEFAULT timezone('utc'::text, now()) NOT NULL,
     updated_at timestamp with time zone DEFAULT timezone('utc'::text, now()) NOT NULL,
-    contact_email text DEFAULT 'support@instituteerp.com'::text NOT NULL,
+    contact_email text DEFAULT 'support@shamiit.com'::text NOT NULL,
     contact_phone text DEFAULT '+91 98765 43210'::text NOT NULL,
-    contact_address text DEFAULT 'Institute ERP Solutions Pvt. Ltd., Plot No. 123, Tech Park, Sector 62, Noida, Uttar Pradesh - 201309, India'::text NOT NULL,
+    contact_address text DEFAULT 'SHAMI Innovation & Technologies LLP, Plot No. 123, Tech Park, Sector 62, Noida, Uttar Pradesh - 201309, India'::text NOT NULL,
     live_chat_info text DEFAULT 'Available in the application'::text NOT NULL,
     created_by uuid,
     updated_by uuid

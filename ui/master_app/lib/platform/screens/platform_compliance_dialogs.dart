@@ -1281,7 +1281,7 @@ Future<bool> showGrievanceOfficerDialog(
 ) async {
   final nameCtrl = TextEditingController(text: '${current['officer_name'] ?? ''}');
   final desigCtrl = TextEditingController(text: '${current['designation'] ?? 'Group Data Protection & Grievance Officer'}');
-  final emailCtrl = TextEditingController(text: '${current['email'] ?? 'dpo@edushamiit.in'}');
+  final emailCtrl = TextEditingController(text: '${current['email'] ?? 'dpo@shamiit.com'}');
   final phoneCtrl = TextEditingController(text: '${current['phone'] ?? ''}');
   final addrCtrl = TextEditingController(text: '${current['office_address'] ?? ''}');
   final breachHrsCtrl = TextEditingController(text: '${current['breach_sla_hours'] ?? 72}');

@@ -15,7 +15,7 @@ class IoTController:
             try:
                 broker_host = os.getenv("MQTT_BROKER_HOST", "localhost")
                 broker_port = int(os.getenv("MQTT_BROKER_PORT", "1883"))
-                self._mqtt = mqtt.Client(client_id="edushamiit-python")
+                self._mqtt = mqtt.Client(client_id="shamiit-python")
                 self._mqtt.on_message = self._on_status_update
                 self._mqtt.connect(broker_host, broker_port)
                 self._mqtt.subscribe("institute/+/status")

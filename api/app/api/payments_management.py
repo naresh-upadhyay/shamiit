@@ -844,7 +844,7 @@ def generate_fee_invoice_email_html(
     fmt_rem = f"{remaining_advance:,.2f}"
 
     encoded_tn = urllib.parse.quote(f"Fee-{invoice_number}")
-    upi_intent_url = f"upi://pay?pa={upi_vpa}&pn=EduSHAMIIT&am={net_payable:.2f}&cu=INR&tn={encoded_tn}"
+    upi_intent_url = f"upi://pay?pa={upi_vpa}&pn=SHAMIIT&am={net_payable:.2f}&cu=INR&tn={encoded_tn}"
     qr_code_url = f"https://api.qrserver.com/v1/create-qr-code/?size=180x180&data={urllib.parse.quote(upi_intent_url)}"
 
     # Settlement card
@@ -1102,7 +1102,7 @@ async def _background_dispatch_fee_invoice_emails(
     """Background asynchronous dispatcher routing parent invoice notifications into Message Queue."""
     try:
         sch_rows = await exec_sql("SELECT name FROM public.institutes WHERE id = %s::UUID;", (institute_id,))
-        institute_name = sch_rows[0]["name"] if sch_rows else "EduSHAMIIT Global Academy"
+        institute_name = sch_rows[0]["name"] if sch_rows else "SHAMIIT"
         target_channels = [c.upper() for c in (channels or ["EMAIL", "SMS"])]
 
         queued_total = 0
@@ -2486,7 +2486,7 @@ async def _dispatch_salary_payslip_emails(payslips: list, institute_id: str, cha
     try:
         target_channels = [c.upper() for c in (channels or ["EMAIL", "SMS"])]
         queued_total = 0
-        org_name = "SHAMIIT Innovation & Technologies LLP"
+        org_name = "SHAMI Innovation & Technologies LLP"
         try:
             cfg_rows = await exec_sql("SELECT company_name, system_title FROM public.system_config WHERE id = 'global' LIMIT 1;")
             if cfg_rows:
@@ -3482,7 +3482,7 @@ async def simulate_bridge_payment_notification(
             %s::UUID, %s::UUID, NULL, %s, NULL, %s, %s
         ) AS result;
         """,
-        (institute_id, iid, utr, payload.source_app or "Payment Bridge", "EduSHAMIIT Payment Bridge"),
+        (institute_id, iid, utr, payload.source_app or "Payment Bridge", "SHAMIIT Payment Bridge"),
     )
     res = (sp_rows[0].get("result") if sp_rows else None) or {}
     if not res.get("success"):
@@ -3534,7 +3534,7 @@ async def get_institution_payment_configuration(
         "online_collection_enabled": True,
         "base_currency": "INR",
         "default_payment_method": "UPI",
-        "institution_display_name": "EduSHAMIIT Institution",
+        "institution_display_name": "SHAMIIT",
         "payment_description": "Institute tuition and academic fee collection",
         "reference_prefix": "EDU",
         "receipt_prefix": "REC-2026-",
@@ -3920,7 +3920,7 @@ async def test_payment_bridge_connection(
             "success": True,
             "connected": False,
             "status": "NO_DEVICE",
-            "message": "No registered terminal found for this institution. Please register an Android terminal running EduSHAMIIT Payment Bridge."
+            "message": "No registered terminal found for this organization. Please register an Android terminal running SHAMIIT Payment Bridge."
         }
     dev = dev_rows[0]
     return {
@@ -4341,10 +4341,10 @@ async def get_public_fee_invoice(token: str):
 
     if upi_rows:
         upi_vpa = upi_rows[0]["vpa"]
-        beneficiary = upi_rows[0]["beneficiary_name"] or inv.get("institute_name") or "EduSHAMIIT"
+        beneficiary = upi_rows[0]["beneficiary_name"] or inv.get("institute_name") or "SHAMIIT"
     else:
-        upi_vpa = "edushamiit@ybl"
-        beneficiary = inv.get("institute_name") or "EduSHAMIIT Academy"
+        upi_vpa = "shamiit@ybl"
+        beneficiary = inv.get("institute_name") or "SHAMIIT"
 
     return {
         "success": True,
@@ -4409,8 +4409,8 @@ async def create_public_payment_intent(token: str):
         WHERE institute_id = %s::UUID AND is_active = true 
         ORDER BY is_default DESC, created_at ASC LIMIT 1;
     """, (institute_id,))
-    vpa = upi_rows[0]["vpa"] if upi_rows else "edushamiit@ybl"
-    beneficiary = upi_rows[0]["beneficiary_name"] if upi_rows else (inv.get("institute_name") or "EduSHAMIIT")
+    vpa = upi_rows[0]["vpa"] if upi_rows else "shamiit@ybl"
+    beneficiary = upi_rows[0]["beneficiary_name"] if upi_rows else (inv.get("institute_name") or "SHAMIIT")
 
     if existing_intent:
         ei = existing_intent[0]
@@ -4733,7 +4733,7 @@ async def get_public_fee_receipt_printable(token: str):
     method = rec.get("payment_method") or "Online UPI"
     tx_ref = rec.get("transaction_reference") or "VERIFIED-DIRECT"
     pdate = rec.get("payment_date") or datetime.now().date()
-    institute_name = inv.get("institute_name") or "EduSHAMIIT Global Academy"
+    institute_name = inv.get("institute_name") or "SHAMIIT"
 
     html = f"""<!DOCTYPE html>
 <html>
@@ -4779,7 +4779,7 @@ async def get_public_fee_receipt_printable(token: str):
             &#x2714; STATUS: CLEARED / AUDIT VERIFIED
         </div>
         <div class="ftr">
-            This is a digitally generated electronic receipt verified by EduSHAMIIT ERP.
+            This is a digitally generated electronic receipt verified by SHAMIIT ERP.
         </div>
         <div class="no-print" style="margin-top: 20px; text-align: center;">
             <button onclick="window.print()" style="background: #2563eb; color: white; border: none; padding: 10px 24px; font-weight: 700; font-size: 13px; border-radius: 8px; cursor: pointer;">
@@ -4827,7 +4827,7 @@ async def public_parent_payment_page(token: str):
     bal = float(inv.get("balance_amount") or 0.0)
     gross = float(inv.get("total_billed") or 0.0)
     paid = float(inv.get("paid_amount") or 0.0)
-    institute_name = inv.get("institute_name") or "EduSHAMIIT Global Academy"
+    institute_name = inv.get("institute_name") or "SHAMIIT"
 
     paid_view = f"""
     <div class="qr-section settled">
@@ -5278,7 +5278,7 @@ async def public_parent_payment_page(token: str):
 
         <div class="trust-footer">
             256-Bit Bank-Grade SSL &bull; Direct Institute Settlement &bull; Zero Gateway Surcharge<br>
-            Powered by EduSHAMIIT Multi-Tenant Automated Campus ERP
+            Powered by SHAMI Innovation & Technologies LLP (SHAMIIT)
         </div>
     </div>
 

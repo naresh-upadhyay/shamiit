@@ -186,7 +186,7 @@ class UpdateSettingsRequest(BaseModel):
     lowLatency: bool = Field(default=True)
     dvrEnabled: bool = Field(default=True)
     chatRelay: bool = Field(default=True)
-    customRtmpUrl: str = Field(default="rtmp://live.edushamiit.internal/stream")
+    customRtmpUrl: str = Field(default="rtmp://live.shamiit.internal/stream")
 
 
 # =============================================================================

@@ -298,7 +298,7 @@ class IoTScheduleRequest(BaseModel):
 class PaymentRequest(BaseModel):
     fee_id: str
     amount: float
-    description: Optional[str] = "EduSHAMIIT Fee Payment"
+    description: Optional[str] = "SHAMIIT Payment"
 
 
 class PaymentResponse(BaseModel):

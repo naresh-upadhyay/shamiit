@@ -1,5 +1,5 @@
 """
-Enterprise HR Management - Policies & Documents API for EduSHAMIIT ERP.
+Enterprise HR Management - Policies & Documents API for SHAMIIT ERP.
 Provides full end-to-end capabilities:
 1. Dynamic Document & Policy Categories
 2. Policy Management & Version Control
@@ -2086,7 +2086,7 @@ def _ensure_valid_pdf_file(disk_path: str, doc_name: str, version: str = "v1.0",
             fontName='Helvetica'
         )
 
-        story.append(Paragraph("EDUSHAMIIT INSTITUTIONAL REPOSITORY", sub_style))
+        story.append(Paragraph("SHAMIIT CORPORATE GOVERNANCE REPOSITORY", sub_style))
         story.append(Spacer(1, 6))
         story.append(Paragraph(doc_name, title_style))
         story.append(Spacer(1, 4))
@@ -2134,7 +2134,7 @@ def _ensure_valid_pdf_file(disk_path: str, doc_name: str, version: str = "v1.0",
             [Paragraph("<b>Digital Verification & Compliance Stamp</b><br/>"
                        f"Asset ID: {os.path.basename(disk_path)}<br/>"
                        "Status: Cryptographically Signed & Verified<br/>"
-                       "Authority: EduSHAMIIT Enterprise HR Gateway", sub_style)]
+                       "Authority: SHAMIIT Enterprise HR Gateway", sub_style)]
         ]
         vt = Table(verif_data, colWidths=[500])
         vt.setStyle(TableStyle([
@@ -2733,7 +2733,7 @@ async def request_acknowledgement(
     created_count = 0
     emails_dispatched = 0
 
-    institute_name = "EduSHAMIIT International Institute"
+    institute_name = "SHAMIIT"
     if payload.send_email:
         try:
             institute_res = await exec_sql("SELECT name FROM public.institutes WHERE id = %s;", (institute_id,))
@@ -2990,7 +2990,7 @@ async def remind_user_acknowledgement(
     if recipient_email and "@" in recipient_email:
         try:
             institute_res = await exec_sql("SELECT name FROM public.institutes WHERE id = %s;", (institute_id,))
-            institute_name = institute_res[0]["name"] if institute_res else "EduSHAMIIT International Institute"
+            institute_name = institute_res[0]["name"] if institute_res else "SHAMIIT"
             email_svc = get_email_service()
             email_sent = email_svc.send_policy_acknowledgement_reminder_email(
                 to_email=recipient_email,
@@ -3057,7 +3057,7 @@ async def remind_all_policy_acknowledgements(
     if not pending_acks:
         return {"success": True, "message": "No pending sign-offs for this policy.", "reminded_count": 0, "emails_sent": 0}
 
-    institute_name = "EduSHAMIIT International Institute"
+    institute_name = "SHAMIIT"
     try:
         institute_res = await exec_sql("SELECT name FROM public.institutes WHERE id = %s;", (institute_id,))
         if institute_res and institute_res[0].get("name"):
@@ -3514,7 +3514,7 @@ def _generate_policy_pdf(policy: dict, disk_path: str) -> None:
         rev_date = str(policy.get("review_date") or "Annual")
         desc = policy.get("description") or policy.get("policy_description") or "This institutional policy governs compliance, code of conduct, and standard operating procedures across all educational and administrative operations."
 
-        story.append(Paragraph("EDUSHAMIIT ERP · INSTITUTIONAL GOVERNANCE & COMPLIANCE", sub_style))
+        story.append(Paragraph("SHAMIIT ERP · CORPORATE GOVERNANCE & COMPLIANCE", sub_style))
         story.append(Spacer(1, 6))
         story.append(Paragraph(title, title_style))
         story.append(Spacer(1, 4))
@@ -3553,7 +3553,7 @@ def _generate_policy_pdf(policy: dict, disk_path: str) -> None:
         story.append(Spacer(1, 20))
 
         story.append(HRFlowable(width="100%", thickness=0.5, color=colors.HexColor('#E2E8F0'), spaceAfter=12))
-        story.append(Paragraph(f"Authorized Institutional Document · Generated on {datetime.now().strftime('%d %b %Y %H:%M')} · EduSHAMIIT ERP", sub_style))
+        story.append(Paragraph(f"Authorized Corporate Document · Generated on {datetime.now().strftime('%d %b %Y %H:%M')} · SHAMIIT ERP", sub_style))
 
         doc.build(story)
     except Exception as e:
@@ -3613,7 +3613,7 @@ def _generate_template_pdf(template: dict, disk_path: str) -> None:
         desc = template.get("description") or ""
         content_html = template.get("content_html") or ""
 
-        story.append(Paragraph("EDUSHAMIIT ERP · INSTITUTIONAL LETTER & HR TEMPLATES", sub_style))
+        story.append(Paragraph("SHAMIIT ERP · CORPORATE LETTER & HR TEMPLATES", sub_style))
         story.append(Spacer(1, 6))
         story.append(Paragraph(name, title_style))
         story.append(Spacer(1, 4))
@@ -3699,7 +3699,7 @@ def _generate_template_pdf(template: dict, disk_path: str) -> None:
 
         story.append(Spacer(1, 20))
         story.append(HRFlowable(width="100%", thickness=0.5, color=colors.HexColor('#E2E8F0'), spaceAfter=12))
-        story.append(Paragraph(f"Official Institutional HR Document Template · Generated on {datetime.now().strftime('%d %b %Y %H:%M')} · EduSHAMIIT ERP", sub_style))
+        story.append(Paragraph(f"Official HR Document Template · Generated on {datetime.now().strftime('%d %b %Y %H:%M')} · SHAMIIT ERP", sub_style))
 
         doc.build(story)
     except Exception as e:

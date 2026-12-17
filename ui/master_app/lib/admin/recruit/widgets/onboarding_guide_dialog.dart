@@ -280,7 +280,7 @@ class _OnboardingGuideDialogState extends State<OnboardingGuideDialog> with Sing
         'summary': 'Digital workspace allocation: institutional email, biometric registration, and hardware handover.',
         'sla': 'Day 1 to Day 2',
         'key_actions': [
-          'Provision official institutional email address (@edushamiit.com).',
+          'Provision official corporate email address (@shamiit.com).',
           'Configure ERP system login, role-based access controls (RBAC), and LMS accounts.',
           'Register fingerprint/facial biometric profile for daily attendance tracking.',
           'Allocate laptop/workstation and sign digital asset handover agreement.',

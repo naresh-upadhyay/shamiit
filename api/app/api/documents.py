@@ -965,7 +965,7 @@ async def resolve_document_user_and_access(
                     "institute_id": doc_institute_id
                 }
                 return (guest_user, doc, is_ed, "editor" if is_ed else "viewer", "")
-        return (None, doc, False, "unauthorized", "You must sign in to your EduSHAMIIT institute account to view or edit this document.")
+        return (None, doc, False, "unauthorized", "You must sign in to your SHAMIIT account to view or edit this document.")
 
     from app.middleware.auth import is_cross_institution_caller
     user_institute_id = str(user.get("effective_institute_id") or user.get("institute_id") or "")
@@ -975,7 +975,7 @@ async def resolve_document_user_and_access(
     # Multi-tenant institute isolation
     if not is_cross_inst:
         if doc_institute_id and user_institute_id and doc_institute_id != user_institute_id:
-            return (user, doc, False, "forbidden_institute", "This document belongs to another educational institution. Cross-institute access is prohibited under EduSHAMIIT Data Isolation protocols.")
+            return (user, doc, False, "forbidden_institute", "This document belongs to another organization. Cross-organization access is prohibited under SHAMIIT Data Isolation protocols.")
 
     target_institute = doc_institute_id or user_institute_id
     acc_res = await exec_sql(
@@ -2201,7 +2201,7 @@ async def bulk_download_zip(
                 zip_file.writestr(f"{d['title']}.txt", content.encode("utf-8"))
 
     zip_buffer.seek(0)
-    zip_name = f"EduSHAMIIT_Documents_{datetime.now().strftime('%Y%m%d_%H%M%S')}.zip"
+    zip_name = f"SHAMIIT_Documents_{datetime.now().strftime('%Y%m%d_%H%M%S')}.zip"
     return StreamingResponse(
         zip_buffer,
         media_type="application/zip",

@@ -1060,7 +1060,7 @@ async def associate_candidate(
     sp_rows = await exec_sql(
         """
         SELECT public.fn_settle_payment_intent_from_bridge(
-            %s::UUID, %s::UUID, %s::BIGINT, %s, %s, %s, 'EduSHAMIIT Payment Bridge'
+            %s::UUID, %s::UUID, %s::BIGINT, %s, %s, %s, 'SHAMIIT Payment Bridge'
         ) AS result;
         """,
         (institute_id, intent_id, amount_paise, utr_val, receipt_num, source_app),
@@ -2206,7 +2206,7 @@ async def verify_transaction_with_bank_evidence(
             """
             SELECT public.fn_collect_student_fee_payment(
                 %s::UUID, %s::UUID, %s::UUID, %s::NUMERIC, 'UPI', %s,
-                'Reconciled authoritative UPI receipt via EduSHAMIIT Payment Bridge',
+                'Reconciled authoritative UPI receipt via SHAMIIT Payment Bridge',
                 NULL, 'Bank Reconciliation Engine', 'Automated Gateway'
             );
             """,
@@ -2285,7 +2285,7 @@ async def get_settings(request: Request):
             "retry_interval_seconds": 60,
             "duplicate_detection_window_minutes": 5,
             "auto_start_on_boot": True,
-            "server_url": "https://erp.edushamiit.in/api/v1/payments",
+            "server_url": "https://shamiit.com/api/v1/payments",
         }
     return serialize_rows(rows)[0]
 
@@ -2336,7 +2336,7 @@ async def update_settings(req: SettingsUpdateRequest, request: Request):
                 req.retry_interval_seconds or 60,
                 req.duplicate_detection_window_minutes or 5,
                 req.auto_start_on_boot if req.auto_start_on_boot is not None else True,
-                req.server_url or "https://erp.edushamiit.in/api/v1/payments",
+                req.server_url or "https://shamiit.com/api/v1/payments",
             ),
             fetch=False,
         )
@@ -2632,7 +2632,7 @@ async def trigger_sync(request: Request):
 async def test_sync_connectivity():
     return {
         "status": "SUCCESS",
-        "message": "Connection to EduSHAMIIT Payment Bridge backend verified",
+        "message": "Connection to SHAMIIT Payment Bridge backend verified",
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 

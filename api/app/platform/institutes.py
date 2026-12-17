@@ -478,7 +478,7 @@ async def register_institute_and_invite(
         if initial_pw:
             email_html = (
                 f"<p>Hello {body.admin_name},</p>"
-                f"<p>Your partner organization <strong>{body.name}</strong> has been provisioned on EduSHAMIIT.</p>"
+                f"<p>Your partner organization <strong>{body.name}</strong> has been provisioned on SHAMIIT Cloud.</p>"
                 f"<p>You can sign in immediately using the initial password configured during onboarding:</p>"
                 f"<ul>"
                 f"<li><strong>Portal URL:</strong> <a href='{portal_login_url}'>{portal_login_url}</a></li>"
@@ -490,13 +490,13 @@ async def register_institute_and_invite(
         else:
             email_html = (
                 f"<p>Hello {body.admin_name},</p>"
-                f"<p>Your partner organization <strong>{body.name}</strong> has been registered on EduSHAMIIT.</p>"
+                f"<p>Your partner organization <strong>{body.name}</strong> has been registered on SHAMIIT Cloud.</p>"
                 f"<p>Portal URL: <a href='{portal_login_url}'>{portal_login_url}</a></p>"
                 f"<p>Use activation token <code>{raw_token}</code> on the Account Activation screen (expires in 72 hours) to set your password.</p>"
             )
         email_svc.send_email(
             to_email=body.admin_email.strip().lower(),
-            subject=f"Welcome to EduSHAMIIT Partner Portal — {body.name}",
+            subject=f"Welcome to SHAMIIT Partner Portal — {body.name}",
             html_content=email_html,
         )
     except Exception:
@@ -704,7 +704,7 @@ async def issue_or_resend_institute_admin_invite(
         email_svc = get_email_service()
         email_svc.send_email(
             to_email=body.email.strip().lower(),
-            subject=f"Activate your EduSHAMIIT Admin Account — {res.get('institute_name')}",
+            subject=f"Activate your SHAMIIT Admin Account — {res.get('institute_name')}",
             html_content=(
                 f"<p>Hello {body.full_name},</p>"
                 f"<p>You have been invited as an administrator for <strong>{res.get('institute_name')}</strong>.</p>"

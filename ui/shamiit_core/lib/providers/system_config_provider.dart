@@ -160,7 +160,7 @@ class SystemConfig {
     }
 
     return SystemConfig(
-      systemName: json['system_name'] ?? 'Institute ERP',
+      systemName: json['system_name'] ?? 'SHAMIIT Cloud',
       systemTitle: json['system_title'] ?? 'Next Generation Institute Management',
       systemLogo: json['system_logo'],
       favicon: json['favicon'],

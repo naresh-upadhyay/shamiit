@@ -383,7 +383,7 @@ def generate_offer_letter_pdf(
     story.append(Spacer(1, 14))
     story.append(HRFlowable(width="100%", thickness=0.5, color=colors.HexColor("#E2E8F0"), spaceAfter=6))
     story.append(Paragraph(
-        f"Official Document Generated via EduSHAMIIT ERP System • Document ID: {ref_disp} • Confirmed by HR Directorate",
+        f"Official Document Generated via SHAMIIT ERP System • Document ID: {ref_disp} • Confirmed by HR Directorate",
         footer_style
     ))
 

@@ -268,8 +268,8 @@ class RecurringScheduleRequest(BaseModel):
 
 class ChannelTestRequest(BaseModel):
     recipient: Optional[str] = None
-    subject: Optional[str] = "EduSHAMIIT Message Queue Test"
-    message_body: Optional[str] = "Test message from EduSHAMIIT Message Queue."
+    subject: Optional[str] = "SHAMIIT Message Queue Test"
+    message_body: Optional[str] = "Test message from SHAMIIT Message Queue."
     send_real_message: bool = False
 
 
@@ -564,7 +564,7 @@ async def test_channel_connection(
             msg = vres.get("message") or "SIM check completed."
     elif ch == "IN_APP":
         ok = True
-        msg = "EduSHAMIIT In-App Notification Engine is online."
+        msg = "SHAMIIT In-App Notification Engine is online."
     else:
         ok = bool(cfg.get("is_configured"))
         msg = "Provider configured and ready." if ok else f"{ch} provider credentials are not configured."
@@ -596,7 +596,7 @@ async def test_channel_connection(
                     "message_type": "DEFAULT",
                     "message_title": req.subject or f"Test {ch} Message",
                     "email_subject": req.subject or f"Test {ch} Message",
-                    "message_body": req.message_body or f"Test {ch} delivery from EduSHAMIIT Message Queue.",
+                    "message_body": req.message_body or f"Test {ch} delivery from SHAMIIT Message Queue.",
                     "priority": "HIGH",
                     "schedule_mode": "INSTANT",
                     "source_module": "CHANNEL_TEST",

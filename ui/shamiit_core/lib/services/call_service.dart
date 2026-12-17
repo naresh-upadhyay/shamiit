@@ -594,7 +594,7 @@ class CallService {
       incomingCall.value = IncomingCallInfo(
         sessionId: sessionId,
         callerId: payload['caller_id'] as String,
-        callerName: payload['caller_name'] as String? ?? 'EduSHAMIIT User',
+        callerName: payload['caller_name'] as String? ?? 'SHAMIIT User',
         callerAvatarUrl: payload['caller_avatar'] as String?,
         callType: callType,
         channelName: channelName,
@@ -955,7 +955,7 @@ class CallService {
         if (map['full_name'] != null) return map['full_name'].toString();
       } catch (_) {}
     }
-    return 'EduSHAMIIT User';
+    return 'SHAMIIT User';
   }
 
   Future<String?> _getCurrentUserAvatar() async {

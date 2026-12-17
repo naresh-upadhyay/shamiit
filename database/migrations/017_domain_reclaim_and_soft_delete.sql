@@ -277,7 +277,7 @@ BEGIN
               AND LOWER(COALESCE(s.subscription_status, 'active')) NOT IN ('terminated', 'cancelled', 'archived')
         ) END,
         'suggested_code', v_code_sug,
-        'suggested_domain', v_slug || '.edushamiit.in'
+        'suggested_domain', v_slug || '.shamiit.com'
     );
 END;
 $$;

@@ -152,7 +152,7 @@ class _SharedHelpCenterScreenState extends State<SharedHelpCenterScreen> {
   Widget build(BuildContext context) {
     final screenWidth = MediaQuery.of(context).size.width;
     final isDesktop = screenWidth >= 950;
-    final name = widget.systemName ?? 'Institute ERP';
+    final name = widget.systemName ?? 'SHAMIIT';
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),

@@ -223,7 +223,7 @@ class _OfferLetterPreviewDialogState extends State<OfferLetterPreviewDialog> {
 
     final buffer = StringBuffer();
     buffer.writeln('====================================================');
-    buffer.writeln('           EDUSHAMIIT ACADEMY OF EXCELLENCE         ');
+    buffer.writeln('       SHAMI INNOVATION & TECHNOLOGIES LLP (SHAMIIT)     ');
     buffer.writeln('              LETTER OF EMPLOYMENT OFFER            ');
     buffer.writeln('====================================================\n');
     buffer
@@ -234,7 +234,7 @@ class _OfferLetterPreviewDialogState extends State<OfferLetterPreviewDialog> {
     buffer.writeln('Email: ${widget.candidateEmail}\n');
     buffer.writeln('Dear ${widget.candidateName},\n');
     buffer.writeln(
-        'We are pleased to offer you the position of ${off['job_title'] ?? 'Staff Member'} at EduSHAMIIT.');
+        'We are pleased to offer you the position of ${off['job_title'] ?? 'Staff Member'} at SHAMIIT.');
     buffer.writeln('Terms of Employment:');
     buffer.writeln(' - Position: ${off['job_title'] ?? 'Staff Member'}');
     buffer.writeln(
@@ -250,7 +250,7 @@ class _OfferLetterPreviewDialogState extends State<OfferLetterPreviewDialog> {
     if (off['offer_expiry_date'] != null)
       buffer.writeln(' - Offer Validity: ${off['offer_expiry_date']}');
     buffer.writeln('\nAuthorized Signatory');
-    buffer.writeln('EduSHAMIIT Human Resources Directorate');
+    buffer.writeln('SHAMIIT Human Resources Directorate');
 
     Clipboard.setData(ClipboardData(text: buffer.toString()));
     ScaffoldMessenger.of(context).showSnackBar(
@@ -496,7 +496,7 @@ class _OfferLetterPreviewDialogState extends State<OfferLetterPreviewDialog> {
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        'Following your successful evaluations and discussions throughout our recruitment process, we are exceptionally delighted to extend this formal offer of employment for the position of ${off['job_title'] ?? "Staff Member"} at EduSHAMIIT.',
+                        'Following your successful evaluations and discussions throughout our recruitment process, we are exceptionally delighted to extend this formal offer of employment for the position of ${off['job_title'] ?? "Staff Member"} at SHAMIIT.',
                         style: const TextStyle(fontSize: 12, height: 1.5),
                       ),
                       const SizedBox(height: 16),

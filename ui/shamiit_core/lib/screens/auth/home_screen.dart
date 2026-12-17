@@ -73,7 +73,7 @@ class _SharedHomeScreenState extends State<SharedHomeScreen> {
     final screenWidth = MediaQuery.of(context).size.width;
     final isDesktop = screenWidth >= 900;
     final showDesktopNavbar = screenWidth >= 1150;
-    final name = widget.systemName ?? 'Institute ERP';
+    final name = widget.systemName ?? 'SHAMIIT';
 
     return Scaffold(
       backgroundColor: Colors.white,

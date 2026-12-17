@@ -95,7 +95,7 @@ def render_whiteboard_pdf(
     pagesize = landscape(A4) if orientation == "landscape" else portrait(A4)
     pw, ph = pagesize
     c = rl_canvas.Canvas(buf, pagesize=pagesize)
-    c.setTitle(wb_data.get("title", "EduSHAMIIT Whiteboard"))
+    c.setTitle(wb_data.get("title", "SHAMIIT Whiteboard"))
 
     pages = wb_data.get("pages") or []
     if page_ids:

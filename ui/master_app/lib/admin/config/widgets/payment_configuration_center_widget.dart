@@ -1375,7 +1375,7 @@ class _PaymentConfigurationCenterWidgetState
     final cleanVpa = vpa.trim().isNotEmpty ? vpa.trim() : 'institute@upi';
     final cleanBeneficiary = beneficiary.trim().isNotEmpty
         ? beneficiary.trim()
-        : 'EduSHAMIIT Institution';
+        : 'SHAMIIT';
     final sampleUri =
         'upi://pay?pa=$cleanVpa&pn=${Uri.encodeComponent(cleanBeneficiary)}&cu=INR&tn=Institutional%20Fee%20QR';
     showDialog(
@@ -1997,7 +1997,7 @@ class _PaymentConfigurationCenterWidgetState
         if (devList.isEmpty)
           _buildEmptyState(
             'No Payment Bridge Devices Registered',
-            'Log into EduSHAMIIT Payment Bridge from your Android device or Web terminal. The device ID will automatically register here.',
+            'Log into SHAMIIT Payment Bridge from your Android device or Web terminal. The device ID will automatically register here.',
             isDark,
           )
         else
@@ -2260,7 +2260,7 @@ class _PaymentConfigurationCenterWidgetState
           isDark,
           title: 'Financial Security & Compliance Architecture',
           subtitle:
-              'EduSHAMIIT Payment Bridge follows strict non-authoritative banking rules.',
+              'SHAMIIT Payment Bridge follows strict non-authoritative banking rules.',
           child: Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(

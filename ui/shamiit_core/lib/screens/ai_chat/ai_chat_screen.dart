@@ -1755,8 +1755,8 @@ class _AiChatScreenState extends ConsumerState<AiChatScreen>
                         Text(
                           widget.launchedFrom == 'platform' ||
                                   ApiService.isPlatformMode
-                              ? "I'm your EduSHAMIIT Cloud AI Copilot. I can help you with SaaS telemetry, billing insights, compliance, and operations."
-                              : "I'm your EduSHAMIIT AI Assistant. I can help you with reports, queries, student information and more.",
+                              ? "I'm your SHAMIIT Cloud AI Copilot. I can help you with SaaS telemetry, billing insights, compliance, and operations."
+                              : "I'm your SHAMIIT AI Assistant. I can help you with reports, queries, operations and more.",
                           style: TextStyle(
                               fontSize: 11.5, color: _textMuted, height: 1.4),
                         ),
@@ -2561,7 +2561,7 @@ class _AiChatScreenState extends ConsumerState<AiChatScreen>
           const Icon(Icons.chat_bubble_outline_rounded,
               size: 48, color: _primaryBlue),
           const SizedBox(height: 12),
-          Text('Welcome to EduSHAMIIT AI',
+          Text('Welcome to SHAMIIT AI',
               style: TextStyle(
                   fontSize: 16,
                   fontWeight: FontWeight.bold,

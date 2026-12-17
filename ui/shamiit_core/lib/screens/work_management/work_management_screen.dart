@@ -407,12 +407,12 @@ class _WorkManagementScreenState extends ConsumerState<WorkManagementScreen> {
           '${item.itemNumber},$safeTitle,${item.workType},${item.status},${item.priority},$safeCategory,${item.storyPoints},${item.estimatedHours},${item.progressPercentage}%,$due');
     }
 
-    downloadCsvWeb(buffer.toString(), 'EduSHAMIIT_Work_Summary.csv');
+    downloadCsvWeb(buffer.toString(), 'SHAMIIT_Work_Summary.csv');
 
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-            'Exported ${items.length} work items to EduSHAMIIT_Work_Summary.csv'),
+            'Exported ${items.length} work items to SHAMIIT_Work_Summary.csv'),
         backgroundColor: const Color(0xFF10B981),
         behavior: SnackBarBehavior.floating,
       ),

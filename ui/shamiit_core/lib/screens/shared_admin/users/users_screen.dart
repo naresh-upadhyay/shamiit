@@ -661,7 +661,7 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
         const SizedBox(height: 4),
         Text(
           ApiService.isPlatformMode
-              ? 'Manage platform staff, roles, and access permissions across EduSHAMIIT Cloud.'
+              ? 'Manage platform staff, roles, and access permissions across SHAMIIT Cloud.'
               : 'Manage system users, roles, and access permissions for your institution.',
           style: GoogleFonts.dmSans(color: textSecondary, fontSize: 13),
         ),

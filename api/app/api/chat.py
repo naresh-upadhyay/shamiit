@@ -300,7 +300,7 @@ async def image_proxy(url: str, filename: Optional[str] = None, user=Depends(get
       <circle cx="388" cy="172" r="4" fill="#93c5fd"/>
       <text x="400" y="285" fill="#f8fafc" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="18" font-weight="700" text-anchor="middle">Generated AI Artwork</text>
       <text x="400" y="318" fill="#94a3b8" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle">{clean_label}</text>
-      <text x="400" y="360" fill="#38bdf8" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="600" text-anchor="middle">EduSHAMIIT Creative AI Studio</text>
+      <text x="400" y="360" fill="#38bdf8" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="600" text-anchor="middle">SHAMIIT Creative AI Studio</text>
     </svg>'''
 
     return Response(

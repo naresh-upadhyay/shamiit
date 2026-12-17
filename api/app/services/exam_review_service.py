@@ -1621,7 +1621,7 @@ async def query_topic_learning_resources(
             "difficulty": "Intermediate",
             "duration_label": f"{min(20, qb_count)} Questions",
             "question_count": qb_count,
-            "creator_name": "EduSHAMIIT Question Bank",
+            "creator_name": "SHAMIIT Question Bank",
             "status": (prog or {}).get("status") or "not_started",
             "progress_pct": float((prog or {}).get("progress_pct") or 0),
             "playback_position_sec": 0,
@@ -1910,7 +1910,7 @@ async def answer_study_assistant_message(
         context_lines.append("Note: Official answer key & explanations are currently restricted/locked by institution policy. Do NOT guess or disclose answer keys.")
 
     prompt_text = (
-        "You are EduSHAMIIT's AI Study Assistant helping a student learn after an examination.\n"
+        "You are SHAMIIT's AI Study Assistant helping a learner after an examination.\n"
         "Strict rules:\n"
         "1. Be encouraging, structured, and concise with clear bullet points.\n"
         "2. NEVER invent official grades, marks, or reveal restricted answer keys if they are not in the context below.\n"
@@ -2011,7 +2011,7 @@ def generate_review_pdf_bytes(review_payload: Dict[str, Any]) -> bytes:
     questions = review_payload.get("questions") or []
 
     story: List[Any] = [
-        Paragraph(f"EduSHAMIIT — Post-Exam Review Report", title_style),
+        Paragraph(f"SHAMIIT — Post-Exam Review Report", title_style),
         Paragraph(
             f"<b>{exam['title']}</b> &nbsp;|&nbsp; Subject: {exam['subject_name']} &nbsp;|&nbsp; "
             f"Student: {student['full_name']} ({student.get('class_name') or 'N/A'}) &nbsp;|&nbsp; "

@@ -583,7 +583,7 @@ def _probe_trusted_https_cert_sync(domain: str, timeout_sec: float = 4.5) -> Dic
                     if hr.status_code == 200 and "json" in ct:
                         routing_ok = True
                     else:
-                        route_err = f"HTTPS port reachable, but https://{domain}/api/health returned {hr.status_code} ({ct or 'unknown'}) instead of EduSHAMIIT gateway"
+                        route_err = f"HTTPS port reachable, but https://{domain}/api/health returned {hr.status_code} ({ct or 'unknown'}) instead of SHAMIIT gateway"
                 except Exception as exc:
                     route_err = f"HTTPS edge health check failed: {exc}"
                 return {
@@ -778,7 +778,7 @@ async def verify_domain_dns_and_tls(
                         ssl_message = str(issued.get("message") or f"Let's Encrypt SSL active for {domain}")
                     else:
                         tls_status = "error"
-                        err_txt = str(verify_live.get("route_error") or verify_live.get("error") or "Edge proxy did not route to EduSHAMIIT")
+                        err_txt = str(verify_live.get("route_error") or verify_live.get("error") or "Edge proxy did not route to SHAMIIT")
                         ssl_message = err_txt
                         last_error = f"DNS verified, routing/SSL issue: {err_txt}"
                 else:

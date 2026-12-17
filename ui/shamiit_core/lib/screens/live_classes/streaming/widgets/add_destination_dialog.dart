@@ -54,13 +54,13 @@ class _AddDestinationDialogState extends State<AddDestinationDialog> {
         _rtmpController.text = 'rtmps://live-api-s.facebook.com:443/rtmp/';
       } else if (platform == 'teams') {
         _nameController.text = 'Microsoft Teams Relay';
-        _rtmpController.text = 'rtmp://teams.edushamiit.org/live';
+        _rtmpController.text = 'rtmp://teams.shamiit.internal/live';
       } else if (platform == 'zoom') {
         _nameController.text = 'Zoom Webinar Feed';
-        _rtmpController.text = 'rtmp://zoom.edushamiit.org/live';
+        _rtmpController.text = 'rtmp://zoom.shamiit.internal/live';
       } else {
         _nameController.text = 'Custom RTMP Relay';
-        _rtmpController.text = 'rtmp://live.edushamiit.internal/stream';
+        _rtmpController.text = 'rtmp://live.shamiit.internal/stream';
       }
     });
   }

@@ -76,7 +76,7 @@ class _InstituteActivationScreenState extends State<InstituteActivationScreen> {
       });
       if (res['success'] == true) {
         setState(() => _done = true);
-        if (mounted) showPlatformToast(context, 'Account activated! Please sign in to your Institute ERP.');
+        if (mounted) showPlatformToast(context, 'Account activated! Please sign in to SHAMIIT.');
       } else {
         if (mounted) showPlatformToast(context, (res['detail'] ?? 'Activation failed').toString(), isError: true);
       }
@@ -113,7 +113,7 @@ class _InstituteActivationScreenState extends State<InstituteActivationScreen> {
                         PlatformPageHeader.primaryButton(
                           onPressed: () => context.go('/login'),
                           icon: Icons.login,
-                          label: 'Proceed to Institute ERP Login',
+                          label: 'Proceed to SHAMIIT Login',
                         ),
                       ],
                     )

@@ -44,7 +44,7 @@ class OsmRoutingHelper {
   /// direct OSM OSRM mirrors, falling back to [waypoints] only if offline.
   static Future<List<OsmCoord>> fetchRoadPolyline(
     List<OsmCoord> waypoints, {
-    String userAgent = 'EduSHAMIIT/1.0',
+    String userAgent = 'SHAMIIT/1.0',
   }) async {
     final valid = waypoints
         .where((p) => p.lat != 0.0 && p.lng != 0.0)
@@ -132,7 +132,7 @@ class OsmRoutingHelper {
   static Future<List<OsmRouteOption>> fetchAlternativeRoutes(
     OsmCoord origin,
     OsmCoord destination, {
-    String userAgent = 'EduSHAMIIT/1.0',
+    String userAgent = 'SHAMIIT/1.0',
   }) async {
     final coords = '${origin.lng},${origin.lat};${destination.lng},${destination.lat}';
     for (final host in _osrmHosts) {

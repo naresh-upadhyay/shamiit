@@ -15,7 +15,7 @@ class SharedNotFoundScreen extends ConsumerWidget {
   const SharedNotFoundScreen({
     super.key,
     this.path,
-    this.appName = 'EduSHAMIIT',
+    this.appName = 'SHAMIIT',
     this.isAcademicApp = false,
   });
 

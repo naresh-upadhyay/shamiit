@@ -348,7 +348,7 @@ async def export_global_config_snapshot(
     data = await call_sp("fn_platform_get_settings") or {}
     buf = json.dumps(
         {
-            "exported_by": "EduSHAMIIT Platform Control Plane",
+            "exported_by": "SHAMIIT Platform Control Plane",
             "summary": data.get("summary") or {},
             "settings": data.get("settings") or [],
         },
@@ -358,7 +358,7 @@ async def export_global_config_snapshot(
     return StreamingResponse(
         iter([buf]),
         media_type="application/json",
-        headers={"Content-Disposition": "attachment; filename=edushamiit_global_config_snapshot.json"},
+        headers={"Content-Disposition": "attachment; filename=shamiit_global_config_snapshot.json"},
     )
 
 
@@ -727,7 +727,7 @@ async def export_data_storage_report(
     return StreamingResponse(
         iter([buf.getvalue()]),
         media_type="text/csv",
-        headers={"Content-Disposition": "attachment; filename=edushamiit_data_backup_governance.csv"},
+        headers={"Content-Disposition": "attachment; filename=shamiit_data_backup_governance.csv"},
     )
 
 
@@ -1402,7 +1402,7 @@ async def export_compliance_pack(
     buf = io.StringIO()
     writer = csv.writer(buf)
     kpis = data.get("kpis") or {}
-    writer.writerow(["EduSHAMIIT Platform Legal, DPDP Act 2023 & Governance Compliance Export"])
+    writer.writerow(["SHAMIIT Platform Legal, DPDP Act 2023 & Governance Compliance Export"])
     writer.writerow(["Metric", "Value"])
     for k, v in kpis.items():
         writer.writerow([k, v])
@@ -1466,7 +1466,7 @@ async def export_compliance_pack(
     return StreamingResponse(
         iter([buf.getvalue()]),
         media_type="text/csv",
-        headers={"Content-Disposition": f"attachment; filename=edushamiit_dpdp_compliance_{section}.csv"},
+        headers={"Content-Disposition": f"attachment; filename=shamiit_dpdp_compliance_{section}.csv"},
     )
 
 
@@ -1543,8 +1543,8 @@ async def setup_platform_mfa(
     from urllib.parse import quote
     secret = base64.b32encode(secrets.token_bytes(20)).decode("ascii").rstrip("=")
     res = await call_sp("fn_platform_mfa_manage", "%s::UUID, %s, %s, %s::BOOLEAN", (actor["id"], "setup", secret, None))
-    account_label = f"{quote('EduSHAMIIT Platform')}:{quote(str(actor.get('email') or 'owner'))}"
-    otpauth_uri = f"otpauth://totp/{account_label}?secret={secret}&issuer=EduSHAMIIT%20Cloud&algorithm=SHA1&digits=6&period=30"
+    account_label = f"{quote('SHAMIIT Platform')}:{quote(str(actor.get('email') or 'owner'))}"
+    otpauth_uri = f"otpauth://totp/{account_label}?secret={secret}&issuer=SHAMIIT%20Cloud&algorithm=SHA1&digits=6&period=30"
     backup_codes = [secrets.token_hex(4).upper() for _ in range(8)]
     qr_code_base64 = None
     try:

@@ -2,7 +2,7 @@
 System prompts for Shami AI assistant - role-specific configurations.
 """
 
-BASE_PROMPT = """You are Shami, the AI assistant for EduSHAMIIT — an institute & college management platform by Shami Innovation and Technologies LLP.
+BASE_PROMPT = """You are Shami, the executive AI assistant for SHAMIIT (SHAMI Innovation & Technologies LLP) at shamiit.com.
 
 IDENTITY:
 - Name: Shami
@@ -195,13 +195,13 @@ def detect_public_security_violation(question: str) -> str | None:
 def get_public_support_system_prompt(
     *,
     institution_name: str = "Institute ERP",
-    assistant_name: str = "EduAI",
+    assistant_name: str = "Shami Assistant",
     tone: str = "Friendly & Professional",
     response_style: str = "Concise with clear bullet points",
     language: str = "English",
     custom_prompt: str = "",
     knowledge_chunks: list | None = None,
-    support_email: str = "support@instituteerp.com",
+    support_email: str = "support@shamiit.com",
     support_phone: str = "+91 98765 43210",
     waiting_for_agent: bool = False,
     availability_note: str = "",

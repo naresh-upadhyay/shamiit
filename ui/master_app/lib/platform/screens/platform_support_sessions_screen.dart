@@ -360,7 +360,7 @@ class _PlatformSupportSessionsScreenState
           PlatformPageHeader(
             eyebrow: 'Zero-Impersonation Troubleshooting',
             title: 'Controlled Partner Support Sessions',
-            subtitle: 'Time-bound, permission-scoped, approval-gated support access into any EduSHAMIIT Partner Portal.',
+            subtitle: 'Time-bound, permission-scoped, approval-gated support access into any SHAMIIT Partner Portal.',
             icon: Icons.admin_panel_settings_rounded,
             isLoading: _loading,
             onRefresh: _load,

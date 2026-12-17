@@ -164,7 +164,7 @@ class _SharedJobDetailsScreenState extends State<SharedJobDetailsScreen> {
     final screenWidth = MediaQuery.of(context).size.width;
     final isDesktop = screenWidth >= 1050;
     final showDesktopNavbar = screenWidth >= 1150;
-    final name = widget.systemName ?? 'EduSHAMIIT';
+    final name = widget.systemName ?? 'SHAMIIT';
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
@@ -837,7 +837,7 @@ class _SharedJobDetailsScreenState extends State<SharedJobDetailsScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Ready to Join the EduSHAMIIT Team?',
+                      'Ready to Join the SHAMIIT Team?',
                       style: GoogleFonts.outfit(fontSize: 20, fontWeight: FontWeight.bold, color: Colors.white),
                     ),
                     const SizedBox(height: 6),

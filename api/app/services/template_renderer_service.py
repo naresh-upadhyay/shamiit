@@ -104,7 +104,7 @@ def _hex(raw: Any, default_hex: str = "#1D4ED8") -> colors.Color:
 def build_synthetic_preview_detail(institute_row: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Build non-confidential synthetic academic dataset for Template Studio design mode."""
     sch = institute_row or {
-        "name": "EduSHAMIIT Demo Academy",
+        "name": "SHAMIIT Demo Organization",
         "address": "Sector 62, Institutional Area, New Delhi",
         "phone": "+91 98765 43210",
         "board": "CBSE / 2130456",
@@ -506,7 +506,7 @@ def _draw_wave_banner(c: rl_canvas.Canvas, rx: float, ry: float, rw: float, rh: 
     sch = detail.get("institute") or {}
     res = detail.get("result") or {}
     props = comp.get("props") if isinstance(comp.get("props"), dict) else {}
-    inst_name = _ascii(sch.get("name"), "EduSHAMIIT Institution")
+    inst_name = _ascii(sch.get("name"), "SHAMIIT")
     affil = _ascii(sch.get("board"), "CBSE")
     addr = _ascii(sch.get("address"), "")
     heading = _ascii(props.get("report_heading"), "REPORT CARD")
@@ -618,7 +618,7 @@ def _draw_wave_banner(c: rl_canvas.Canvas, rx: float, ry: float, rw: float, rh: 
 
     # QR code on right
     if props.get("show_qr", True):
-        verify_code = f"EDUSHAMIIT:{res.get('id', 'PREVIEW')}:{res.get('academic_year', '2026-27')}"
+        verify_code = f"SHAMIIT:{res.get('id', 'PREVIEW')}:{res.get('academic_year', '2026-27')}"
         qdw = qr.QrCodeWidget(verify_code)
         b = qdw.getBounds()
         qw = b[2] - b[0]
@@ -1154,9 +1154,9 @@ def render_document_schema_to_pdf(template: Dict[str, Any], detail: Dict[str, An
                 _draw_table_in_box(c, tbl, x, y, w, h)
 
             elif ctype in ("verification_qr", "barcode"):
-                code_str = resolve_binding_value(binding, detail) or str(res.get("id") or "EDUSHAMIIT")
+                code_str = resolve_binding_value(binding, detail) or str(res.get("id") or "SHAMIIT")
                 if ctype == "verification_qr":
-                    qdw = qr.QrCodeWidget(f"EDUSHAMIIT:{code_str}")
+                    qdw = qr.QrCodeWidget(f"SHAMIIT:{code_str}")
                     b = qdw.getBounds()
                     d = Drawing(w, h, transform=[w / (b[2] - b[0]), 0, 0, h / (b[3] - b[1]), 0, 0])
                     d.add(qdw)

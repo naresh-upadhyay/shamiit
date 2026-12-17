@@ -204,7 +204,7 @@ class _SharedFaqScreenState extends State<SharedFaqScreen> {
   Widget build(BuildContext context) {
     final screenWidth = MediaQuery.of(context).size.width;
     final isDesktop = screenWidth >= 950;
-    final name = widget.systemName ?? 'Institute ERP';
+    final name = widget.systemName ?? 'SHAMIIT';
     final filteredFaqs = _getFilteredFaqs();
 
     return Scaffold(

@@ -402,7 +402,7 @@ void printBookLabelHtml({
           <body>
             <div class="label-card">
               <div class="header">
-                <div class="brand">EduSHAMIIT LIBRARY</div>
+                <div class="brand">SHAMIIT LIBRARY</div>
                 <div class="accession">\${'$escapedAcc'}</div>
               </div>
               <div class="title-box">
@@ -519,7 +519,7 @@ void _downloadBlobContent(String content, String filename, String mimeType) {
   }
 }
 
-void _printHtmlDocument(String htmlContent, {String title = 'EduSHAMIIT Document'}) {
+void _printHtmlDocument(String htmlContent, {String title = 'SHAMIIT Document'}) {
   try {
     final blob = html.Blob([htmlContent], 'text/html;charset=utf-8');
     final blobUrl = html.Url.createObjectUrlFromBlob(blob);
@@ -930,7 +930,7 @@ String _buildStaffPayslipHtmlTemplate({required Map<String, dynamic> payslip}) {
         window.focus();
         window.print();
       } catch (err) {
-        console.warn('[EduSHAMIIT Payslip Print] Auto-print notice:', err);
+        console.warn('[SHAMIIT Payslip Print] Auto-print notice:', err);
       }
     }
     if (document.readyState === 'complete' || document.readyState === 'interactive') {
@@ -1141,7 +1141,7 @@ String _buildStudentFeeReceiptHtmlTemplate({
   String? institutionName,
   String? campusName,
 }) {
-  final inst = institutionName ?? 'EduSHAMIIT';
+  final inst = institutionName ?? 'SHAMIIT';
   final cName = className ?? 'Enrolled Student';
   final rNumber = rollNumber ?? '101';
   final formattedAmount = amount.toStringAsFixed(2);
@@ -1319,7 +1319,7 @@ String _buildStudentFeeReceiptHtmlTemplate({
           window.focus();
           window.print();
         } catch (e) {
-          console.warn('[EduSHAMIIT Receipt Print] Auto-print notice:', e);
+          console.warn('[SHAMIIT Receipt Print] Auto-print notice:', e);
         }
       }, 350);
     });
@@ -1331,7 +1331,7 @@ String _buildStudentFeeReceiptHtmlTemplate({
       <span style="font-size: 16px;">🖨️</span>
       <div>
         <div style="font-size: 12px; font-weight: 800; letter-spacing: 0.3px;">Thermal Receipt (80mm)</div>
-        <div style="font-size: 9.5px; color: #94a3b8;">EduSHAMIIT Official Receipt</div>
+        <div style="font-size: 9.5px; color: #94a3b8;">SHAMIIT Official Receipt</div>
       </div>
     </div>
     <div style="display: flex; gap: 6px;">
@@ -1404,7 +1404,7 @@ String _buildStudentFeeReceiptHtmlTemplate({
     <div class="barcode-block">
       <div class="barcode-text">*$receiptNumber*</div>
       <div class="foot-text">Computer generated digital receipt.</div>
-      <div class="foot-sub">Verified by EduSHAMIIT Financial Subsystem</div>
+      <div class="foot-sub">Verified by SHAMIIT Financial Subsystem</div>
     </div>
   </div>
 </body>
@@ -1732,7 +1732,7 @@ void printCampusInstitutionalDossierHtml({
       <!DOCTYPE html>
       <html>
       <head>
-        <title>$reportTitle - EduSHAMIIT Executive Dossier</title>
+        <title>$reportTitle - SHAMIIT Executive Dossier</title>
         <meta charset="utf-8">
         <style>
           @page { size: A4 landscape; margin: 12mm 15mm; }
@@ -1761,7 +1761,7 @@ void printCampusInstitutionalDossierHtml({
         </div>
         <div class="header">
           <div>
-            <div class="title">EduSHAMIIT Institutional Facility & Infrastructure Audit</div>
+            <div class="title">SHAMIIT Facility & Infrastructure Audit</div>
             <div class="subtitle">$reportTitle • Certified Compliance Dossier</div>
           </div>
           <div class="meta">
@@ -1791,7 +1791,7 @@ void printCampusInstitutionalDossierHtml({
         </div>
 
         <div class="footer">
-          <div>EduSHAMIIT ERP • Secure Institutional Infrastructure System</div>
+          <div>SHAMIIT ERP • Secure Enterprise Infrastructure System</div>
           <div>Confidential — For Internal & Board Regulatory Use Only</div>
         </div>
       </body>
@@ -1932,7 +1932,7 @@ void setupMediaStreamInterception() {
               } catch (e) {}
             });
           } catch (e) {
-            console.warn('[EduSHAMIIT] _eduReleaseHardwareMediaTracks error:', e);
+            console.warn('[SHAMIIT] _eduReleaseHardwareMediaTracks error:', e);
           }
         };
       })();

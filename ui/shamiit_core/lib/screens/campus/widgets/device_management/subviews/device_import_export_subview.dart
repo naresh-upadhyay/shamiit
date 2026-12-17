@@ -537,7 +537,7 @@ class _DeviceImportExportSubviewState extends State<DeviceImportExportSubview> {
         recurrence: 'Daily',
         cron: '0 2 * * *',
         destination: 'Storage & Email',
-        recipient: 'admin@edushamiit.edu',
+        recipient: 'admin@shamiit.com',
         isEnabled: true,
         lastRun: '10 Jan 2025, 02:00 AM',
         nextRun: '11 Jan 2025, 02:00 AM',
@@ -550,7 +550,7 @@ class _DeviceImportExportSubviewState extends State<DeviceImportExportSubview> {
         recurrence: 'Weekly',
         cron: '0 3 * * 0',
         destination: 'Secure S3 Bucket',
-        recipient: 'facilities@edushamiit.edu',
+        recipient: 'facilities@shamiit.com',
         isEnabled: true,
         lastRun: '07 Jan 2025, 03:00 AM',
         nextRun: '14 Jan 2025, 03:00 AM',
@@ -563,7 +563,7 @@ class _DeviceImportExportSubviewState extends State<DeviceImportExportSubview> {
         recurrence: 'Monthly',
         cron: '0 0 1 * *',
         destination: 'Encrypted Cold Storage',
-        recipient: 'compliance@edushamiit.edu',
+        recipient: 'compliance@shamiit.com',
         isEnabled: true,
         lastRun: '01 Jan 2025, 12:00 AM',
         nextRun: '01 Feb 2025, 12:00 AM',
@@ -3389,7 +3389,7 @@ class _DeviceImportExportSubviewState extends State<DeviceImportExportSubview> {
                   color: isDark ? Colors.white : const Color(0xFF0F172A))),
           const SizedBox(height: 6),
           Text(
-              'Define persistent field mappings from third-party vendor spreadsheets into canonical EduSHAMIIT device attributes.',
+              'Define persistent field mappings from third-party vendor spreadsheets into canonical SHAMIIT device attributes.',
               style: TextStyle(
                   fontSize: 12,
                   color: isDark

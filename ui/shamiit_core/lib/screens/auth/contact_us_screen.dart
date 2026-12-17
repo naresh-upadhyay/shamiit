@@ -421,7 +421,7 @@ class _SharedContactUsScreenState extends State<SharedContactUsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final name = _institution['name']?.toString() ?? widget.systemName ?? 'Institute ERP';
+    final name = _institution['name']?.toString() ?? widget.systemName ?? 'SHAMIIT';
     final bgColor = _isDarkForm ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC);
 
     final formTheme = Theme.of(context).copyWith(

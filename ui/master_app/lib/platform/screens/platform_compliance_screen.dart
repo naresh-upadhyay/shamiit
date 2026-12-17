@@ -1457,7 +1457,7 @@ class _PlatformComplianceScreenState
       children: [
         PlatformSectionCard(
           title: 'DPO & Grievance Redressal Officer (DPDP Act Sec. 13)',
-          subtitle: '${_grievanceOfficer['officer_name'] ?? 'Unassigned'} • ${_grievanceOfficer['email'] ?? 'dpo@edushamiit.in'} • ${_grievanceOfficer['phone'] ?? ''}',
+          subtitle: '${_grievanceOfficer['officer_name'] ?? 'Unassigned'} • ${_grievanceOfficer['email'] ?? 'dpo@shamiit.com'} • ${_grievanceOfficer['phone'] ?? ''}',
           trailing: [
             _pill('DPBI SLA: ${_grievanceOfficer['breach_sla_hours'] ?? 72}h', const Color(0xFF10B981)),
             _pill('DSAR SLA: ${_grievanceOfficer['dsar_sla_days'] ?? 30}d', const Color(0xFF3B82F6)),

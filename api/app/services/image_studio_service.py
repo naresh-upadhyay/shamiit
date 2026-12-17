@@ -67,7 +67,7 @@ def generate_academic_infographic(prompt: str) -> Dict[str, Any]:
 
     if is_trig and not ("multiple" in p or "all" in p):
         # ── Specialized Trigonometry Master Sheet ──
-        ax.text(0.5, 0.95, "EduSHAMIIT • Trigonometry Master Reference", color="#38BDF8", fontsize=20, fontweight="bold", ha="center", va="top")
+        ax.text(0.5, 0.95, "SHAMIIT • Trigonometry Master Reference", color="#38BDF8", fontsize=20, fontweight="bold", ha="center", va="top")
         ax.text(0.5, 0.90, "Essential Ratios, Pythagorean Identities & Double Angle Theorems", color=text_muted, fontsize=12, ha="center", va="top")
 
         # Card 1: Core Identities
@@ -100,7 +100,7 @@ def generate_academic_infographic(prompt: str) -> Dict[str, Any]:
 
     elif is_calc and not ("multiple" in p or "all" in p):
         # ── Specialized Calculus Master Sheet ──
-        ax.text(0.5, 0.95, "EduSHAMIIT • Calculus & Analysis Visual Guide", color="#A855F7", fontsize=20, fontweight="bold", ha="center", va="top")
+        ax.text(0.5, 0.95, "SHAMIIT • Calculus & Analysis Visual Guide", color="#A855F7", fontsize=20, fontweight="bold", ha="center", va="top")
         ax.text(0.5, 0.90, "Standard Derivatives, Integration Techniques & Series Rules", color=text_muted, fontsize=12, ha="center", va="top")
 
         # Card 1: Derivatives
@@ -133,7 +133,7 @@ def generate_academic_infographic(prompt: str) -> Dict[str, Any]:
 
     else:
         # ── Comprehensive Multi-Subject Master Sheet (Default for 'Multiple Formulas') ──
-        ax.text(0.5, 0.95, "EduSHAMIIT • Comprehensive Master Formula Guide", color="#38BDF8", fontsize=20, fontweight="bold", ha="center", va="top")
+        ax.text(0.5, 0.95, "SHAMIIT • Comprehensive Master Formula Guide", color="#38BDF8", fontsize=20, fontweight="bold", ha="center", va="top")
         ax.text(0.5, 0.90, "Cross-Disciplinary Equations: Trigonometry, Calculus, Algebra & Physics", color=text_muted, fontsize=12, ha="center", va="top")
 
         # 1. Trigonometry Card (Top Left)
@@ -175,7 +175,7 @@ def generate_academic_infographic(prompt: str) -> Dict[str, Any]:
         title = "Master Academic Formula Reference Sheet"
 
     # Watermark-free branding footer
-    ax.text(0.5, 0.02, "EduSHAMIIT Custom Academic Visual Studio • Razor-Sharp LaTeX Output", color="#64748B", fontsize=10, ha="center", va="bottom")
+    ax.text(0.5, 0.02, "SHAMIIT Custom Visual Studio • Razor-Sharp LaTeX Output", color="#64748B", fontsize=10, ha="center", va="bottom")
 
     plt.savefig(filepath, format="png", facecolor=bg_color, bbox_inches="tight")
     plt.close(fig)

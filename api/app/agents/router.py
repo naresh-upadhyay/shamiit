@@ -205,8 +205,8 @@ def get_groq_llm(model: Optional[str] = None, user_id: Optional[str] = None):
         streaming=True,
         default_headers={
             "User-Agent": "curl/7.68.0",
-            "HTTP-Referer": "https://edushamiit.com",
-            "X-Title": "EduSHAMIIT AI"
+            "HTTP-Referer": "https://shamiit.com",
+            "X-Title": "SHAMIIT AI"
         }
     )
 
@@ -261,8 +261,8 @@ def get_openrouter_llm(model: Optional[str] = None, user_id: Optional[str] = Non
         max_tokens=8192,
         streaming=True,
         default_headers={
-            "HTTP-Referer": "https://edushamiit.com",
-            "X-Title": "EduSHAMIIT AI"
+            "HTTP-Referer": "https://shamiit.com",
+            "X-Title": "SHAMIIT AI"
         }
     )
 

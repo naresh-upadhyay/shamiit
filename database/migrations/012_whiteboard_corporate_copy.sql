@@ -483,7 +483,7 @@ BEGIN
         -- Title Block (Bottom-Right)
         INSERT INTO public.whiteboard_objects (whiteboard_id, page_id, institute_id, object_id, object_type, object_data, z_index, created_by)
         VALUES (v_wb_id, v_page_id, p_institute_id, 'eng_tblk_' || substr(gen_random_uuid()::text, 1, 8), 'rectangle',
-            jsonb_build_object('x', 650, 'y', 510, 'width', 375, 'height', 135, 'color', '#1E3A8A', 'bgColor', '#EFF6FF', 'textColor', '#1E3A8A', 'text', 'PROJECT: CAD-ENG TECHNICAL DRAWING' || E'\n' || 'SCALE: 1:25 | REV: A.02 | SHEET: 1 OF 1' || E'\n' || 'APPROVED: SENIOR DESIGN ENGINEER' || E'\n' || 'DATE: 20-NOV-2026 | EDUSHAMIIT CAD', 'bold', true, 'rounded', false, 'strokeWidth', 2), 3, p_user_id);
+            jsonb_build_object('x', 650, 'y', 510, 'width', 375, 'height', 135, 'color', '#1E3A8A', 'bgColor', '#EFF6FF', 'textColor', '#1E3A8A', 'text', 'PROJECT: CAD-ENG TECHNICAL DRAWING' || E'\n' || 'SCALE: 1:25 | REV: A.02 | SHEET: 1 OF 1' || E'\n' || 'APPROVED: SENIOR DESIGN ENGINEER' || E'\n' || 'DATE: 20-NOV-2026 | SHAMIIT CAD', 'bold', true, 'rounded', false, 'strokeWidth', 2), 3, p_user_id);
 
         -- Front Elevation Component
         INSERT INTO public.whiteboard_objects (whiteboard_id, page_id, institute_id, object_id, object_type, object_data, z_index, created_by)
