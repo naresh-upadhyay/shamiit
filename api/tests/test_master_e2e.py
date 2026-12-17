@@ -6,6 +6,7 @@ import os
 import secrets
 import struct
 import time
+import uuid
 
 import pytest
 from fastapi.testclient import TestClient
@@ -1075,6 +1076,67 @@ def test_calendar_delete_and_full_compat_parity_e2e():
             assert client.get(f"/api/platform/compat/groups/{gid}/members", headers=hdr).status_code == 200
             assert client.put(f"/api/platform/compat/groups/{gid}", headers=hdr, json={"name": "E2E Ops Group Renamed"}).status_code == 200
             assert client.delete(f"/api/platform/compat/groups/{gid}", headers=hdr).status_code == 200
+
+        # 4. Lookups code & reorder route precedence + P2 DELETE endpoints
+        kc = f"E2E_CRITIC_{secrets.token_hex(3).upper()}"
+        lk = client.post(
+            "/api/platform/compat/lookups",
+            headers=hdr,
+            json={
+                "key_code": kc,
+                "key_name": "E2E Critic Lookup",
+                "initial_values": [
+                    {"value_name": "First", "value_code": "FIRST", "sort_order": 1},
+                    {"value_name": "Second", "value_code": "SECOND", "sort_order": 2},
+                ],
+            },
+        )
+        assert lk.status_code == 200, lk.text
+        lk_id = lk.json()["id"]
+        by_code = client.get(f"/api/platform/compat/lookups/code/{kc}", headers=hdr)
+        assert by_code.status_code == 200, by_code.text
+        by_code_js = by_code.json()
+        assert isinstance(by_code_js.get("values"), list) and len(by_code_js["values"]) == 2
+        assert by_code_js["data"] == by_code_js["values"]
+        v1, v2 = by_code_js["values"][0]["id"], by_code_js["values"][1]["id"]
+        reord = client.patch(f"/api/platform/compat/lookups/{lk_id}/values/reorder", headers=hdr, json={"ordered_value_ids": [v2, v1]})
+        assert reord.status_code == 200 and reord.json().get("success") is True, reord.text
+        reord_check = client.get(f"/api/platform/compat/lookups/code/{kc}", headers=hdr).json()["values"]
+        assert reord_check[0]["id"] == v2
+        assert client.delete(f"/api/platform/compat/lookups/{lk_id}", headers=hdr).status_code == 200
+
+        # Platform role create -> delete lifecycle
+        rc_code = f"E2E_ROLE_{secrets.token_hex(3).upper()}"
+        rc = client.post("/api/platform/roles", headers=hdr, json={"code": rc_code, "display_name": "E2E Temp Role", "hierarchy_level": 50})
+        assert rc.status_code == 200, rc.text
+        rid = rc.json()["data"]["role_id"]
+        assert client.delete(f"/api/platform/roles/{rid}", headers=hdr).status_code == 200
+        assert client.delete(f"/api/platform/roles/{rid}", headers=hdr).status_code == 404
+
+        # Master partner create -> delete lifecycle
+        p_code = f"PRT-DEL-{secrets.token_hex(2).upper()}"
+        p_dom = f"del-{secrets.token_hex(3)}.example.org"
+        pc = client.post(
+            "/api/master/partners",
+            headers=hdr,
+            json={
+                "company_name": f"Deletable Partner {p_code}",
+                "owner_name": "Del Owner",
+                "owner_email": f"del.{p_code.lower()}@example.org",
+                "primary_domain": p_dom,
+                "plan_code": "starter",
+            },
+        )
+        assert pc.status_code == 200, pc.text
+        pid = pc.json()["data"]["id"]
+        assert client.delete(f"/api/master/partners/{pid}", headers=hdr).status_code == 200
+        assert client.delete(f"/api/master/partners/{pid}", headers=hdr).status_code == 404
+
+        # Clean 404/400 semantics on new DELETE endpoints
+        assert client.delete(f"/api/platform/users/{uuid.uuid4()}", headers=hdr).status_code == 404
+        assert client.delete(f"/api/contact/admin/queries/{uuid.uuid4()}", headers=hdr).status_code in (403, 404)
+        assert client.delete(f"/api/documents/requests/{uuid.uuid4()}", headers=hdr).status_code in (400, 404)
+        assert client.delete(f"/api/auth/users/{uuid.uuid4()}", headers=hdr).status_code in (200, 403, 404)
 
 
 

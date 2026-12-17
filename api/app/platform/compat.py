@@ -785,7 +785,7 @@ async def compat_v1_lookup_code(
         (key_code.strip(),),
     )
     if rows:
-        return {"success": True, "data": rows}
+        return {"success": True, "data": rows, "values": rows}
 
     res = await call_sp("fn_platform_get_lookups", "%s, %s::BOOLEAN", (key_code, include_inactive)) or {}
     vals = []
@@ -798,7 +798,7 @@ async def compat_v1_lookup_code(
             "sort_order": v.get("sort_order") or 0,
             "status": v.get("status") or "ACTIVE",
         })
-    return {"success": True, "data": vals}
+    return {"success": True, "data": vals, "values": vals}
 
 
 @router.get("/lookups")
@@ -892,6 +892,11 @@ async def compat_lookup_upsert_key(
     return res
 
 
+@router.patch("/lookups/{lookup_id}/values/reorder")
+async def compat_lookup_reorder(lookup_id: str, payload: dict, _: dict = Depends(require_platform_permission("platform.configuration.manage"))):
+    return await call_sp("fn_platform_compat_lookup_reorder", "%s::UUID, %s::UUID[]", (lookup_id, payload.get("ordered_value_ids") or []))
+
+
 @router.post("/lookups/{lookup_id}/values")
 @router.patch("/lookups/{lookup_id}/values/{value_id}")
 async def compat_lookup_upsert_val(
@@ -914,11 +919,6 @@ async def compat_lookup_upsert_val(
             actor["id"],
         ),
     )
-
-
-@router.patch("/lookups/{lookup_id}/values/reorder")
-async def compat_lookup_reorder(lookup_id: str, payload: dict, _: dict = Depends(require_platform_permission("platform.configuration.manage"))):
-    return await call_sp("fn_platform_compat_lookup_reorder", "%s::UUID, %s::UUID[]", (lookup_id, payload.get("ordered_value_ids") or []))
 
 
 @router.delete("/lookups/{lookup_id}")

@@ -19,12 +19,39 @@ class _TrainingLeaderboardDialogState extends State<TrainingLeaderboardDialog> {
   Map<String, dynamic> _stats = {};
   String _searchQuery = '';
   String _selectedDept = 'All';
-  final List<String> _departments = ['All', 'Academics', 'Administration', 'IT & Technical', 'Finance', 'Transport', 'Teaching'];
+  List<String> _departments = [
+    'All',
+    'Engineering',
+    'Operations',
+    'Sales & Partnerships',
+    'Customer Success',
+    'Finance',
+    'People & HR',
+  ];
 
   @override
   void initState() {
     super.initState();
+    _loadDepartments();
     _fetchLeaderboard();
+  }
+
+  Future<void> _loadDepartments() async {
+    try {
+      final res = await _api.get('/lookups/code/DEPARTMENT', useCache: true);
+      final raw = res['values'] ?? res['data'];
+      if (raw is List && raw.isNotEmpty && mounted) {
+        final names = raw
+            .whereType<Map>()
+            .map((e) => (e['value_name'] ?? e['label'] ?? e['name'] ?? '').toString().trim())
+            .where((s) => s.isNotEmpty)
+            .toSet()
+            .toList();
+        if (names.isNotEmpty) {
+          setState(() => _departments = ['All', ...names]);
+        }
+      }
+    } catch (_) {}
   }
 
   Future<void> _fetchLeaderboard() async {
@@ -85,11 +112,11 @@ class _TrainingLeaderboardDialogState extends State<TrainingLeaderboardDialog> {
         (() {
           final deptCounts = <String, int>{};
           for (final e in _employees) {
-            final d = (e['department'] ?? 'Academics').toString();
+            final d = (e['department'] ?? 'Operations').toString();
             deptCounts[d] = (deptCounts[d] ?? 0) + ((e['completed_count'] as num?)?.toInt() ?? 0);
           }
-          if (deptCounts.isEmpty) return 'Academics';
-          var bestDept = 'Academics';
+          if (deptCounts.isEmpty) return 'Operations';
+          var bestDept = 'Operations';
           var maxCount = -1;
           deptCounts.forEach((k, v) {
             if (v > maxCount) {

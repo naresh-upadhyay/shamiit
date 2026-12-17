@@ -290,7 +290,7 @@ async def bulk_action_modules(
         await exec_sql("UPDATE public.modules SET is_active = %s, updated_at = NOW() WHERE id = ANY(%s::UUID[])", (enabled, ids), fetch=False)
     elif action == "delete":
         for mid in ids:
-            await call_sp("fn_platform_module_delete", "%s, %s::UUID", (mid, actor["id"]))
+            await call_sp("fn_platform_modules_delete", "%s, %s::UUID", (mid, actor["id"]))
     elif action == "assign_institutes":
         institute_ids = [str(s) for s in (payload.get("institute_ids") or []) if s]
         mod_rows = await exec_sql("SELECT module_key FROM public.modules WHERE id = ANY(%s::UUID[])", (ids,)) or []

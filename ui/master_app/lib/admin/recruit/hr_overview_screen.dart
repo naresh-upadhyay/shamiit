@@ -482,7 +482,7 @@ class _HROverviewScreenState extends ConsumerState<HROverviewScreen> {
                               color: Theme.of(context).colorScheme.primary,
                               isDark: isDark,
                               width: (constraints.maxWidth - 16) / 2,
-                              onTap: () => context.go('/admin/users'),
+                              onTap: () => context.go('/platform/users'),
                             ),
                             _buildStatCard(
                               title: 'Open Positions',
@@ -554,7 +554,7 @@ class _HROverviewScreenState extends ConsumerState<HROverviewScreen> {
                               icon: Icons.groups_outlined,
                               color: Theme.of(context).colorScheme.primary,
                               isDark: isDark,
-                              onTap: () => context.go('/admin/users'),
+                              onTap: () => context.go('/platform/users'),
                             ),
                           ),
                           const SizedBox(width: 14),

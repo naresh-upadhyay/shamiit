@@ -4,9 +4,9 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shamiit_core/config/app_config.dart';
 import '../../../models/device_management_models.dart';
+import '../../../services/device_management_api_service.dart';
 import '../../../../../services/api_service.dart';
 
 /// Enterprise Bulk Operations Subview matching canonical Reference Design (Image 8)
@@ -41,19 +41,8 @@ class _DeviceBulkOperationsSubviewState
       ? widget.apiBaseUrl!
       : '${AppConfig.apiBaseUrl}/v1/devices';
 
-  Future<Map<String, String>> _getHeaders() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final token = await ApiService.getEffectiveToken();
-      return {
-        'Content-Type': 'application/json',
-        'Accept': 'application/json',
-        if (token != null) 'Authorization': 'Bearer $token',
-      };
-    } catch (_) {
-      return {'Content-Type': 'application/json', 'Accept': 'application/json'};
-    }
-  }
+  Future<Map<String, String>> _getHeaders() =>
+      DeviceManagementApiService.authHeaders();
 
   bool _isLoading = true;
 
@@ -4746,9 +4735,10 @@ class _BulkOperationHistoryDialogState
 
   Future<void> _refreshOperations() async {
     try {
+      final headers = await DeviceManagementApiService.authHeaders();
       final res = await http.get(
         Uri.parse('${widget.apiBaseUrl}/bulk-operations?page=1&page_size=50'),
-        headers: {'Content-Type': 'application/json'},
+        headers: headers,
       );
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body);
@@ -4991,9 +4981,10 @@ class _BulkOperationDetailsDialogState
       _error = null;
     });
     try {
+      final headers = await DeviceManagementApiService.authHeaders();
       final res = await http.get(
         Uri.parse('${widget.apiBaseUrl}/bulk-operations/${widget.operationId}'),
-        headers: {'Content-Type': 'application/json'},
+        headers: headers,
       );
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body);
@@ -5023,10 +5014,11 @@ class _BulkOperationDetailsDialogState
 
   Future<void> _cancelOperation() async {
     try {
+      final headers = await DeviceManagementApiService.authHeaders();
       await http.post(
         Uri.parse(
             '${widget.apiBaseUrl}/bulk-operations/${widget.operationId}/cancel'),
-        headers: {'Content-Type': 'application/json'},
+        headers: headers,
       );
       widget.onActionCompleted();
       _fetchDetails();
@@ -5035,10 +5027,11 @@ class _BulkOperationDetailsDialogState
 
   Future<void> _retryFailed() async {
     try {
+      final headers = await DeviceManagementApiService.authHeaders();
       await http.post(
         Uri.parse(
             '${widget.apiBaseUrl}/bulk-operations/${widget.operationId}/retry-failed'),
-        headers: {'Content-Type': 'application/json'},
+        headers: headers,
       );
       widget.onActionCompleted();
       _fetchDetails();
@@ -5373,9 +5366,11 @@ class _CreateBulkOperationWizardDialogState
                   onPressed: () async {
                     final nav = Navigator.of(context);
                     try {
+                      final headers =
+                          await DeviceManagementApiService.authHeaders();
                       await http.post(
                         Uri.parse('${widget.apiBaseUrl}/bulk-operations'),
-                        headers: {'Content-Type': 'application/json'},
+                        headers: headers,
                         body: jsonEncode({
                           'name': _nameController.text.trim(),
                           'operation_type': _opType,
@@ -5487,10 +5482,12 @@ class _SaveBulkTemplateDialogState extends State<_SaveBulkTemplateDialog> {
                   onPressed: () async {
                     final nav = Navigator.of(context);
                     try {
+                      final headers =
+                          await DeviceManagementApiService.authHeaders();
                       await http.post(
                         Uri.parse(
                             '${widget.apiBaseUrl}/bulk-operations/templates'),
-                        headers: {'Content-Type': 'application/json'},
+                        headers: headers,
                         body: jsonEncode({
                           'template_name': _tmplNameCtrl.text,
                           'description': _descCtrl.text,

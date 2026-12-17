@@ -579,6 +579,48 @@ async def update_partner(
     return {"success": True, "data": updated}
 
 
+@router.delete("/partners/{partner_id}")
+async def delete_partner(
+    partner_id: str,
+    user: dict = Depends(require_permission("master.partners.write")),
+):
+    deleted = await exec_one(
+        """
+        UPDATE public.master_partners
+        SET deleted_at = NOW(),
+            status = 'terminated',
+            updated_at = NOW()
+        WHERE id = %s::uuid AND deleted_at IS NULL
+        RETURNING id::text, company_name, primary_domain;
+        """,
+        (partner_id,),
+    )
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Partner not found")
+
+    try:
+        await exec_sql(
+            "UPDATE public.partner_domains SET is_active = FALSE, is_primary = FALSE WHERE partner_id = %s::uuid; "
+            "UPDATE public.institute_domains SET is_active = FALSE, is_primary = FALSE, updated_at = NOW() WHERE institute_id = %s::uuid;",
+            (partner_id, partner_id),
+            fetch=False,
+        )
+        from app.services.domain_service import invalidate_domain_cache, sync_nginx_portal_map
+        invalidate_domain_cache()
+        await sync_nginx_portal_map()
+    except Exception:
+        pass
+
+    await record_audit_log(
+        actor_id=user["id"],
+        actor_email=user["email"],
+        action="partner_deleted",
+        resource_type="partner",
+        resource_id=partner_id,
+    )
+    return {"success": True, "message": "Partner deleted", "data": deleted}
+
+
 @router.post("/partners/{partner_id}/status")
 async def transition_partner_status(
     partner_id: str,

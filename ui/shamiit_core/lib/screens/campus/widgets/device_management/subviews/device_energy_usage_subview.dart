@@ -4,10 +4,10 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shamiit_core/config/app_config.dart';
 import '../../../../../providers/auth_provider.dart';
 import '../../../models/device_management_models.dart';
+import '../../../services/device_management_api_service.dart';
 import '../../../../../services/api_service.dart';
 
 /// Enterprise Energy & Usage subview matching canonical EduSHAMIIT ERP design
@@ -118,19 +118,8 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
 
   String get _apiBase => '${AppConfig.apiBaseUrl}/v1/devices';
 
-  Future<Map<String, String>> _getHeaders() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final token = await ApiService.getEffectiveToken();
-      return {
-        'Content-Type': 'application/json',
-        'Accept': 'application/json',
-        if (token != null) 'Authorization': 'Bearer $token',
-      };
-    } catch (_) {
-      return {'Content-Type': 'application/json', 'Accept': 'application/json'};
-    }
-  }
+  Future<Map<String, String>> _getHeaders() =>
+      DeviceManagementApiService.authHeaders();
 
   @override
   void initState() {
@@ -181,8 +170,10 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
         }
       }
       // Cost Analysis
+      final headers = await _getHeaders();
       final costRes = await http.get(
-          Uri.parse('$_apiBase/energy-usage/cost-analysis?institute_id=$sid'));
+          Uri.parse('$_apiBase/energy-usage/cost-analysis?institute_id=$sid'),
+          headers: headers);
       if (costRes.statusCode == 200) {
         final body = json.decode(costRes.body);
         if (body['success'] == true) {
@@ -203,8 +194,9 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
         }
       }
       // Meters
-      final mRes = await http
-          .get(Uri.parse('$_apiBase/energy-usage/meters?institute_id=$sid'));
+      final mRes = await http.get(
+          Uri.parse('$_apiBase/energy-usage/meters?institute_id=$sid'),
+          headers: headers);
       if (mRes.statusCode == 200) {
         final body = json.decode(mRes.body);
         if (body['success'] == true && body['meters'] != null) {
@@ -220,8 +212,9 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
         }
       }
       // Reports
-      final rRes = await http
-          .get(Uri.parse('$_apiBase/energy-usage/reports?institute_id=$sid'));
+      final rRes = await http.get(
+          Uri.parse('$_apiBase/energy-usage/reports?institute_id=$sid'),
+          headers: headers);
       if (rRes.statusCode == 200) {
         final body = json.decode(rRes.body);
         if (body['success'] == true && body['reports'] != null) {
@@ -247,8 +240,11 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
       final sid = widget.instituteId ?? '';
 
       // 1. Fetch Overview
-      final overviewRes = await http.get(Uri.parse(
-          '$_apiBase/energy-usage/overview?institute_id=$sid&period=30d'));
+      final headers = await _getHeaders();
+      final overviewRes = await http.get(
+          Uri.parse(
+              '$_apiBase/energy-usage/overview?institute_id=$sid&period=30d'),
+          headers: headers);
       if (overviewRes.statusCode == 200) {
         final body = json.decode(overviewRes.body);
         if (body['success'] == true && body['data'] != null) {
@@ -342,7 +338,8 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
 
       final uri = Uri.parse('$_apiBase/energy-usage/devices')
           .replace(queryParameters: qParams);
-      final res = await http.get(uri);
+      final headers = await _getHeaders();
+      final res = await http.get(uri, headers: headers);
       if (res.statusCode == 200) {
         final body = json.decode(res.body);
         if (body['success'] == true) {
@@ -3749,9 +3746,10 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
 
               try {
                 final sid = widget.instituteId ?? '';
+                final headers = await _getHeaders();
                 await http.put(
                   Uri.parse('$_apiBase/energy-usage/policy?institute_id=$sid'),
-                  headers: {'Content-Type': 'application/json'},
+                  headers: headers,
                   body: json.encode({
                     'monthly_energy_target_kwh': newKwh,
                     'monthly_cost_target_inr': newCost,

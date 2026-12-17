@@ -90,7 +90,7 @@ class _LiveChatSupportScreenState extends ConsumerState<LiveChatSupportScreen> {
     _activeSection = widget.initialTab.clamp(0, _sectionLabels.length - 1);
     _bootstrap();
     _startRealtimeSync();
-    _tabSyncSub = listenTabSyncForPath('/admin/live-chat', (tab) {
+    _tabSyncSub = listenTabSyncForPath('/platform/live-chat', (tab) {
       if (!mounted) return;
       final idx = tab.clamp(0, _sectionLabels.length - 1);
       if (_activeSection != idx) {
@@ -135,7 +135,7 @@ class _LiveChatSupportScreenState extends ConsumerState<LiveChatSupportScreen> {
 
   void _switchSection(int idx) {
     setState(() => _activeSection = idx);
-    updateTabUrl('/admin/live-chat', idx);
+    updateTabUrl('/platform/live-chat', idx);
     dispatchTabChanged();
   }
 
@@ -1856,7 +1856,7 @@ class _LiveChatSupportScreenState extends ConsumerState<LiveChatSupportScreen> {
                         if (conv['linked_contact_query_id'] != null)
                           OutlinedButton.icon(
                             onPressed: () =>
-                                context.go('/admin/contact-queries'),
+                                context.go('/platform/contact-queries'),
                             icon: const Icon(Icons.link, size: 15),
                             label: const Text('View Linked Enquiry'),
                           )

@@ -90,7 +90,7 @@ class _ContactQueriesScreenState extends ConsumerState<ContactQueriesScreen> {
     super.initState();
     _activeSection = widget.initialTab.clamp(0, _sectionLabels.length - 1);
     _bootstrap();
-    _tabSyncSub = listenTabSyncForPath('/admin/contact-queries', (tab) {
+    _tabSyncSub = listenTabSyncForPath('/platform/contact-queries', (tab) {
       if (!mounted) return;
       final idx = tab.clamp(0, _sectionLabels.length - 1);
       if (_activeSection != idx) {
@@ -117,7 +117,7 @@ class _ContactQueriesScreenState extends ConsumerState<ContactQueriesScreen> {
 
   void _switchSection(int idx) {
     setState(() => _activeSection = idx);
-    updateTabUrl('/admin/contact-queries', idx);
+    updateTabUrl('/platform/contact-queries', idx);
     dispatchTabChanged();
   }
 
