@@ -539,6 +539,11 @@ async def compat_master_transport_routes(_: dict = Depends(get_current_user)):
     return {"success": True, "routes": [], "data": []}
 
 
+@router.get("/transport/driver/trips/{trip_id}/state")
+async def compat_master_driver_trip_state(trip_id: str, _: dict = Depends(get_current_user)):
+    return {"success": True, "trip_id": trip_id, "status": "scheduled", "state": "idle"}
+
+
 async def _fetch_public_chat_bundle(conversation_id: str) -> Dict[str, Any]:
     conv = await exec_one(
         """

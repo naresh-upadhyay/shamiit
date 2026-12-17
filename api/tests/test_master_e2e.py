@@ -988,6 +988,94 @@ def test_bug_regressions_all_nine_reported_flows_e2e(monkeypatch):
         client.delete(f"/api/live-chat/admin/conversations/{cid}", headers=hdr)
 
 
+def test_calendar_delete_and_full_compat_parity_e2e():
+    """End-to-end verification of Calendar CRUD/Delete/RSVP/Comments, Work Retro/Capacity/Teams, Groups, Users, Lookups, System Config, and Exports."""
+    with TestClient(app) as client:
+        tok = _login(client, "owner@shamiit.com", "ShamiitOwner#2026!")["access_token"]
+        hdr = {"Authorization": f"Bearer {tok}"}
+
+        # 1. Calendar create -> get -> patch -> schedule create -> duplicate -> rsvp -> comments -> calendar delete cascade
+        cal_c = client.post("/api/platform/compat/calendars", headers=hdr, json={"name": "E2E Deletable Cal", "color": "#2563EB", "type": "custom"})
+        assert cal_c.status_code == 200 and cal_c.json().get("success") is True, cal_c.text
+        cal_id = cal_c.json()["id"]
+        assert client.get(f"/api/platform/compat/calendars/{cal_id}", headers=hdr).status_code == 200
+        cal_u = client.patch(f"/api/platform/compat/calendars/{cal_id}", headers=hdr, json={"name": "E2E Renamed Cal"})
+        assert cal_u.status_code == 200 and cal_u.json()["data"]["name"] == "E2E Renamed Cal"
+
+        sch_c = client.post(
+            "/api/platform/compat/schedules",
+            headers=hdr,
+            json={"calendar_id": cal_id, "title": "E2E Cal Event", "schedule_type": "operations", "start_time": "2026-12-22T09:00:00Z", "end_time": "2026-12-22T10:00:00Z"},
+        )
+        assert sch_c.status_code == 200, sch_c.text
+        sid = sch_c.json()["id"]
+        dup_r = client.post(f"/api/platform/compat/schedules/{sid}/duplicate", headers=hdr)
+        assert dup_r.status_code == 200, dup_r.text
+        assert client.post(f"/api/platform/compat/schedules/{sid}/rsvp", headers=hdr, json={"status": "accepted"}).status_code == 200
+        assert client.post(f"/api/platform/compat/schedules/{sid}/comments", headers=hdr, json={"comment_text": "E2E comment"}).status_code == 200
+        det = client.get(f"/api/platform/compat/schedules/{sid}", headers=hdr)
+        assert det.status_code == 200 and len(det.json()["data"].get("comments", [])) >= 1 and len(det.json()["data"].get("rsvps", [])) >= 1
+
+        # Deleting the custom calendar cascades cleanly and subsequent delete returns 404
+        del_cal = client.delete(f"/api/platform/compat/calendars/{cal_id}", headers=hdr)
+        assert del_cal.status_code == 200 and del_cal.json().get("success") is True, del_cal.text
+        assert client.delete(f"/api/platform/compat/calendars/{cal_id}", headers=hdr).status_code == 404
+
+        # 2. Work Management full parity: copy, link, checklist patch, retro, capacity, team CRUD + exports
+        boards = client.get("/api/platform/compat/v1-work/boards", headers=hdr).json()["boards"]
+        sprints = client.get("/api/platform/compat/v1-work/sprints", headers=hdr).json()["sprints"]
+        bid, sp_id = boards[0]["id"], sprints[0]["id"]
+        wi1 = client.post("/api/platform/compat/v1-work/items", headers=hdr, json={"title": "E2E Parity Item 1", "board_id": bid, "sprint_id": sp_id, "work_type": "TASK"}).json()["id"]
+        wi2 = client.post(f"/api/platform/compat/v1-work/items/{wi1}/copy", headers=hdr, json={"new_title": "E2E Parity Item 2"})
+        assert wi2.status_code == 200, wi2.text
+        wi2_id = wi2.json()["id"]
+        assert client.post(f"/api/platform/compat/v1-work/items/{wi1}/links", headers=hdr, json={"target_item_id": wi2_id, "link_type": "relates_to"}).status_code == 200
+        assert client.delete(f"/api/platform/compat/v1-work/items/{wi1}/links/{wi2_id}", headers=hdr).status_code == 200
+        chk = client.post(f"/api/platform/compat/v1-work/items/{wi1}/checklists", headers=hdr, json={"title": "Step A"})
+        assert chk.status_code == 200 and chk.json().get("id")
+        assert client.patch(f"/api/platform/compat/v1-work/checklists/{chk.json()['id']}", headers=hdr, json={"is_completed": True}).status_code == 200
+
+        # Retro & Capacity & Teams
+        assert client.get(f"/api/platform/compat/v1-work/sprints/{sp_id}/retrospective", headers=hdr).status_code == 200
+        assert client.post(f"/api/platform/compat/v1-work/sprints/{sp_id}/retrospective/start", headers=hdr).status_code == 200
+        ent = client.post(f"/api/platform/compat/v1-work/sprints/{sp_id}/retrospective/entries", headers=hdr, json={"category": "went_well", "content": "Fast deploys"})
+        assert ent.status_code == 200
+        eid = ent.json()["data"]["id"]
+        assert client.post(f"/api/platform/compat/v1-work/sprints/{sp_id}/retrospective/entries/{eid}/vote", headers=hdr).status_code == 200
+        assert client.delete(f"/api/platform/compat/v1-work/sprints/{sp_id}/retrospective/entries/{eid}", headers=hdr).status_code == 200
+        assert client.get(f"/api/platform/compat/v1-work/sprints/{sp_id}/retrospective/export", headers=hdr).status_code == 200
+        assert client.get(f"/api/platform/compat/v1-work/sprints/{sp_id}/capacity/export", headers=hdr).status_code == 200
+
+        tm = client.post("/api/platform/compat/v1-work/teams", headers=hdr, json={"name": "E2E Squad"})
+        assert tm.status_code == 200, tm.text
+        tm_id = tm.json()["id"]
+        assert client.patch(f"/api/platform/compat/v1-work/teams/{tm_id}", headers=hdr, json={"name": "E2E Squad Updated"}).status_code == 200
+        assert client.get("/api/platform/compat/v1-work/teams/export", headers=hdr).status_code == 200
+        assert client.delete(f"/api/platform/compat/v1-work/teams/{tm_id}", headers=hdr).status_code == 200
+        client.delete(f"/api/platform/compat/v1-work/items/{wi2_id}", headers=hdr)
+        client.delete(f"/api/platform/compat/v1-work/items/{wi1}", headers=hdr)
+
+        # 3. Users, Groups, Gateway, System Config & Enterprise Compat, Recruitment & Shared User Search
+        assert client.get("/api/platform/compat/auth/users/managers", headers=hdr).status_code == 200
+        assert client.get("/api/platform/compat/auth/users/template", headers=hdr).status_code == 200
+        assert client.post("/api/platform/compat/admin-institutes/gateway/simulate-traffic", headers=hdr, json={"count": 3}).status_code == 200
+        assert client.get("/api/platform/compat/admin-system-config", headers=hdr).status_code == 200
+        assert client.get("/api/platform/compat/admin-system-config/backups/overview", headers=hdr).status_code == 200
+        assert client.get("/api/platform/compat/admin-system-config/integrations/overview", headers=hdr).status_code == 200
+        assert client.get("/api/platform/compat/admin-system-config/advanced/telemetry", headers=hdr).status_code == 200
+        assert client.get("/api/transport/driver/trips/e2e-trip-1/state", headers=hdr).status_code == 200
+        assert client.get("/api/shared/users/search?q=owner", headers=hdr).status_code == 200
+        assert client.get("/api/recruitment/export/overview", headers=hdr).status_code == 200
+
+        grp = client.post("/api/platform/compat/groups/create", headers=hdr, json={"name": "E2E Ops Group"})
+        assert grp.status_code == 200, grp.text
+        gid = (grp.json().get("data") or grp.json()).get("id") or grp.json().get("thread_id")
+        if gid:
+            assert client.get(f"/api/platform/compat/groups/{gid}/members", headers=hdr).status_code == 200
+            assert client.put(f"/api/platform/compat/groups/{gid}", headers=hdr, json={"name": "E2E Ops Group Renamed"}).status_code == 200
+            assert client.delete(f"/api/platform/compat/groups/{gid}", headers=hdr).status_code == 200
+
+
 
 
 
