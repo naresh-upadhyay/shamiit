@@ -351,7 +351,7 @@ packages:
     source: hosted
     version: "3.0.2"
   flutter_local_notifications:
-    dependency: "direct overridden"
+    dependency: transitive
     description:
       name: flutter_local_notifications
       sha256: "674173fd3c9eda9d4c8528da2ce0ea69f161577495a9cc835a2a4ecd7eadeb35"
@@ -1213,7 +1213,7 @@ packages:
     source: hosted
     version: "1.10.2"
   speech_to_text:
-    dependency: "direct overridden"
+    dependency: transitive
     description:
       name: speech_to_text
       sha256: f2fabd017b5cb07f4e06d496b2d4b957e39534bc848f92b1e6acac80a10f4967
