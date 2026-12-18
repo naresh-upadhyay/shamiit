@@ -1,13 +1,18 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:shamiit_core/config/app_config.dart';
+import 'package:shamiit_core/providers/system_config_provider.dart';
 
-/// Shared SHAMIIT brand logo square badge rendered from bundled assets,
-/// falling back cleanly when tested or missing an asset bundle.
-class BrandLogoBadge extends StatelessWidget {
+/// Shared SHAMIIT brand logo square badge that renders the uploaded company
+/// logo configured in Company Config (`systemConfigProvider.systemLogo`),
+/// falling back cleanly to the bundled brand asset and finally an icon badge.
+class BrandLogoBadge extends ConsumerWidget {
   final double size;
   final double borderRadius;
   final IconData fallbackIcon;
   final Color? fallbackGradientEnd;
+  final String? logoUrl;
 
   const BrandLogoBadge({
     super.key,
@@ -15,13 +20,39 @@ class BrandLogoBadge extends StatelessWidget {
     this.borderRadius = 12,
     this.fallbackIcon = Icons.hub_rounded,
     this.fallbackGradientEnd,
+    this.logoUrl,
   });
 
+  Widget _iconFallback(Color primary, Color endColor) {
+    return Container(
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        gradient: LinearGradient(colors: [primary, endColor]),
+        borderRadius: BorderRadius.circular(borderRadius),
+      ),
+      child: Icon(
+        fallbackIcon,
+        color: Colors.white,
+        size: size * 0.5,
+      ),
+    );
+  }
+
+  Widget _assetFallback(Color primary, Color endColor) {
+    return Image.asset(
+      'assets/images/shamiit_logo.png',
+      fit: BoxFit.cover,
+      errorBuilder: (_, __, ___) => _iconFallback(primary, endColor),
+    );
+  }
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final primary = Theme.of(context).colorScheme.primary;
     final endColor =
         fallbackGradientEnd ?? Color.lerp(primary, const Color(0xFF06B6D4), 0.35) ?? primary;
+    final rawLogo = (logoUrl ?? ref.watch(systemConfigProvider)?.systemLogo ?? '').trim();
+
     return Container(
       width: size,
       height: size,
@@ -29,22 +60,13 @@ class BrandLogoBadge extends StatelessWidget {
         borderRadius: BorderRadius.circular(borderRadius),
       ),
       clipBehavior: Clip.antiAlias,
-      child: Image.asset(
-        'assets/images/shamiit_logo.png',
-        fit: BoxFit.cover,
-        errorBuilder: (_, __, ___) => Container(
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            gradient: LinearGradient(colors: [primary, endColor]),
-            borderRadius: BorderRadius.circular(borderRadius),
-          ),
-          child: Icon(
-            fallbackIcon,
-            color: Colors.white,
-            size: size * 0.5,
-          ),
-        ),
-      ),
+      child: rawLogo.isNotEmpty
+          ? Image.network(
+              AppConfig.resolveUrl(rawLogo),
+              fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) => _assetFallback(primary, endColor),
+            )
+          : _assetFallback(primary, endColor),
     );
   }
 }

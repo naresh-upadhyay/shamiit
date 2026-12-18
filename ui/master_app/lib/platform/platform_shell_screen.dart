@@ -738,29 +738,14 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Tooltip(
-                              message: 'SHAMIIT Cloud • Expand sidebar (Ctrl+B)',
+                              message: '${ref.watch(systemConfigProvider)?.systemName ?? 'SHAMIIT Cloud'} • Expand sidebar (Ctrl+B)',
                               child: InkWell(
                                 borderRadius: BorderRadius.circular(10),
                                 onTap: () => setState(() => _collapsed = false),
-                                child: Container(
-                                  width: 36,
-                                  height: 36,
-                                  clipBehavior: Clip.antiAlias,
-                                  decoration: BoxDecoration(
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
-                                  child: Image.asset(
-                                    'assets/images/shamiit_logo.png',
-                                    fit: BoxFit.cover,
-                                    errorBuilder: (_, __, ___) => Container(
-                                      alignment: Alignment.center,
-                                      decoration: BoxDecoration(
-                                        gradient: LinearGradient(colors: [primary, accentEnd]),
-                                        borderRadius: BorderRadius.circular(10),
-                                      ),
-                                      child: const Icon(Icons.public_rounded, color: Colors.white, size: 19),
-                                    ),
-                                  ),
+                                child: const BrandLogoBadge(
+                                  size: 36,
+                                  borderRadius: 10,
+                                  fallbackIcon: Icons.public_rounded,
                                 ),
                               ),
                             ),
@@ -793,25 +778,10 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
                         )
                       : Row(
                           children: [
-                            Container(
-                              width: 36,
-                              height: 36,
-                              clipBehavior: Clip.antiAlias,
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Image.asset(
-                                'assets/images/shamiit_logo.png',
-                                fit: BoxFit.cover,
-                                errorBuilder: (_, __, ___) => Container(
-                                  padding: const EdgeInsets.all(8),
-                                  decoration: BoxDecoration(
-                                    gradient: LinearGradient(colors: [primary, accentEnd]),
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
-                                  child: const Icon(Icons.public_rounded, color: Colors.white, size: 19),
-                                ),
-                              ),
+                            const BrandLogoBadge(
+                              size: 36,
+                              borderRadius: 10,
+                              fallbackIcon: Icons.public_rounded,
                             ),
                             const SizedBox(width: 10),
                             Expanded(
@@ -820,7 +790,7 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    'SHAMIIT Cloud',
+                                    ref.watch(systemConfigProvider)?.systemName ?? 'SHAMIIT Cloud',
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: GoogleFonts.outfit(fontWeight: FontWeight.w700, fontSize: 15),

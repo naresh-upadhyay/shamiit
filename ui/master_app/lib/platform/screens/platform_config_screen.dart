@@ -1,8 +1,11 @@
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:image_cropper/image_cropper.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:shamiit_core/shamiit_core.dart';
 
 import '../platform_providers.dart';
@@ -23,6 +26,7 @@ class _PlatformConfigScreenState extends ConsumerState<PlatformConfigScreen>
   late final TabController _tabCtrl;
   bool _loading = true;
   bool _saving = false;
+  bool _uploadingAsset = false;
   String? _error;
 
   List<Map<String, dynamic>> _settings = [];
@@ -146,6 +150,9 @@ class _PlatformConfigScreenState extends ConsumerState<PlatformConfigScreen>
         'value_json': payload,
         'change_note': defaultNote ?? 'Updated $key via Global Control Plane',
       });
+      if (key == 'branding') {
+        await ref.read(systemConfigProvider.notifier).loadConfig();
+      }
       if (mounted) {
         showPlatformToast(context, '$key saved & committed to version history.');
       }
@@ -188,6 +195,9 @@ class _PlatformConfigScreenState extends ConsumerState<PlatformConfigScreen>
         '/platform/config/${ver['setting_key']}/rollback/${ver['version']}',
         {},
       );
+      if ('${ver['setting_key']}' == 'branding') {
+        await ref.read(systemConfigProvider.notifier).loadConfig();
+      }
       if (mounted) showPlatformToast(context, 'Configuration rolled back.');
       await _load();
     } catch (e) {
@@ -215,6 +225,215 @@ class _PlatformConfigScreenState extends ConsumerState<PlatformConfigScreen>
     return fallback;
   }
 
+  Future<Uint8List?> _cropBrandingImage(String sourcePath, String title) async {
+    final cropped = await ImageCropper().cropImage(
+      sourcePath: sourcePath,
+      aspectRatio: const CropAspectRatio(ratioX: 1, ratioY: 1),
+      uiSettings: [
+        AndroidUiSettings(
+          toolbarTitle: title,
+          toolbarColor: const Color(0xFF0F172A),
+          toolbarWidgetColor: Colors.white,
+          initAspectRatio: CropAspectRatioPreset.square,
+          lockAspectRatio: true,
+        ),
+        IOSUiSettings(title: title, aspectRatioLockEnabled: true),
+        WebUiSettings(
+          context: context,
+          presentStyle: WebPresentStyle.dialog,
+          size: const CropperSize(width: 220, height: 220),
+          zoomable: true,
+          rotatable: true,
+          scalable: true,
+        ),
+      ],
+    );
+    return cropped != null ? await cropped.readAsBytes() : null;
+  }
+
+  Future<void> _pickAndUploadBrandAsset({
+    required String fileType,
+    required String fieldKey,
+    required String title,
+  }) async {
+    try {
+      final picker = ImagePicker();
+      final XFile? image = await picker.pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 1000,
+        imageQuality: 90,
+      );
+      if (image == null) return;
+      final bytes = await _cropBrandingImage(image.path, title);
+      if (bytes == null) return;
+
+      if (mounted) setState(() => _uploadingAsset = true);
+      final res = await ApiService().multipartPostBytes(
+        '/platform/config/upload?file_type=$fileType',
+        bytes,
+        image.name,
+        'file',
+      );
+      if (!mounted) return;
+      final url = (res['data']?['url'] ?? '').toString().trim();
+      if (res['success'] == true && url.isNotEmpty) {
+        setState(() {
+          _draft('branding')[fieldKey] = url;
+        });
+        showPlatformToast(
+          context,
+          '$title uploaded! Click "Save Branding" to publish.',
+        );
+      } else {
+        showPlatformToast(context, 'Upload failed: invalid response', isError: true);
+      }
+    } catch (e) {
+      if (mounted) showPlatformToast(context, 'Upload failed: $e', isError: true);
+    } finally {
+      if (mounted) setState(() => _uploadingAsset = false);
+    }
+  }
+
+  void _showBrandAssetUrlDialog(String title, String fieldKey) {
+    final branding = _draft('branding');
+    final ctrl = TextEditingController(text: '${branding[fieldKey] ?? ''}');
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Set $title URL'),
+        content: TextField(
+          controller: ctrl,
+          decoration: const InputDecoration(
+            hintText: 'https://shamiit.com/logo.png',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              setState(() => branding[fieldKey] = ctrl.text.trim());
+              Navigator.pop(ctx);
+            },
+            child: const Text('Apply'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBrandAssetCard({
+    required String title,
+    required String hint,
+    required String fieldKey,
+    required String fileType,
+    required Map<String, dynamic> branding,
+    double previewSize = 76,
+  }) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final rawUrl = '${branding[fieldKey] ?? ''}'.trim();
+    return Container(
+      width: 370,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: isDark ? const Color(0xFF1E293B) : const Color(0xFFE2E8F0),
+        ),
+      ),
+      child: Row(
+        children: [
+          InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: _uploadingAsset
+                ? null
+                : () => _pickAndUploadBrandAsset(
+                      fileType: fileType,
+                      fieldKey: fieldKey,
+                      title: title,
+                    ),
+            child: Container(
+              width: previewSize,
+              height: previewSize,
+              clipBehavior: Clip.antiAlias,
+              decoration: BoxDecoration(
+                color: isDark ? const Color(0xFF111827) : Colors.white,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: isDark ? const Color(0xFF334155) : const Color(0xFFCBD5E1),
+                ),
+              ),
+              child: rawUrl.isNotEmpty
+                  ? Image.network(
+                      AppConfig.resolveUrl(rawUrl),
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => const Center(
+                        child: Icon(Icons.broken_image_outlined, color: Colors.red, size: 22),
+                      ),
+                    )
+                  : Image.asset(
+                      'assets/images/shamiit_logo.png',
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => Icon(
+                        Icons.add_photo_alternate_outlined,
+                        size: 24,
+                        color: isDark ? Colors.white54 : Colors.grey,
+                      ),
+                    ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                const SizedBox(height: 2),
+                Text(hint, style: TextStyle(fontSize: 11, color: Colors.grey[600])),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: _uploadingAsset
+                          ? null
+                          : () => _pickAndUploadBrandAsset(
+                                fileType: fileType,
+                                fieldKey: fieldKey,
+                                title: title,
+                              ),
+                      icon: const Icon(Icons.cloud_upload_outlined, size: 15),
+                      label: Text(_uploadingAsset ? 'Uploading...' : 'Upload'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _uploadingAsset
+                          ? null
+                          : () => _showBrandAssetUrlDialog(title, fieldKey),
+                      icon: const Icon(Icons.link_rounded, size: 15),
+                      label: const Text('URL'),
+                    ),
+                    if (rawUrl.isNotEmpty)
+                      IconButton(
+                        tooltip: 'Remove custom image',
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.delete_outline, size: 18, color: Color(0xFFEF4444)),
+                        onPressed: () => setState(() => branding[fieldKey] = ''),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final primary = Theme.of(context).colorScheme.primary;
@@ -235,12 +454,12 @@ class _PlatformConfigScreenState extends ConsumerState<PlatformConfigScreen>
       onRetry: _load,
       headerWidgets: [
                 PlatformPageHeader(
-                  eyebrow: 'Platform Governance',
-                  title: 'Global Configuration & Control Plane',
+                  eyebrow: 'Company Governance',
+                  title: 'Company Configuration & Control Plane',
                   subtitle:
-                      'White-label branding, Zero-Trust security, provider diagnostics, kill-switches, and instant snapshot rollback.',
+                      'Legal company identity, uploaded brand logo & favicon, Zero-Trust security, provider diagnostics, kill-switches & rollback.',
                   icon: Icons.tune_rounded,
-                  isLoading: _loading || _saving,
+                  isLoading: _loading || _saving || _uploadingAsset,
                   onRefresh: _load,
                   actions: [
                     PlatformPageHeader.secondaryButton(
@@ -389,12 +608,14 @@ class _PlatformConfigScreenState extends ConsumerState<PlatformConfigScreen>
       child: Column(
         children: [
           PlatformSectionCard(
-            title: 'White-Label Brand Identity',
+            title: 'Company Identity, Brand Logo & White-Label Theme',
             subtitle:
-                'Version v${_settingMeta('branding')?['version'] ?? 1} • Applied across Cloud Console, Email headers, and Onboarding portals',
+                'Version v${_settingMeta('branding')?['version'] ?? 1} • Applied across Cloud Console, Sidebar, Login, Payslips, Offer Letters & Emails',
             trailing: [
               PlatformPageHeader.primaryButton(
-                onPressed: _saving ? null : () => _saveNamespace('branding'),
+                onPressed: (_saving || _uploadingAsset)
+                    ? null
+                    : () => _saveNamespace('branding'),
                 icon: Icons.save_rounded,
                 label: 'Save Branding',
               ),
@@ -406,24 +627,53 @@ class _PlatformConfigScreenState extends ConsumerState<PlatformConfigScreen>
                   spacing: 12,
                   runSpacing: 12,
                   children: [
+                    _buildBrandAssetCard(
+                      title: 'Company Logo',
+                      hint: 'Square 1:1 PNG/JPG/SVG • Used across sidebar, login, payslips & emails',
+                      fieldKey: 'logo_url',
+                      fileType: 'logo',
+                      branding: branding,
+                    ),
+                    _buildBrandAssetCard(
+                      title: 'Browser Favicon',
+                      hint: 'Square icon for browser tab & portal bookmarks',
+                      fieldKey: 'favicon_url',
+                      fileType: 'favicon',
+                      branding: branding,
+                      previewSize: 64,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 12,
+                  children: [
                     _fieldBox(
-                      label: 'Platform Name',
+                      label: 'Legal Company Name',
+                      initial:
+                          '${branding['company_name'] ?? 'Shami Innovation & Technologies LLP'}',
+                      width: 310,
+                      onChanged: (v) => branding['company_name'] = v,
+                    ),
+                    _fieldBox(
+                      label: 'Platform Display Name (Short)',
                       initial: '${branding['platform_name'] ?? 'SHAMIIT Cloud'}',
-                      width: 260,
+                      width: 240,
                       onChanged: (v) => branding['platform_name'] = v,
                     ),
                     _fieldBox(
                       label: 'Support Email',
                       initial:
                           '${branding['support_email'] ?? 'support@shamiit.com'}',
-                      width: 260,
+                      width: 240,
                       onChanged: (v) => branding['support_email'] = v,
                     ),
                     _fieldBox(
                       label: 'Platform Tagline',
                       initial:
-                          '${branding['tagline'] ?? 'SHAMI Innovation & Technologies LLP Control Plane'}',
-                      width: 360,
+                          '${branding['tagline'] ?? 'Partner & Corporate Operations Platform'}',
+                      width: 340,
                       onChanged: (v) => branding['tagline'] = v,
                     ),
                   ],
@@ -462,6 +712,56 @@ class _PlatformConfigScreenState extends ConsumerState<PlatformConfigScreen>
                       ),
                     ),
                   ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          PlatformSectionCard(
+            title: 'Contact, Login Banner & Official Document Footer',
+            subtitle:
+                'Synced to System Configuration, login portal, payslips, offer letters & public pages',
+            trailing: [
+              PlatformPageHeader.secondaryButton(
+                context: context,
+                onPressed: (_saving || _uploadingAsset)
+                    ? null
+                    : () => _saveNamespace('branding',
+                        defaultNote: 'Updated contact & portal copy'),
+                icon: Icons.save_outlined,
+                label: 'Save Identity Copy',
+              ),
+            ],
+            child: Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              children: [
+                _fieldBox(
+                  label: 'Support Phone',
+                  initial: '${branding['contact_phone'] ?? '+91 98765 43210'}',
+                  width: 220,
+                  onChanged: (v) => branding['contact_phone'] = v,
+                ),
+                _fieldBox(
+                  label: 'Headquarters / Office Address',
+                  initial:
+                      '${branding['contact_address'] ?? 'Shami Innovation & Technologies LLP, Sector 62, Noida, UP - 201309, India'}',
+                  width: 440,
+                  onChanged: (v) => branding['contact_address'] = v,
+                ),
+                _fieldBox(
+                  label: 'Login Portal Message',
+                  initial:
+                      '${branding['login_page_message'] ?? 'Welcome to SHAMIIT Corporate Control Plane.'}',
+                  width: 340,
+                  onChanged: (v) => branding['login_page_message'] = v,
+                ),
+                _fieldBox(
+                  label: 'Footer Copyright Notice',
+                  initial:
+                      '${branding['footer_copyright'] ?? '© 2026 Shami Innovation & Technologies LLP (SHAMIIT). All rights reserved.'}',
+                  width: 380,
+                  onChanged: (v) => branding['footer_copyright'] = v,
                 ),
               ],
             ),

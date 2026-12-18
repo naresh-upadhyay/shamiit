@@ -187,7 +187,33 @@ async def get_public_system_config(
         ).is_("institute_id", "null").maybe_single().aexecute()
         if not res.data:
             raise HTTPException(status_code=404, detail="Global system configuration not found")
-        return {"success": True, "data": res.data}
+        data_out = dict(res.data)
+        try:
+            sc_rows = await _exec_cfg_sql("SELECT company_name, system_title, support_email, primary_color FROM public.system_config WHERE id = 'global' LIMIT 1;")
+            ps_rows = await _exec_cfg_sql("SELECT value_json FROM public.platform_settings WHERE setting_key = 'branding' LIMIT 1;")
+            bv = (ps_rows[0].get("value_json") if ps_rows else None) or {}
+            sc = (sc_rows[0] if sc_rows else None) or {}
+            comp_name = str(bv.get("company_name") or sc.get("company_name") or "Shami Innovation & Technologies LLP").strip()
+            if "shamiit innovation" in comp_name.lower():
+                comp_name = "Shami Innovation & Technologies LLP"
+            data_out["company_name"] = comp_name
+            if not data_out.get("system_logo") and bv.get("logo_url"):
+                data_out["system_logo"] = bv["logo_url"]
+            if not data_out.get("favicon") and bv.get("favicon_url"):
+                data_out["favicon"] = bv["favicon_url"]
+            if bv.get("platform_name"):
+                data_out["system_name"] = bv["platform_name"]
+            if bv.get("tagline"):
+                data_out["tagline"] = bv["tagline"]
+            app_cfg = dict(data_out.get("appearance_settings") or {})
+            if bv.get("primary_color"):
+                app_cfg["primary_color"] = bv["primary_color"]
+            if bv.get("accent_color"):
+                app_cfg["accent_color"] = bv["accent_color"]
+            data_out["appearance_settings"] = app_cfg
+        except Exception:
+            data_out.setdefault("company_name", "Shami Innovation & Technologies LLP")
+        return {"success": True, "data": data_out}
     except Exception as e:
         if isinstance(e, HTTPException):
             raise e
@@ -284,7 +310,7 @@ async def save_system_config(payload: SystemConfigSave, user=Depends(require_sup
         "login_page_message": payload.login_page_message,
         "contact_email": payload.contact_email or 'support@shamiit.com',
         "contact_phone": payload.contact_phone or '+91 98765 43210',
-        "contact_address": payload.contact_address or 'SHAMI Innovation & Technologies LLP, Plot No. 123, Tech Park, Sector 62, Noida, Uttar Pradesh - 201309, India',
+        "contact_address": payload.contact_address or 'Shami Innovation & Technologies LLP, Plot No. 123, Tech Park, Sector 62, Noida, Uttar Pradesh - 201309, India',
         "live_chat_info": payload.live_chat_info or 'Available in the application',
         "updated_at": datetime.now(timezone.utc).isoformat()
     }
@@ -314,11 +340,31 @@ async def save_system_config(payload: SystemConfigSave, user=Depends(require_sup
             target_institute = None
             
         if not target_institute:
-            # Update global
-            res = await sb.table("system_configurations").update(update_data).eq("id", "c0f1da7a-0000-0000-0000-000000000000").aexecute()
+            # Update global (support either dynamic global row id or legacy UUID)
+            res = await sb.table("system_configurations").update(update_data).is_("institute_id", "null").aexecute()
             if not res.data:
                 raise HTTPException(status_code=500, detail="Failed to update global config")
             saved_row = res.data[0]
+            try:
+                app_cfg = payload.appearance_settings or {}
+                branding_patch = {
+                    "platform_name": payload.system_name or saved_row.get("system_name") or "SHAMIIT Cloud",
+                    "tagline": payload.system_title or saved_row.get("system_title") or "",
+                    "logo_url": payload.system_logo or "",
+                    "favicon_url": payload.favicon or "",
+                    "support_email": payload.contact_email or "support@shamiit.com",
+                    "contact_phone": payload.contact_phone or "",
+                    "contact_address": payload.contact_address or "",
+                    "login_page_message": payload.login_page_message or "",
+                }
+                if isinstance(app_cfg, dict) and app_cfg.get("primary_color"):
+                    branding_patch["primary_color"] = app_cfg["primary_color"]
+                await _exec_cfg_sql(
+                    "UPDATE public.platform_settings SET value_json = value_json || %s::jsonb, updated_at = NOW() WHERE setting_key = 'branding';",
+                    (json.dumps(branding_patch),),
+                )
+            except Exception:
+                pass
         else:
             # Upsert institute level config
             check_res = await sb.table("system_configurations").select("id").eq("institute_id", target_institute).maybe_single().aexecute()

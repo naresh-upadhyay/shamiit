@@ -464,6 +464,18 @@ async def list_master_api_logs(
 @router.get("/public/overview")
 async def get_public_overview():
     cfg = await exec_one("SELECT system_title, company_name, support_email, primary_color FROM public.system_config WHERE id = 'global';")
+    sc = await exec_one("SELECT system_logo, favicon, contact_phone, contact_address FROM public.system_configurations WHERE institute_id IS NULL LIMIT 1;")
+    ps = await exec_one("SELECT value_json FROM public.platform_settings WHERE setting_key = 'branding' LIMIT 1;")
+    bv = (ps or {}).get("value_json") or {}
+    merged_cfg = dict(cfg or {})
+    if not merged_cfg.get("company_name") or "shamiit innovation" in str(merged_cfg.get("company_name")).lower():
+        merged_cfg["company_name"] = bv.get("company_name") or "Shami Innovation & Technologies LLP"
+    merged_cfg["logo_url"] = (bv.get("logo_url") or (sc or {}).get("system_logo") or "").strip() or None
+    merged_cfg["favicon_url"] = (bv.get("favicon_url") or (sc or {}).get("favicon") or "").strip() or None
+    merged_cfg["tagline"] = bv.get("tagline") or "Shami Innovation & Technologies LLP • Control Plane"
+    merged_cfg["accent_color"] = bv.get("accent_color") or "#06B6D4"
+    merged_cfg["contact_phone"] = bv.get("contact_phone") or (sc or {}).get("contact_phone")
+    merged_cfg["contact_address"] = bv.get("contact_address") or (sc or {}).get("contact_address")
     counts = await exec_one("SELECT COUNT(*) FILTER (WHERE deleted_at IS NULL AND status IN ('active','trial')) AS partners, COALESCE(SUM(institutes_count_reported) FILTER (WHERE deleted_at IS NULL), 0) AS institutes FROM public.master_partners;")
     plans = await exec_sql(
         """
@@ -476,7 +488,7 @@ async def get_public_overview():
         ORDER BY pp.monthly_fee;
         """
     )
-    return {"success": True, "data": {"config": cfg or {}, "stats": counts or {}, "plans": plans}}
+    return {"success": True, "data": {"config": merged_cfg, "stats": counts or {}, "plans": plans}}
 
 
 @router.post("/public/contact")
@@ -502,7 +514,7 @@ async def submit_public_contact(body: PublicContactRequest):
             f"<h3>Thank you for contacting SHAMIIT, {body.full_name.strip()}!</h3>"
             f"<p>We have received your inquiry (Reference: <b>{ref_no}</b>) regarding <b>{subj}</b>.</p>"
             f"<p>A SHAMIIT advisor will respond shortly.</p>"
-            f"<p style='color:#64748b;font-size:12px'>SHAMIIT Innovation &amp; Technologies LLP</p></div>"
+            f"<p style='color:#64748b;font-size:12px'>Shami Innovation &amp; Technologies LLP</p></div>"
         )
         await _enqueue_contact_email(
             institute_id="00000000-0000-0000-0000-000000000001",

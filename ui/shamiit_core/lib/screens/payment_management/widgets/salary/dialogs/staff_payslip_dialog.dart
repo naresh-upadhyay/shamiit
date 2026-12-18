@@ -1,15 +1,20 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:shamiit_core/config/app_config.dart';
+import 'package:shamiit_core/providers/system_config_provider.dart';
 import 'package:shamiit_core/utils/js_helper.dart';
+import 'package:shamiit_core/widgets/login_method_selector.dart';
 import '../../../../../utils/date_formatter.dart';
 
-class StaffPayslipDialog extends StatelessWidget {
+class StaffPayslipDialog extends ConsumerWidget {
   final Map<String, dynamic> payslip;
 
   const StaffPayslipDialog({super.key, required this.payslip});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final sysCfg = ref.watch(systemConfigProvider);
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     final staffName = payslip['staff_name']?.toString() ?? 'Staff Member';
@@ -55,11 +60,21 @@ class StaffPayslipDialog extends StatelessWidget {
     final accNum = payslip['account_number']?.toString() ?? '•••• •••• 0400';
     final ifsc = payslip['ifsc_code']?.toString() ?? 'SBIN0001234';
     final pan = payslip['pan_number']?.toString() ?? 'ABCDE1234F';
+    final defaultCompany = (sysCfg?.companyName.trim().isNotEmpty ?? false)
+        ? sysCfg!.companyName
+        : 'Shami Innovation & Technologies LLP';
     final rawInst = payslip['institution_name']?.toString().trim() ?? '';
     final instName = (rawInst.isEmpty ||
-            rawInst.toLowerCase().contains('edushamiit'))
-        ? 'SHAMIIT Innovation & Technologies LLP'
+            rawInst.toLowerCase().contains('edushamiit') ||
+            rawInst.toLowerCase().contains('shamiit innovation'))
+        ? defaultCompany
         : rawInst;
+    final logoUrlRaw = (payslip['logo_url'] ?? sysCfg?.systemLogo ?? '').toString().trim();
+    final exportPayslip = <String, dynamic>{
+      ...payslip,
+      'institution_name': instName,
+      if (logoUrlRaw.isNotEmpty) 'logo_url': AppConfig.resolveUrl(logoUrlRaw),
+    };
     final status = payslip['payment_status']?.toString() ??
         payslip['status']?.toString() ??
         'Paid';
@@ -96,32 +111,12 @@ class StaffPayslipDialog extends StatelessWidget {
               ),
               child: Row(
                 children: [
-                  Container(
-                    width: 44,
-                    height: 44,
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        colors: [
-                          Theme.of(context).colorScheme.primary,
-                          const Color(0xFF1D4ED8)
-                        ],
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                      ),
-                      borderRadius: BorderRadius.circular(10),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Theme.of(context)
-                              .colorScheme
-                              .primary
-                              .withValues(alpha: 0.25),
-                          blurRadius: 8,
-                          offset: const Offset(0, 3),
-                        ),
-                      ],
-                    ),
-                    child: const Icon(Icons.business_center_rounded,
-                        color: Colors.white, size: 24),
+                  BrandLogoBadge(
+                    size: 44,
+                    borderRadius: 10,
+                    fallbackIcon: Icons.business_center_rounded,
+                    fallbackGradientEnd: const Color(0xFF1D4ED8),
+                    logoUrl: logoUrlRaw.isNotEmpty ? logoUrlRaw : null,
                   ),
                   const SizedBox(width: 14),
                   Expanded(
@@ -585,7 +580,7 @@ class StaffPayslipDialog extends StatelessWidget {
                         style: TextStyle(
                             fontSize: 12, fontWeight: FontWeight.w600)),
                     onPressed: () {
-                      downloadStaffPayslipHtml(payslip: payslip);
+                      downloadStaffPayslipHtml(payslip: exportPayslip);
                       ScaffoldMessenger.of(context).showSnackBar(
                         const SnackBar(
                           content:
@@ -612,7 +607,7 @@ class StaffPayslipDialog extends StatelessWidget {
                         style: TextStyle(
                             fontSize: 12, fontWeight: FontWeight.w700)),
                     onPressed: () {
-                      printStaffPayslipHtml(payslip: payslip);
+                      printStaffPayslipHtml(payslip: exportPayslip);
                       ScaffoldMessenger.of(context).showSnackBar(
                         const SnackBar(
                           content: Row(

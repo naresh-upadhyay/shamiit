@@ -518,7 +518,8 @@ class _PlatformSubscriptionsScreenState
         orderId: orderId,
         amountPaise: amountPaise,
         currency: '${order['currency'] ?? 'INR'}',
-        companyName: 'SHAMIIT Innovation & Technologies LLP',
+        companyName: ref.read(systemConfigProvider)?.companyName ??
+            'Shami Innovation & Technologies LLP',
         description: 'Invoice ${inv['invoice_number']} • ${inv['institute_name'] ?? ''}',
         prefillName: prefill['name']?.toString(),
         prefillEmail: prefill['email']?.toString(),

@@ -2486,13 +2486,21 @@ async def _dispatch_salary_payslip_emails(payslips: list, institute_id: str, cha
     try:
         target_channels = [c.upper() for c in (channels or ["EMAIL", "SMS"])]
         queued_total = 0
-        org_name = "SHAMI Innovation & Technologies LLP"
+        org_name = "Shami Innovation & Technologies LLP"
+        logo_url = ""
         try:
             cfg_rows = await exec_sql("SELECT company_name, system_title FROM public.system_config WHERE id = 'global' LIMIT 1;")
             if cfg_rows:
                 cand = (cfg_rows[0].get("company_name") or "").strip()
-                if cand and "edushamiit" not in cand.lower():
+                if cand and "edushamiit" not in cand.lower() and "shamiit innovation" not in cand.lower():
                     org_name = cand
+            sc_rows = await exec_sql("SELECT system_logo FROM public.system_configurations WHERE institute_id IS NULL LIMIT 1;")
+            if sc_rows and sc_rows[0].get("system_logo"):
+                logo_url = str(sc_rows[0]["system_logo"]).strip()
+            if not logo_url:
+                ps_rows = await exec_sql("SELECT value_json->>'logo_url' AS logo_url FROM public.platform_settings WHERE setting_key = 'branding' LIMIT 1;")
+                if ps_rows and ps_rows[0].get("logo_url"):
+                    logo_url = str(ps_rows[0]["logo_url"]).strip()
         except Exception:
             pass
         for p in payslips:
@@ -2503,7 +2511,7 @@ async def _dispatch_salary_payslip_emails(payslips: list, institute_id: str, cha
             dept = p.get("department") or "Corporate Operations"
             desig = p.get("designation") or "Associate"
             comp_label = (p.get("institution_name") or org_name).strip()
-            if "edushamiit international" in comp_label.lower():
+            if "edushamiit international" in comp_label.lower() or "shamiit innovation" in comp_label.lower():
                 comp_label = org_name
             month_str = p.get("month_str") or "Payroll Cycle"
             ps_num = p.get("payslip_number") or ""
@@ -2548,9 +2556,12 @@ async def _dispatch_salary_payslip_emails(payslips: list, institute_id: str, cha
 </head>
 <body>
   <div class="card">
-    <div class="header">
-      <h2>{comp_label}</h2>
-      <p>Corporate Payroll Advice • Period: {month_str} • Payslip: {ps_num}</p>
+    <div class="header" style="display:flex;align-items:center;gap:14px;">
+      {f'<img src="{logo_url}" alt="Logo" style="width:44px;height:44px;border-radius:8px;object-fit:cover;background:#fff;" />' if logo_url else ''}
+      <div>
+        <h2>{comp_label}</h2>
+        <p>Corporate Payroll Advice • Period: {month_str} • Payslip: {ps_num}</p>
+      </div>
     </div>
     <div class="content">
       <p style="font-size: 14px; margin-top: 0;">Dear <b>{staff_name}</b>,</p>

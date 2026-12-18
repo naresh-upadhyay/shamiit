@@ -639,7 +639,7 @@ $$;
 
 -- 7. Clean corporate branding in system_config & HQ institute + purge stale scan_name test plans
 UPDATE public.system_config
-SET company_name = 'SHAMIIT Innovation & Technologies LLP',
+SET company_name = 'Shami Innovation & Technologies LLP',
     system_title = 'SHAMIIT Cloud',
     support_email = COALESCE(NULLIF(support_email, ''), 'support@shamiit.com'),
     updated_at = NOW()
@@ -648,15 +648,16 @@ WHERE id = 'global'
       company_name IS NULL
       OR company_name = ''
       OR company_name ILIKE '%EduSHAMIIT%'
+      OR company_name ~* 'shamiit\s+innovation'
       OR company_name ILIKE 'CRUD_%'
       OR system_title ILIKE 'CRUD_%'
   );
 
 UPDATE public.institutes
-SET name = 'SHAMIIT Innovation & Technologies LLP',
+SET name = 'Shami Innovation & Technologies LLP',
     updated_at = NOW()
 WHERE id = '00000000-0000-0000-0000-000000000001'::UUID
-  AND (name ILIKE '%EduSHAMIIT%' OR name ILIKE 'Shami Innovation%');
+  AND (name ILIKE '%EduSHAMIIT%' OR name ~* 'shamiit\s+innovation');
 
 DELETE FROM public.subscription_plans
 WHERE (code ILIKE 'scn_%' OR name ILIKE 'scan_name_%')

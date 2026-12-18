@@ -1,13 +1,11 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:shamiit_core/config/app_config.dart';
-import 'package:shamiit_core/services/api_service.dart';
-import 'package:shamiit_core/theme/responsive_dialog_padding.dart';
-import 'package:shamiit_core/utils/date_formatter.dart';
+import 'package:shamiit_core/shamiit_core.dart';
 import 'package:master_shamiit_com/admin/core/file_download_helper.dart';
 
 class OfferLetterPreviewDialog extends StatefulWidget {
@@ -378,49 +376,47 @@ class _OfferLetterPreviewDialogState extends State<OfferLetterPreviewDialog> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Expanded(
-                            child: Row(
-                              children: [
-                                Container(
-                                  width: 44,
-                                  height: 44,
-                                  decoration: BoxDecoration(
-                                    gradient: LinearGradient(
-                                      colors: [
-                                        Theme.of(context).colorScheme.primary,
-                                        const Color(0xFF7C3AED)
-                                      ],
+                            child: Consumer(
+                              builder: (context, ref, _) {
+                                final sysCfg = ref.watch(systemConfigProvider);
+                                final compUpper = (sysCfg?.companyName.trim().isNotEmpty ?? false)
+                                    ? sysCfg!.companyName.toUpperCase()
+                                    : 'SHAMI INNOVATION & TECHNOLOGIES LLP';
+                                return Row(
+                                  children: [
+                                    BrandLogoBadge(
+                                      size: 44,
+                                      borderRadius: 10,
+                                      fallbackIcon: Icons.business_center_rounded,
+                                      fallbackGradientEnd: const Color(0xFF7C3AED),
+                                      logoUrl: sysCfg?.systemLogo,
                                     ),
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
-                                  child: const Center(
-                                    child: Icon(Icons.business_center_rounded,
-                                        color: Colors.white, size: 24),
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                const Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        'SHAMIIT INNOVATION & TECHNOLOGIES LLP',
-                                        style: TextStyle(
-                                            fontSize: 14,
-                                            fontWeight: FontWeight.bold,
-                                            letterSpacing: 0.5),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            compUpper,
+                                            style: const TextStyle(
+                                                fontSize: 14,
+                                                fontWeight: FontWeight.bold,
+                                                letterSpacing: 0.5),
+                                          ),
+                                          const Text(
+                                            'Human Resources & Talent Operations Directorate',
+                                            style: TextStyle(
+                                                fontSize: 10,
+                                                color: Color(0xFF64748B)),
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ],
                                       ),
-                                      Text(
-                                        'Human Resources & Talent Operations Directorate',
-                                        style: TextStyle(
-                                            fontSize: 10,
-                                            color: Color(0xFF64748B)),
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
+                                    ),
+                                  ],
+                                );
+                              },
                             ),
                           ),
                           const SizedBox(width: 12),
@@ -641,7 +637,7 @@ class _OfferLetterPreviewDialogState extends State<OfferLetterPreviewDialog> {
                                   style: TextStyle(
                                       fontWeight: FontWeight.bold,
                                       fontSize: 12)),
-                              Text('SHAMIIT Innovation & Technologies LLP • HRMS',
+                              Text('Shami Innovation & Technologies LLP • HRMS',
                                   style: TextStyle(
                                       fontSize: 11,
                                       color: isDark

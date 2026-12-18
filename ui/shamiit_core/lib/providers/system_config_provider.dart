@@ -6,10 +6,12 @@ import 'package:shamiit_core/utils/date_formatter.dart';
 
 class SystemConfig {
   final String systemName;
+  final String companyName;
   final String systemTitle;
   final String? systemLogo;
   final String? favicon;
   final String primaryColor;
+  final String accentColor;
   final String theme;
   final String defaultTimezone;
   final String dateFormat;
@@ -33,10 +35,12 @@ class SystemConfig {
 
   SystemConfig({
     required this.systemName,
+    this.companyName = 'Shami Innovation & Technologies LLP',
     required this.systemTitle,
     this.systemLogo,
     this.favicon,
     required this.primaryColor,
+    this.accentColor = '#06B6D4',
     required this.theme,
     required this.defaultTimezone,
     required this.dateFormat,
@@ -66,10 +70,12 @@ class SystemConfig {
   }) {
     return SystemConfig(
       systemName: systemName,
+      companyName: companyName,
       systemTitle: systemTitle,
       systemLogo: systemLogo,
       favicon: favicon,
       primaryColor: primaryColor,
+      accentColor: accentColor,
       theme: theme,
       defaultTimezone: defaultTimezone ?? this.defaultTimezone,
       dateFormat: dateFormat ?? this.dateFormat,
@@ -159,12 +165,21 @@ class SystemConfig {
           .toList();
     }
 
+    final rawCompany = (json['company_name'] ?? '').toString().trim();
+    final safeCompany = (rawCompany.isEmpty ||
+            rawCompany.toLowerCase().contains('edushamiit') ||
+            rawCompany.toLowerCase().contains('shamiit innovation'))
+        ? 'Shami Innovation & Technologies LLP'
+        : rawCompany;
+
     return SystemConfig(
       systemName: json['system_name'] ?? 'SHAMIIT Cloud',
-      systemTitle: json['system_title'] ?? 'Next Generation Institute Management',
+      companyName: safeCompany,
+      systemTitle: json['system_title'] ?? json['tagline'] ?? 'Partner & Corporate Operations Platform',
       systemLogo: json['system_logo'],
       favicon: json['favicon'],
       primaryColor: appearance['primary_color'] ?? '#4F46E5',
+      accentColor: appearance['accent_color'] ?? '#06B6D4',
       theme: appearance['theme'] ?? 'Dark',
       defaultTimezone: resolvedTz,
       dateFormat: resolvedDf,

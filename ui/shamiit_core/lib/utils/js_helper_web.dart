@@ -667,9 +667,16 @@ String _buildStaffPayslipHtmlTemplate({required Map<String, dynamic> payslip}) {
   final ifsc = payslip['ifsc_code']?.toString() ?? 'SBIN0001234';
   final pan = payslip['pan_number']?.toString() ?? 'ABCDE1234F';
   final rawInst = payslip['institution_name']?.toString().trim() ?? '';
-  final instName = (rawInst.isEmpty || rawInst.toLowerCase().contains('edushamiit'))
-      ? 'SHAMIIT Innovation & Technologies LLP'
+  final instName = (rawInst.isEmpty ||
+          rawInst.toLowerCase().contains('edushamiit') ||
+          rawInst.toLowerCase().contains('shamiit innovation'))
+      ? 'Shami Innovation & Technologies LLP'
       : rawInst;
+  final rawLogo = (payslip['logo_url'] ?? '').toString().trim();
+  final safeLogoUrl = rawLogo.isNotEmpty ? htmlEscape.convert(rawLogo) : '';
+  final logoHtml = safeLogoUrl.isNotEmpty
+      ? '<img src="$safeLogoUrl" alt="Logo" style="width:48px;height:48px;border-radius:8px;object-fit:cover;border:1px solid #e2e8f0;background:#ffffff;" />'
+      : '<div class="brand-logo">S</div>';
 
   final fmt = NumberFormat('#,##,###.00');
   final netInWords = _numberToIndianWords(net);
@@ -963,7 +970,7 @@ String _buildStaffPayslipHtmlTemplate({required Map<String, dynamic> payslip}) {
     <!-- Institution Header -->
     <div class="inst-header">
       <div class="brand-section">
-        <div class="brand-logo">S</div>
+        $logoHtml
         <div class="brand-titles">
           <h1>$instName</h1>
           <p>Corporate Payroll & Human Resources Center | Finance Suite</p>

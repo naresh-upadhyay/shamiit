@@ -255,12 +255,106 @@ class MfaVerifyBody(BaseModel):
 # ============================================================================
 # GLOBAL CONFIGURATION
 # ============================================================================
+async def _sync_branding_to_system_config(val: Dict[str, Any], actor_id: Optional[str] = None) -> None:
+    """Keep global system_config & system_configurations synchronized with platform_settings.branding."""
+    if not isinstance(val, dict):
+        return
+    platform_name = str(val.get("platform_name") or "SHAMIIT Cloud").strip() or "SHAMIIT Cloud"
+    company_name = str(val.get("company_name") or "Shami Innovation & Technologies LLP").strip() or "Shami Innovation & Technologies LLP"
+    support_email = str(val.get("support_email") or "support@shamiit.com").strip() or "support@shamiit.com"
+    tagline = str(val.get("tagline") or "").strip()
+    logo_url = str(val.get("logo_url") or "").strip()
+    favicon_url = str(val.get("favicon_url") or "").strip()
+    primary_color = str(val.get("primary_color") or "#10B981").strip() or "#10B981"
+    accent_color = str(val.get("accent_color") or "#06B6D4").strip() or "#06B6D4"
+    contact_phone = str(val.get("contact_phone") or "").strip()
+    contact_address = str(val.get("contact_address") or "").strip()
+    login_msg = str(val.get("login_page_message") or "").strip()
+    footer_copy = str(val.get("footer_copyright") or "").strip()
+    footer_desc = str(val.get("footer_description") or "").strip()
+
+    try:
+        await exec_sql(
+            """
+            UPDATE public.system_config
+            SET system_title = %s,
+                company_name = %s,
+                support_email = %s,
+                primary_color = %s,
+                updated_by = COALESCE(%s::UUID, updated_by),
+                updated_at = NOW()
+            WHERE id = 'global';
+            """,
+            (platform_name, company_name, support_email, primary_color, actor_id),
+            fetch=False,
+        )
+    except Exception:
+        pass
+
+    try:
+        appearance_patch: Dict[str, Any] = {
+            "primary_color": primary_color,
+            "accent_color": accent_color,
+        }
+        footer_patch: Dict[str, Any] = {}
+        if footer_copy:
+            footer_patch["copyright"] = footer_copy
+        if footer_desc:
+            footer_patch["description"] = footer_desc
+        if footer_patch:
+            appearance_patch["footer"] = footer_patch
+
+        await exec_sql(
+            """
+            UPDATE public.system_configurations
+            SET system_name = %s,
+                system_title = COALESCE(NULLIF(%s, ''), system_title),
+                system_logo = %s,
+                favicon = %s,
+                contact_email = %s,
+                contact_phone = COALESCE(NULLIF(%s, ''), contact_phone),
+                contact_address = COALESCE(NULLIF(%s, ''), contact_address),
+                login_page_message = COALESCE(NULLIF(%s, ''), login_page_message),
+                appearance_settings = COALESCE(appearance_settings, '{}'::jsonb) || %s::jsonb,
+                updated_by = COALESCE(%s::UUID, updated_by),
+                updated_at = NOW()
+            WHERE institute_id IS NULL;
+            """,
+            (
+                platform_name,
+                tagline,
+                logo_url or None,
+                favicon_url or None,
+                support_email,
+                contact_phone,
+                contact_address,
+                login_msg,
+                json.dumps(appearance_patch),
+                actor_id,
+            ),
+            fetch=False,
+        )
+    except Exception:
+        pass
+
+
 @router.get("/config")
 async def get_global_config(
     _: dict = Depends(require_platform_permission("platform.configuration.read")),
 ):
     data = await call_sp("fn_platform_get_settings")
     return {"success": True, "data": data or {"settings": [], "versions": []}}
+
+
+@router.post("/config/upload")
+async def upload_global_config_asset(
+    request: Request,
+    file: UploadFile = File(...),
+    file_type: str = Query("logo"),
+    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+):
+    from app.api.system_config import upload_system_file
+    return await upload_system_file(file=file, file_type=file_type, user={"id": actor["id"], "role": "super_admin"})
 
 
 @router.put("/config/{setting_key}")
@@ -277,6 +371,9 @@ async def save_global_config(
     )
     if not isinstance(res, dict) or not res.get("success"):
         raise HTTPException(status_code=400, detail=(res or {}).get("error", "Failed to save configuration"))
+
+    if setting_key == "branding":
+        await _sync_branding_to_system_config(res.get("value_json") or body.value_json, actor_id=str(actor["id"]))
 
     await record_platform_audit(
         actor,
@@ -304,6 +401,9 @@ async def rollback_global_config(
     )
     if not isinstance(res, dict) or not res.get("success"):
         raise HTTPException(status_code=404, detail=(res or {}).get("error", "Version rollback failed"))
+
+    if setting_key == "branding":
+        await _sync_branding_to_system_config(res.get("value_json") or {}, actor_id=str(actor["id"]))
 
     await record_platform_audit(
         actor,

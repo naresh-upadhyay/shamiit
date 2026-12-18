@@ -1390,7 +1390,7 @@ class _TrainingDetailDrawerState extends State<TrainingDetailDrawer>
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                'SHAMIIT INNOVATION & TECHNOLOGIES LLP',
+                'SHAMI INNOVATION & TECHNOLOGIES LLP',
                 style: TextStyle(
                     letterSpacing: 2,
                     fontSize: 12,

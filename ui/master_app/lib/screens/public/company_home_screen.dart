@@ -21,6 +21,8 @@ class _CompanyHomeScreenState extends State<CompanyHomeScreen> {
   Map<String, dynamic> _stats = {};
   List<Map<String, dynamic>> _plans = [];
   bool _annualBilling = false;
+  String _brandName = 'Shami Innovation & Technologies LLP';
+  String? _companyLogoUrl;
 
   bool _chatOpen = false;
   bool _showContactForm = false;
@@ -35,7 +37,7 @@ class _CompanyHomeScreenState extends State<CompanyHomeScreen> {
       'role': 'ai',
       'sender_name': 'Shami AI Concierge',
       'text':
-          'Welcome to SHAMIIT Innovations (LLPIN: ABZ-3395)! Share your contact details to stay connected or ask about software engineering, AI automation, B2B Partner licensing, and pricing.'
+          'Welcome to Shami Innovation & Technologies LLP (SHAMIIT, LLPIN: ABZ-3395)! Share your contact details to stay connected or ask about software engineering, AI automation, B2B Partner licensing, and pricing.'
     }
   ];
   final _chatCtrl = TextEditingController();
@@ -216,6 +218,15 @@ class _CompanyHomeScreenState extends State<CompanyHomeScreen> {
           .where((e) => e['code']!.isNotEmpty && e['label']!.isNotEmpty)
           .toList();
       setState(() {
+        final cfg = Map<String, dynamic>.from(data['config'] as Map? ?? {});
+        final rawComp = (cfg['company_name'] ?? '').toString().trim();
+        if (rawComp.isNotEmpty &&
+            !rawComp.toLowerCase().contains('edushamiit') &&
+            !rawComp.toLowerCase().contains('shamiit innovation')) {
+          _brandName = rawComp;
+        }
+        final rawLogo = (cfg['logo_url'] ?? '').toString().trim();
+        _companyLogoUrl = rawLogo.isNotEmpty ? rawLogo : null;
         _stats = Map<String, dynamic>.from(data['stats'] as Map? ?? {});
         _plans = (data['plans'] as List<dynamic>? ?? [])
             .whereType<Map>()
@@ -316,27 +327,11 @@ class _CompanyHomeScreenState extends State<CompanyHomeScreen> {
               padding: EdgeInsets.symmetric(horizontal: isWide ? 40 : 12),
               child: Row(
                 children: [
-                  Container(
-                    width: 38,
-                    height: 38,
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    clipBehavior: Clip.antiAlias,
-                    child: Image.asset(
-                      'assets/images/shamiit_logo.png',
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => Container(
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            colors: [primary, Color.lerp(primary, const Color(0xFF06B6D4), 0.35)!],
-                          ),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: const Icon(Icons.hub_rounded, color: Colors.white, size: 19),
-                      ),
-                    ),
+                  BrandLogoBadge(
+                    size: 38,
+                    borderRadius: 10,
+                    fallbackIcon: Icons.hub_rounded,
+                    logoUrl: _companyLogoUrl,
                   ),
                   const SizedBox(width: 10),
                   Flexible(
@@ -351,7 +346,7 @@ class _CompanyHomeScreenState extends State<CompanyHomeScreen> {
                         ),
                         if (isTablet)
                           Text(
-                            'SHAMI INNOVATION & TECHNOLOGIES LLP',
+                            _brandName.toUpperCase(),
                             overflow: TextOverflow.ellipsis,
                             style: GoogleFonts.dmSans(fontSize: 9.5, fontWeight: FontWeight.w700, letterSpacing: 0.9, color: muted),
                           ),
