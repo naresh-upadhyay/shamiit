@@ -225,30 +225,34 @@ class _PlatformConfigScreenState extends ConsumerState<PlatformConfigScreen>
     return fallback;
   }
 
-  Future<Uint8List?> _cropBrandingImage(String sourcePath, String title) async {
-    final cropped = await ImageCropper().cropImage(
-      sourcePath: sourcePath,
-      aspectRatio: const CropAspectRatio(ratioX: 1, ratioY: 1),
-      uiSettings: [
-        AndroidUiSettings(
-          toolbarTitle: title,
-          toolbarColor: const Color(0xFF0F172A),
-          toolbarWidgetColor: Colors.white,
-          initAspectRatio: CropAspectRatioPreset.square,
-          lockAspectRatio: true,
-        ),
-        IOSUiSettings(title: title, aspectRatioLockEnabled: true),
-        WebUiSettings(
-          context: context,
-          presentStyle: WebPresentStyle.dialog,
-          size: const CropperSize(width: 220, height: 220),
-          zoomable: true,
-          rotatable: true,
-          scalable: true,
-        ),
-      ],
-    );
-    return cropped != null ? await cropped.readAsBytes() : null;
+  Future<Uint8List?> _cropBrandingImage(XFile image, String title) async {
+    try {
+      final cropped = await ImageCropper().cropImage(
+        sourcePath: image.path,
+        aspectRatio: const CropAspectRatio(ratioX: 1, ratioY: 1),
+        uiSettings: [
+          AndroidUiSettings(
+            toolbarTitle: title,
+            toolbarColor: const Color(0xFF0F172A),
+            toolbarWidgetColor: Colors.white,
+            initAspectRatio: CropAspectRatioPreset.square,
+            lockAspectRatio: true,
+          ),
+          IOSUiSettings(title: title, aspectRatioLockEnabled: true),
+          WebUiSettings(
+            context: context,
+            presentStyle: WebPresentStyle.dialog,
+            size: const CropperSize(width: 240, height: 240),
+            zoomable: true,
+            rotatable: true,
+            scalable: true,
+          ),
+        ],
+      );
+      return cropped != null ? await cropped.readAsBytes() : null;
+    } catch (_) {
+      return await image.readAsBytes();
+    }
   }
 
   Future<void> _pickAndUploadBrandAsset({
@@ -264,7 +268,7 @@ class _PlatformConfigScreenState extends ConsumerState<PlatformConfigScreen>
         imageQuality: 90,
       );
       if (image == null) return;
-      final bytes = await _cropBrandingImage(image.path, title);
+      final bytes = await _cropBrandingImage(image, title);
       if (bytes == null) return;
 
       if (mounted) setState(() => _uploadingAsset = true);
