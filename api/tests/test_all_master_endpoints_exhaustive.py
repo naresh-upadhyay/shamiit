@@ -24,6 +24,7 @@ from fastapi.testclient import TestClient
 os.environ["TESTING"] = "1"
 from app.main import app  # noqa: E402
 from app.services.db_pool import exec_one, exec_sql_sync  # noqa: E402
+from tests.e2e_auth_helper import ops_creds, owner_creds  # noqa: E402
 
 _PARAM_RE = re.compile(r"\{([^}:]+)(?::[^}]+)?\}")
 
@@ -47,6 +48,9 @@ _PUBLIC_PATH_PREFIXES = (
     "/api/auth/refresh",
     "/api/auth/verify-mfa",
     "/api/auth/activate-invite",
+    "/api/auth/oauth/",
+    "/.well-known/",
+    "/api/identity/.well-known/",
     "/api/platform/auth/login",
     "/api/platform/auth/verify-mfa",
     "/api/platform/auth/send-login-otp",
@@ -160,17 +164,19 @@ def master_env():
         settings.RAZORPAY_WEBHOOK_SECRET = "test_sweep_razorpay_secret"
     try:
         with TestClient(app) as client:
+            owner_email, owner_pw = owner_creds()
             owner_r = client.post(
                 "/api/auth/login",
-                json={"email": "owner@shamiit.com", "password": "ShamiitOwner#2026!"},
+                json={"email": owner_email, "password": owner_pw},
             )
             assert owner_r.status_code == 200, f"Owner login failed: {owner_r.text}"
             owner_tok = owner_r.json()["data"]["token"]
             owner_id = owner_r.json()["data"]["user"]["id"]
 
+            ops_email, ops_pw = ops_creds()
             ops_r = client.post(
                 "/api/auth/login",
-                json={"email": "ops@shamiit.com", "password": "ShamiitOps#2026!"},
+                json={"email": ops_email, "password": ops_pw},
             )
             assert ops_r.status_code == 200, f"Ops login failed: {ops_r.text}"
             ops_tok = ops_r.json()["data"]["token"]

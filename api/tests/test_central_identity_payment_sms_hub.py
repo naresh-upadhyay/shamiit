@@ -23,14 +23,16 @@ os.environ["TESTING"] = "1"
 from app.main import app  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.services.db_pool import exec_sql_sync  # noqa: E402
+from tests.e2e_auth_helper import owner_creds  # noqa: E402
 
 
 def _master_owner_login(client: TestClient) -> dict:
+    owner_email, owner_pw = owner_creds()
     r = client.post(
         "/api/identity/login",
         json={
-            "email": "owner@shamiit.com",
-            "password": "ShamiitOwner#2026!",
+            "email": owner_email,
+            "password": owner_pw,
             "host": "shamiit.com",
             "app_code": "master",
         },
@@ -53,9 +55,10 @@ def test_oidc_jwks_and_context_resolution():
         assert len(keys) >= 1 and keys[0]["alg"] == "RS256" and keys[0]["kty"] == "RSA"
 
         # Reserved platform host + email resolves COMPANY_HQ primary_organization
+        owner_email, _ = owner_creds()
         ctx_hq = client.post(
             "/api/identity/resolve-context",
-            json={"host": "shamiit.com", "email": "owner@shamiit.com", "app_code": "master"},
+            json={"host": "shamiit.com", "email": owner_email, "app_code": "master"},
         )
         assert ctx_hq.status_code == 200, ctx_hq.text
         hq_data = ctx_hq.json()["data"]
@@ -89,8 +92,9 @@ def test_central_identity_multi_org_isolation_switch_otp_and_admin_governance():
         owner_hdr = {"Authorization": f"Bearer {owner_data['token']}"}
 
         # Verify userinfo + introspect
+        owner_email, _ = owner_creds()
         ui = client.get("/api/identity/userinfo", headers=owner_hdr)
-        assert ui.status_code == 200 and ui.json()["data"]["identity"]["email"] == "owner@shamiit.com"
+        assert ui.status_code == 200 and ui.json()["data"]["identity"]["email"] == owner_email
         intro = client.post("/api/identity/introspect", json={"token": owner_data["token"]}, headers=sync_hdr)
         assert intro.status_code == 200 and intro.json()["active"] is True
 

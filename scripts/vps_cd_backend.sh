@@ -57,7 +57,7 @@ docker compose up -d --no-build --remove-orphans master-api master-studio master
 echo ">>> Waiting for shamiit-master-api /health (up to 120s)..."
 READY=0
 for i in $(seq 1 40); do
-  if docker exec shamiit-master-api curl -fsS --max-time 3 http://127.0.0.1:8000/health | grep -q "healthy"; then
+  if docker exec shamiit-master-api curl -fsS --max-time 3 http://127.0.0.1:8000/health 2>/dev/null | grep -q "healthy"; then
     READY=1
     break
   fi
@@ -70,8 +70,40 @@ if [ "$READY" != "1" ]; then
 fi
 docker compose up -d --force-recreate --no-deps master-nginx >/dev/null 2>&1 || true
 
-echo ">>> Running live Backend E2E smoke checks (/api/public/overview & GoTrue auth)..."
+echo ">>> Running live Backend E2E smoke checks (/api/public/overview, website CMS & GoTrue auth)..."
 curl -fsS --max-time 5 http://127.0.0.1:9000/api/public/overview | grep -q "growth_partner"
-curl -fsS --max-time 8 -X POST http://127.0.0.1:9000/api/auth/login -H "Content-Type: application/json" -d '{"email":"owner@shamiit.com","password":"ShamiitOwner#2026!"}' | grep -q "supabase_gotrue"
+curl -fsS --max-time 8 http://127.0.0.1:9000/api/public/website/bootstrap | grep -q '"success":true'
+docker exec shamiit-master-api curl -fsS --max-time 5 http://master-auth:9999/health | grep -q "GoTrue"
+
+BAD_STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 5 -X POST http://127.0.0.1:9000/api/auth/login -H "Content-Type: application/json" -d '{"email":"nonexistent-smoke@shamiit.invalid","password":"WrongPassword!"}')
+test "$BAD_STATUS" = "401"
+
+# Ephemeral isolated CI smoke user verifies live PostgreSQL + GoTrue + FastAPI auth without touching owner@shamiit.com
+SMOKE_SUFFIX="$(date +%s)_$$"
+SMOKE_EMAIL="ci-smoke-${SMOKE_SUFFIX}@shamiit.internal"
+SMOKE_CODE="CI-SMOKE-${SMOKE_SUFFIX}"
+SMOKE_PASS="CiSmoke#${SMOKE_SUFFIX}!"
+cleanup_smoke_user() {
+  docker exec -i shamiit-master-db psql -U postgres -d postgres -v email="$SMOKE_EMAIL" >/dev/null 2>&1 <<'EOSQL' || true
+DELETE FROM public.master_login_history WHERE LOWER(email) = LOWER(:'email');
+DELETE FROM public.master_audit_logs WHERE LOWER(actor_email) = LOWER(:'email');
+DELETE FROM public.master_sessions WHERE user_id IN (SELECT id FROM public.master_users WHERE LOWER(email) = LOWER(:'email'));
+DELETE FROM public.master_users WHERE LOWER(email) = LOWER(:'email');
+DELETE FROM auth.users WHERE LOWER(email) = LOWER(:'email');
+EOSQL
+}
+trap cleanup_smoke_user EXIT
+
+docker exec -i shamiit-master-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -v code="$SMOKE_CODE" -v email="$SMOKE_EMAIL" -v pass="$SMOKE_PASS" >/dev/null <<'EOSQL'
+INSERT INTO public.master_users (id, employee_code, email, password_hash, full_name, is_company_owner, status)
+VALUES (gen_random_uuid(), :'code', :'email', crypt(:'pass', gen_salt('bf')), 'CI Smoke Verifier', FALSE, 'active');
+EOSQL
+
+curl -fsS --max-time 10 -X POST http://127.0.0.1:9000/api/auth/login \
+  -H "Content-Type: application/json" \
+  -d "{\"email\":\"${SMOKE_EMAIL}\",\"password\":\"${SMOKE_PASS}\"}" | grep -q "supabase_gotrue"
+
+cleanup_smoke_user
+trap - EXIT
 echo "BACKEND_GOTRUE_SMOKE_OK"
 docker image prune -f >/dev/null 2>&1 || true

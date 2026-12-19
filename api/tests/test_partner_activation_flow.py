@@ -17,6 +17,7 @@ os.environ.setdefault("TESTING", "1")
 
 from app.main import app  # noqa: E402
 from app.services.db_pool import exec_sql_sync  # noqa: E402
+from tests.e2e_auth_helper import owner_creds  # noqa: E402
 
 
 def test_oauth_providers_endpoint():
@@ -41,11 +42,12 @@ def test_partner_registration_and_real_activation_end_to_end():
     created_auth_uid = None
 
     try:
+        owner_email, owner_password = owner_creds()
         with TestClient(app) as client:
-            # 1. Authenticate as Company Owner (without setting initial password on the new partner)
+            # 1. Authenticate as ephemeral Company Owner (without setting initial password on the new partner)
             owner_login = client.post(
                 "/api/auth/login",
-                json={"email": "owner@shamiit.com", "password": "ShamiitOwner#2026!"},
+                json={"email": owner_email, "password": owner_password},
             )
             assert owner_login.status_code == 200, owner_login.text
             owner_token = owner_login.json()["data"]["token"]
@@ -153,44 +155,27 @@ def test_partner_registration_and_real_activation_end_to_end():
     finally:
         # Clean up synthetic partner + test user records cleanly
         if created_institute_id:
-            exec_sql_sync(
-                "DELETE FROM public.master_sessions WHERE user_id IN (SELECT id FROM public.master_users WHERE LOWER(email) = %s); "
-                "DELETE FROM public.master_login_history WHERE LOWER(email) = %s; "
-                "DELETE FROM public.master_users WHERE LOWER(email) = %s; "
-                "DELETE FROM public.platform_user_institute_scopes WHERE institute_id = %s::uuid; "
-                "DELETE FROM public.partner_invitations WHERE partner_id = %s::uuid; "
-                "DELETE FROM public.partner_domains WHERE partner_id = %s::uuid; "
-                "DELETE FROM public.partner_subscriptions WHERE partner_id = %s::uuid; "
-                "DELETE FROM public.institute_admin_invitations WHERE institute_id = %s::uuid; "
-                "DELETE FROM public.institute_domains WHERE institute_id = %s::uuid; "
-                "DELETE FROM public.institute_subscriptions WHERE institute_id = %s::uuid; "
-                "DELETE FROM public.institute_storage_usage WHERE institute_id = %s::uuid; "
-                "DELETE FROM public.subscription_events WHERE institute_id = %s::uuid; "
-                "DELETE FROM public.master_partners WHERE id = %s::uuid; "
-                "DELETE FROM public.institutes WHERE id = %s::uuid;",
-                (
-                    partner_email,
-                    partner_email,
-                    partner_email,
-                    created_institute_id,
-                    created_institute_id,
-                    created_institute_id,
-                    created_institute_id,
-                    created_institute_id,
-                    created_institute_id,
-                    created_institute_id,
-                    created_institute_id,
-                    created_institute_id,
-                    created_institute_id,
-                    created_institute_id,
-                ),
-                fetch=False,
-            )
-        if created_auth_uid:
-            exec_sql_sync(
-                "DELETE FROM public.platform_user_roles WHERE platform_user_id = %s::uuid; "
-                "DELETE FROM public.platform_users WHERE id = %s::uuid; "
-                "DELETE FROM public.profiles WHERE id = %s::uuid;",
-                (created_auth_uid, created_auth_uid, created_auth_uid),
-                fetch=False,
-            )
+            cleanup_statements = [
+                ("DELETE FROM public.master_sessions WHERE user_id IN (SELECT id FROM public.master_users WHERE LOWER(email) = %s);", (partner_email,)),
+                ("DELETE FROM public.master_login_history WHERE LOWER(email) = %s;", (partner_email,)),
+                ("DELETE FROM public.master_users WHERE LOWER(email) = %s;", (partner_email,)),
+                ("DELETE FROM public.platform_user_institute_scopes WHERE institute_id = %s::uuid;", (created_institute_id,)),
+                ("DELETE FROM public.partner_invitations WHERE partner_id = %s::uuid;", (created_institute_id,)),
+                ("DELETE FROM public.partner_domains WHERE partner_id = %s::uuid;", (created_institute_id,)),
+                ("DELETE FROM public.partner_subscriptions WHERE partner_id = %s::uuid;", (created_institute_id,)),
+                ("DELETE FROM public.institute_admin_invitations WHERE institute_id = %s::uuid;", (created_institute_id,)),
+                ("DELETE FROM public.institute_domains WHERE institute_id = %s::uuid;", (created_institute_id,)),
+                ("DELETE FROM public.institute_subscriptions WHERE institute_id = %s::uuid;", (created_institute_id,)),
+                ("DELETE FROM public.institute_storage_usage WHERE institute_id = %s::uuid;", (created_institute_id,)),
+                ("DELETE FROM public.subscription_events WHERE institute_id = %s::uuid;", (created_institute_id,)),
+                ("DELETE FROM public.profiles WHERE institute_id = %s::uuid;", (created_institute_id,)),
+                ("DELETE FROM public.master_partners WHERE id = %s::uuid;", (created_institute_id,)),
+                ("DELETE FROM public.institutes WHERE id = %s::uuid;", (created_institute_id,)),
+            ]
+            if created_auth_uid:
+                cleanup_statements.insert(0, ("DELETE FROM public.platform_user_roles WHERE platform_user_id = %s::uuid;", (created_auth_uid,)))
+                cleanup_statements.insert(1, ("DELETE FROM public.platform_users WHERE id = %s::uuid;", (created_auth_uid,)))
+                cleanup_statements.insert(2, ("DELETE FROM public.profiles WHERE id = %s::uuid;", (created_auth_uid,)))
+            cleanup_statements.append(("DELETE FROM auth.users WHERE LOWER(email) = %s;", (partner_email,)))
+            for sql, params in cleanup_statements:
+                exec_sql_sync(sql, params, fetch=False)

@@ -125,7 +125,7 @@ run_ssh_retry "Starting/updating backend & Supabase services without building on
   ssh $SSH_OPTS "root@$TARGET_HOST" 'bash /root/shamiit-master/scripts/vps_cd_backend.sh'
 
 run_ssh_retry "Running live Master E2E pytest suite inside deployed VPS container" \
-  ssh $SSH_OPTS "root@$TARGET_HOST" 'docker exec -e TESTING=1 -e PYTHONPATH=/app shamiit-master-api sh -c "pip install -q pytest httpx && python -m pytest tests/test_master_e2e.py -v" && rm -f /root/shamiit-master/.backend_deploy_active'
+  ssh $SSH_OPTS "root@$TARGET_HOST" 'docker exec -e TESTING=1 -e PYTHONPATH=/app shamiit-master-api python -m pytest tests/test_master_security_unit.py tests/test_website_cms.py tests/test_partner_activation_flow.py tests/test_master_e2e.py -v && rm -f /root/shamiit-master/.backend_deploy_active'
 
 if [ -n "${GITHUB_OUTPUT:-}" ]; then
   echo "deployed=true" >> "$GITHUB_OUTPUT"

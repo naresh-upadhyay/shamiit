@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 
 os.environ["TESTING"] = "1"
 from app.main import app  # noqa: E402
+from tests.e2e_auth_helper import ops_creds, owner_creds  # noqa: E402
 
 
 def _totp_now(secret: str) -> str:
@@ -25,6 +26,16 @@ def _totp_now(secret: str) -> str:
     pos = digest[-1] & 0x0F
     truncated = struct.unpack(">I", digest[pos : pos + 4])[0] & 0x7FFFFFFF
     return f"{truncated % 1000000:06d}"
+
+
+def _owner_login(client: TestClient) -> dict:
+    em, pw = owner_creds()
+    return _login(client, em, pw)
+
+
+def _ops_login(client: TestClient) -> dict:
+    em, pw = ops_creds()
+    return _login(client, em, pw)
 
 
 def _login(client: TestClient, email: str, password: str) -> dict:
@@ -69,8 +80,10 @@ def test_public_endpoints_and_security_boundaries():
 
 
 def test_rbac_isolation_and_mfa_flow():
+    owner_email, owner_pw = owner_creds()
+    ops_email, ops_pw = ops_creds()
     with TestClient(app) as client:
-        ops_auth = _login(client, "ops@shamiit.com", "ShamiitOps#2026!")
+        ops_auth = _login(client, ops_email, ops_pw)
         ops_hdr = {"Authorization": f"Bearer {ops_auth['token']}"}
         # Partner Success Manager can read partners, but CANNOT manage Vault / Roles / Config
         assert client.get("/api/master/partners", headers=ops_hdr).status_code == 200
@@ -81,8 +94,8 @@ def test_rbac_isolation_and_mfa_flow():
             == 403
         )
 
-        # Owner MFA setup -> enforce -> TOTP challenge -> verify -> disable
-        owner_auth = _login(client, "owner@shamiit.com", "ShamiitOwner#2026!")
+        # Ephemeral Owner MFA setup -> enforce -> TOTP challenge -> verify -> disable
+        owner_auth = _login(client, owner_email, owner_pw)
         owner_hdr = {"Authorization": f"Bearer {owner_auth['token']}"}
         setup = client.post("/api/auth/mfa/setup", headers=owner_hdr).json()["data"]
         secret = setup["secret"]
@@ -93,7 +106,7 @@ def test_rbac_isolation_and_mfa_flow():
         )
         assert conf.status_code == 200 and len(conf.json()["data"]["backup_codes"]) == 6
 
-        chal = _login(client, "owner@shamiit.com", "ShamiitOwner#2026!")
+        chal = _login(client, owner_email, owner_pw)
         assert chal["mfa_required"] is True
         verified = client.post(
             "/api/auth/mfa-verify",
@@ -104,13 +117,13 @@ def test_rbac_isolation_and_mfa_flow():
         assert client.post(
             "/api/auth/mfa/disable",
             headers=owner_hdr,
-            json={"password": "ShamiitOwner#2026!"},
+            json={"password": owner_pw},
         ).status_code == 200
 
 
 def test_partner_lifecycle_domains_billing_and_telemetry_e2e():
     with TestClient(app) as client:
-        owner = _login(client, "owner@shamiit.com", "ShamiitOwner#2026!")
+        owner = _owner_login(client)
         hdr = {"Authorization": f"Bearer {owner['token']}"}
         slug = secrets.token_hex(3)
         dom = f"partners.{slug}.org"
@@ -245,7 +258,7 @@ def test_partner_lifecycle_domains_billing_and_telemetry_e2e():
 
 def test_non_academic_workspace_and_governance_modules():
     with TestClient(app) as client:
-        owner = _login(client, "owner@shamiit.com", "ShamiitOwner#2026!")
+        owner = _owner_login(client)
         hdr = {"Authorization": f"Bearer {owner['token']}"}
 
         # Profile
@@ -329,7 +342,7 @@ def test_supabase_auth_db_and_storage_e2e():
     from app.config import settings
 
     with TestClient(app) as client:
-        owner = _login(client, "owner@shamiit.com", "ShamiitOwner#2026!")
+        owner = _owner_login(client)
         assert owner.get("auth_provider") == "supabase_gotrue"
         assert owner.get("supabase_access_token"), "GoTrue access token missing"
         hdr = {"Authorization": f"Bearer {owner['token']}"}
@@ -386,7 +399,7 @@ def test_supabase_auth_db_and_storage_e2e():
 
 def test_edushamiit_platform_and_enterprise_parity_e2e():
     with TestClient(app) as client:
-        owner = _login(client, "owner@shamiit.com", "ShamiitOwner#2026!")
+        owner = _owner_login(client)
         hdr = {"Authorization": f"Bearer {owner['token']}"}
 
         # Platform Control Plane parity routes
@@ -422,7 +435,7 @@ def test_edushamiit_platform_and_enterprise_parity_e2e():
 
 def test_company_partner_control_plane_and_custom_domain_portal_e2e():
     with TestClient(app) as client:
-        owner = _login(client, "owner@shamiit.com", "ShamiitOwner#2026!")
+        owner = _owner_login(client)
         hdr = {"Authorization": f"Bearer {owner['token']}"}
 
         # 1. Company Dashboard must return company_ops + partner metrics & exclude HQ
@@ -497,7 +510,7 @@ def test_unified_lookups_and_bulk_crud_endpoints():
         assert any(v["code"] == "partnership" for v in vals)
         assert client.get("/api/public/lookups/VAULT_SECRET_TYPE").status_code in (403, 404)
 
-        owner = _login(client, "owner@shamiit.com", "ShamiitOwner#2026!")
+        owner = _owner_login(client)
         hdr = {"Authorization": f"Bearer {owner['token']}"}
 
         # 2. Unified lookup code check (014 migration seeds + compat alias)
@@ -512,12 +525,13 @@ def test_unified_lookups_and_bulk_crud_endpoints():
         assert lk_vals["is_owner"] is True and lk_vals["total_records"] >= 5
 
         # 3. Create temp partner, bulk-plan, bulk-status, soft-delete, clean up
-        slug = secrets.token_hex(3)
+        slug = secrets.token_hex(4)
         reg = client.post(
             "/api/platform/partners/register",
             headers=hdr,
             json={
                 "name": f"Bulk Test Partner {slug}",
+                "institute_code": f"BULK-{slug.upper()}",
                 "board": "IN-WEST",
                 "admin_name": "Bulk Tester",
                 "admin_email": f"bulk.{slug}@example.org",
@@ -615,8 +629,12 @@ def test_master_otp_login_and_forgot_password_e2e(monkeypatch):
     from app.services import email_service as email_mod
     from app.services.db_pool import exec_sql_sync
 
+    owner_email, owner_pw = owner_creds()
+    ops_email, ops_pw = ops_creds()
+
     exec_sql_sync(
-        "DELETE FROM public.platform_auth_otps WHERE LOWER(email) IN ('ops@shamiit.com', 'owner@shamiit.com');",
+        "DELETE FROM public.platform_auth_otps WHERE LOWER(email) = ANY(%s);",
+        ([ops_email.lower(), owner_email.lower()],),
         fetch=False,
     )
 
@@ -643,18 +661,18 @@ def test_master_otp_login_and_forgot_password_e2e(monkeypatch):
         assert client.post("/api/auth/send-otp", json={"identifier": "unknown-master@shamiit.com"}).status_code == 404
 
         # 1. Forgot Password -> Verify OTP -> Reset Password -> Re-login -> Restore password
-        r_send = client.post("/api/auth/send-otp", json={"identifier": "ops@shamiit.com"})
+        r_send = client.post("/api/auth/send-otp", json={"identifier": ops_email})
         assert r_send.status_code == 200, r_send.text
         reset_otp = captured[-1][2]
 
-        assert client.post("/api/auth/verify-otp", json={"identifier": "ops@shamiit.com", "otp": "000000"}).status_code == 400
-        assert client.post("/api/auth/verify-otp", json={"identifier": "ops@shamiit.com", "otp": reset_otp}).status_code == 200
+        assert client.post("/api/auth/verify-otp", json={"identifier": ops_email, "otp": "000000"}).status_code == 400
+        assert client.post("/api/auth/verify-otp", json={"identifier": ops_email, "otp": reset_otp}).status_code == 200
 
         # Weak password rejected
         assert (
             client.post(
                 "/api/auth/reset-password",
-                json={"identifier": "ops@shamiit.com", "otp": reset_otp, "new_password": "short"},
+                json={"identifier": ops_email, "otp": reset_otp, "new_password": "short"},
             ).status_code
             == 400
         )
@@ -662,54 +680,54 @@ def test_master_otp_login_and_forgot_password_e2e(monkeypatch):
         # Valid strong password accepted
         r_rst = client.post(
             "/api/auth/reset-password",
-            json={"identifier": "ops@shamiit.com", "otp": reset_otp, "new_password": "ShamiitOpsReset#2026!"},
+            json={"identifier": ops_email, "otp": reset_otp, "new_password": "ShamiitOpsReset#2026!"},
         )
         assert r_rst.status_code == 200, r_rst.text
         # Consumed OTP cannot be reused
         assert (
             client.post(
                 "/api/auth/reset-password",
-                json={"identifier": "ops@shamiit.com", "otp": reset_otp, "new_password": "ShamiitOpsReset#2026!"},
+                json={"identifier": ops_email, "otp": reset_otp, "new_password": "ShamiitOpsReset#2026!"},
             ).status_code
             == 400
         )
 
-        # Restore original password via OTP so other tests remain valid
-        assert client.post("/api/auth/send-otp", json={"identifier": "ops@shamiit.com"}).status_code == 200
+        # Restore original ephemeral ops password via OTP so other tests remain valid
+        assert client.post("/api/auth/send-otp", json={"identifier": ops_email}).status_code == 200
         restore_otp = captured[-1][2]
         assert (
             client.post(
                 "/api/auth/reset-password",
-                json={"identifier": "ops@shamiit.com", "otp": restore_otp, "new_password": "ShamiitOps#2026!"},
+                json={"identifier": ops_email, "otp": restore_otp, "new_password": ops_pw},
             ).status_code
             == 200
         )
 
         # 2. Email OTP Login flow for Master User
-        r_ls = client.post("/api/auth/send-login-otp", json={"identifier": "ops@shamiit.com"})
+        r_ls = client.post("/api/auth/send-login-otp", json={"identifier": ops_email})
         assert r_ls.status_code == 200, r_ls.text
         login_otp = captured[-1][2]
-        assert client.post("/api/auth/verify-login-otp", json={"identifier": "ops@shamiit.com", "otp": "999999"}).status_code == 400
-        r_lv = client.post("/api/auth/verify-login-otp", json={"identifier": "ops@shamiit.com", "otp": login_otp})
+        assert client.post("/api/auth/verify-login-otp", json={"identifier": ops_email, "otp": "999999"}).status_code == 400
+        r_lv = client.post("/api/auth/verify-login-otp", json={"identifier": ops_email, "otp": login_otp})
         assert r_lv.status_code == 200, r_lv.text
         assert r_lv.json()["data"]["token"]
 
-        # 3. Platform User OTP & Password Reset routes (owner@shamiit.com exists in platform_users)
-        r_ps = client.post("/api/platform/auth/send-otp", json={"identifier": "owner@shamiit.com"})
+        # 3. Platform User OTP & Password Reset routes (ephemeral owner exists in platform_users)
+        r_ps = client.post("/api/platform/auth/send-otp", json={"identifier": owner_email})
         assert r_ps.status_code == 200, r_ps.text
         p_otp = captured[-1][2]
-        assert client.post("/api/platform/auth/verify-otp", json={"identifier": "owner@shamiit.com", "otp": p_otp}).status_code == 200
+        assert client.post("/api/platform/auth/verify-otp", json={"identifier": owner_email, "otp": p_otp}).status_code == 200
         assert (
             client.post(
                 "/api/platform/auth/reset-password",
-                json={"identifier": "owner@shamiit.com", "otp": p_otp, "new_password": "ShamiitOwner#2026!"},
+                json={"identifier": owner_email, "otp": p_otp, "new_password": owner_pw},
             ).status_code
             == 200
         )
-        r_pls = client.post("/api/platform/auth/send-login-otp", json={"identifier": "owner@shamiit.com"})
+        r_pls = client.post("/api/platform/auth/send-login-otp", json={"identifier": owner_email})
         assert r_pls.status_code == 200, r_pls.text
         p_lotp = captured[-1][2]
-        r_plv = client.post("/api/platform/auth/verify-login-otp", json={"identifier": "owner@shamiit.com", "otp": p_lotp})
+        r_plv = client.post("/api/platform/auth/verify-login-otp", json={"identifier": owner_email, "otp": p_lotp})
         assert r_plv.status_code == 200, r_plv.text
         assert r_plv.json()["data"]["token"]
 
@@ -798,8 +816,9 @@ def test_security_hardening_otp_lockout_ssrf_rbac_and_minio():
     assert callable(minio_client.minio_client.ensure_bucket_and_public_policy)
     assert callable(minio_client.minio_client.check_file_exists_and_get_size)
 
+    owner_email, owner_pw = owner_creds()
     with TestClient(app) as client:
-        owner = _login(client, "owner@shamiit.com", "ShamiitOwner#2026!")
+        owner = _login(client, owner_email, owner_pw)
         hdr = {"Authorization": f"Bearer {owner['token']}"}
 
         # Logout must revoke current token immediately on subsequent protected calls
@@ -808,12 +827,12 @@ def test_security_hardening_otp_lockout_ssrf_rbac_and_minio():
         assert client.get("/api/master/partners", headers=hdr).status_code == 401
 
         # Re-login and check OTP lockout after 5 wrong attempts on verify-otp
-        owner = _login(client, "owner@shamiit.com", "ShamiitOwner#2026!")
+        owner = _login(client, owner_email, owner_pw)
         hdr = {"Authorization": f"Bearer {owner['token']}"}
-        assert client.post("/api/auth/send-otp", json={"identifier": "owner@shamiit.com"}).status_code == 200
+        assert client.post("/api/auth/send-otp", json={"identifier": owner_email}).status_code == 200
         last_status = None
         for _ in range(6):
-            r = client.post("/api/auth/verify-otp", json={"identifier": "owner@shamiit.com", "otp": "000000"})
+            r = client.post("/api/auth/verify-otp", json={"identifier": owner_email, "otp": "000000"})
             last_status = r.status_code
             if last_status == 429:
                 break
@@ -846,7 +865,7 @@ def test_bug_regressions_all_nine_reported_flows_e2e(monkeypatch):
         reset_request_host(tok_empty)
 
     with TestClient(app) as client:
-        owner = _login(client, "owner@shamiit.com", "ShamiitOwner#2026!")
+        owner = _owner_login(client)
         hdr = {"Authorization": f"Bearer {owner['token']}"}
 
         # Bug 3: Public overview returns authoritative plan pricing (monthly + annual)
@@ -992,7 +1011,7 @@ def test_bug_regressions_all_nine_reported_flows_e2e(monkeypatch):
 def test_calendar_delete_and_full_compat_parity_e2e():
     """End-to-end verification of Calendar CRUD/Delete/RSVP/Comments, Work Retro/Capacity/Teams, Groups, Users, Lookups, System Config, and Exports."""
     with TestClient(app) as client:
-        tok = _login(client, "owner@shamiit.com", "ShamiitOwner#2026!")["access_token"]
+        tok = _owner_login(client)["access_token"]
         hdr = {"Authorization": f"Bearer {tok}"}
 
         # 1. Calendar create -> get -> patch -> schedule create -> duplicate -> rsvp -> comments -> calendar delete cascade
