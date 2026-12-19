@@ -35,6 +35,7 @@ import 'screens/public/solutions_industries_portfolio_screens.dart';
 import 'screens/public/products_about_screens.dart';
 import 'screens/public/contact_booking_screens.dart';
 import 'screens/public/careers_project_screens.dart';
+import 'screens/public/shop_cart_screens.dart';
 import 'screens/auth/company_login_screen.dart';
 import 'screens/auth/partner_activation_screen.dart';
 
@@ -94,6 +95,16 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
         '/offcampuscareer',
         '/parth-ai',
         '/desktop-games',
+        '/kisan-mitra-moat',
+        '/apni-coaching-product-key',
+        '/apni-coaching-product-key-2',
+        '/meri-gym-national-product-key',
+        '/meri-gym-global-activation-key',
+        '/apna-school-lifetime-license-activation-key-official-product',
+        '/shop',
+        '/cart',
+        '/checkout',
+        '/faq',
         '/blog',
         '/testimonial',
         '/privacy-policy',
@@ -101,6 +112,19 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
         '/terms-of-service',
         '/refund-policy',
         '/disclaimer',
+        '/generative-ai-adoption-in-indian-smes-where-it-pays-back-and-where-it-does-not',
+        '/open-source-stack-for-indian-msmes-building-a-full-digital-backbone-under-rs-10000-per-month',
+        '/beyond-graphics-how-ai-is-changing-game-design-testing-and-player-retention',
+        '/low-code-no-code-in-2026-faster-apps-without-losing-control',
+        '/ai-native-development-why-ai-as-an-add-on-is-already-obsolete',
+        '/agentic-ai-how-autonomous-ai-agents-are-rewriting-the-software-development-lifecycle',
+        '/top-15-benefits-of-school-erp-software-in-2026',
+        '/shamiit-at-lead-with-cloud-advancing-digital-transformation-together',
+        '/why-schools-need-erp-in-2026',
+        '/the-ultimate-smart-erp-solution-for-schools-colleges-institutes-edushamiit',
+        '/10-leadership-qualities-that-define-vinay-prem-upadhyay-the-execution-driven-ceo-of-shamiit',
+        '/shamiit-leadership-team-founders-of-shami-innovation-and-technologies-llp',
+        '/shamiit-story-how-shami-innovation-and-technologies-llp-built-a-self-funded-business-ecosystem-from-scratch',
         '/activate-partner',
         '/forgot-password',
         '/otp-verification',
@@ -119,7 +143,9 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
       }
       if (cleanPath.isEmpty ||
           publicAuthPaths.contains(cleanPath) ||
-          cleanPath.startsWith('/product/')) {
+          cleanPath.startsWith('/product/') ||
+          cleanPath.startsWith('/blog/') ||
+          cleanPath.contains('open-source-stack-for-indian-msmes')) {
         return null;
       }
 
@@ -160,13 +186,14 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
     },
     routes: [
       GoRoute(path: '/', builder: (_, __) => const CompanyHomeScreen()),
-      GoRoute(path: '/solutions', builder: (_, __) => const SolutionsScreen()),
-      GoRoute(path: '/service', builder: (_, __) => const SolutionsScreen()),
+      GoRoute(path: '/solutions', builder: (_, __) => const SolutionsScreen(mode: 'solutions')),
+      GoRoute(path: '/service', builder: (_, __) => const SolutionsScreen(mode: 'service')),
       GoRoute(
         path: '/software-development',
         builder: (_, __) => const SolutionsScreen(
-          initialCategory: 'software',
+          initialCategory: 'core-software',
           pageTitleOverride: 'Software',
+          mode: 'software',
         ),
       ),
       GoRoute(
@@ -174,6 +201,7 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
         builder: (_, __) => const SolutionsScreen(
           initialCategory: 'gaming',
           pageTitleOverride: 'Game & Interactive',
+          mode: 'gaming',
         ),
       ),
       GoRoute(path: '/products', builder: (_, __) => const ProductsScreen()),
@@ -215,6 +243,34 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
         path: '/desktop-games',
         builder: (_, __) => const ProductsScreen(productSlug: 'desktop-games'),
       ),
+      GoRoute(
+        path: '/apni-coaching-product-key',
+        builder: (_, __) => const ProductsScreen(productSlug: 'apni-coaching-product-key'),
+      ),
+      GoRoute(
+        path: '/apni-coaching-product-key-2',
+        builder: (_, __) => const ProductsScreen(productSlug: 'apni-coaching-product-key'),
+      ),
+      GoRoute(
+        path: '/meri-gym-national-product-key',
+        builder: (_, __) => const ProductsScreen(productSlug: 'meri-gym-india-lifetime-license-key'),
+      ),
+      GoRoute(
+        path: '/meri-gym-global-activation-key',
+        builder: (_, __) => const ProductsScreen(productSlug: 'meri-gym-global-lifetime-product-license-international-edition'),
+      ),
+      GoRoute(
+        path: '/apna-school-lifetime-license-activation-key-official-product',
+        builder: (_, __) => const ProductsScreen(productSlug: 'apna-school-lifetime-license'),
+      ),
+      GoRoute(
+        path: '/kisan-mitra-moat',
+        builder: (_, __) => const BlogDetailScreen(slug: 'kisan-mitra-moat'),
+      ),
+      GoRoute(path: '/shop', builder: (_, __) => const ShopStoreScreen()),
+      GoRoute(path: '/cart', builder: (_, __) => const CartCheckoutScreen()),
+      GoRoute(path: '/checkout', builder: (_, __) => const CartCheckoutScreen()),
+      GoRoute(path: '/faq', builder: (_, __) => const FaqPageScreen()),
       GoRoute(path: '/industries', builder: (_, __) => const IndustriesScreen()),
       GoRoute(path: '/portfolio', builder: (_, __) => const PortfolioScreen()),
       GoRoute(path: '/about', builder: (_, __) => const AboutScreen()),
@@ -234,7 +290,72 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/blog',
-        builder: (_, __) => const PublicInfoPageScreen(pageKey: 'blog'),
+        builder: (_, __) => const BlogListScreen(),
+      ),
+      GoRoute(
+        path: '/blog/:slug',
+        builder: (_, state) =>
+            BlogDetailScreen(slug: state.pathParameters['slug'] ?? ''),
+      ),
+      GoRoute(
+        path: '/generative-ai-adoption-in-indian-smes-where-it-pays-back-and-where-it-does-not',
+        builder: (_, __) => const BlogDetailScreen(
+            slug: 'generative-ai-adoption-in-indian-smes-where-it-pays-back-and-where-it-does-not'),
+      ),
+      GoRoute(
+        path: '/beyond-graphics-how-ai-is-changing-game-design-testing-and-player-retention',
+        builder: (_, __) => const BlogDetailScreen(
+            slug: 'beyond-graphics-how-ai-is-changing-game-design-testing-and-player-retention'),
+      ),
+      GoRoute(
+        path: '/low-code-no-code-in-2026-faster-apps-without-losing-control',
+        builder: (_, __) => const BlogDetailScreen(
+            slug: 'low-code-no-code-in-2026-faster-apps-without-losing-control'),
+      ),
+      GoRoute(
+        path: '/ai-native-development-why-ai-as-an-add-on-is-already-obsolete',
+        builder: (_, __) => const BlogDetailScreen(
+            slug: 'ai-native-development-why-ai-as-an-add-on-is-already-obsolete'),
+      ),
+      GoRoute(
+        path: '/agentic-ai-how-autonomous-ai-agents-are-rewriting-the-software-development-lifecycle',
+        builder: (_, __) => const BlogDetailScreen(
+            slug: 'agentic-ai-how-autonomous-ai-agents-are-rewriting-the-software-development-lifecycle'),
+      ),
+      GoRoute(
+        path: '/top-15-benefits-of-school-erp-software-in-2026',
+        builder: (_, __) => const BlogDetailScreen(
+            slug: 'top-15-benefits-of-school-erp-software-in-2026'),
+      ),
+      GoRoute(
+        path: '/shamiit-at-lead-with-cloud-advancing-digital-transformation-together',
+        builder: (_, __) => const BlogDetailScreen(
+            slug: 'shamiit-at-lead-with-cloud-advancing-digital-transformation-together'),
+      ),
+      GoRoute(
+        path: '/why-schools-need-erp-in-2026',
+        builder: (_, __) =>
+            const BlogDetailScreen(slug: 'why-schools-need-erp-in-2026'),
+      ),
+      GoRoute(
+        path: '/the-ultimate-smart-erp-solution-for-schools-colleges-institutes-edushamiit',
+        builder: (_, __) => const BlogDetailScreen(
+            slug: 'the-ultimate-smart-erp-solution-for-schools-colleges-institutes-edushamiit'),
+      ),
+      GoRoute(
+        path: '/10-leadership-qualities-that-define-vinay-prem-upadhyay-the-execution-driven-ceo-of-shamiit',
+        builder: (_, __) => const BlogDetailScreen(
+            slug: '10-leadership-qualities-that-define-vinay-prem-upadhyay-the-execution-driven-ceo-of-shamiit'),
+      ),
+      GoRoute(
+        path: '/shamiit-leadership-team-founders-of-shami-innovation-and-technologies-llp',
+        builder: (_, __) => const BlogDetailScreen(
+            slug: 'shamiit-leadership-team-founders-of-shami-innovation-and-technologies-llp'),
+      ),
+      GoRoute(
+        path: '/shamiit-story-how-shami-innovation-and-technologies-llp-built-a-self-funded-business-ecosystem-from-scratch',
+        builder: (_, __) => const BlogDetailScreen(
+            slug: 'shamiit-story-how-shami-innovation-and-technologies-llp-built-a-self-funded-business-ecosystem-from-scratch'),
       ),
       GoRoute(
         path: '/privacy-policy',

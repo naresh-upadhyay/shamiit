@@ -1,5 +1,8 @@
+import 'dart:convert';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shamiit_core/shamiit_core.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class PublicWebsiteData {
   final bool loaded;
@@ -12,6 +15,10 @@ class PublicWebsiteData {
   final List<Map<String, dynamic>> industries;
   final List<Map<String, dynamic>> portfolio;
   final List<Map<String, dynamic>> faqs;
+  final List<Map<String, dynamic>> blogs;
+  final List<Map<String, dynamic>> legalDocs;
+  final List<Map<String, dynamic>> testimonials;
+  final List<Map<String, dynamic>> shopItems;
   final Map<String, dynamic> stats;
   final List<Map<String, dynamic>> plans;
 
@@ -26,11 +33,58 @@ class PublicWebsiteData {
     this.industries = const [],
     this.portfolio = const [],
     this.faqs = const [],
+    this.blogs = const [],
+    this.legalDocs = const [],
+    this.testimonials = const [],
+    this.shopItems = const [],
     this.stats = const {},
     this.plans = const [],
   });
 
   Map<String, dynamic> page(String key) => pagesByKey[key] ?? const {};
+
+  Map<String, dynamic>? blogBySlug(String slug) {
+    final clean = Uri.decodeComponent(slug).replaceAll('/', '').trim().toLowerCase();
+    final rsClean = clean.replaceAll('₹', 'rs-');
+    for (final b in blogs) {
+      final bSlug = '${b['slug'] ?? ''}'.toLowerCase();
+      final bKey = '${b['post_key'] ?? ''}'.toLowerCase();
+      final leg = '${b['legacy_path'] ?? ''}'.replaceAll('/', '').toLowerCase();
+      if (bSlug == clean || bSlug == rsClean || bKey == clean || leg == clean) {
+        return b;
+      }
+    }
+    return null;
+  }
+
+  Map<String, dynamic>? legalByKey(String docKey) {
+    final clean = docKey.replaceAll('/', '').trim().toLowerCase();
+    for (final d in legalDocs) {
+      if ('${d['doc_key'] ?? ''}'.toLowerCase() == clean ||
+          '${d['slug'] ?? ''}'.toLowerCase() == clean) {
+        return d;
+      }
+    }
+    return null;
+  }
+
+  Map<String, dynamic>? shopItemBySlugOrSku(String slugOrSku) {
+    final clean = slugOrSku.replaceAll('/', '').trim().toLowerCase();
+    for (final s in shopItems) {
+      if ('${s['slug'] ?? ''}'.toLowerCase() == clean ||
+          '${s['sku'] ?? ''}'.toLowerCase() == clean) {
+        return s;
+      }
+    }
+    return null;
+  }
+
+  List<Map<String, dynamic>> shopItemsForProduct(String productKey) {
+    final pk = productKey.toLowerCase();
+    return shopItems
+        .where((s) => '${s['product_key'] ?? ''}'.toLowerCase() == pk)
+        .toList();
+  }
 }
 
 class PublicWebsiteNotifier extends StateNotifier<PublicWebsiteData> {
@@ -42,13 +96,18 @@ class PublicWebsiteNotifier extends StateNotifier<PublicWebsiteData> {
     if (state.loaded && !force) return;
     try {
       final results = await Future.wait([
-        MasterApiService().get('/api/public/website/bootstrap').catchError((_) => <String, dynamic>{}),
-        MasterApiService().get('/api/public/overview').catchError((_) => <String, dynamic>{}),
+        MasterApiService()
+            .get('/api/public/website/bootstrap')
+            .catchError((_) => <String, dynamic>{}),
+        MasterApiService()
+            .get('/api/public/overview')
+            .catchError((_) => <String, dynamic>{}),
       ]);
 
       final boot = (results[0]['data'] as Map<String, dynamic>?) ?? {};
       final ov = (results[1]['data'] as Map<String, dynamic>?) ?? {};
-      final settings = Map<String, dynamic>.from(boot['settings'] as Map? ?? {});
+      final settings =
+          Map<String, dynamic>.from(boot['settings'] as Map? ?? {});
 
       final pagesMap = <String, Map<String, dynamic>>{};
       for (final raw in (boot['pages'] as List<dynamic>? ?? [])) {
@@ -57,22 +116,30 @@ class PublicWebsiteNotifier extends StateNotifier<PublicWebsiteData> {
         }
       }
 
-      List<Map<String, dynamic>> listOf(dynamic v) => (v as List<dynamic>? ?? [])
-          .whereType<Map>()
-          .map((e) => Map<String, dynamic>.from(e))
-          .toList();
+      List<Map<String, dynamic>> listOf(dynamic v) =>
+          (v as List<dynamic>? ?? [])
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
 
       state = PublicWebsiteData(
         loaded: true,
-        globalSettings: Map<String, dynamic>.from(settings['global'] as Map? ?? {}),
-        bookingSettings: Map<String, dynamic>.from(settings['booking'] as Map? ?? {}),
-        careersSettings: Map<String, dynamic>.from(settings['careers'] as Map? ?? {}),
+        globalSettings:
+            Map<String, dynamic>.from(settings['global'] as Map? ?? {}),
+        bookingSettings:
+            Map<String, dynamic>.from(settings['booking'] as Map? ?? {}),
+        careersSettings:
+            Map<String, dynamic>.from(settings['careers'] as Map? ?? {}),
         pagesByKey: pagesMap,
         products: listOf(boot['products']),
         services: listOf(boot['services']),
         industries: listOf(boot['industries']),
         portfolio: listOf(boot['portfolio']),
         faqs: listOf(boot['faqs']),
+        blogs: listOf(boot['blogs']),
+        legalDocs: listOf(boot['legal_docs']),
+        testimonials: listOf(boot['testimonials']),
+        shopItems: listOf(boot['shop_items']),
         stats: Map<String, dynamic>.from(ov['stats'] as Map? ?? {}),
         plans: listOf(ov['plans']),
       );
@@ -85,4 +152,168 @@ class PublicWebsiteNotifier extends StateNotifier<PublicWebsiteData> {
 final publicWebsiteProvider =
     StateNotifierProvider<PublicWebsiteNotifier, PublicWebsiteData>(
   (_) => PublicWebsiteNotifier(),
+);
+
+// ---------------------------------------------------------------------------
+// Persistent Interactive Software Store Cart Provider
+// ---------------------------------------------------------------------------
+
+class CartLineItem {
+  final String sku;
+  final String slug;
+  final String productKey;
+  final String title;
+  final String edition;
+  final double regularPriceInr;
+  final double salePriceInr;
+  final String? imageUrl;
+  final int quantity;
+
+  const CartLineItem({
+    required this.sku,
+    required this.slug,
+    required this.productKey,
+    required this.title,
+    required this.edition,
+    required this.regularPriceInr,
+    required this.salePriceInr,
+    this.imageUrl,
+    this.quantity = 1,
+  });
+
+  CartLineItem copyWith({int? quantity}) => CartLineItem(
+        sku: sku,
+        slug: slug,
+        productKey: productKey,
+        title: title,
+        edition: edition,
+        regularPriceInr: regularPriceInr,
+        salePriceInr: salePriceInr,
+        imageUrl: imageUrl,
+        quantity: quantity ?? this.quantity,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'sku': sku,
+        'slug': slug,
+        'product_key': productKey,
+        'title': title,
+        'edition': edition,
+        'regular_price_inr': regularPriceInr,
+        'sale_price_inr': salePriceInr,
+        'image_url': imageUrl,
+        'quantity': quantity,
+      };
+
+  factory CartLineItem.fromMap(Map<String, dynamic> m) {
+    double numVal(dynamic v) {
+      if (v is num) return v.toDouble();
+      return double.tryParse('$v') ?? 0;
+    }
+
+    return CartLineItem(
+      sku: '${m['sku'] ?? ''}',
+      slug: '${m['slug'] ?? ''}',
+      productKey: '${m['product_key'] ?? ''}',
+      title: '${m['title'] ?? ''}',
+      edition: '${m['edition'] ?? 'India Edition'}',
+      regularPriceInr: numVal(m['regular_price_inr']),
+      salePriceInr: numVal(m['sale_price_inr']),
+      imageUrl: m['image_url']?.toString(),
+      quantity: (m['quantity'] is num)
+          ? (m['quantity'] as num).toInt().clamp(1, 50)
+          : 1,
+    );
+  }
+}
+
+class CartState {
+  final List<CartLineItem> items;
+  final bool hydrated;
+
+  const CartState({this.items = const [], this.hydrated = false});
+
+  int get totalCount => items.fold(0, (sum, e) => sum + e.quantity);
+
+  double get subtotalInr =>
+      items.fold(0.0, (sum, e) => sum + (e.salePriceInr * e.quantity));
+
+  double get regularTotalInr =>
+      items.fold(0.0, (sum, e) => sum + (e.regularPriceInr * e.quantity));
+
+  double get savingsInr => (regularTotalInr - subtotalInr).clamp(0.0, 9999999.0);
+}
+
+class CartNotifier extends StateNotifier<CartState> {
+  static const _storageKey = 'shamiit_software_cart_v1';
+
+  CartNotifier() : super(const CartState()) {
+    _hydrate();
+  }
+
+  Future<void> _hydrate() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_storageKey);
+      if (raw != null && raw.trim().isNotEmpty) {
+        final decoded = jsonDecode(raw) as List<dynamic>;
+        final loaded = decoded
+            .whereType<Map>()
+            .map((e) => CartLineItem.fromMap(Map<String, dynamic>.from(e)))
+            .where((e) => e.sku.isNotEmpty)
+            .toList();
+        state = CartState(items: loaded, hydrated: true);
+        return;
+      }
+    } catch (_) {}
+    state = const CartState(items: [], hydrated: true);
+  }
+
+  Future<void> _persist(List<CartLineItem> next) async {
+    state = CartState(items: next, hydrated: true);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+          _storageKey, jsonEncode(next.map((e) => e.toJson()).toList()));
+    } catch (_) {}
+  }
+
+  Future<void> addShopItem(Map<String, dynamic> shopItem, {int qty = 1}) async {
+    final item = CartLineItem.fromMap(shopItem);
+    if (item.sku.isEmpty) return;
+    final existingIdx = state.items.indexWhere((e) => e.sku == item.sku);
+    final next = List<CartLineItem>.from(state.items);
+    if (existingIdx >= 0) {
+      final cur = next[existingIdx];
+      next[existingIdx] = cur.copyWith(quantity: (cur.quantity + qty).clamp(1, 50));
+    } else {
+      next.add(item.copyWith(quantity: qty.clamp(1, 50)));
+    }
+    await _persist(next);
+  }
+
+  Future<void> updateQty(String sku, int qty) async {
+    final next = <CartLineItem>[];
+    for (final e in state.items) {
+      if (e.sku == sku) {
+        if (qty > 0) next.add(e.copyWith(quantity: qty.clamp(1, 50)));
+      } else {
+        next.add(e);
+      }
+    }
+    await _persist(next);
+  }
+
+  Future<void> removeSku(String sku) async {
+    final next = state.items.where((e) => e.sku != sku).toList();
+    await _persist(next);
+  }
+
+  Future<void> clear() async {
+    await _persist([]);
+  }
+}
+
+final cartProvider = StateNotifierProvider<CartNotifier, CartState>(
+  (_) => CartNotifier(),
 );

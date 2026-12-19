@@ -1550,7 +1550,7 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
                               child: Container(
                                 width: double.infinity,
                                 color: isDark ? const Color(0xFF070B14) : const Color(0xFFF8FAFC),
-                                child: widget.child,
+                                child: SelectionArea(child: widget.child),
                               ),
                             ),
                           ),

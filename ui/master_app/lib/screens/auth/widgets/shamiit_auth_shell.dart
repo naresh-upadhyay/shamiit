@@ -58,8 +58,9 @@ class ShamiitAuthShell extends StatelessWidget {
 
     return Scaffold(
       backgroundColor: const Color(0xFF050816),
-      body: Stack(
-        fit: StackFit.expand,
+      body: SelectionArea(
+        child: Stack(
+          fit: StackFit.expand,
         children: [
           // Deep midnight gradient + radial violet/cyan glows
           Container(
@@ -249,6 +250,7 @@ class ShamiitAuthShell extends StatelessWidget {
             ),
           ),
         ],
+        ),
       ),
     );
   }

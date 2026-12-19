@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:url_launcher/link.dart';
 
 /// Unified SHAMIIT futuristic design tokens matching the brand reference.
 class ShamiitPalette {
@@ -63,6 +65,7 @@ class ShamiitPalette {
     Color color = ink,
     double height = 1.5,
     double letterSpacing = 0,
+    TextDecoration? decoration,
   }) {
     return GoogleFonts.plusJakartaSans(
       fontSize: fontSize,
@@ -70,11 +73,12 @@ class ShamiitPalette {
       color: color,
       height: height,
       letterSpacing: letterSpacing,
+      decoration: decoration,
     );
   }
 }
 
-/// Renders a luminous gradient SHAMIIT 'S' brand mark using crisp vector curves.
+/// Renders the real embossed metallic SHAMIIT 'S' brand mark image.
 class ShamiitBrandMark extends StatelessWidget {
   final double size;
   const ShamiitBrandMark({super.key, this.size = 36});
@@ -84,7 +88,14 @@ class ShamiitBrandMark extends StatelessWidget {
     return SizedBox(
       width: size,
       height: size,
-      child: CustomPaint(painter: _ShamiitSPainter()),
+      child: Image.asset(
+        'assets/images/shamiit_logo_clean.png',
+        width: size,
+        height: size,
+        fit: BoxFit.contain,
+        filterQuality: FilterQuality.high,
+        errorBuilder: (_, __, ___) => CustomPaint(painter: _ShamiitSPainter()),
+      ),
     );
   }
 }
@@ -164,6 +175,7 @@ class ShamiitGradientButton extends StatefulWidget {
   final String label;
   final IconData? icon;
   final VoidCallback onPressed;
+  final String? route;
   final EdgeInsetsGeometry padding;
   final Gradient gradient;
   final double borderRadius;
@@ -173,6 +185,7 @@ class ShamiitGradientButton extends StatefulWidget {
     super.key,
     required this.label,
     required this.onPressed,
+    this.route,
     this.icon = Icons.arrow_forward_rounded,
     this.padding = const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
     this.gradient = ShamiitPalette.ctaGradient,
@@ -189,47 +202,99 @@ class _ShamiitGradientButtonState extends State<ShamiitGradientButton> {
 
   @override
   Widget build(BuildContext context) {
-    return MouseRegion(
+    final pill = MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onTap: widget.onPressed,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          transform: Matrix4.translationValues(0, _hovered ? -2 : 0, 0),
-          padding: widget.padding,
-          decoration: BoxDecoration(
-            gradient: widget.gradient,
-            borderRadius: BorderRadius.circular(widget.borderRadius),
-            boxShadow: [
-              BoxShadow(
-                color: ShamiitPalette.violet.withValues(alpha: _hovered ? 0.5 : 0.34),
-                blurRadius: _hovered ? 28 : 20,
-                offset: const Offset(0, 8),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        transform: Matrix4.translationValues(0, _hovered ? -2 : 0, 0),
+        padding: widget.padding,
+        decoration: BoxDecoration(
+          gradient: widget.gradient,
+          borderRadius: BorderRadius.circular(widget.borderRadius),
+          boxShadow: [
+            BoxShadow(
+              color: ShamiitPalette.violet.withValues(alpha: _hovered ? 0.5 : 0.34),
+              blurRadius: _hovered ? 28 : 20,
+              offset: const Offset(0, 8),
+            ),
+          ],
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              widget.label,
+              style: ShamiitPalette.sans(
+                fontSize: widget.fontSize,
+                fontWeight: FontWeight.w700,
+                color: Colors.white,
+                height: 1.1,
               ),
+            ),
+            if (widget.icon != null) ...[
+              const SizedBox(width: 8),
+              Icon(widget.icon, size: widget.fontSize + 2, color: Colors.white),
             ],
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                widget.label,
-                style: ShamiitPalette.sans(
-                  fontSize: widget.fontSize,
-                  fontWeight: FontWeight.w700,
-                  color: Colors.white,
-                  height: 1.1,
-                ),
-              ),
-              if (widget.icon != null) ...[
-                const SizedBox(width: 8),
-                Icon(widget.icon, size: widget.fontSize + 2, color: Colors.white),
-              ],
-            ],
-          ),
+          ],
         ),
       ),
+    );
+    if (widget.route != null && widget.route!.isNotEmpty) {
+      return ShamiitRouteLink(
+        route: widget.route!,
+        onTapOverride: widget.onPressed,
+        child: pill,
+      );
+    }
+    return GestureDetector(onTap: widget.onPressed, child: pill);
+  }
+}
+
+/// Semantic anchor link wrapper enabling Ctrl+click, middle-click, and
+/// "Open link in new tab" across Flutter Web while routing normal taps in-app.
+class ShamiitRouteLink extends StatelessWidget {
+  final String route;
+  final Widget child;
+  final VoidCallback? onTapOverride;
+
+  const ShamiitRouteLink({
+    super.key,
+    required this.route,
+    required this.child,
+    this.onTapOverride,
+  });
+
+  bool get _isExternal =>
+      route.startsWith('http://') ||
+      route.startsWith('https://') ||
+      route.startsWith('mailto:') ||
+      route.startsWith('tel:');
+
+  @override
+  Widget build(BuildContext context) {
+    final uri = Uri.tryParse(route) ?? Uri(path: '/');
+    return Link(
+      uri: uri,
+      target: _isExternal ? LinkTarget.blank : LinkTarget.self,
+      builder: (context, followLink) {
+        return MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onTapOverride ??
+                () {
+                  if (_isExternal) {
+                    followLink?.call();
+                  } else {
+                    context.go(route);
+                  }
+                },
+            child: child,
+          ),
+        );
+      },
     );
   }
 }

@@ -33,15 +33,19 @@ class _PlatformWebsiteStudioScreenState
   List<Map<String, dynamic>> _redirects = [];
   List<Map<String, dynamic>> _enquiries = [];
   List<Map<String, dynamic>> _bookings = [];
+  List<Map<String, dynamic>> _blogs = [];
+  List<Map<String, dynamic>> _legalDocs = [];
+  List<Map<String, dynamic>> _shopItems = [];
+  List<Map<String, dynamic>> _shopOrders = [];
   Map<String, dynamic> _careersSummary = {};
 
   @override
   void initState() {
     super.initState();
     _tabCtrl = TabController(
-      length: 7,
+      length: 9,
       vsync: this,
-      initialIndex: widget.initialTab.clamp(0, 6),
+      initialIndex: widget.initialTab.clamp(0, 8),
     );
     _load();
   }
@@ -75,6 +79,10 @@ class _PlatformWebsiteStudioScreenState
         _redirects = toList('redirects');
         _enquiries = toList('project_enquiries');
         _bookings = toList('meeting_bookings');
+        _blogs = toList('blogs');
+        _legalDocs = toList('legal_docs');
+        _shopItems = toList('shop_items');
+        _shopOrders = toList('shop_orders');
         _careersSummary = Map<String, dynamic>.from(data['careers_summary'] as Map? ?? {});
         _loading = false;
       });
@@ -385,6 +393,8 @@ class _PlatformWebsiteStudioScreenState
           PlatformTabItem('Services & Sectors', icon: Icons.design_services_rounded),
           PlatformTabItem('Meeting Bookings', icon: Icons.calendar_month_rounded),
           PlatformTabItem('Project Enquiries', icon: Icons.assignment_rounded),
+          PlatformTabItem('Blogs & Legal', icon: Icons.article_outlined),
+          PlatformTabItem('Store & Orders', icon: Icons.storefront_outlined),
           PlatformTabItem('Careers Control', icon: Icons.work_history_rounded),
           PlatformTabItem('SEO & Redirects', icon: Icons.alt_route_rounded),
         ],
@@ -397,6 +407,8 @@ class _PlatformWebsiteStudioScreenState
           _buildServicesTab(),
           _buildBookingsTab(),
           _buildEnquiriesTab(),
+          _buildBlogsLegalTab(),
+          _buildStoreOrdersTab(),
           _buildCareersTab(),
           _buildSeoTab(),
         ],
@@ -775,6 +787,103 @@ class _PlatformWebsiteStudioScreenState
           ),
         );
       },
+    );
+  }
+
+  Widget _buildBlogsLegalTab() {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Text('Published Blog & Research Posts (${_blogs.length})',
+            style: GoogleFonts.outfit(fontSize: 18, fontWeight: FontWeight.w800)),
+        const SizedBox(height: 8),
+        ..._blogs.map((b) => Card(
+              child: ListTile(
+                title: Text('${b['title'] ?? ''}',
+                    style: const TextStyle(fontWeight: FontWeight.w700)),
+                subtitle: Text(
+                    '/blog/${b['slug'] ?? ''} • ${b['category'] ?? ''} • ${b['read_time'] ?? ''}'),
+                trailing: Chip(
+                    label: Text(b['is_published'] == false ? 'Draft' : 'Published')),
+              ),
+            )),
+        const SizedBox(height: 22),
+        Text('Governance & Legal Documents (${_legalDocs.length})',
+            style: GoogleFonts.outfit(fontSize: 18, fontWeight: FontWeight.w800)),
+        const SizedBox(height: 8),
+        ..._legalDocs.map((d) => Card(
+              child: ListTile(
+                title: Text('${d['title'] ?? ''}',
+                    style: const TextStyle(fontWeight: FontWeight.w700)),
+                subtitle: Text('/${d['slug'] ?? ''} • ${d['badge'] ?? ''}'),
+                trailing: Text('Effective ${d['effective_date'] ?? '2026'}'),
+              ),
+            )),
+      ],
+    );
+  }
+
+  Widget _buildStoreOrdersTab() {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Text('Software Store Licenses (${_shopItems.length})',
+            style: GoogleFonts.outfit(fontSize: 18, fontWeight: FontWeight.w800)),
+        const SizedBox(height: 8),
+        ..._shopItems.map((s) => Card(
+              child: ListTile(
+                title: Text('${s['title'] ?? ''} (${s['sku'] ?? ''})',
+                    style: const TextStyle(fontWeight: FontWeight.w700)),
+                subtitle: Text(
+                    '${s['edition'] ?? ''} • Sale ₹${s['sale_price_inr']} (Reg ₹${s['regular_price_inr']})'),
+                trailing: Chip(label: Text('${s['badge_text'] ?? 'Active'}')),
+              ),
+            )),
+        const SizedBox(height: 22),
+        Text('Customer License Orders (${_shopOrders.length})',
+            style: GoogleFonts.outfit(fontSize: 18, fontWeight: FontWeight.w800)),
+        const SizedBox(height: 8),
+        if (_shopOrders.isEmpty)
+          const Card(
+            child: ListTile(
+              title: Text('No license orders submitted yet'),
+              subtitle: Text('Orders placed via /shop and /cart will appear here live.'),
+            ),
+          )
+        else
+          ..._shopOrders.map((o) => Card(
+                child: ListTile(
+                  title: Text(
+                      '${o['order_ref'] ?? ''} • ${o['customer_name'] ?? ''} (₹${o['subtotal_inr'] ?? 0})',
+                      style: const TextStyle(fontWeight: FontWeight.w700)),
+                  subtitle: Text(
+                      '${o['customer_email'] ?? ''} • ${o['customer_phone'] ?? ''} • ${o['organization_name'] ?? ''}'),
+                  trailing: DropdownButton<String>(
+                    value: [
+                      'pending_verification',
+                      'payment_confirmed',
+                      'license_issued',
+                      'cancelled'
+                    ].contains(o['status'])
+                        ? '${o['status']}'
+                        : 'pending_verification',
+                    items: const [
+                      'pending_verification',
+                      'payment_confirmed',
+                      'license_issued',
+                      'cancelled'
+                    ]
+                        .map((st) => DropdownMenuItem(value: st, child: Text(st)))
+                        .toList(),
+                    onChanged: (v) {
+                      if (v != null) {
+                        _updateStatus('/platform/website/shop-orders/${o['id']}', v);
+                      }
+                    },
+                  ),
+                ),
+              )),
+      ],
     );
   }
 

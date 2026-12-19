@@ -91,6 +91,33 @@ def test_all_expected_cms_routes_registered():
         "/api/platform/website/bookings/{booking_id}",
         "/api/platform/website/redirects",
         "/api/platform/website/redirects/{redirect_id}",
+        "/api/public/website/blogs",
+        "/api/public/website/blogs/{slug}",
+        "/api/public/website/legal/{doc_key}",
+        "/api/public/website/testimonials",
+        "/api/public/website/shop",
+        "/api/public/website/shop-order",
+        "/api/platform/website/blogs",
+        "/api/platform/website/legal/{doc_key}",
+        "/api/platform/website/shop",
+        "/api/platform/website/shop-orders/{order_id}",
     }
     missing = required - paths
     assert not missing, f"Missing routes: {sorted(missing)}"
+
+
+def test_shop_order_validation():
+    o = website_cms.ShopOrderCreateRequest(
+        customer_name="Rajesh Kumar",
+        customer_email="rajesh@school.in",
+        customer_phone="+919876543210",
+        items=[website_cms.CartOrderLine(sku="APS-LIFE-IND", quantity=2)],
+    )
+    assert o.items[0].sku == "APS-LIFE-IND"
+    with pytest.raises(ValidationError):
+        website_cms.ShopOrderCreateRequest(
+            customer_name="R",
+            customer_email="bad",
+            customer_phone="123",
+            items=[],
+        )

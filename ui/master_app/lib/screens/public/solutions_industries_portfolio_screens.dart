@@ -128,11 +128,13 @@ void _navigateSmart(BuildContext context, String href) {
 class SolutionsScreen extends ConsumerStatefulWidget {
   final String? initialCategory;
   final String pageTitleOverride;
+  final String mode; // 'solutions' | 'service' | 'software' | 'gaming'
 
   const SolutionsScreen({
     super.key,
     this.initialCategory,
     this.pageTitleOverride = '',
+    this.mode = 'solutions',
   });
 
   @override
@@ -146,7 +148,8 @@ class _SolutionsScreenState extends ConsumerState<SolutionsScreen> {
 
   static const _fallbackPillars = [
     (
-      slug: 'software-engineering',
+      slug: 'core-software',
+      route: '/software-development',
       title: 'Software Engineering',
       desc: 'Custom, scalable and high-performance software solutions tailored to real business workflows.',
       icon: 'code',
@@ -155,6 +158,7 @@ class _SolutionsScreenState extends ConsumerState<SolutionsScreen> {
     ),
     (
       slug: 'ai-automation',
+      route: '/parth-ai',
       title: 'AI & Automation',
       desc: 'AI-powered workflows, intelligent agents, RAG copilots and process automation.',
       icon: 'ai',
@@ -162,7 +166,8 @@ class _SolutionsScreenState extends ConsumerState<SolutionsScreen> {
       accent: '#853BFF',
     ),
     (
-      slug: 'enterprise-platforms',
+      slug: 'enterprise-systems',
+      route: '/school-erp',
       title: 'Enterprise Platforms',
       desc: 'Multi-tenant ERP, CRM and integrated platforms to digitize and scale operations.',
       icon: 'layers',
@@ -170,7 +175,8 @@ class _SolutionsScreenState extends ConsumerState<SolutionsScreen> {
       accent: '#0891B2',
     ),
     (
-      slug: 'web-mobile',
+      slug: 'core-software',
+      route: '/software-development',
       title: 'Web & Mobile Applications',
       desc: 'High-performance cross-platform Flutter apps and SEO-first web systems for real users.',
       icon: 'smartphone',
@@ -179,6 +185,7 @@ class _SolutionsScreenState extends ConsumerState<SolutionsScreen> {
     ),
     (
       slug: 'cloud-devops',
+      route: '/service',
       title: 'Cloud & DevOps',
       desc: 'Reliable, secure and cost-efficient cloud infrastructure, Docker & CI/CD automation.',
       icon: 'cloud',
@@ -186,7 +193,8 @@ class _SolutionsScreenState extends ConsumerState<SolutionsScreen> {
       accent: '#059669',
     ),
     (
-      slug: 'uiux-growth',
+      slug: 'design-growth',
+      route: '/service',
       title: 'UI/UX & Digital Growth',
       desc: 'User-centric design systems, better digital experiences and measurable technical SEO.',
       icon: 'pen',
@@ -194,7 +202,8 @@ class _SolutionsScreenState extends ConsumerState<SolutionsScreen> {
       accent: '#9333EA',
     ),
     (
-      slug: 'gaming-interactive',
+      slug: 'gaming',
+      route: '/game-development',
       title: 'Gaming & Interactive',
       desc: 'Engaging games, gamification and interactive experiences for education and entertainment.',
       icon: 'gamepad',
@@ -202,7 +211,8 @@ class _SolutionsScreenState extends ConsumerState<SolutionsScreen> {
       accent: '#4F46E5',
     ),
     (
-      slug: 'consulting',
+      slug: 'consulting-talent',
+      route: '/start-a-project',
       title: 'Technology Consulting',
       desc: 'Strategic architecture guidance to turn ideas into scalable, business-ready solutions.',
       icon: 'compass',
@@ -238,13 +248,39 @@ class _SolutionsScreenState extends ConsumerState<SolutionsScreen> {
     final w = MediaQuery.sizeOf(context).width;
     final isWide = w >= 1020;
 
-    final heroTitle = widget.pageTitleOverride.isNotEmpty
-        ? widget.pageTitleOverride
-        : ('${page['hero_title'] ?? 'Our'}'.trim());
-    final heroHighlight = widget.pageTitleOverride.isNotEmpty
-        ? 'Engineering'
-        : ('${page['hero_highlight'] ?? 'Solutions'}'.trim());
-    final heroSubtitle = '${page['hero_subtitle'] ?? 'Comprehensive technology solutions to build, transform and scale your business in the digital era.'}';
+    final heroTitle = switch (widget.mode) {
+      'service' => 'All Engineering',
+      'software' => 'Software & App',
+      'gaming' => 'Game & Interactive',
+      _ => widget.pageTitleOverride.isNotEmpty
+          ? widget.pageTitleOverride
+          : '${page['hero_title'] ?? 'Our'}'.trim(),
+    };
+    final heroHighlight = switch (widget.mode) {
+      'service' => 'Services',
+      'software' => 'Engineering Studio',
+      'gaming' => 'Development Studio',
+      _ => widget.pageTitleOverride.isNotEmpty
+          ? 'Engineering'
+          : '${page['hero_highlight'] ?? 'Solutions'}'.trim(),
+    };
+    final heroSubtitle = switch (widget.mode) {
+      'service' =>
+        'Explore SHAMIIT’s full technology services catalog — custom software engineering, AI & RAG systems, enterprise ERPs, cloud DevOps, technical SEO, and startup MVP delivery.',
+      'software' =>
+        'Architecting fast corporate websites, Android & Flutter apps, multi-tenant SaaS platforms, and custom CRMs with clean REST APIs and 100% source code & IP handover.',
+      'gaming' =>
+        'From casual Google Play mobile games to Windows PC titles built with C# & Unity including Typing Guru, Keyboard Jump, and Keyboard Ninja.',
+      _ =>
+        '${page['hero_subtitle'] ?? 'Comprehensive technology solutions to build, transform and scale your business in the digital era.'}',
+    };
+
+    final breadcrumbs = switch (widget.mode) {
+      'service' => const [('Home', '/'), ('Solutions', '/solutions'), ('All Services', '/service')],
+      'software' => const [('Home', '/'), ('Solutions', '/solutions'), ('Software Engineering', '/software-development')],
+      'gaming' => const [('Home', '/'), ('Solutions', '/solutions'), ('Game Studio', '/game-development')],
+      _ => const [('Home', '/'), ('Solutions', '/solutions')],
+    };
 
     // Group DB services by category_slug so we preserve dynamic services + categories
     final dbServices = data.services;
@@ -256,13 +292,17 @@ class _SolutionsScreenState extends ConsumerState<SolutionsScreen> {
     }
 
     final filteredServices = dbServices.where((s) {
-      final catOk = _selectedCategory == 'all' ||
-          '${s['category_slug'] ?? ''}' == _selectedCategory ||
-          '${s['category_slug'] ?? ''}'.contains(_selectedCategory);
+      final slug = '${s['category_slug'] ?? ''}'.toLowerCase();
+      final name = '${s['name'] ?? ''}'.toLowerCase();
+      final sel = _selectedCategory.toLowerCase();
+      final catOk = sel == 'all' ||
+          slug == sel ||
+          slug.contains(sel) ||
+          (sel == 'software' && slug.contains('software'));
       if (!catOk) return false;
       if (_query.trim().isEmpty) return true;
       final q = _query.toLowerCase();
-      return '${s['name'] ?? ''}'.toLowerCase().contains(q) ||
+      return name.contains(q) ||
           '${s['short_desc'] ?? ''}'.toLowerCase().contains(q) ||
           '${s['category_title'] ?? ''}'.toLowerCase().contains(q);
     }).toList();
@@ -278,24 +318,46 @@ class _SolutionsScreenState extends ConsumerState<SolutionsScreen> {
       child: Column(
         children: [
           ShamiitInnerHero(
-            breadcrumbs: const [('Home', '/'), ('Solutions', '/solutions')],
+            breadcrumbs: breadcrumbs,
             title: heroTitle,
             highlight: heroHighlight,
             subtitle: heroSubtitle,
             primaryLabel: '${page['primary_cta_label'] ?? 'Discuss Your Requirement'}',
             onPrimary: () => context.go('/start-a-project'),
-            secondaryLabel: '${page['secondary_cta_label'] ?? 'Explore All Services'}',
-            onSecondary: () => _scrollToCatalogue('all'),
+            secondaryLabel: widget.mode == 'gaming'
+                ? 'Explore Desktop Games'
+                : '${page['secondary_cta_label'] ?? 'Explore Capabilities'}',
+            onSecondary: () => widget.mode == 'gaming'
+                ? context.go('/desktop-games')
+                : _scrollToCatalogue('all'),
             heroImageAsset: 'assets/images/hero_solutions_3d.jpg',
-            stripItems: const [
-              (Icons.layers_rounded, 'End-to-End Capabilities', 'From idea to scale, we have you covered.'),
-              (Icons.memory_rounded, 'Technology-Led Approach', 'Modern, reliable and future-ready engineering.'),
-              (Icons.track_changes_rounded, 'Industry-Focused', 'Built for real operational workflows.'),
-              (Icons.auto_graph_rounded, 'Scalable & Flexible', 'Architectures built to grow with you.'),
-            ],
+            stripItems: widget.mode == 'software'
+                ? const [
+                    (Icons.code_rounded, '100% Source Code & IP', 'Complete repository & schema ownership.'),
+                    (Icons.layers_rounded, 'Multi-Tenant SaaS', 'Flutter, FastAPI & PostgreSQL RLS.'),
+                    (Icons.api_rounded, 'Open REST Architectures', 'Razorpay, WhatsApp & ERP integrations.'),
+                    (Icons.verified_user_outlined, 'MCA Registered LLP', 'LLPIN: ABZ-3395 • Direct Engineering Team'),
+                  ]
+                : (widget.mode == 'gaming'
+                    ? const [
+                        (Icons.sports_esports_rounded, 'Live on Google Play', 'Published Android titles & exam apps.'),
+                        (Icons.desktop_windows_outlined, 'Windows PC Studio', 'Native C# & Unity desktop builds.'),
+                        (Icons.auto_awesome_rounded, 'AI Game Testing', 'Automated balancing & retention loops.'),
+                        (Icons.keyboard_alt_outlined, 'Typing & Arcade Titles', 'Typing Guru, Keyboard Jump & Ninja.'),
+                      ]
+                    : const [
+                        (Icons.layers_rounded, 'End-to-End Capabilities', 'From idea to scale, we have you covered.'),
+                        (Icons.memory_rounded, 'Technology-Led Approach', 'Modern, reliable and future-ready engineering.'),
+                        (Icons.track_changes_rounded, 'Industry-Focused', 'Built for real operational workflows.'),
+                        (Icons.auto_graph_rounded, 'Scalable & Flexible', 'Architectures built to grow with you.'),
+                      ]),
           ),
 
-          // Solution Portfolio 8 Pillars Grid
+          if (widget.mode == 'software') _SoftwareStudioSpotlight(isWide: isWide),
+          if (widget.mode == 'gaming') _GameStudioSpotlight(isWide: isWide),
+
+          // Solution Portfolio 8 Pillars Grid (ONLY shown on main /solutions page to avoid repeating on subpages!)
+          if (widget.mode == 'solutions')
           Container(
             width: double.infinity,
             color: Colors.white,
@@ -339,21 +401,21 @@ class _SolutionsScreenState extends ConsumerState<SolutionsScreen> {
                           runSpacing: gap,
                           children: _fallbackPillars.map((p) {
                             final accent = _accentForHex(p.accent);
-                            final artAsset = switch (p.slug) {
-                              'software-engineering' => 'assets/images/sol_software_3d.jpg',
-                              'ai-automation' => 'assets/images/sol_ai_3d.jpg',
-                              'enterprise-platforms' => 'assets/images/sol_erp_3d.jpg',
-                              'web-mobile' => 'assets/images/sol_mobile_3d.jpg',
-                              'cloud-devops' => 'assets/images/sol_cloud_3d.jpg',
-                              'uiux-growth' => 'assets/images/sol_uiux_3d.jpg',
-                              'gaming-interactive' => 'assets/images/sol_gaming_3d.jpg',
+                            final artAsset = switch (p.title) {
+                              'Software Engineering' => 'assets/images/sol_software_3d.jpg',
+                              'AI & Automation' => 'assets/images/sol_ai_3d.jpg',
+                              'Enterprise Platforms' => 'assets/images/sol_erp_3d.jpg',
+                              'Web & Mobile Applications' => 'assets/images/sol_mobile_3d.jpg',
+                              'Cloud & DevOps' => 'assets/images/sol_cloud_3d.jpg',
+                              'UI/UX & Digital Growth' => 'assets/images/sol_uiux_3d.jpg',
+                              'Gaming & Interactive' => 'assets/images/sol_gaming_3d.jpg',
                               _ => 'assets/images/sol_consulting_3d.jpg',
                             };
                             return SizedBox(
                               width: cardW,
-                              child: InkWell(
-                                borderRadius: BorderRadius.circular(18),
-                                onTap: () => _scrollToCatalogue(p.slug),
+                              child: ShamiitRouteLink(
+                                route: p.route,
+                                onTapOverride: () => _scrollToCatalogue(p.slug),
                                 child: Container(
                                   padding: const EdgeInsets.all(18),
                                   decoration: BoxDecoration(
@@ -660,20 +722,47 @@ class _SolutionsScreenState extends ConsumerState<SolutionsScreen> {
                                       Wrap(
                                         spacing: 10,
                                         children: [
-                                          TextButton.icon(
-                                            onPressed: () =>
+                                          ShamiitRouteLink(
+                                            route: '/start-a-project',
+                                            onTapOverride: () =>
                                                 context.go('/start-a-project'),
-                                            icon: const Icon(
-                                                Icons.rocket_launch_outlined,
-                                                size: 15),
-                                            label: const Text('Start a Project'),
+                                            child: Padding(
+                                              padding: const EdgeInsets.symmetric(
+                                                  horizontal: 6, vertical: 6),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  const Icon(
+                                                      Icons.rocket_launch_outlined,
+                                                      size: 15,
+                                                      color: ShamiitPalette.violet),
+                                                  const SizedBox(width: 6),
+                                                  Text('Start a Project',
+                                                      style: ShamiitPalette.sans(
+                                                          fontSize: 13,
+                                                          fontWeight: FontWeight.w700,
+                                                          color: ShamiitPalette.violet)),
+                                                ],
+                                              ),
+                                            ),
                                           ),
                                           if (href != '/solutions' &&
                                               href != '/solutions/')
-                                            TextButton(
-                                              onPressed: () =>
+                                            ShamiitRouteLink(
+                                              route: href.startsWith('/') ? href : '/$href',
+                                              onTapOverride: () =>
                                                   _navigateSmart(context, href),
-                                              child: const Text('Details ->'),
+                                              child: Padding(
+                                                padding: const EdgeInsets.symmetric(
+                                                    horizontal: 6, vertical: 6),
+                                                child: Text(
+                                                  'Details ->',
+                                                  style: ShamiitPalette.sans(
+                                                      fontSize: 13,
+                                                      fontWeight: FontWeight.w700,
+                                                      color: ShamiitPalette.ink),
+                                                ),
+                                              ),
                                             ),
                                         ],
                                       ),
@@ -1614,6 +1703,239 @@ class _PortfolioScreenState extends ConsumerState<PortfolioScreen> {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _SoftwareStudioSpotlight extends StatelessWidget {
+  final bool isWide;
+  const _SoftwareStudioSpotlight({required this.isWide});
+
+  @override
+  Widget build(BuildContext context) {
+    final deliverables = [
+      (Icons.language_rounded, 'Custom Websites & SSR Portals',
+          'High-speed semantic web platforms engineered for SEO, Core Web Vitals, and enterprise conversions.'),
+      (Icons.smartphone_rounded, 'Android & Cross-Platform Apps',
+          'Flutter & Kotlin mobile engineering with offline sync, push telemetry, and Play Store readiness.'),
+      (Icons.cloud_queue_rounded, 'Multi-Tenant SaaS Backbones',
+          'Python FastAPI + PostgreSQL Row-Level Security architectures with custom domain TLS routing.'),
+      (Icons.hub_rounded, 'Custom CRMs, ERPs & APIs',
+          'Connected operations suites linking Razorpay/UPI, WhatsApp webhooks, GST invoices, and role dashboards.'),
+    ];
+    return Container(
+      width: double.infinity,
+      color: Colors.white,
+      padding: EdgeInsets.symmetric(horizontal: isWide ? 40 : 18, vertical: 54),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1320),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('SOFTWARE & APPLICATION ENGINEERING STUDIO',
+                  style: ShamiitPalette.sans(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 1.4,
+                      color: ShamiitPalette.violet)),
+              const SizedBox(height: 8),
+              Text(
+                'Architecting Websites, Mobile Apps, SaaS & Custom CRMs.',
+                style: ShamiitPalette.serif(
+                    fontSize: isWide ? 36 : 26, color: ShamiitPalette.ink),
+              ),
+              const SizedBox(height: 10),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 760),
+                child: Text(
+                  'SHAMIIT’s founder-led software engineering studio delivers end-to-end digital products with 100% source code & IP handover, transparent database schemas, and open REST APIs.',
+                  style: ShamiitPalette.sans(
+                      fontSize: 14.5,
+                      color: ShamiitPalette.inkMuted,
+                      height: 1.55),
+                ),
+              ),
+              const SizedBox(height: 26),
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final cols = constraints.maxWidth >= 980
+                      ? 4
+                      : (constraints.maxWidth >= 640 ? 2 : 1);
+                  const gap = 16.0;
+                  final cw = (constraints.maxWidth - gap * (cols - 1)) / cols;
+                  return Wrap(
+                    spacing: gap,
+                    runSpacing: gap,
+                    children: deliverables
+                        .map((d) => SizedBox(
+                              width: cw,
+                              child: Container(
+                                padding: const EdgeInsets.all(20),
+                                decoration: BoxDecoration(
+                                  color: ShamiitPalette.softBg,
+                                  borderRadius: BorderRadius.circular(18),
+                                  border: Border.all(
+                                      color: ShamiitPalette.borderLight),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Container(
+                                      width: 42,
+                                      height: 42,
+                                      decoration: BoxDecoration(
+                                        color: Colors.white,
+                                        borderRadius: BorderRadius.circular(12),
+                                      ),
+                                      child: Icon(d.$1,
+                                          color: ShamiitPalette.violet),
+                                    ),
+                                    const SizedBox(height: 14),
+                                    Text(d.$2,
+                                        style: ShamiitPalette.sans(
+                                            fontSize: 15.5,
+                                            fontWeight: FontWeight.w800,
+                                            color: ShamiitPalette.ink)),
+                                    const SizedBox(height: 6),
+                                    Text(d.$3,
+                                        style: ShamiitPalette.sans(
+                                            fontSize: 13,
+                                            color: ShamiitPalette.inkMuted,
+                                            height: 1.5)),
+                                  ],
+                                ),
+                              ),
+                            ))
+                        .toList(),
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _GameStudioSpotlight extends StatelessWidget {
+  final bool isWide;
+  const _GameStudioSpotlight({required this.isWide});
+
+  @override
+  Widget build(BuildContext context) {
+    final titles = [
+      (Icons.keyboard_alt_outlined, 'Typing Guru — Desktop Tutor',
+          'Full Windows PC typing trainer featuring structured drills, live WPM & accuracy metrics, and zero-lag feedback.',
+          '/desktop-games'),
+      (Icons.sports_esports_rounded, 'Keyboard Jump & Keyboard Ninja',
+          'Fast-paced reaction arcade desktop experiences built with C# & Unity by SHAMIIT’s interactive studio.',
+          '/desktop-games'),
+      (Icons.android_rounded, 'Mobile & Google Play Games',
+          'Hyper-casual, educational, and interactive Android game titles tuned for smooth 60 FPS mobile hardware.',
+          '/start-a-project'),
+      (Icons.auto_awesome_rounded, 'AI Testing & Retention Telemetry',
+          'Automated difficulty tuning, procedural level generation, and engagement analytics integrated from day one.',
+          '/parth-ai'),
+    ];
+    return Container(
+      width: double.infinity,
+      color: Colors.white,
+      padding: EdgeInsets.symmetric(horizontal: isWide ? 40 : 18, vertical: 54),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1320),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('SHAMIIT GAME & INTERACTIVE STUDIO',
+                  style: ShamiitPalette.sans(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 1.4,
+                      color: ShamiitPalette.violet)),
+              const SizedBox(height: 8),
+              Text(
+                'Games That Players Love — Built for Desktop & Mobile.',
+                style: ShamiitPalette.serif(
+                    fontSize: isWide ? 36 : 26, color: ShamiitPalette.ink),
+              ),
+              const SizedBox(height: 10),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 760),
+                child: Text(
+                  'From hyper-casual Android titles live on Google Play to responsive Windows PC desktop games engineered with Unity & C#, SHAMIIT builds high-replayability interactive experiences.',
+                  style: ShamiitPalette.sans(
+                      fontSize: 14.5,
+                      color: ShamiitPalette.inkMuted,
+                      height: 1.55),
+                ),
+              ),
+              const SizedBox(height: 26),
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final cols = constraints.maxWidth >= 980
+                      ? 4
+                      : (constraints.maxWidth >= 640 ? 2 : 1);
+                  const gap = 16.0;
+                  final cw = (constraints.maxWidth - gap * (cols - 1)) / cols;
+                  return Wrap(
+                    spacing: gap,
+                    runSpacing: gap,
+                    children: titles
+                        .map((t) => SizedBox(
+                              width: cw,
+                              child: ShamiitRouteLink(
+                                route: t.$4,
+                                onTapOverride: () => context.go(t.$4),
+                                child: Container(
+                                  padding: const EdgeInsets.all(20),
+                                  decoration: BoxDecoration(
+                                    color: ShamiitPalette.softBg,
+                                    borderRadius: BorderRadius.circular(18),
+                                    border: Border.all(
+                                        color: ShamiitPalette.borderLight),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Container(
+                                        width: 42,
+                                        height: 42,
+                                        decoration: BoxDecoration(
+                                          color: Colors.white,
+                                          borderRadius:
+                                              BorderRadius.circular(12),
+                                        ),
+                                        child: Icon(t.$1,
+                                            color: ShamiitPalette.violet),
+                                      ),
+                                      const SizedBox(height: 14),
+                                      Text(t.$2,
+                                          style: ShamiitPalette.sans(
+                                              fontSize: 15.5,
+                                              fontWeight: FontWeight.w800,
+                                              color: ShamiitPalette.ink)),
+                                      const SizedBox(height: 6),
+                                      Text(t.$3,
+                                          style: ShamiitPalette.sans(
+                                              fontSize: 13,
+                                              color: ShamiitPalette.inkMuted,
+                                              height: 1.5)),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ))
+                        .toList(),
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

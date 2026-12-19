@@ -1,0 +1,922 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
+import 'package:shamiit_core/shamiit_core.dart';
+
+import 'public_website_provider.dart';
+import 'widgets/shamiit_design_tokens.dart';
+import 'widgets/shamiit_public_scaffold.dart';
+
+String _formatInr(double amount) {
+  return NumberFormat.currency(
+    locale: 'en_IN',
+    symbol: '₹',
+    decimalDigits: 0,
+  ).format(amount.round());
+}
+
+Widget _shopProductThumb(String? imageUrl, String productKey) {
+  final k = productKey.toLowerCase();
+  String asset = 'assets/images/hero_products_3d.jpg';
+  if (k.contains('school') && !k.contains('erp')) {
+    asset = 'assets/images/product_apna_school_3d.jpg';
+  } else if (k.contains('coach')) {
+    asset = 'assets/images/product_apni_coaching.jpg';
+  } else if (k.contains('gym')) {
+    asset = 'assets/images/product_meri_gym.jpg';
+  } else if (k.contains('erp')) {
+    asset = 'assets/images/product_edushamiit_erp_3d.jpg';
+  }
+  return Image.asset(
+    asset,
+    fit: BoxFit.cover,
+    errorBuilder: (_, __, ___) => Container(
+      color: ShamiitPalette.navyCard,
+      alignment: Alignment.center,
+      child: const Icon(Icons.vpn_key_rounded, color: ShamiitPalette.cyan, size: 32),
+    ),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 1. SOFTWARE LICENSE STORE SCREEN (/shop)
+// ---------------------------------------------------------------------------
+
+class ShopStoreScreen extends ConsumerWidget {
+  const ShopStoreScreen({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final data = ref.watch(publicWebsiteProvider);
+    final cart = ref.watch(cartProvider);
+    final w = MediaQuery.sizeOf(context).width;
+    final isWide = w >= 1020;
+
+    return ShamiitPublicScaffold(
+      activeNav: 'products',
+      bannerTitle: 'Need Multi-Branch ERP or ',
+      bannerHighlight: 'Custom Software?',
+      bannerSub:
+          'Looking for institutional EduSHAMIIT deployments or custom web & AI applications tailored to your team? Let’s scope it.',
+      bannerButtonLabel: 'Start a Project',
+      bannerButtonRoute: '/start-a-project',
+      child: Column(
+        children: [
+          ShamiitInnerHero(
+            breadcrumbs: const [
+              ('Home', '/'),
+              ('Products', '/products'),
+              ('Software Store', '/shop'),
+            ],
+            title: 'Official Software',
+            highlight: 'License Store',
+            subtitle:
+                'One-time lifetime product license keys for Apna School, Apni Coaching, and Meri Gym (India & Global Editions). Zero recurring monthly fees.',
+            heroImageAsset: 'assets/images/hero_products_3d.jpg',
+            primaryLabel: cart.totalCount > 0
+                ? 'View Cart (${cart.totalCount})'
+                : 'Explore All Products',
+            onPrimary: () =>
+                context.go(cart.totalCount > 0 ? '/cart' : '/products'),
+            secondaryLabel: 'Licensing Support',
+            onSecondary: () => context.go('/contact'),
+            stripItems: const [
+              (Icons.vpn_key_outlined, 'Lifetime Activation Keys', 'Pay once, activate permanently.'),
+              (Icons.verified_user_outlined, 'Official SHAMIIT LLP', 'Delivered with PDF license certificate.'),
+              (Icons.cloud_done_outlined, 'Google Drive Sync Ready', '100% customer data ownership.'),
+              (Icons.support_agent_rounded, 'Direct Support', '+91 95484 50539 • info@shamiit.com'),
+            ],
+          ),
+          Container(
+            width: double.infinity,
+            color: Colors.white,
+            padding: EdgeInsets.symmetric(horizontal: isWide ? 40 : 18, vertical: 54),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1320),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Commercial Software Licenses',
+                                style: ShamiitPalette.serif(
+                                  fontSize: isWide ? 34 : 26,
+                                  color: ShamiitPalette.ink,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                'Authentic product activation keys synchronized from our official SHAMIIT store catalog.',
+                                style: ShamiitPalette.sans(
+                                  fontSize: 14,
+                                  color: ShamiitPalette.inkMuted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (cart.totalCount > 0)
+                          ShamiitRouteLink(
+                            route: '/cart',
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 16, vertical: 10),
+                              decoration: BoxDecoration(
+                                gradient: ShamiitPalette.ctaGradient,
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(Icons.shopping_cart_checkout_rounded,
+                                      size: 18, color: Colors.white),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    'Cart (${cart.totalCount}) • ${_formatInr(cart.subtotalInr)}',
+                                    style: ShamiitPalette.sans(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                        color: Colors.white),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 28),
+                    if (!data.loaded && data.shopItems.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.all(40),
+                        child: Center(child: CircularProgressIndicator()),
+                      )
+                    else
+                      LayoutBuilder(
+                        builder: (context, constraints) {
+                          final cols = constraints.maxWidth >= 960 ? 2 : 1;
+                          const gap = 20.0;
+                          final cw = (constraints.maxWidth - gap * (cols - 1)) / cols;
+                          return Wrap(
+                            spacing: gap,
+                            runSpacing: gap,
+                            children: data.shopItems.map((item) {
+                              final sku = '${item['sku'] ?? ''}';
+                              final slug = '${item['slug'] ?? ''}';
+                              final pk = '${item['product_key'] ?? ''}';
+                              final regPrice = (item['regular_price_inr'] as num?)?.toDouble() ?? 0;
+                              final salePrice = (item['sale_price_inr'] as num?)?.toDouble() ?? 0;
+                              final badge = '${item['badge_text'] ?? 'Official License'}';
+                              final features = (item['features'] as List<dynamic>? ?? [])
+                                  .take(4)
+                                  .map((e) => '$e')
+                                  .toList();
+                              return SizedBox(
+                                width: cw,
+                                child: Container(
+                                  padding: const EdgeInsets.all(22),
+                                  decoration: BoxDecoration(
+                                    color: ShamiitPalette.softBg,
+                                    borderRadius: BorderRadius.circular(20),
+                                    border: Border.all(color: ShamiitPalette.borderLight),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          ClipRRect(
+                                            borderRadius: BorderRadius.circular(14),
+                                            child: SizedBox(
+                                              width: 112,
+                                              height: 84,
+                                              child: _shopProductThumb(
+                                                  item['image_url']?.toString(), pk),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 16),
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment: CrossAxisAlignment.start,
+                                              children: [
+                                                Container(
+                                                  padding: const EdgeInsets.symmetric(
+                                                      horizontal: 10, vertical: 4),
+                                                  decoration: BoxDecoration(
+                                                    color: ShamiitPalette.violet
+                                                        .withValues(alpha: 0.12),
+                                                    borderRadius: BorderRadius.circular(99),
+                                                  ),
+                                                  child: Text(
+                                                    badge,
+                                                    style: ShamiitPalette.sans(
+                                                        fontSize: 11,
+                                                        fontWeight: FontWeight.w700,
+                                                        color: ShamiitPalette.violet),
+                                                  ),
+                                                ),
+                                                const SizedBox(height: 8),
+                                                Text(
+                                                  '${item['title'] ?? ''}',
+                                                  style: ShamiitPalette.sans(
+                                                      fontSize: 17,
+                                                      fontWeight: FontWeight.w800,
+                                                      color: ShamiitPalette.ink),
+                                                ),
+                                                const SizedBox(height: 3),
+                                                Text(
+                                                  'SKU: $sku • ${item['edition'] ?? ''}',
+                                                  style: ShamiitPalette.sans(
+                                                      fontSize: 11.8,
+                                                      fontWeight: FontWeight.w600,
+                                                      color: ShamiitPalette.inkMuted),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 14),
+                                      Text(
+                                        '${item['short_desc'] ?? ''}',
+                                        style: ShamiitPalette.sans(
+                                            fontSize: 13.5,
+                                            color: ShamiitPalette.inkMuted,
+                                            height: 1.5),
+                                      ),
+                                      const SizedBox(height: 14),
+                                      ...features.map((f) => Padding(
+                                            padding: const EdgeInsets.only(bottom: 6),
+                                            child: Row(
+                                              crossAxisAlignment: CrossAxisAlignment.start,
+                                              children: [
+                                                const Icon(Icons.check_circle_rounded,
+                                                    size: 16,
+                                                    color: Color(0xFF16A34A)),
+                                                const SizedBox(width: 8),
+                                                Expanded(
+                                                  child: Text(
+                                                    f,
+                                                    style: ShamiitPalette.sans(
+                                                        fontSize: 12.6,
+                                                        color: ShamiitPalette.ink,
+                                                        fontWeight: FontWeight.w500),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          )),
+                                      const Divider(height: 24),
+                                      Wrap(
+                                        spacing: 14,
+                                        runSpacing: 12,
+                                        crossAxisAlignment: WrapCrossAlignment.center,
+                                        alignment: WrapAlignment.spaceBetween,
+                                        children: [
+                                          Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            crossAxisAlignment: CrossAxisAlignment.baseline,
+                                            textBaseline: TextBaseline.alphabetic,
+                                            children: [
+                                              Text(
+                                                _formatInr(salePrice),
+                                                style: ShamiitPalette.sans(
+                                                    fontSize: 24,
+                                                    fontWeight: FontWeight.w800,
+                                                    color: ShamiitPalette.ink),
+                                              ),
+                                              const SizedBox(width: 8),
+                                              if (regPrice > salePrice)
+                                                Text(
+                                                  _formatInr(regPrice),
+                                                  style: ShamiitPalette.sans(
+                                                    fontSize: 14,
+                                                    color: ShamiitPalette.inkMuted,
+                                                    decoration: TextDecoration.lineThrough,
+                                                  ),
+                                                ),
+                                            ],
+                                          ),
+                                          Wrap(
+                                            spacing: 10,
+                                            runSpacing: 8,
+                                            children: [
+                                              ShamiitRouteLink(
+                                                route: '/product/$slug',
+                                                child: Container(
+                                                  padding: const EdgeInsets.symmetric(
+                                                      horizontal: 14, vertical: 10),
+                                                  decoration: BoxDecoration(
+                                                    color: Colors.white,
+                                                    borderRadius: BorderRadius.circular(11),
+                                                    border: Border.all(
+                                                        color: ShamiitPalette.borderLight),
+                                                  ),
+                                                  child: Text(
+                                                    'License Specs',
+                                                    style: ShamiitPalette.sans(
+                                                        fontSize: 12.8,
+                                                        fontWeight: FontWeight.w700,
+                                                        color: ShamiitPalette.ink),
+                                                  ),
+                                                ),
+                                              ),
+                                              ShamiitGradientButton(
+                                                label: 'Add to Cart',
+                                                icon: Icons.add_shopping_cart_rounded,
+                                                padding: const EdgeInsets.symmetric(
+                                                    horizontal: 16, vertical: 10),
+                                                fontSize: 12.8,
+                                                borderRadius: 11,
+                                                onPressed: () async {
+                                                  await ref
+                                                      .read(cartProvider.notifier)
+                                                      .addShopItem(item);
+                                                  if (context.mounted) {
+                                                    showMasterToast(context,
+                                                        'Added "${item['title']}" to Cart');
+                                                  }
+                                                },
+                                              ),
+                                            ],
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              );
+                            }).toList(),
+                          );
+                        },
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 2. SHOPPING CART & VERIFIED CHECKOUT SCREEN (/cart & /checkout)
+// ---------------------------------------------------------------------------
+
+class CartCheckoutScreen extends ConsumerStatefulWidget {
+  const CartCheckoutScreen({super.key});
+
+  @override
+  ConsumerState<CartCheckoutScreen> createState() => _CartCheckoutScreenState();
+}
+
+class _CartCheckoutScreenState extends ConsumerState<CartCheckoutScreen> {
+  final _formKey = GlobalKey<FormState>();
+  final _nameCtrl = TextEditingController();
+  final _emailCtrl = TextEditingController();
+  final _phoneCtrl = TextEditingController();
+  final _orgCtrl = TextEditingController();
+  final _cityCtrl = TextEditingController();
+  final _notesCtrl = TextEditingController();
+  String _country = 'India';
+  String _paymentPref = 'UPI / Razorpay / Net Banking';
+  bool _submitting = false;
+  Map<String, dynamic>? _submittedOrder;
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _emailCtrl.dispose();
+    _phoneCtrl.dispose();
+    _orgCtrl.dispose();
+    _cityCtrl.dispose();
+    _notesCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submitOrder() async {
+    final cart = ref.read(cartProvider);
+    if (cart.items.isEmpty) {
+      showMasterToast(context, 'Your cart is empty.', isError: true);
+      return;
+    }
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+    setState(() => _submitting = true);
+    try {
+      final res = await MasterApiService().post('/api/public/website/shop-order', {
+        'customer_name': _nameCtrl.text.trim(),
+        'customer_email': _emailCtrl.text.trim(),
+        'customer_phone': _phoneCtrl.text.trim(),
+        'organization_name': _orgCtrl.text.trim(),
+        'billing_city': _cityCtrl.text.trim(),
+        'billing_country': _country,
+        'payment_method_pref': _paymentPref,
+        'items': cart.items
+            .map((e) => {'sku': e.sku, 'quantity': e.quantity})
+            .toList(),
+        'notes': _notesCtrl.text.trim(),
+      });
+      final orderData = Map<String, dynamic>.from(res['data'] as Map? ?? {});
+      await ref.read(cartProvider.notifier).clear();
+      if (!mounted) return;
+      setState(() {
+        _submittedOrder = orderData;
+        _submitting = false;
+      });
+      showMasterToast(
+          context, 'Order ${orderData['order_ref'] ?? ''} submitted!');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _submitting = false);
+      showMasterToast(context, e.toString(), isError: true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cart = ref.watch(cartProvider);
+    final w = MediaQuery.sizeOf(context).width;
+    final isWide = w >= 1020;
+
+    return ShamiitPublicScaffold(
+      activeNav: 'products',
+      bannerTitle: 'Need Volume Licensing or ',
+      bannerHighlight: 'Assisted Payment?',
+      bannerSub:
+          'Reach our official SHAMIIT LLP licensing team on WhatsApp (+91 95484 50539) for GST invoices and bulk activation.',
+      bannerButtonLabel: 'Contact Licensing Team',
+      bannerButtonRoute: '/contact',
+      child: Column(
+        children: [
+          ShamiitInnerHero(
+            breadcrumbs: const [
+              ('Home', '/'),
+              ('Store', '/shop'),
+              ('Cart & Checkout', '/cart'),
+            ],
+            title: 'Shopping Cart &',
+            highlight: 'License Checkout',
+            subtitle:
+                'Review your selected SHAMIIT software licenses, adjust quantities, and submit your verified order to receive your official activation key.',
+            heroImageAsset: 'assets/images/hero_products_3d.jpg',
+            primaryLabel: 'Browse More Licenses',
+            onPrimary: () => context.go('/shop'),
+            secondaryLabel: 'All Products',
+            onSecondary: () => context.go('/products'),
+            stripItems: const [
+              (Icons.lock_outline_rounded, 'Verified Checkout', 'Authoritative server pricing & audit trail.'),
+              (Icons.picture_as_pdf_outlined, 'License Certificate PDF', 'Issued directly for your institution.'),
+              (Icons.currency_rupee_rounded, 'UPI, Cards & Bank', 'Indian & International payment support.'),
+              (Icons.support_agent_rounded, 'Official SHAMIIT Support', 'LLPIN: ABZ-3395 • Verified LLP'),
+            ],
+          ),
+          Container(
+            width: double.infinity,
+            color: Colors.white,
+            padding: EdgeInsets.symmetric(horizontal: isWide ? 40 : 18, vertical: 54),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1320),
+                child: _submittedOrder != null
+                    ? _buildOrderConfirmation(_submittedOrder!)
+                    : (cart.items.isEmpty
+                        ? _buildEmptyCart(context)
+                        : (isWide
+                            ? Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(flex: 6, child: _buildCartItems(cart)),
+                                  const SizedBox(width: 28),
+                                  Expanded(flex: 5, child: _buildCheckoutForm(cart)),
+                                ],
+                              )
+                            : Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  _buildCartItems(cart),
+                                  const SizedBox(height: 24),
+                                  _buildCheckoutForm(cart),
+                                ],
+                              ))),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEmptyCart(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(42),
+      decoration: BoxDecoration(
+        color: ShamiitPalette.softBg,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: ShamiitPalette.borderLight),
+      ),
+      child: Column(
+        children: [
+          Container(
+            width: 68,
+            height: 68,
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(18),
+            ),
+            child: const Icon(Icons.shopping_cart_outlined,
+                size: 34, color: ShamiitPalette.violet),
+          ),
+          const SizedBox(height: 16),
+          Text('Your software cart is empty',
+              style: ShamiitPalette.serif(fontSize: 26, color: ShamiitPalette.ink)),
+          const SizedBox(height: 8),
+          Text(
+            'Explore lifetime software activation keys for Apna School, Apni Coaching, and Meri Gym in the official SHAMIIT store.',
+            textAlign: TextAlign.center,
+            style: ShamiitPalette.sans(fontSize: 14, color: ShamiitPalette.inkMuted),
+          ),
+          const SizedBox(height: 22),
+          ShamiitGradientButton(
+            label: 'Visit Software Store',
+            route: '/shop',
+            onPressed: () => context.go('/shop'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildOrderConfirmation(Map<String, dynamic> order) {
+    final orderRef = '${order['order_ref'] ?? 'SHM-ORD'}';
+    final sub = (order['subtotal_inr'] as num?)?.toDouble() ?? 0;
+    return Container(
+      padding: const EdgeInsets.all(32),
+      decoration: BoxDecoration(
+        color: const Color(0xFFECFDF5),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: const Color(0xFF10B981).withValues(alpha: 0.4)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.verified_rounded, color: Color(0xFF059669), size: 32),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  'License Order Submitted — $orderRef',
+                  style: ShamiitPalette.serif(
+                      fontSize: 28, color: const Color(0xFF065F46)),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Text(
+            '${order['message'] ?? 'Your order has been logged cleanly in PostgreSQL.'}',
+            style: ShamiitPalette.sans(
+                fontSize: 15, color: ShamiitPalette.ink, height: 1.55),
+          ),
+          const SizedBox(height: 16),
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Order Reference: $orderRef',
+                    style: ShamiitPalette.sans(
+                        fontSize: 14, fontWeight: FontWeight.w800)),
+                Text('Customer Email: ${order['customer_email'] ?? ''}',
+                    style: ShamiitPalette.sans(fontSize: 13.5)),
+                Text('Verified Total: ${_formatInr(sub)}',
+                    style: ShamiitPalette.sans(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w800,
+                        color: ShamiitPalette.violet)),
+              ],
+            ),
+          ),
+          const SizedBox(height: 20),
+          Wrap(
+            spacing: 12,
+            runSpacing: 10,
+            children: [
+              ShamiitGradientButton(
+                label: 'Return to Store',
+                route: '/shop',
+                onPressed: () => context.go('/shop'),
+              ),
+              OutlinedButton(
+                onPressed: () => context.go('/products'),
+                child: const Text('Explore All Products'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCartItems(CartState cart) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Selected Licenses (${cart.totalCount})',
+            style: ShamiitPalette.serif(fontSize: 28, color: ShamiitPalette.ink)),
+        const SizedBox(height: 16),
+        ...cart.items.map((item) => Container(
+              margin: const EdgeInsets.only(bottom: 14),
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: ShamiitPalette.softBg,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: ShamiitPalette.borderLight),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: SizedBox(
+                      width: 88,
+                      height: 68,
+                      child: _shopProductThumb(item.imageUrl, item.productKey),
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(item.title,
+                            style: ShamiitPalette.sans(
+                                fontSize: 15.5,
+                                fontWeight: FontWeight.w800,
+                                color: ShamiitPalette.ink)),
+                        Text('SKU: ${item.sku} • ${item.edition}',
+                            style: ShamiitPalette.sans(
+                                fontSize: 12, color: ShamiitPalette.inkMuted)),
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 12,
+                          runSpacing: 8,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Container(
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                    color: ShamiitPalette.borderLight),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  IconButton(
+                                    visualDensity: VisualDensity.compact,
+                                    onPressed: () => ref
+                                        .read(cartProvider.notifier)
+                                        .updateQty(item.sku, item.quantity - 1),
+                                    icon: const Icon(Icons.remove_rounded, size: 16),
+                                  ),
+                                  Text('${item.quantity}',
+                                      style: ShamiitPalette.sans(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w700)),
+                                  IconButton(
+                                    visualDensity: VisualDensity.compact,
+                                    onPressed: () => ref
+                                        .read(cartProvider.notifier)
+                                        .updateQty(item.sku, item.quantity + 1),
+                                    icon: const Icon(Icons.add_rounded, size: 16),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Text(
+                              _formatInr(item.salePriceInr * item.quantity),
+                              style: ShamiitPalette.sans(
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w800,
+                                  color: ShamiitPalette.violet),
+                            ),
+                            TextButton.icon(
+                              onPressed: () => ref
+                                  .read(cartProvider.notifier)
+                                  .removeSku(item.sku),
+                              icon: const Icon(Icons.delete_outline_rounded,
+                                  size: 16, color: Colors.redAccent),
+                              label: const Text('Remove',
+                                  style: TextStyle(color: Colors.redAccent)),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            )),
+        Container(
+          padding: const EdgeInsets.all(18),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: ShamiitPalette.violet.withValues(alpha: 0.25)),
+          ),
+          child: Column(
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text('Regular Value',
+                      style: ShamiitPalette.sans(
+                          fontSize: 13.5, color: ShamiitPalette.inkMuted)),
+                  Text(_formatInr(cart.regularTotalInr),
+                      style: ShamiitPalette.sans(
+                          fontSize: 13.5,
+                          color: ShamiitPalette.inkMuted,
+                          decoration: TextDecoration.lineThrough)),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text('Offer Savings',
+                      style: ShamiitPalette.sans(
+                          fontSize: 13.5, color: const Color(0xFF059669))),
+                  Text('-${_formatInr(cart.savingsInr)}',
+                      style: ShamiitPalette.sans(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                          color: const Color(0xFF059669))),
+                ],
+              ),
+              const Divider(height: 20),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text('Total Payable (One-Time)',
+                      style: ShamiitPalette.sans(
+                          fontSize: 16, fontWeight: FontWeight.w800)),
+                  Text(_formatInr(cart.subtotalInr),
+                      style: ShamiitPalette.sans(
+                          fontSize: 22,
+                          fontWeight: FontWeight.w800,
+                          color: ShamiitPalette.ink)),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildCheckoutForm(CartState cart) {
+    return Container(
+      padding: const EdgeInsets.all(24),
+      decoration: BoxDecoration(
+        color: ShamiitPalette.softBg,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: ShamiitPalette.borderLight),
+      ),
+      child: Form(
+        key: _formKey,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('License Billing Details',
+                style: ShamiitPalette.serif(
+                    fontSize: 24, color: ShamiitPalette.ink)),
+            const SizedBox(height: 6),
+            Text(
+              'Enter customer/institution contact details for your downloadable PDF License Certificate and unique product activation key.',
+              style: ShamiitPalette.sans(
+                  fontSize: 12.8, color: ShamiitPalette.inkMuted),
+            ),
+            const SizedBox(height: 16),
+            TextFormField(
+              controller: _nameCtrl,
+              decoration: const InputDecoration(
+                  labelText: 'Full Name *', filled: true, fillColor: Colors.white),
+              validator: (v) =>
+                  (v == null || v.trim().length < 2) ? 'Enter your full name' : null,
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              controller: _emailCtrl,
+              decoration: const InputDecoration(
+                  labelText: 'Email Address (for Key PDF) *',
+                  filled: true,
+                  fillColor: Colors.white),
+              validator: (v) =>
+                  (v == null || !v.contains('@')) ? 'Enter a valid email' : null,
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              controller: _phoneCtrl,
+              decoration: const InputDecoration(
+                  labelText: 'Phone / WhatsApp *',
+                  filled: true,
+                  fillColor: Colors.white),
+              validator: (v) =>
+                  (v == null || v.trim().length < 6) ? 'Enter phone number' : null,
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              controller: _orgCtrl,
+              decoration: const InputDecoration(
+                  labelText: 'School / Gym / Coaching / Company Name',
+                  filled: true,
+                  fillColor: Colors.white),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: TextFormField(
+                    controller: _cityCtrl,
+                    decoration: const InputDecoration(
+                        labelText: 'City', filled: true, fillColor: Colors.white),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    initialValue: _country,
+                    decoration: const InputDecoration(
+                        labelText: 'Country',
+                        filled: true,
+                        fillColor: Colors.white),
+                    items: const [
+                      DropdownMenuItem(value: 'India', child: Text('India')),
+                      DropdownMenuItem(
+                          value: 'International / Global',
+                          child: Text('International / Global')),
+                    ],
+                    onChanged: (v) => setState(() => _country = v ?? 'India'),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String>(
+              initialValue: _paymentPref,
+              decoration: const InputDecoration(
+                  labelText: 'Preferred Payment Mode',
+                  filled: true,
+                  fillColor: Colors.white),
+              items: const [
+                DropdownMenuItem(
+                    value: 'UPI / Razorpay / Net Banking',
+                    child: Text('UPI / Razorpay / Net Banking')),
+                DropdownMenuItem(
+                    value: 'NEFT / IMPS Bank Transfer',
+                    child: Text('NEFT / IMPS Bank Transfer')),
+                DropdownMenuItem(
+                    value: 'International Card / Wire Transfer',
+                    child: Text('International Card / Wire Transfer')),
+              ],
+              onChanged: (v) =>
+                  setState(() => _paymentPref = v ?? 'UPI / Razorpay / Net Banking'),
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              controller: _notesCtrl,
+              maxLines: 2,
+              decoration: const InputDecoration(
+                  labelText: 'GSTIN / Order Notes (Optional)',
+                  filled: true,
+                  fillColor: Colors.white),
+            ),
+            const SizedBox(height: 18),
+            ShamiitGradientButton(
+              label: _submitting
+                  ? 'Confirming Order...'
+                  : 'Place License Order (${_formatInr(cart.subtotalInr)})',
+              icon: Icons.lock_outline_rounded,
+              onPressed: _submitting ? () {} : _submitOrder,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

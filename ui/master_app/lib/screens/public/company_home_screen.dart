@@ -300,9 +300,13 @@ class _CompanyHomeScreenState extends ConsumerState<CompanyHomeScreen> {
                             final accent = _productAccent(key);
                             return SizedBox(
                               width: cw,
-                              child: InkWell(
-                                borderRadius: BorderRadius.circular(18),
-                                onTap: () => _goClean('${p['href'] ?? '/products'}'),
+                              child: ShamiitRouteLink(
+                                route: '${p['href'] ?? '/products'}'.replaceAll(RegExp(r'/$'), '').isEmpty
+                                    ? '/'
+                                    : ('${p['href'] ?? '/products'}'.endsWith('/')
+                                        ? '${p['href'] ?? '/products'}'.substring(0, '${p['href'] ?? '/products'}'.length - 1)
+                                        : '${p['href'] ?? '/products'}'),
+                                onTapOverride: () => _goClean('${p['href'] ?? '/products'}'),
                                 child: Container(
                                   padding: const EdgeInsets.all(14),
                                   decoration: BoxDecoration(
@@ -504,9 +508,9 @@ class _CompanyHomeScreenState extends ConsumerState<CompanyHomeScreen> {
                           children: _serviceHighlights
                               .map((s) => SizedBox(
                                     width: cw,
-                                    child: InkWell(
-                                      borderRadius: BorderRadius.circular(16),
-                                      onTap: () => context.go(s.$6),
+                                    child: ShamiitRouteLink(
+                                      route: s.$6,
+                                      onTapOverride: () => context.go(s.$6),
                                       child: Container(
                                         padding: const EdgeInsets.all(16),
                                         decoration: BoxDecoration(
@@ -621,9 +625,9 @@ class _CompanyHomeScreenState extends ConsumerState<CompanyHomeScreen> {
                           children: data.industries.map((ind) {
                             return SizedBox(
                               width: cw,
-                              child: InkWell(
-                                borderRadius: BorderRadius.circular(16),
-                                onTap: () => context.go('/industries'),
+                              child: ShamiitRouteLink(
+                                route: '/industries',
+                                onTapOverride: () => context.go('/industries'),
                                 child: Container(
                                   padding: const EdgeInsets.all(18),
                                   decoration: BoxDecoration(
@@ -858,9 +862,9 @@ class _CompanyHomeScreenState extends ConsumerState<CompanyHomeScreen> {
                             children: data.portfolio.take(3).map((item) {
                               return SizedBox(
                                 width: cw,
-                                child: InkWell(
-                                  borderRadius: BorderRadius.circular(18),
-                                  onTap: () => context.go('/portfolio'),
+                                child: ShamiitRouteLink(
+                                  route: '/portfolio',
+                                  onTapOverride: () => context.go('/portfolio'),
                                   child: Container(
                                     padding: const EdgeInsets.all(20),
                                     decoration: BoxDecoration(

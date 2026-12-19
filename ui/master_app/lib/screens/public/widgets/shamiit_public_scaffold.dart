@@ -209,6 +209,7 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
   @override
   Widget build(BuildContext context) {
     final siteData = ref.watch(publicWebsiteProvider);
+    final cart = ref.watch(cartProvider);
     final g = siteData.globalSettings;
     final legalName = '${g['legal_name'] ?? 'Shami Innovation and Technologies LLP'}';
     final tagline = '${g['tagline'] ?? 'Imagine Beyond Imagination.\nEngineer Beyond Expectations.'}';
@@ -241,9 +242,9 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
                   padding: EdgeInsets.symmetric(horizontal: isWide ? 36 : 14),
                   child: Row(
                     children: [
-                      InkWell(
-                        onTap: () => _go('/'),
-                        borderRadius: BorderRadius.circular(10),
+                      ShamiitRouteLink(
+                        route: '/',
+                        onTapOverride: () => _go('/'),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
@@ -333,6 +334,7 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
                                   onTap: () => _go('/products'),
                                   items: const [
                                     ('All Products Ecosystem', '/products'),
+                                    ('Software License Store', '/shop'),
                                     ('Apna School', '/apna-school'),
                                     ('Meri Gym', '/meri-gym'),
                                     ('Apni Coaching', '/apni-coaching'),
@@ -340,33 +342,40 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
                                     ('Kisan Mitra', '/kisan-mitra'),
                                     ('Offcampuscareer', '/offcampuscareer'),
                                     ('Parth AI (R&D)', '/parth-ai'),
+                                    ('Desktop Games', '/desktop-games'),
                                   ],
                                   onSelect: _go,
                                 ),
                                 _NavButton(
                                   label: 'Industries',
+                                  route: '/industries',
                                   active: widget.activeNav == 'industries',
                                   onTap: () => _go('/industries'),
                                 ),
                                 _NavButton(
                                   label: 'Portfolio',
+                                  route: '/portfolio',
                                   active: widget.activeNav == 'portfolio',
                                   onTap: () => _go('/portfolio'),
                                 ),
                                 _NavDropdownItem(
                                   label: 'About',
                                   active: widget.activeNav == 'about' ||
-                                      widget.activeNav == 'careers',
+                                      widget.activeNav == 'careers' ||
+                                      widget.activeNav == 'insights',
                                   onTap: () => _go('/about'),
                                   items: const [
                                     ('About SHAMIIT', '/about'),
+                                    ('Insights & Research Blog', '/blog'),
+                                    ('Client Testimonials', '/testimonial'),
+                                    ('Frequently Asked Questions', '/faq'),
                                     ('Careers (Open Positions)', '/careers'),
-                                    ('Insights & Blog', '/blog'),
                                   ],
                                   onSelect: _go,
                                 ),
                                 _NavButton(
                                   label: 'Contact',
+                                  route: '/contact',
                                   active: widget.activeNav == 'contact',
                                   onTap: () => _go('/contact'),
                                 ),
@@ -375,19 +384,64 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
                           ),
                         ),
                         const SizedBox(width: 8),
-                        TextButton(
-                          onPressed: () => _go('/login'),
-                          child: Text(
-                            'Portal',
-                            style: ShamiitPalette.sans(
-                                fontSize: 12.8,
-                                fontWeight: FontWeight.w600,
-                                color: Colors.white70),
+                        ShamiitRouteLink(
+                          route: '/cart',
+                          onTapOverride: () => _go('/cart'),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 7),
+                            decoration: BoxDecoration(
+                              color: cart.totalCount > 0
+                                  ? ShamiitPalette.violet.withValues(alpha: 0.25)
+                                  : Colors.white.withValues(alpha: 0.06),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                  color: cart.totalCount > 0
+                                      ? ShamiitPalette.cyan.withValues(alpha: 0.5)
+                                      : Colors.white.withValues(alpha: 0.14)),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.shopping_cart_outlined,
+                                    size: 16,
+                                    color: cart.totalCount > 0
+                                        ? ShamiitPalette.cyan
+                                        : Colors.white70),
+                                if (cart.totalCount > 0) ...[
+                                  const SizedBox(width: 5),
+                                  Text(
+                                    '${cart.totalCount}',
+                                    style: ShamiitPalette.sans(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: Colors.white),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        ShamiitRouteLink(
+                          route: '/login',
+                          onTapOverride: () => _go('/login'),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 6),
+                            child: Text(
+                              'Portal',
+                              style: ShamiitPalette.sans(
+                                  fontSize: 12.8,
+                                  fontWeight: FontWeight.w600,
+                                  color: Colors.white70),
+                            ),
                           ),
                         ),
                         const SizedBox(width: 6),
                         ShamiitGradientButton(
                           label: 'Start a Project',
+                          route: '/start-a-project',
                           icon: Icons.arrow_forward_rounded,
                           padding: const EdgeInsets.symmetric(
                               horizontal: 18, vertical: 10),
@@ -397,16 +451,52 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
                         ),
                       ] else ...[
                         const Spacer(),
+                        if (width >= 480) ...[
+                          ShamiitRouteLink(
+                            route: '/cart',
+                            onTapOverride: () => _go('/cart'),
+                            child: Stack(
+                              clipBehavior: Clip.none,
+                              children: [
+                                const Padding(
+                                  padding: EdgeInsets.all(5),
+                                  child: Icon(Icons.shopping_cart_outlined,
+                                      color: Colors.white, size: 20),
+                                ),
+                                if (cart.totalCount > 0)
+                                  Positioned(
+                                    right: 0,
+                                    top: 0,
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 5, vertical: 1),
+                                      decoration: BoxDecoration(
+                                        color: ShamiitPalette.violet,
+                                        borderRadius: BorderRadius.circular(99),
+                                      ),
+                                      child: Text('${cart.totalCount}',
+                                          style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.w800)),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                        ],
                         ShamiitGradientButton(
                           label: isTablet ? 'Start a Project' : 'Project',
+                          route: '/start-a-project',
                           icon: Icons.arrow_forward_rounded,
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 13, vertical: 9),
-                          fontSize: 12.2,
+                          padding: EdgeInsets.symmetric(
+                              horizontal: isTablet ? 13 : 11, vertical: 9),
+                          fontSize: isTablet ? 12.2 : 11.8,
                           borderRadius: 10,
                           onPressed: () => _go('/start-a-project'),
                         ),
-                        const SizedBox(width: 6),
+                        const SizedBox(width: 4),
                         Builder(
                           builder: (ctx) => IconButton(
                             tooltip: 'Open Menu',
@@ -426,23 +516,25 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
       ),
       body: Stack(
         children: [
-          SingleChildScrollView(
-            controller: _scrollCtrl,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                widget.child,
-                if (widget.showCtaBanner) _buildCtaBanner(isWide),
-                _buildFooter(
-                  isWide: isWide,
-                  legalName: legalName,
-                  tagline: tagline,
-                  location: location,
-                  llpin: llpin,
-                  email: email,
-                  phone: phone,
-                ),
-              ],
+          SelectionArea(
+            child: SingleChildScrollView(
+              controller: _scrollCtrl,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  widget.child,
+                  if (widget.showCtaBanner) _buildCtaBanner(isWide),
+                  _buildFooter(
+                    isWide: isWide,
+                    legalName: legalName,
+                    tagline: tagline,
+                    location: location,
+                    llpin: llpin,
+                    email: email,
+                    phone: phone,
+                  ),
+                ],
+              ),
             ),
           ),
           // Floating AI Concierge
@@ -517,8 +609,13 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
       ('Solutions', '/solutions', Icons.auto_awesome_mosaic_outlined),
       ('All Services (32+)', '/service', Icons.design_services_outlined),
       ('Products', '/products', Icons.view_in_ar_outlined),
+      ('Software Store', '/shop', Icons.storefront_outlined),
+      ('Shopping Cart', '/cart', Icons.shopping_cart_outlined),
       ('Industries', '/industries', Icons.apartment_outlined),
       ('Portfolio', '/portfolio', Icons.work_outline_rounded),
+      ('Insights & Blog', '/blog', Icons.article_outlined),
+      ('Testimonials', '/testimonial', Icons.format_quote_rounded),
+      ('FAQ', '/faq', Icons.help_outline_rounded),
       ('About Us', '/about', Icons.info_outline_rounded),
       ('Careers', '/careers', Icons.badge_outlined),
       ('Contact', '/contact', Icons.mail_outline_rounded),
@@ -554,17 +651,20 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
               ],
             ),
             const Divider(height: 28, color: Colors.white12),
-            ...items.map((it) => ListTile(
-                  leading: Icon(it.$3, color: ShamiitPalette.cyan, size: 20),
-                  title: Text(it.$1,
-                      style: ShamiitPalette.sans(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                          color: Colors.white)),
-                  onTap: () {
+            ...items.map((it) => ShamiitRouteLink(
+                  route: it.$2,
+                  onTapOverride: () {
                     Navigator.pop(context);
                     _go(it.$2);
                   },
+                  child: ListTile(
+                    leading: Icon(it.$3, color: ShamiitPalette.cyan, size: 20),
+                    title: Text(it.$1,
+                        style: ShamiitPalette.sans(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.white)),
+                  ),
                 )),
           ],
         ),
@@ -683,9 +783,9 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
   }) {
     Widget qLink(String label, String route, String navKey) {
       final isAct = widget.activeNav == navKey;
-      return InkWell(
-        onTap: () => _go(route),
-        borderRadius: BorderRadius.circular(7),
+      return ShamiitRouteLink(
+        route: route,
+        onTapOverride: () => _go(route),
         child: Container(
           padding: isAct
               ? const EdgeInsets.symmetric(horizontal: 10, vertical: 3)
@@ -780,7 +880,11 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
                             children: [
                               qLink('Solutions', '/solutions', 'solutions'),
                               const SizedBox(height: 6),
+                              qLink('All 32+ Services', '/service', 'service'),
+                              const SizedBox(height: 6),
                               qLink('Products', '/products', 'products'),
+                              const SizedBox(height: 6),
+                              qLink('Software Store', '/shop', 'shop'),
                               const SizedBox(height: 6),
                               qLink('Industries', '/industries', 'industries'),
                               const SizedBox(height: 6),
@@ -790,13 +894,17 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
                           Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
+                              qLink('Insights & Blogs', '/blog', 'insights'),
+                              const SizedBox(height: 6),
+                              qLink('FAQ', '/faq', 'faq'),
+                              const SizedBox(height: 6),
+                              qLink('Testimonials', '/testimonial', 'testimonial'),
+                              const SizedBox(height: 6),
                               qLink('About Us', '/about', 'about'),
                               const SizedBox(height: 6),
                               qLink('Careers', '/careers', 'careers'),
                               const SizedBox(height: 6),
-                              qLink('Contact', '/contact', 'contact'),
-                              const SizedBox(height: 6),
-                              qLink('Book Meeting', '/book-a-meeting', 'book-meeting'),
+                              qLink('Contact & Booking', '/contact', 'contact'),
                             ],
                           ),
                         ],
@@ -816,14 +924,15 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
                         spacing: 12,
                         runSpacing: 6,
                         children: [
-                          _FLink('Apna School', () => _go('/apna-school')),
-                          _FLink('Meri Gym', () => _go('/meri-gym')),
-                          _FLink('Apni Coaching', () => _go('/apni-coaching')),
-                          _FLink('EduSHAMIIT ERP', () => _go('/school-erp')),
-                          _FLink('Kisan Mitra', () => _go('/kisan-mitra')),
-                          _FLink('Offcampuscareer', () => _go('/offcampuscareer')),
-                          _FLink('Parth AI (R&D)', () => _go('/parth-ai'), dim: true),
-                          _FLink('SHAMIIT Games', () => _go('/desktop-games'), dim: true),
+                          _FLink('Apna School', '/apna-school', () => _go('/apna-school')),
+                          _FLink('Meri Gym', '/meri-gym', () => _go('/meri-gym')),
+                          _FLink('Apni Coaching', '/apni-coaching', () => _go('/apni-coaching')),
+                          _FLink('EduSHAMIIT ERP', '/school-erp', () => _go('/school-erp')),
+                          _FLink('Kisan Mitra', '/kisan-mitra', () => _go('/kisan-mitra')),
+                          _FLink('Offcampuscareer', '/offcampuscareer', () => _go('/offcampuscareer')),
+                          _FLink('Software Store', '/shop', () => _go('/shop')),
+                          _FLink('Parth AI (R&D)', '/parth-ai', () => _go('/parth-ai'), dim: true),
+                          _FLink('SHAMIIT Games', '/desktop-games', () => _go('/desktop-games'), dim: true),
                         ],
                       ),
                     ],
@@ -916,12 +1025,17 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
                   ),
                   Wrap(
                     spacing: 14,
-                    runSpacing: 6,
+                    runSpacing: 8,
                     children: [
-                      _FLink('Privacy Policy', () => _go('/privacy-policy'), dim: true),
-                      _FLink('Terms of Service', () => _go('/terms-of-service'), dim: true),
-                      _FLink('Refund Policy', () => _go('/refund-policy'), dim: true),
-                      _FLink('Partner Login', () => _go('/login'), dim: true),
+                      _FLink('Privacy Policy', '/privacy-policy', () => _go('/privacy-policy'), dim: true),
+                      _FLink('App Privacy Policy', '/app-privacy-policy', () => _go('/app-privacy-policy'), dim: true),
+                      _FLink('Terms & Conditions', '/terms-of-service', () => _go('/terms-of-service'), dim: true),
+                      _FLink('Refund Policy', '/refund-policy', () => _go('/refund-policy'), dim: true),
+                      _FLink('Disclaimer', '/disclaimer', () => _go('/disclaimer'), dim: true),
+                      _FLink('Blogs', '/blog', () => _go('/blog'), dim: true),
+                      _FLink('FAQ', '/faq', () => _go('/faq'), dim: true),
+                      _FLink('Cart', '/cart', () => _go('/cart'), dim: true),
+                      _FLink('Partner Login', '/login', () => _go('/login'), dim: true),
                     ],
                   ),
                 ],
@@ -1186,38 +1300,41 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
 
 class _NavButton extends StatelessWidget {
   final String label;
+  final String route;
   final bool active;
   final VoidCallback onTap;
-  const _NavButton(
-      {required this.label, required this.active, required this.onTap});
+  const _NavButton({
+    required this.label,
+    required this.route,
+    required this.active,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return MouseRegion(
-      cursor: SystemMouseCursors.click,
-      child: GestureDetector(
-        onTap: onTap,
-        child: Container(
-          margin: const EdgeInsets.symmetric(horizontal: 3),
-          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
-          decoration: BoxDecoration(
-            gradient: active ? ShamiitPalette.ctaGradient : null,
-            borderRadius: BorderRadius.circular(10),
-            boxShadow: active
-                ? [
-                    BoxShadow(
-                        color: ShamiitPalette.violet.withValues(alpha: 0.35),
-                        blurRadius: 14)
-                  ]
-                : null,
-          ),
-          child: Text(
-            label,
-            style: ShamiitPalette.sans(
-              fontSize: 13.2,
-              fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-              color: Colors.white.withValues(alpha: active ? 1 : 0.9),
-            ),
+    return ShamiitRouteLink(
+      route: route,
+      onTapOverride: onTap,
+      child: Container(
+        margin: const EdgeInsets.symmetric(horizontal: 3),
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+        decoration: BoxDecoration(
+          gradient: active ? ShamiitPalette.ctaGradient : null,
+          borderRadius: BorderRadius.circular(10),
+          boxShadow: active
+              ? [
+                  BoxShadow(
+                      color: ShamiitPalette.violet.withValues(alpha: 0.35),
+                      blurRadius: 14)
+                ]
+              : null,
+        ),
+        child: Text(
+          label,
+          style: ShamiitPalette.sans(
+            fontSize: 13.2,
+            fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+            color: Colors.white.withValues(alpha: active ? 1 : 0.9),
           ),
         ),
       ),
@@ -1251,14 +1368,21 @@ class _NavDropdownItem extends StatelessWidget {
         side: BorderSide(color: Colors.white.withValues(alpha: 0.14)),
       ),
       onSelected: onSelect,
-      itemBuilder: (_) => items
+      itemBuilder: (popupCtx) => items
           .map((it) => PopupMenuItem<String>(
                 value: it.$2,
-                child: Text(it.$1,
-                    style: ShamiitPalette.sans(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: Colors.white)),
+                child: ShamiitRouteLink(
+                  route: it.$2,
+                  onTapOverride: () => Navigator.pop(popupCtx, it.$2),
+                  child: SizedBox(
+                    width: 210,
+                    child: Text(it.$1,
+                        style: ShamiitPalette.sans(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.white)),
+                  ),
+                ),
               ))
           .toList(),
       child: Container(
@@ -1299,14 +1423,16 @@ class _NavDropdownItem extends StatelessWidget {
 
 class _FLink extends StatelessWidget {
   final String label;
+  final String route;
   final VoidCallback onTap;
   final bool dim;
-  const _FLink(this.label, this.onTap, {this.dim = false});
+  const _FLink(this.label, this.route, this.onTap, {this.dim = false});
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
+    return ShamiitRouteLink(
+      route: route,
+      onTapOverride: onTap,
       child: Text(label,
           style: ShamiitPalette.sans(
               fontSize: dim ? 11.6 : 12.5,
