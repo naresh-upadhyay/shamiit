@@ -5,8 +5,18 @@ on:
     branches: [main, master]
     paths-ignore:
       - "README.md"
+      - "apps/shamiit_payment_bridge/**"
+      - "apps/shamiit_sms_gateway/**"
+      - ".github/workflows/payment-bridge-ci-cd.yml"
+      - ".github/workflows/sms-gateway-ci-cd.yml"
   pull_request:
     branches: [main, master]
+    paths-ignore:
+      - "README.md"
+      - "apps/shamiit_payment_bridge/**"
+      - "apps/shamiit_sms_gateway/**"
+      - ".github/workflows/payment-bridge-ci-cd.yml"
+      - ".github/workflows/sms-gateway-ci-cd.yml"
   workflow_dispatch:
     inputs:
       action:
@@ -131,11 +141,6 @@ jobs:
           test -s build/web/flutter_bootstrap.js
           tar -czf ../../master-web-dist.tar.gz -C build/web .
           ls -lh ../../master-web-dist.tar.gz
-
-      - name: Analyze & test Companion Mobile Apps (Payment Bridge & SMS Gateway)
-        run: |
-          (cd apps/shamiit_payment_bridge && flutter pub get && dart analyze --no-fatal-warnings && flutter test --no-pub)
-          (cd apps/shamiit_sms_gateway && flutter pub get && dart analyze --no-fatal-warnings && flutter test --no-pub)
 
       - name: Upload Web Release Bundle to GitHub Artifacts
         uses: actions/upload-artifact@v4
@@ -461,7 +466,7 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-master-${{ runner.os }}-${{ hashFiles('ui/master_app/android/gradle/wrapper/gradle-wrapper.properties', 'ui/master_app/android/**/*.gradle*', 'ui/master_app/pubspec.yaml', 'apps/**/android/**/*.gradle*', 'apps/**/pubspec.yaml') }}
+          key: gradle-master-${{ runner.os }}-${{ hashFiles('ui/master_app/android/gradle/wrapper/gradle-wrapper.properties', 'ui/master_app/android/**/*.gradle*', 'ui/master_app/pubspec.yaml') }}
           restore-keys: |
             gradle-master-${{ runner.os }}-
 
@@ -492,12 +497,10 @@ jobs:
               "cmake;3.22.1"
           fi
 
-      - name: Install Flutter packages (master_app & companion mobile apps)
+      - name: Install Flutter packages (master_app)
         run: |
           (cd ui/shamiit_core && flutter pub get)
           (cd ui/master_app && flutter pub get)
-          (cd apps/shamiit_payment_bridge && flutter pub get)
-          (cd apps/shamiit_sms_gateway && flutter pub get)
 
       - name: Configure optional Android Release Signing
         env:
@@ -507,50 +510,33 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
-            for APP_DIR in ui/master_app apps/shamiit_payment_bridge apps/shamiit_sms_gateway; do
-              echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$APP_DIR/android/app/release-keystore.jks"
-              printf "storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=release-keystore.jks\n" \
-                "$ANDROID_KEYSTORE_PASSWORD" "$ANDROID_KEY_PASSWORD" "$ANDROID_KEY_ALIAS" > "$APP_DIR/android/key.properties"
-            done
-            echo "Configured custom release keystore for all 3 Android apps."
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > ui/master_app/android/app/release-keystore.jks
+            printf "storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=release-keystore.jks\n" \
+              "$ANDROID_KEYSTORE_PASSWORD" "$ANDROID_KEY_PASSWORD" "$ANDROID_KEY_ALIAS" > ui/master_app/android/key.properties
+            echo "Configured custom release keystore for SHAMIIT Master."
           else
             echo "Using Gradle default signing config (ANDROID_KEYSTORE_BASE64 not set)."
           fi
 
-      - name: Build SHAMIIT Master, Payment Bridge & SMS Gateway Release APKs
+      - name: Build SHAMIIT Master Release APK
         run: |
           set -o pipefail
           mkdir -p apk_release
-          : > apk_build.log
-
-          build_one_apk() {
-            local APP_DIR="$1"
-            local OUT_NAME="$2"
-            local LABEL="$3"
-            shift 3
-            echo "=== Building $LABEL ($APP_DIR) ===" | tee -a apk_build.log
-            if ! (cd "$APP_DIR" && flutter build apk --release --no-tree-shake-icons "$@") >> apk_build.log 2>&1; then
-              tail -n 100 apk_build.log
-              echo "### $LABEL APK Build Failure Tail" >> "$GITHUB_STEP_SUMMARY"
-              tail -n 80 apk_build.log >> "$GITHUB_STEP_SUMMARY"
-              ERR_MSG=$(tail -n 35 apk_build.log | tr '\r' ' ' | sed ':a;N;$!ba;s/\n/%0A/g' | cut -c1-1800)
-              echo "::error::$LABEL APK build failed: $ERR_MSG"
-              exit 1
-            fi
-            local APK_OUT="$APP_DIR/build/app/outputs/flutter-apk/app-release.apk"
-            test -s "$APK_OUT"
-            cp "$APK_OUT" "apk_release/${OUT_NAME}-latest.apk"
-            cp "$APK_OUT" "apk_release/${OUT_NAME}-v1.0.${{ github.run_number }}.apk"
-          }
-
-          build_one_apk "ui/master_app" "shamiit-master" "SHAMIIT Master" \
+          if ! (cd ui/master_app && flutter build apk --release --no-tree-shake-icons \
             --dart-define=API_BASE_URL=https://shamiit.com \
             --dart-define=SUPABASE_URL=https://shamiit.com \
-            --dart-define=USE_LIVE_API=true
-
-          build_one_apk "apps/shamiit_payment_bridge" "shamiit-payment-bridge" "SHAMIIT Payment Bridge"
-          build_one_apk "apps/shamiit_sms_gateway" "shamiit-sms-gateway" "SHAMIIT SMS Gateway"
-
+            --dart-define=USE_LIVE_API=true) > apk_build.log 2>&1; then
+            tail -n 100 apk_build.log
+            echo "### SHAMIIT Master APK Build Failure Tail" >> "$GITHUB_STEP_SUMMARY"
+            tail -n 80 apk_build.log >> "$GITHUB_STEP_SUMMARY"
+            ERR_MSG=$(tail -n 35 apk_build.log | tr '\r' ' ' | sed ':a;N;$!ba;s/\n/%0A/g' | cut -c1-1800)
+            echo "::error::SHAMIIT Master APK build failed: $ERR_MSG"
+            exit 1
+          fi
+          APK_OUT="ui/master_app/build/app/outputs/flutter-apk/app-release.apk"
+          test -s "$APK_OUT"
+          cp "$APK_OUT" "apk_release/shamiit-master-latest.apk"
+          cp "$APK_OUT" "apk_release/shamiit-master-v1.0.${{ github.run_number }}.apk"
           (cd apk_release && sha256sum *.apk > shamiit-master-checksums.sha256)
           ls -lh apk_release
 
@@ -575,8 +561,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="shamiit-master-android-latest"
-          TITLE="SHAMIIT Cloud, Payment Bridge & SMS Gateway APKs (Build #${{ github.run_number }})"
-          NOTES="Automated Android APK releases built after verified web deployment from commit \`${{ github.sha }}\`.\n\nIncluded APKs (connected to SHAMIIT Central Auth & Hubs at https://shamiit.com):\n- \`shamiit-master-latest.apk\`\n- \`shamiit-payment-bridge-latest.apk\`\n- \`shamiit-sms-gateway-latest.apk\`"
+          TITLE="SHAMIIT Master Android APK (Build #${{ github.run_number }})"
+          NOTES="Automated SHAMIIT Master Android APK release built after verified web deployment from commit \`${{ github.sha }}\`.\n\nDownload & install \`shamiit-master-latest.apk\` (connected to https://shamiit.com).\n\nCompanion mobile apps have dedicated CI/CD pipelines:\n- Payment Bridge APK: https://github.com/${{ github.repository }}/releases/tag/shamiit-payment-bridge-android-latest\n- SMS Gateway APK: https://github.com/${{ github.repository }}/releases/tag/shamiit-sms-gateway-android-latest"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" apk_release/* --clobber
             gh release edit "$TAG" --title "$TITLE" --notes "$NOTES"

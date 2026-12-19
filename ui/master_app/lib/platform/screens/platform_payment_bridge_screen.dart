@@ -260,7 +260,7 @@ class _PlatformPaymentBridgeScreenState
               ),
               const SizedBox(width: 8),
               OutlinedButton.icon(
-                onPressed: () => launchUrl(Uri.parse('https://github.com/naresh-upadhyay/shamiit/releases/tag/shamiit-master-android-latest')),
+                onPressed: () => launchUrl(Uri.parse('https://github.com/naresh-upadhyay/shamiit/releases/tag/shamiit-payment-bridge-android-latest')),
                 icon: const Icon(Icons.android_rounded, size: 16),
                 label: const Text('Bridge APK'),
               ),

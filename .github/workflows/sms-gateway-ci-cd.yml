@@ -1,0 +1,203 @@
+name: SHAMIIT SMS Gateway CI/CD & APK Release
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - "apps/shamiit_sms_gateway/**"
+      - ".github/workflows/sms-gateway-ci-cd.yml"
+  pull_request:
+    branches: [main, master]
+    paths:
+      - "apps/shamiit_sms_gateway/**"
+      - ".github/workflows/sms-gateway-ci-cd.yml"
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Publish APK to GitHub Releases"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: shamiit-sms-gateway-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # ============================================================================
+  # STAGE 1: ANALYZE & TEST (PRs + pushes to apps/shamiit_sms_gateway/**)
+  # ============================================================================
+  ci-test:
+    name: "1. CI: Analyze & Test SMS Gateway"
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/shamiit_sms_gateway
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          flutter-version: "3.47.1"
+          cache: true
+
+      - name: Disable Flutter analytics
+        run: flutter config --no-analytics
+
+      - name: Install dependencies, analyze & run unit/widget tests
+        run: |
+          flutter pub get
+          dart analyze --no-fatal-warnings
+          flutter test --no-pub
+
+  # ============================================================================
+  # STAGE 2: BUILD RELEASE APK, UPLOAD ARTIFACT & PUBLISH GITHUB RELEASE
+  # ============================================================================
+  cd-release-apk:
+    name: "2. CD: Build & Release SMS Gateway APK"
+    runs-on: ubuntu-latest
+    needs: [ci-test]
+    if: |
+      github.event_name != 'pull_request' &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java 17 (Temurin)
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Cache Gradle packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-sms-gateway-${{ runner.os }}-${{ hashFiles('apps/shamiit_sms_gateway/android/gradle/wrapper/gradle-wrapper.properties', 'apps/shamiit_sms_gateway/android/**/*.gradle*', 'apps/shamiit_sms_gateway/pubspec.yaml') }}
+          restore-keys: |
+            gradle-sms-gateway-${{ runner.os }}-
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          flutter-version: "3.47.1"
+          cache: true
+
+      - name: Disable Flutter analytics
+        run: flutter config --no-analytics
+
+      - name: Ensure Android SDK 36, NDK 28.2, CMake & Licenses
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKM="$(find "$SDK_ROOT" -name sdkmanager -type f 2>/dev/null | head -n1 || true)"
+          echo "ANDROID_HOME=$ANDROID_HOME ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT SDKM=$SDKM"
+          if [ -n "$SDKM" ]; then
+            chmod +x "$SDKM" || true
+            yes | "$SDKM" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+            "$SDKM" --sdk_root="$SDK_ROOT" --install \
+              "platform-tools" \
+              "platforms;android-36" \
+              "build-tools;35.0.0" \
+              "build-tools;36.0.0" \
+              "ndk;28.2.13676358" \
+              "cmake;3.22.1"
+          fi
+
+      - name: Install Flutter packages
+        working-directory: apps/shamiit_sms_gateway
+        run: flutter pub get
+
+      - name: Configure optional Android Release Signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > apps/shamiit_sms_gateway/android/app/release-keystore.jks
+            printf "storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=release-keystore.jks\n" \
+              "$ANDROID_KEYSTORE_PASSWORD" "$ANDROID_KEY_PASSWORD" "$ANDROID_KEY_ALIAS" > apps/shamiit_sms_gateway/android/key.properties
+            echo "Configured custom release keystore for SHAMIIT SMS Gateway."
+          else
+            echo "Using Gradle default signing config (ANDROID_KEYSTORE_BASE64 not set)."
+          fi
+
+      - name: Build SHAMIIT SMS Gateway Release APK
+        run: |
+          set -o pipefail
+          mkdir -p apk_release
+          if ! (cd apps/shamiit_sms_gateway && flutter build apk --release --no-tree-shake-icons) > apk_build.log 2>&1; then
+            tail -n 100 apk_build.log
+            echo "### SHAMIIT SMS Gateway APK Build Failure Tail" >> "$GITHUB_STEP_SUMMARY"
+            tail -n 80 apk_build.log >> "$GITHUB_STEP_SUMMARY"
+            ERR_MSG=$(tail -n 35 apk_build.log | tr '\r' ' ' | sed ':a;N;$!ba;s/\n/%0A/g' | cut -c1-1800)
+            echo "::error::SHAMIIT SMS Gateway APK build failed: $ERR_MSG"
+            exit 1
+          fi
+          APK_OUT="apps/shamiit_sms_gateway/build/app/outputs/flutter-apk/app-release.apk"
+          test -s "$APK_OUT"
+          cp "$APK_OUT" "apk_release/shamiit-sms-gateway-latest.apk"
+          cp "$APK_OUT" "apk_release/shamiit-sms-gateway-v1.0.${{ github.run_number }}.apk"
+          (cd apk_release && sha256sum *.apk > shamiit-sms-gateway-checksums.sha256)
+          ls -lh apk_release
+
+      - name: Upload APK Build Log on Failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: shamiit-sms-gateway-apk-build-log
+          path: apk_build.log
+          retention-days: 7
+
+      - name: Upload Downloadable APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: shamiit-sms-gateway-android-apk
+          path: apk_release/*
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Publish Installable APK to GitHub Releases
+        if: github.event_name != 'workflow_dispatch' || inputs.publish_release != false
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="shamiit-sms-gateway-android-latest"
+          TITLE="SHAMIIT SMS Gateway Android APK (Build #${{ github.run_number }})"
+          NOTES="Automated Android release APK built from commit \`${{ github.sha }}\` (triggered by changes in \`apps/shamiit_sms_gateway/**\`).\n\nDownload & install \`shamiit-sms-gateway-latest.apk\` (connects to SHAMIIT Central Auth & SMS Gateway Hub at https://shamiit.com)."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" apk_release/* --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES"
+          else
+            gh release create "$TAG" apk_release/* --title "$TITLE" --notes "$NOTES" --latest=false
+          fi
+
+  # ============================================================================
+  # STAGE 3: SUMMARY & STATUS GATE
+  # ============================================================================
+  pipeline-status:
+    name: "3. Pipeline Status & Release Summary"
+    runs-on: ubuntu-latest
+    needs: [ci-test, cd-release-apk]
+    if: always()
+    steps:
+      - name: Summarize & enforce pipeline status
+        run: |
+          echo "### SHAMIIT SMS Gateway CI/CD Summary" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Analyze & Tests: \`${{ needs.ci-test.result }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- APK Build & Release: \`${{ needs.cd-release-apk.result }}\`" >> "$GITHUB_STEP_SUMMARY"
+          if [ "${{ needs.cd-release-apk.result }}" == "success" ]; then
+            echo "- Direct APK Download: https://github.com/${{ github.repository }}/releases/tag/shamiit-sms-gateway-android-latest" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ "${{ needs.ci-test.result }}" == "failure" ] || [ "${{ needs.cd-release-apk.result }}" == "failure" ]; then
+            exit 1
+          fi
