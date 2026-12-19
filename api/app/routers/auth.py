@@ -63,6 +63,11 @@ class PartnerAcceptInviteRequest(BaseModel):
     password: Optional[str] = None
 
 
+class PartnerResendInviteRequest(BaseModel):
+    email: Optional[str] = None
+    token: Optional[str] = None
+
+
 class MasterSendOtpRequest(BaseModel):
     identifier: str
     user_name: Optional[str] = None
@@ -517,41 +522,212 @@ async def verify_master_login_otp(body: MasterVerifyLoginOtpRequest, request: Re
     return await _issue_session_response(row, request)
 
 
-@router.get("/activate-partner/{token}")
-async def lookup_partner_invite(token: str):
-    th = hashlib.sha256(token.strip().encode()).hexdigest()
+async def _lookup_unified_invite_by_token(raw_token: str) -> Optional[dict]:
+    th = hashlib.sha256(raw_token.strip().encode("utf-8")).hexdigest()
     row = await exec_one(
         """
-        SELECT i.id::text, i.email, i.full_name, i.expires_at, i.accepted_at,
-               p.id::text AS partner_id, p.partner_code, p.company_name, p.plan_code, p.primary_domain
+        SELECT i.id::text AS id, 'partner_invitations'::text AS source_table,
+               i.email, i.full_name, i.phone, i.expires_at, i.accepted_at,
+               'pending'::text AS invite_status,
+               p.id::text AS partner_id, p.partner_code, p.company_name, p.plan_code,
+               p.primary_domain, p.billing_cycle, p.status AS partner_status, p.deleted_at
         FROM public.partner_invitations i
         JOIN public.master_partners p ON p.id = i.partner_id
-        WHERE i.token_hash = %s;
+        WHERE i.token_hash = %s
+        LIMIT 1;
         """,
         (th,),
     )
-    if not row:
+    if row:
+        return row
+    return await exec_one(
+        """
+        SELECT i.id::text AS id, 'institute_admin_invitations'::text AS source_table,
+               i.email, i.full_name, COALESCE(i.phone, '') AS phone, i.expires_at, i.accepted_at,
+               i.status AS invite_status,
+               i.institute_id::text AS partner_id,
+               COALESCE(p.partner_code, s.institute_code) AS partner_code,
+               COALESCE(p.company_name, s.name) AS company_name,
+               COALESCE(p.plan_code, 'premium') AS plan_code,
+               COALESCE(p.primary_domain, s.custom_domain, '') AS primary_domain,
+               COALESCE(p.billing_cycle, 'trial') AS billing_cycle,
+               COALESCE(p.status, s.subscription_status, 'trial') AS partner_status,
+               COALESCE(p.deleted_at, s.deleted_at) AS deleted_at
+        FROM public.institute_admin_invitations i
+        JOIN public.institutes s ON s.id = i.institute_id
+        LEFT JOIN public.master_partners p ON p.id = i.institute_id
+        WHERE i.invitation_token_hash = %s
+        LIMIT 1;
+        """,
+        (th,),
+    )
+
+
+@router.get("/oauth/providers")
+async def list_oauth_providers():
+    """Report real configured external OAuth providers for SHAMIIT portal login."""
+    google_enabled = (
+        os.getenv("GOTRUE_EXTERNAL_GOOGLE_ENABLED", "").strip().lower() in ("true", "1", "yes")
+        and bool(os.getenv("GOTRUE_EXTERNAL_GOOGLE_CLIENT_ID", "").strip())
+    )
+    return {
+        "success": True,
+        "data": {
+            "google": {
+                "enabled": google_enabled,
+                "authorize_url": "/auth/v1/authorize?provider=google" if google_enabled else None,
+            }
+        },
+    }
+
+
+@router.get("/activate-partner/{token}")
+async def lookup_partner_invite(token: str):
+    row = await _lookup_unified_invite_by_token(token)
+    if not row or row.get("deleted_at") is not None:
         raise HTTPException(status_code=404, detail="Invitation token not found")
-    if row["accepted_at"] is not None:
-        raise HTTPException(status_code=400, detail="Invitation already accepted")
+    if row["accepted_at"] is not None or str(row.get("invite_status") or "").lower() == "accepted":
+        raise HTTPException(status_code=400, detail="This invitation has already been activated. Please sign in.")
+    if str(row.get("invite_status") or "").lower() == "revoked":
+        raise HTTPException(status_code=400, detail="This invitation token was revoked. Please request a fresh token.")
     if row["expires_at"] < datetime.now(timezone.utc):
-        raise HTTPException(status_code=400, detail="Invitation token expired")
-    return {"success": True, "data": row}
+        raise HTTPException(status_code=400, detail="Invitation token has expired. Use Resend Token to get a new one.")
+    clean = {k: v for k, v in row.items() if k not in ("deleted_at", "source_table")}
+    return {"success": True, "data": clean}
+
+
+@router.post("/activate-partner/resend")
+async def resend_partner_invite(body: PartnerResendInviteRequest):
+    """Issues a fresh 72h activation token into both invitation tables and emails it to the invited partner."""
+    clean_email = (body.email or "").strip().lower()
+    clean_tok = (body.token or "").strip()
+    if not clean_email and not clean_tok:
+        raise HTTPException(status_code=400, detail="Enter your registered partner email or previous activation token.")
+
+    target = None
+    if clean_tok:
+        target = await _lookup_unified_invite_by_token(clean_tok)
+    if not target and clean_email and "@" in clean_email:
+        target = await exec_one(
+            """
+            SELECT i.partner_id::text AS partner_id, i.email, i.full_name, COALESCE(i.phone, '') AS phone,
+                   p.company_name
+            FROM public.partner_invitations i
+            JOIN public.master_partners p ON p.id = i.partner_id
+            WHERE LOWER(i.email) = %s AND i.accepted_at IS NULL AND p.deleted_at IS NULL
+            ORDER BY i.created_at DESC
+            LIMIT 1;
+            """,
+            (clean_email,),
+        )
+        if not target:
+            target = await exec_one(
+                """
+                SELECT i.institute_id::text AS partner_id, i.email, i.full_name, COALESCE(i.phone, '') AS phone,
+                       s.name AS company_name
+                FROM public.institute_admin_invitations i
+                JOIN public.institutes s ON s.id = i.institute_id
+                WHERE LOWER(i.email) = %s AND i.status IN ('pending', 'expired') AND s.deleted_at IS NULL
+                ORDER BY i.created_at DESC
+                LIMIT 1;
+                """,
+                (clean_email,),
+            )
+
+    if not target or target.get("deleted_at") is not None:
+        return {
+            "success": True,
+            "message": "If a pending invitation exists for that email or token, a fresh activation token has been dispatched.",
+            "data": {"email_dispatched": False},
+        }
+
+    raw_token = secrets.token_urlsafe(32)
+    token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+    pid = str(target["partner_id"])
+    inv_email = str(target["email"]).strip().lower()
+    inv_name = str(target.get("full_name") or "Partner Admin").strip()
+    inv_phone = str(target.get("phone") or "").strip()
+    comp_name = str(target.get("company_name") or "SHAMIIT Partner").strip()
+
+    await exec_sql(
+        """
+        UPDATE public.partner_invitations
+        SET token_hash = %s, expires_at = NOW() + INTERVAL '72 hours'
+        WHERE id = (
+            SELECT id FROM public.partner_invitations
+            WHERE partner_id = %s::uuid AND LOWER(email) = %s AND accepted_at IS NULL
+            ORDER BY created_at DESC LIMIT 1
+        );
+        """,
+        (token_hash, pid, inv_email),
+        fetch=False,
+    )
+    updated_partner_inv = await exec_one(
+        "SELECT id::text FROM public.partner_invitations WHERE token_hash = %s LIMIT 1;",
+        (token_hash,),
+    )
+    if not updated_partner_inv:
+        await exec_sql(
+            """
+            INSERT INTO public.partner_invitations (partner_id, email, full_name, phone, token_hash, expires_at)
+            SELECT %s::uuid, %s, %s, %s, %s, NOW() + INTERVAL '72 hours'
+            WHERE EXISTS (SELECT 1 FROM public.master_partners WHERE id = %s::uuid);
+            """,
+            (pid, inv_email, inv_name, inv_phone, token_hash, pid),
+            fetch=False,
+        )
+
+    await exec_sql(
+        """
+        UPDATE public.institute_admin_invitations
+        SET invitation_token_hash = %s, status = 'pending', expires_at = NOW() + INTERVAL '72 hours'
+        WHERE institute_id = %s::uuid AND LOWER(email) = %s AND status IN ('pending', 'expired');
+        """,
+        (token_hash, pid, inv_email),
+        fetch=False,
+    )
+
+    email_sent = False
+    try:
+        from app.services.email_service import get_email_service
+        activate_url = f"https://shamiit.com/activate-partner?token={raw_token}"
+        email_sent = bool(
+            get_email_service().send_email(
+                to_email=inv_email,
+                subject=f"Your Fresh SHAMIIT Partner Activation Token — {comp_name}",
+                html_content=(
+                    f"<p>Hello {inv_name},</p>"
+                    f"<p>Here is your new 72-hour activation token for <strong>{comp_name}</strong>:</p>"
+                    f"<p><strong>Activation Link:</strong> <a href='{activate_url}'>{activate_url}</a></p>"
+                    f"<p><strong>Activation Token:</strong> <code>{raw_token}</code></p>"
+                ),
+            )
+        )
+    except Exception:
+        email_sent = False
+
+    return {
+        "success": True,
+        "message": "A fresh 72-hour activation token has been issued and sent to the registered email.",
+        "data": {"email_dispatched": email_sent},
+    }
 
 
 @router.post("/activate-partner")
 async def accept_partner_invite(body: PartnerAcceptInviteRequest):
-    th = hashlib.sha256(body.token.strip().encode()).hexdigest()
-    row = await exec_one(
-        """
-        SELECT i.id::text, i.partner_id::text, i.email, i.full_name, i.expires_at, i.accepted_at
-        FROM public.partner_invitations i
-        WHERE i.token_hash = %s;
-        """,
-        (th,),
-    )
-    if not row or row["accepted_at"] is not None or row["expires_at"] < datetime.now(timezone.utc):
-        raise HTTPException(status_code=400, detail="Invalid or expired invitation token")
+    row = await _lookup_unified_invite_by_token(body.token)
+    if (
+        not row
+        or row.get("deleted_at") is not None
+        or row["accepted_at"] is not None
+        or str(row.get("invite_status") or "").lower() in ("accepted", "revoked")
+        or row["expires_at"] < datetime.now(timezone.utc)
+    ):
+        raise HTTPException(status_code=400, detail="Invalid, accepted, or expired invitation token")
+
+    pw = (body.password or "").strip()
+    if pw and len(pw) < 8:
+        raise HTTPException(status_code=400, detail="Password must be at least 8 characters long")
 
     clean_dom = (body.primary_domain or "").strip().lower()
     if clean_dom.startswith("https://"):
@@ -560,9 +736,16 @@ async def accept_partner_invite(body: PartnerAcceptInviteRequest):
         clean_dom = clean_dom[7:]
     clean_dom = clean_dom.split("/")[0].split(":")[0].strip(".")
 
+    partner_id = str(row["partner_id"])
+    inv_email = str(row.get("email") or "").strip().lower()
+
     await exec_sql(
-        "UPDATE public.partner_invitations SET accepted_at = NOW() WHERE id = %s::uuid;",
-        (row["id"],),
+        """
+        UPDATE public.partner_invitations
+        SET accepted_at = NOW()
+        WHERE partner_id = %s::uuid AND LOWER(email) = %s AND accepted_at IS NULL;
+        """,
+        (partner_id, inv_email),
         fetch=False,
     )
     partner_row = await exec_one(
@@ -574,63 +757,186 @@ async def accept_partner_invite(body: PartnerAcceptInviteRequest):
             primary_domain = COALESCE(NULLIF(%s, ''), primary_domain),
             updated_at = NOW()
         WHERE id = %s::uuid
-        RETURNING owner_email, owner_name, primary_domain;
+        RETURNING partner_code, company_name, owner_email, owner_name, owner_phone, primary_domain, plan_code;
         """,
-        (body.owner_name or "", body.owner_phone or "", clean_dom, row["partner_id"]),
+        (body.owner_name or "", body.owner_phone or "", clean_dom, partner_id),
     )
-    # Register primary_domain in partner_domains + institute_domains and provision user credentials if password provided
+    await exec_sql(
+        """
+        UPDATE public.institutes
+        SET subscription_status = CASE
+                WHEN LOWER(COALESCE(subscription_status, '')) IN ('pending', 'invited', 'inactive', '') THEN 'active'
+                ELSE subscription_status
+            END,
+            activated_at = COALESCE(activated_at, NOW()),
+            custom_domain = COALESCE(NULLIF(%s, ''), custom_domain),
+            updated_at = NOW()
+        WHERE id = %s::uuid;
+        """,
+        (clean_dom, partner_id),
+        fetch=False,
+    )
+
     dom_to_bind = clean_dom or ((partner_row or {}).get("primary_domain") or "").strip().lower()
     if dom_to_bind and "." in dom_to_bind:
         vtok = f"shamiit-master-verify={secrets.token_hex(8)}"
         await exec_sql(
             """
+            UPDATE public.partner_domains SET is_primary = FALSE WHERE partner_id = %s::uuid AND LOWER(domain) <> %s;
             INSERT INTO public.partner_domains (partner_id, domain, is_primary, is_active, enforce_https, verification_token)
             VALUES (%s::uuid, %s, TRUE, TRUE, TRUE, %s)
             ON CONFLICT (domain) DO UPDATE SET partner_id = EXCLUDED.partner_id, is_primary = TRUE, is_active = TRUE;
             """,
-            (row["partner_id"], dom_to_bind, vtok),
+            (partner_id, dom_to_bind, partner_id, dom_to_bind, vtok),
             fetch=False,
         )
         try:
             await exec_sql(
                 """
+                UPDATE public.institute_domains SET is_active = TRUE, is_primary = TRUE, updated_at = NOW()
+                WHERE institute_id = %s::uuid AND LOWER(domain) = %s;
                 INSERT INTO public.institute_domains (institute_id, domain, portal_type, is_primary, is_active, enforce_https, verification_token)
                 SELECT id, %s, 'partner', TRUE, TRUE, TRUE, %s FROM public.institutes WHERE id = %s::uuid
                 ON CONFLICT DO NOTHING;
                 """,
-                (dom_to_bind, vtok, row["partner_id"]),
+                (partner_id, dom_to_bind, dom_to_bind, vtok, partner_id),
                 fetch=False,
             )
         except Exception:
             pass
 
-    inv_email = (row.get("email") or (partner_row or {}).get("owner_email") or "").strip().lower()
+    if not inv_email:
+        inv_email = str((partner_row or {}).get("owner_email") or "").strip().lower()
     inv_name = (body.owner_name or row.get("full_name") or (partner_row or {}).get("owner_name") or "Partner Admin").strip()
-    if inv_email and body.password and len(body.password.strip()) >= 8:
-        pw = body.password.strip()
+    inv_phone = (body.owner_phone or row.get("phone") or (partner_row or {}).get("owner_phone") or "").strip()
+    comp_name = str((partner_row or {}).get("company_name") or row.get("company_name") or inv_name).strip()
+
+    auth_uid = None
+    if inv_email and len(pw) >= 8:
         auth_uid = await ensure_gotrue_user(email=inv_email, password=pw, full_name=inv_name)
+        emp_code = f"PRT-{secrets.token_hex(4).upper()}"
         await exec_sql(
             """
-            INSERT INTO public.master_users (employee_code, email, password_hash, full_name, role_id, auth_user_id, status)
-            VALUES (%s, %s, crypt(%s, gen_salt('bf')), %s, '10000000-0000-0000-0000-000000000002', %s::uuid, 'active')
-            ON CONFLICT DO NOTHING;
+            INSERT INTO public.master_users (employee_code, email, password_hash, full_name, phone, department, designation, role_id, is_company_owner, auth_user_id, status)
+            VALUES (%s, %s, crypt(%s, gen_salt('bf')), %s, %s, 'B2B Partner', 'Partner Owner', '10000000-0000-0000-0000-000000000002', FALSE, %s::uuid, 'active')
+            ON CONFLICT (email) DO UPDATE SET
+                password_hash = EXCLUDED.password_hash,
+                full_name = EXCLUDED.full_name,
+                phone = COALESCE(NULLIF(EXCLUDED.phone, ''), public.master_users.phone),
+                auth_user_id = COALESCE(EXCLUDED.auth_user_id, public.master_users.auth_user_id),
+                status = 'active',
+                deleted_at = NULL,
+                updated_at = NOW();
             """,
-            (f"PRT-{secrets.randbelow(900) + 100}", inv_email, pw, inv_name, auth_uid),
+            (emp_code, inv_email, pw, inv_name, inv_phone, auth_uid),
             fetch=False,
         )
+        # Update/create institute profile so Partner 360 Users tab reflects the active Partner Owner
+        if auth_uid:
+            try:
+                existing_prof = await exec_one(
+                    "SELECT id::text FROM public.profiles WHERE institute_id = %s::uuid AND LOWER(TRIM(email)) = %s LIMIT 1;",
+                    (partner_id, inv_email),
+                )
+                if existing_prof:
+                    await exec_sql(
+                        "UPDATE public.profiles SET full_name = %s, phone = COALESCE(NULLIF(%s, ''), phone), status = 'Active', is_verified = TRUE, email_verified = TRUE, updated_at = NOW() WHERE id = %s::uuid;",
+                        (inv_name, inv_phone, existing_prof["id"]),
+                        fetch=False,
+                    )
+                else:
+                    uid_code = f"ADM-{auth_uid.replace('-', '')[:6].upper()}"
+                    await exec_sql(
+                        """
+                        INSERT INTO public.profiles (id, institute_id, user_id, full_name, role, email, phone, status, is_verified, email_verified)
+                        VALUES (%s::uuid, %s::uuid, %s, %s, 'admin', %s, %s, 'Active', TRUE, TRUE)
+                        ON CONFLICT (id) DO UPDATE SET
+                            full_name = EXCLUDED.full_name,
+                            phone = COALESCE(NULLIF(EXCLUDED.phone, ''), public.profiles.phone),
+                            status = 'Active',
+                            is_verified = TRUE,
+                            email_verified = TRUE;
+                        """,
+                        (auth_uid, partner_id, uid_code, inv_name, inv_email, inv_phone),
+                        fetch=False,
+                    )
+            except Exception:
+                pass
+            # Strictly partner-scoped platform_users record (never grants global all-institutes access)
+            try:
+                await exec_sql(
+                    """
+                    INSERT INTO public.platform_users (id, email, full_name, phone, department, designation, status, is_platform_owner, all_institutes_scope, mfa_enforced)
+                    VALUES (%s::uuid, %s, %s, %s, 'B2B Partner', 'Partner Owner', 'active', FALSE, FALSE, FALSE)
+                    ON CONFLICT (id) DO UPDATE SET
+                        email = EXCLUDED.email,
+                        full_name = EXCLUDED.full_name,
+                        phone = COALESCE(NULLIF(EXCLUDED.phone, ''), public.platform_users.phone),
+                        status = 'active',
+                        deleted_at = NULL,
+                        updated_at = NOW();
+                    INSERT INTO public.platform_user_roles (platform_user_id, role_id, is_active)
+                    SELECT %s::uuid, id, TRUE FROM public.platform_roles WHERE code = 'PLATFORM_SUPPORT'
+                    ON CONFLICT DO NOTHING;
+                    INSERT INTO public.platform_user_institute_scopes (platform_user_id, institute_id)
+                    VALUES (%s::uuid, %s::uuid)
+                    ON CONFLICT DO NOTHING;
+                    """,
+                    (auth_uid, inv_email, inv_name, inv_phone, auth_uid, auth_uid, partner_id),
+                    fetch=False,
+                )
+            except Exception:
+                pass
+
+    # Mark institute_admin_invitations accepted as well
+    await exec_sql(
+        """
+        UPDATE public.institute_admin_invitations
+        SET status = 'accepted',
+            accepted_at = NOW(),
+            activated_user_id = COALESCE(%s::uuid, activated_user_id)
+        WHERE institute_id = %s::uuid AND LOWER(email) = %s AND status IN ('pending', 'expired');
+        """,
+        (auth_uid, partner_id, inv_email),
+        fetch=False,
+    )
+
+    if inv_email and len(pw) >= 8:
         try:
             from app.platform.institutes import _sync_partner_owner_and_federated_edge
-
             await _sync_partner_owner_and_federated_edge(
-                institute_id=str(row["partner_id"]),
+                institute_id=partner_id,
                 old_owner_email=inv_email,
                 new_owner_email=inv_email,
                 owner_name=inv_name,
                 owner_password=pw,
-                company_name=inv_name,
+                company_name=comp_name,
                 custom_domain=dom_to_bind,
                 branding={},
             )
         except Exception:
             pass
-    return {"success": True, "message": "Partner activated successfully", "partner_id": row["partner_id"]}
+
+    try:
+        from app.services.domain_service import invalidate_domain_cache, sync_nginx_portal_map
+        invalidate_domain_cache()
+        await sync_nginx_portal_map()
+    except Exception:
+        pass
+
+    portal_url = f"https://{dom_to_bind}/login" if dom_to_bind else "/login"
+    return {
+        "success": True,
+        "message": "Partner account activated successfully",
+        "partner_id": partner_id,
+        "data": {
+            "partner_id": partner_id,
+            "partner_code": (partner_row or {}).get("partner_code") or row.get("partner_code"),
+            "company_name": comp_name,
+            "email": inv_email,
+            "owner_name": inv_name,
+            "primary_domain": dom_to_bind,
+            "portal_login_url": portal_url,
+            "status": "active",
+        },
+    }

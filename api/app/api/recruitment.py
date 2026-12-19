@@ -3375,7 +3375,7 @@ async def get_recruitment_activities(
 @public_router.get("/stats")
 async def get_public_careers_stats(institute_id: Optional[str] = Query(None)):
     """Public KPI metrics for the Careers portal hero & highlights."""
-    target_institute = institute_id or "11111111-1111-1111-1111-111111111111"
+    target_institute = institute_id or "00000000-0000-0000-0000-000000000001"
     institute_filter = "institute_id = %s AND "
     params = [target_institute]
 
@@ -3416,7 +3416,7 @@ async def get_public_careers_stats(institute_id: Optional[str] = Query(None)):
 @public_router.get("/filters")
 async def get_public_job_filters(institute_id: Optional[str] = Query(None)):
     """Fetch distinct filter values dynamically from published database records."""
-    target_institute = institute_id or "11111111-1111-1111-1111-111111111111"
+    target_institute = institute_id or "00000000-0000-0000-0000-000000000001"
     base_where = """
         WHERE institute_id = %s AND is_deleted = false AND is_public = true AND publishing_status = 'Active'
           AND (application_deadline IS NULL OR application_deadline >= CURRENT_DATE)
@@ -3457,7 +3457,7 @@ async def list_public_jobs(
     Search and filter public job openings.
     Strictly filters to published, active, non-expired positions and sanitizes private fields.
     """
-    target_institute = institute_id or "11111111-1111-1111-1111-111111111111"
+    target_institute = institute_id or "00000000-0000-0000-0000-000000000001"
     offset = (page - 1) * page_size
     query_filters = [
         "j.institute_id = %s",

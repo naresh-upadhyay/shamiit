@@ -12,6 +12,7 @@ import 'package:master_shamiit_com/app_router.dart';
 import 'package:master_shamiit_com/main.dart';
 import 'package:master_shamiit_com/platform/platform_providers.dart';
 import 'package:master_shamiit_com/screens/auth/company_login_screen.dart';
+import 'package:master_shamiit_com/screens/auth/partner_activation_screen.dart';
 import 'package:master_shamiit_com/platform/screens/platform_login_screen.dart';
 import 'package:master_shamiit_com/platform/screens/platform_analytics_screen.dart';
 import 'package:master_shamiit_com/platform/screens/platform_compliance_screen.dart';
@@ -667,6 +668,30 @@ void main() {
     await tester.tap(find.text('Email OTP Login'));
     await tester.pump();
     expect(find.text('Send OTP to Email'), findsOneWidget);
+  });
+
+  testWidgets('PartnerActivationScreen renders 3-step verification UI cleanly on desktop and mobile', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    await tester.pumpWidget(
+      const ProviderScope(
+        child: MaterialApp(home: PartnerActivationScreen()),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('Partner Activation'), findsOneWidget);
+    expect(find.text('Verify Token'), findsOneWidget);
+    expect(find.text('Set Password'), findsOneWidget);
+    expect(find.text('Activate Account'), findsOneWidget);
+    expect(find.text('Verify Token & Continue'), findsOneWidget);
+    expect(find.text('Resend Token'), findsOneWidget);
+
+    tester.view.physicalSize = const Size(390, 844);
+    await tester.pump();
+    expect(find.text('Verify Token & Continue'), findsOneWidget);
   });
 
   test('AppConfig branding uses SHAMIIT Cloud and native downloadFile is safe', () {

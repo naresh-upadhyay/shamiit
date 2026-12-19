@@ -513,6 +513,7 @@ async def register_institute_and_invite(
         portal_host = portal_host.split("://", 1)[1].split("/", 1)[0]
     portal_login_url = f"https://{portal_host}/login"
     portal_reset_url = f"https://{portal_host}/forgot-password"
+    activate_url = f"https://shamiit.com/activate-partner?token={raw_token}"
 
     # Dispatch activation / onboarding email cleanly (never block if SMTP disabled locally)
     try:
@@ -524,6 +525,7 @@ async def register_institute_and_invite(
                 f"<p>You can sign in immediately using the initial password configured during onboarding:</p>"
                 f"<ul>"
                 f"<li><strong>Portal URL:</strong> <a href='{portal_login_url}'>{portal_login_url}</a></li>"
+                f"<li><strong>Activation Link:</strong> <a href='{activate_url}'>{activate_url}</a></li>"
                 f"<li><strong>Login Email:</strong> {body.admin_email.strip().lower()}</li>"
                 f"</ul>"
                 f"<p>You can set a new password at any time via <a href='{portal_reset_url}'>Forgot Password</a> on your portal login screen (OTP verification), "
@@ -534,7 +536,8 @@ async def register_institute_and_invite(
                 f"<p>Hello {body.admin_name},</p>"
                 f"<p>Your partner organization <strong>{body.name}</strong> has been registered on SHAMIIT Cloud.</p>"
                 f"<p>Portal URL: <a href='{portal_login_url}'>{portal_login_url}</a></p>"
-                f"<p>Use activation token <code>{raw_token}</code> on the Account Activation screen (expires in 72 hours) to set your password.</p>"
+                f"<p>Complete activation here: <a href='{activate_url}'>{activate_url}</a></p>"
+                f"<p>Activation Token: <code>{raw_token}</code> (expires in 72 hours) to verify your invitation, set your password, and activate your account.</p>"
             )
         email_svc.send_email(
             to_email=body.admin_email.strip().lower(),
@@ -742,6 +745,22 @@ async def issue_or_resend_institute_admin_invite(
     if not isinstance(res, dict) or not res.get("success"):
         raise HTTPException(status_code=404, detail=(res or {}).get("error", "Failed to issue invite"))
 
+    # Keep partner_invitations synchronized with institute_admin_invitations so /activate-partner accepts re-issued tokens
+    try:
+        from app.services.db_pool import exec_sql as _exec_sql
+        await _exec_sql(
+            """
+            INSERT INTO public.partner_invitations (partner_id, email, full_name, phone, token_hash, expires_at)
+            SELECT %s::uuid, %s, %s, %s, %s, NOW() + INTERVAL '72 hours'
+            WHERE EXISTS (SELECT 1 FROM public.master_partners WHERE id = %s::uuid AND deleted_at IS NULL);
+            """,
+            (institute_id, body.email.strip().lower(), body.full_name.strip(), (body.phone or "").strip(), token_hash, institute_id),
+            fetch=False,
+        )
+    except Exception:
+        pass
+
+    activate_url = f"https://shamiit.com/activate-partner?token={raw_token}"
     try:
         email_svc = get_email_service()
         email_svc.send_email(
@@ -750,6 +769,7 @@ async def issue_or_resend_institute_admin_invite(
             html_content=(
                 f"<p>Hello {body.full_name},</p>"
                 f"<p>You have been invited as an administrator for <strong>{res.get('institute_name')}</strong>.</p>"
+                f"<p>Activate online: <a href='{activate_url}'>{activate_url}</a></p>"
                 f"<p>Use activation token <code>{raw_token}</code> within 72 hours.</p>"
             ),
         )

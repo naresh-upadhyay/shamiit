@@ -28,6 +28,7 @@ from app.routers import (
     partners,
     profile as master_profile,
     storage as master_storage,
+    website_cms,
     workspace as master_workspace,
 )
 from app.api import (
@@ -387,6 +388,7 @@ app.include_router(master_storage.router)
 app.include_router(master_workspace.router)
 app.include_router(operations.router)
 app.include_router(leaderboard_hr.router)
+app.include_router(website_cms.router)
 
 # 2. EduSHAMIIT Enterprise & Platform Parity Routers
 app.include_router(public_domains.router, prefix="/api", tags=["Public Tenant Domains"])

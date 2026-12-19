@@ -394,6 +394,22 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
       keywords: 'settings timezone security email integrations dr',
     ),
     _PlatformNavItem(
+      label: 'Website CMS & Careers',
+      route: '/platform/website',
+      icon: Icons.web_rounded,
+      section: 'INFRASTRUCTURE & GOVERNANCE',
+      permission: 'platform.configuration.read',
+      keywords: 'website cms pages seo redirects products bookings enquiries careers jobs',
+      children: [
+        _PlatformSubNavItem(label: 'All 10 Pages & SEO', route: '/platform/website?tab=0'),
+        _PlatformSubNavItem(label: 'Products Catalog', route: '/platform/website?tab=1'),
+        _PlatformSubNavItem(label: 'Meeting Bookings', route: '/platform/website?tab=3'),
+        _PlatformSubNavItem(label: 'Project Enquiries', route: '/platform/website?tab=4'),
+        _PlatformSubNavItem(label: 'Careers Control', route: '/platform/website?tab=5'),
+        _PlatformSubNavItem(label: '301 Redirects', route: '/platform/website?tab=6'),
+      ],
+    ),
+    _PlatformNavItem(
       label: 'Announcements',
       route: '/platform/announcements',
       icon: Icons.campaign_rounded,

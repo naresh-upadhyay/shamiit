@@ -20,6 +20,7 @@ import 'package:master_shamiit_com/platform/screens/platform_tickets_screen.dart
 import 'package:master_shamiit_com/platform/screens/platform_identity_hub_screen.dart';
 import 'package:master_shamiit_com/platform/screens/platform_payment_bridge_screen.dart';
 import 'package:master_shamiit_com/platform/screens/platform_sms_gateway_screen.dart';
+import 'package:master_shamiit_com/platform/screens/platform_website_studio_screen.dart';
 import 'package:master_shamiit_com/admin/tickets/contact_queries_screen.dart';
 import 'package:master_shamiit_com/admin/tickets/live_chat_screen.dart';
 import 'package:master_shamiit_com/admin/recruit/hr_overview_screen.dart';
@@ -30,6 +31,10 @@ import 'package:master_shamiit_com/admin/recruit/hr_policies_screen.dart';
 import 'package:master_shamiit_com/admin/config/system_config_screen.dart';
 import 'package:master_shamiit_com/screens/finance/finance_suite_screen.dart';
 import 'screens/public/company_home_screen.dart';
+import 'screens/public/solutions_industries_portfolio_screens.dart';
+import 'screens/public/products_about_screens.dart';
+import 'screens/public/contact_booking_screens.dart';
+import 'screens/public/careers_project_screens.dart';
 import 'screens/auth/company_login_screen.dart';
 import 'screens/auth/partner_activation_screen.dart';
 
@@ -56,6 +61,9 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
       final mAuth = ref.read(masterAuthProvider);
       final isAuth = pAuth.isAuthenticated || mAuth.isAuthenticated;
       final path = state.uri.path;
+      final cleanPath = (path.length > 1 && path.endsWith('/'))
+          ? path.replaceAll(RegExp(r'/+$'), '')
+          : path;
 
       ApiService.isPlatformMode = true;
       if (pAuth.user != null) {
@@ -66,6 +74,33 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
 
       const publicAuthPaths = {
         '/',
+        '/solutions',
+        '/products',
+        '/industries',
+        '/portfolio',
+        '/about',
+        '/contact',
+        '/book-a-meeting',
+        '/careers',
+        '/start-a-project',
+        '/service',
+        '/software-development',
+        '/game-development',
+        '/apna-school',
+        '/meri-gym',
+        '/apni-coaching',
+        '/school-erp',
+        '/kisan-mitra',
+        '/offcampuscareer',
+        '/parth-ai',
+        '/desktop-games',
+        '/blog',
+        '/testimonial',
+        '/privacy-policy',
+        '/app-privacy-policy',
+        '/terms-of-service',
+        '/refund-policy',
+        '/disclaimer',
         '/activate-partner',
         '/forgot-password',
         '/otp-verification',
@@ -76,10 +111,15 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
         '/platform/reset-password',
         '/platform/password-reset-success',
       };
-      if (path == '/login' || path == '/platform/login') {
+      if (cleanPath != path) {
+        return cleanPath;
+      }
+      if (cleanPath == '/login' || cleanPath == '/platform/login') {
         return isAuth ? '/platform/dashboard' : null;
       }
-      if (path.isEmpty || publicAuthPaths.contains(path)) {
+      if (cleanPath.isEmpty ||
+          publicAuthPaths.contains(cleanPath) ||
+          cleanPath.startsWith('/product/')) {
         return null;
       }
 
@@ -120,6 +160,106 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
     },
     routes: [
       GoRoute(path: '/', builder: (_, __) => const CompanyHomeScreen()),
+      GoRoute(path: '/solutions', builder: (_, __) => const SolutionsScreen()),
+      GoRoute(path: '/service', builder: (_, __) => const SolutionsScreen()),
+      GoRoute(
+        path: '/software-development',
+        builder: (_, __) => const SolutionsScreen(
+          initialCategory: 'software',
+          pageTitleOverride: 'Software',
+        ),
+      ),
+      GoRoute(
+        path: '/game-development',
+        builder: (_, __) => const SolutionsScreen(
+          initialCategory: 'gaming',
+          pageTitleOverride: 'Game & Interactive',
+        ),
+      ),
+      GoRoute(path: '/products', builder: (_, __) => const ProductsScreen()),
+      GoRoute(
+        path: '/product/:slug',
+        builder: (_, state) =>
+            ProductsScreen(productSlug: state.pathParameters['slug']),
+      ),
+      GoRoute(
+        path: '/apna-school',
+        builder: (_, __) => const ProductsScreen(productSlug: 'apna-school'),
+      ),
+      GoRoute(
+        path: '/meri-gym',
+        builder: (_, __) => const ProductsScreen(productSlug: 'meri-gym'),
+      ),
+      GoRoute(
+        path: '/apni-coaching',
+        builder: (_, __) => const ProductsScreen(productSlug: 'apni-coaching'),
+      ),
+      GoRoute(
+        path: '/school-erp',
+        builder: (_, __) => const ProductsScreen(productSlug: 'school-erp'),
+      ),
+      GoRoute(
+        path: '/kisan-mitra',
+        builder: (_, __) => const ProductsScreen(productSlug: 'kisan-mitra'),
+      ),
+      GoRoute(
+        path: '/offcampuscareer',
+        builder: (_, __) =>
+            const ProductsScreen(productSlug: 'offcampuscareer'),
+      ),
+      GoRoute(
+        path: '/parth-ai',
+        builder: (_, __) => const ProductsScreen(productSlug: 'parth-ai'),
+      ),
+      GoRoute(
+        path: '/desktop-games',
+        builder: (_, __) => const ProductsScreen(productSlug: 'desktop-games'),
+      ),
+      GoRoute(path: '/industries', builder: (_, __) => const IndustriesScreen()),
+      GoRoute(path: '/portfolio', builder: (_, __) => const PortfolioScreen()),
+      GoRoute(path: '/about', builder: (_, __) => const AboutScreen()),
+      GoRoute(
+        path: '/testimonial',
+        builder: (_, __) => const AboutScreen(highlightDifferentiators: true),
+      ),
+      GoRoute(path: '/contact', builder: (_, __) => const ContactScreen()),
+      GoRoute(
+        path: '/book-a-meeting',
+        builder: (_, __) => const BookMeetingScreen(),
+      ),
+      GoRoute(path: '/careers', builder: (_, __) => const CareersScreen()),
+      GoRoute(
+        path: '/start-a-project',
+        builder: (_, __) => const StartProjectScreen(),
+      ),
+      GoRoute(
+        path: '/blog',
+        builder: (_, __) => const PublicInfoPageScreen(pageKey: 'blog'),
+      ),
+      GoRoute(
+        path: '/privacy-policy',
+        builder: (_, __) =>
+            const PublicInfoPageScreen(pageKey: 'privacy-policy'),
+      ),
+      GoRoute(
+        path: '/app-privacy-policy',
+        builder: (_, __) =>
+            const PublicInfoPageScreen(pageKey: 'app-privacy-policy'),
+      ),
+      GoRoute(
+        path: '/terms-of-service',
+        builder: (_, __) =>
+            const PublicInfoPageScreen(pageKey: 'terms-of-service'),
+      ),
+      GoRoute(
+        path: '/refund-policy',
+        builder: (_, __) =>
+            const PublicInfoPageScreen(pageKey: 'refund-policy'),
+      ),
+      GoRoute(
+        path: '/disclaimer',
+        builder: (_, __) => const PublicInfoPageScreen(pageKey: 'disclaimer'),
+      ),
       GoRoute(path: '/login', builder: (_, __) => const CompanyLoginScreen()),
       GoRoute(path: '/platform/login', builder: (_, __) => const PlatformLoginScreen()),
       GoRoute(
@@ -407,6 +547,16 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/platform/config',
             pageBuilder: (_, __) => const NoTransitionPage(child: PlatformConfigScreen()),
+          ),
+          GoRoute(
+            path: '/platform/website',
+            pageBuilder: (_, state) {
+              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
+              return NoTransitionPage(
+                key: ValueKey('plat_website_$tab'),
+                child: PlatformWebsiteStudioScreen(initialTab: tab),
+              );
+            },
           ),
           GoRoute(
             path: '/platform/system-config',

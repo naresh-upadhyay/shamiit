@@ -468,6 +468,12 @@ class _PlatformConfigScreenState extends ConsumerState<PlatformConfigScreen>
                   actions: [
                     PlatformPageHeader.secondaryButton(
                       context: context,
+                      onPressed: () => context.go('/platform/website'),
+                      icon: Icons.web_rounded,
+                      label: 'Website & Careers CMS',
+                    ),
+                    PlatformPageHeader.secondaryButton(
+                      context: context,
                       onPressed: _exportJsonSnapshot,
                       icon: Icons.download_rounded,
                       label: 'Export JSON',
