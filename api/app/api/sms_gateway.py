@@ -207,8 +207,12 @@ async def resolve_institute_id(
     if request:
         explicit_institute = (
             explicit_institute
+            or request.headers.get("x-org-id")
+            or request.headers.get("X-Org-ID")
             or request.headers.get("x-institute-id")
             or request.headers.get("X-Institute-ID")
+            or request.headers.get("x-school-id")
+            or request.headers.get("X-School-ID")
         )
         dev_tok = request.headers.get("x-device-token") or request.headers.get("X-Device-Token")
         eff_dev_id = x_device_id or request.headers.get("x-device-id") or request.headers.get("X-Device-ID")
@@ -529,16 +533,39 @@ async def sms_gateway_health():
     }
 
 
+@router.get("/sms-gateway/org-info")
 @router.get("/sms-gateway/institute-info")
-async def sms_gateway_institute_info(request: Request, institute_id: Optional[str] = None):
-    sid = await resolve_institute_id(request, x_institute_id=institute_id)
+async def sms_gateway_institute_info(
+    request: Request,
+    institute_id: Optional[str] = None,
+    org_id: Optional[str] = None,
+):
+    sid = await resolve_institute_id(request, x_institute_id=org_id or institute_id)
     rows = await exec_sql(
-        "SELECT id, name, address, phone FROM public.institutes WHERE id = %s::UUID LIMIT 1",
+        """
+        SELECT COALESCE(co.id, s.id) AS id,
+               COALESCE(co.name, s.name) AS name,
+               COALESCE(co.org_type, 'INSTITUTE') AS org_type,
+               COALESCE(co.code, s.institute_code, '') AS code
+        FROM (SELECT %s::UUID AS tid) t
+        LEFT JOIN public.central_organizations co ON co.id = t.tid AND co.deleted_at IS NULL
+        LEFT JOIN public.institutes s ON s.id = t.tid
+        WHERE co.id IS NOT NULL OR s.id IS NOT NULL
+        LIMIT 1
+        """,
         (sid,),
     )
     if not rows:
-        raise HTTPException(status_code=404, detail="Institute not found")
-    return {"institute_id": str(rows[0]["id"]), "institute_name": rows[0]["name"]}
+        raise HTTPException(status_code=404, detail="Organization not found")
+    r = rows[0]
+    return {
+        "org_id": str(r["id"]),
+        "org_name": r["name"],
+        "org_type": r["org_type"],
+        "org_code": r["code"],
+        "institute_id": str(r["id"]),
+        "institute_name": r["name"],
+    }
 
 
 @router.post("/sms-gateway/sims/verify")
@@ -575,11 +602,26 @@ async def assign_sim_phone_number(payload: AssignSimPhoneRequest, request: Reque
 # ============================================================================
 # DEVICE REGISTRATION, TOKEN & HEARTBEAT
 # ============================================================================
+_ALLOWED_SMS_ADMIN_ROLES = (
+    "admin",
+    "super_admin",
+    "platform_owner",
+    "partner_owner",
+    "company_owner",
+    "hr_ops",
+    "platform_sre",
+    "director",
+    "principal",
+    "support",
+    "staff",
+)
+
+
 @router.post("/device/register")
 async def register_device(payload: DeviceRegisterRequest, request: Request):
     from app.middleware.auth import get_current_user, resolve_institute_id as _auth_resolve_institute_id
     user = await get_current_user(request)
-    if str(user.get("role") or "").lower() not in ("admin", "super_admin", "director", "principal", "support"):
+    if not (user.get("is_company_owner") or user.get("is_partner_owner") or str(user.get("role") or "").lower() in _ALLOWED_SMS_ADMIN_ROLES):
         raise HTTPException(status_code=403, detail="Admin privileges required to register SMS gateway device")
     institute_id = _auth_resolve_institute_id(user, explicit_institute_id=payload.institute_id)
     raw_token = f"sms_{secrets.token_urlsafe(32)}"
@@ -678,7 +720,7 @@ async def register_device(payload: DeviceRegisterRequest, request: Request):
 async def renew_device_token(request: Request, device_id: Optional[str] = None):
     from app.middleware.auth import get_current_user, resolve_institute_id as _auth_resolve_institute_id
     user = await get_current_user(request)
-    if str(user.get("role") or "").lower() not in ("admin", "super_admin", "director", "principal", "support"):
+    if not (user.get("is_company_owner") or user.get("is_partner_owner") or str(user.get("role") or "").lower() in _ALLOWED_SMS_ADMIN_ROLES):
         raise HTTPException(status_code=403, detail="Admin privileges required")
     did = resolve_device_id(request, device_id)
     institute_id = _auth_resolve_institute_id(user)
@@ -709,7 +751,7 @@ async def renew_device_token(request: Request, device_id: Optional[str] = None):
 async def emergency_disable_gateway(request: Request, disabled: bool = True, device_id: Optional[str] = None):
     from app.middleware.auth import get_current_user, resolve_institute_id as _auth_resolve_institute_id
     user = await get_current_user(request)
-    if str(user.get("role") or "").lower() not in ("admin", "super_admin", "director", "principal", "support"):
+    if not (user.get("is_company_owner") or user.get("is_partner_owner") or str(user.get("role") or "").lower() in _ALLOWED_SMS_ADMIN_ROLES):
         raise HTTPException(status_code=403, detail="Admin privileges required")
     did = resolve_device_id(request, device_id)
     institute_id = _auth_resolve_institute_id(user)
@@ -1139,7 +1181,7 @@ async def update_device_configuration(payload: GatewayConfigurationUpdateRequest
             payload.message_expiration_seconds if payload.message_expiration_seconds is not None else current.get("message_expiration_seconds", 86400),
             payload.retention_days if payload.retention_days is not None else current.get("retention_days", 90),
             payload.emergency_disabled if payload.emergency_disabled is not None else current.get("emergency_disabled", False),
-            payload.server_url or current.get("server_url", "https://eduapi.shamiit.com"),
+            payload.server_url or current.get("server_url", "https://shamiit.com/api/v1"),
         ),
         fetch=False,
     )
@@ -1186,18 +1228,26 @@ async def get_device_jobs(
                 cur.execute(
                     """
                     WITH candidate AS (
-                        SELECT id
-                        FROM public.sms_gateway_messages
-                        WHERE institute_id = %s
-                          AND direction = 'OUTBOUND'
+                        SELECT m.id
+                        FROM public.sms_gateway_messages m
+                        LEFT JOIN public.sms_gateway_devices d ON d.device_id = %s
+                        LEFT JOIN public.central_organizations co ON co.id = COALESCE(m.requested_by_org_id, m.org_id, m.institute_id)
+                        WHERE (
+                            COALESCE(m.org_id, m.institute_id) = %s::uuid
+                            OR (
+                                COALESCE(d.allow_shared_relay, FALSE) = TRUE
+                                AND (co.parent_org_id = %s::uuid OR co.root_partner_id = %s::uuid)
+                            )
+                        )
+                          AND m.direction = 'OUTBOUND'
                           AND (
-                              status = 'QUEUED'
-                              OR (status = 'SCHEDULED' AND scheduled_at IS NOT NULL AND scheduled_at <= NOW())
-                              OR (status = 'LEASED' AND leased_until IS NOT NULL AND leased_until < NOW())
+                              m.status = 'QUEUED'
+                              OR (m.status = 'SCHEDULED' AND m.scheduled_at IS NOT NULL AND m.scheduled_at <= NOW())
+                              OR (m.status = 'LEASED' AND m.leased_until IS NOT NULL AND m.leased_until < NOW())
                           )
-                          AND (device_id IS NULL OR device_id = '' OR device_id = %s)
+                          AND (m.device_id IS NULL OR m.device_id = '' OR m.device_id = %s)
                           AND (
-                              sender_number IS NULL OR sender_number = ''
+                              m.sender_number IS NULL OR m.sender_number = ''
                               OR EXISTS (
                                   SELECT 1
                                   FROM public.sms_gateway_sims gs
@@ -1205,22 +1255,22 @@ async def get_device_jobs(
                                     AND gs.is_active = TRUE
                                     AND gs.usage_mode <> 'RECEIVE_ONLY'
                                     AND (
-                                        public.fn_comm_normalize_phone(gs.phone_number) = public.fn_comm_normalize_phone(sender_number)
-                                        OR RIGHT(regexp_replace(COALESCE(gs.phone_number, ''), '\D', '', 'g'), 10)
-                                           = RIGHT(regexp_replace(COALESCE(sender_number, ''), '\D', '', 'g'), 10)
+                                        public.fn_comm_normalize_phone(gs.phone_number) = public.fn_comm_normalize_phone(m.sender_number)
+                                        OR RIGHT(regexp_replace(COALESCE(gs.phone_number, ''), '\\D', '', 'g'), 10)
+                                           = RIGHT(regexp_replace(COALESCE(m.sender_number, ''), '\\D', '', 'g'), 10)
                                     )
                               )
                           )
                         ORDER BY
-                            CASE priority
+                            CASE m.priority
                                 WHEN 'URGENT' THEN 1
                                 WHEN 'HIGH' THEN 2
                                 WHEN 'NORMAL' THEN 3
                                 ELSE 4
                             END,
-                            created_at ASC
+                            m.created_at ASC
                         LIMIT %s
-                        FOR UPDATE SKIP LOCKED
+                        FOR UPDATE OF m SKIP LOCKED
                     )
                     UPDATE public.sms_gateway_messages m
                     SET status = 'LEASED',
@@ -1232,7 +1282,7 @@ async def get_device_jobs(
                     WHERE m.id = candidate.id
                     RETURNING m.*;
                     """,
-                    (institute_id, did, did, limit, did, lease_token, str(lease_seconds)),
+                    (did, institute_id, institute_id, institute_id, did, did, limit, did, lease_token, str(lease_seconds)),
                 )
                 rows = cur.fetchall()
                 conn.commit()
@@ -1400,6 +1450,49 @@ async def ingest_device_events(payload: DeviceEventsBatchRequest, request: Reque
                         pass
             except Exception as sync_err:
                 logger.warning(f"[SMS Gateway] Failed to sync event to message queue: {sync_err}")
+
+            # Dispatch signed delivery webhook for federated downstream apps (EduSHAMIIT / external callers)
+            try:
+                m_rows = await exec_sql(
+                    """
+                    SELECT external_queue_id::text, source_app, callback_url, COALESCE(org_id, institute_id)::text AS org_id,
+                           reference_id, recipient_number
+                    FROM public.sms_gateway_messages
+                    WHERE message_uuid = %s
+                    LIMIT 1;
+                    """,
+                    (ev.message_uuid,),
+                )
+                if m_rows:
+                    m_info = m_rows[0]
+                    src_app = str(m_info.get("source_app") or "").lower()
+                    cb_url = (m_info.get("callback_url") or "").strip() or None
+                    if cb_url or m_info.get("external_queue_id") or src_app in ("edushamiit", "edushamiit_admin", "edushamiit_partners"):
+                        from app.services.webhook_outbox import enqueue_webhook_event
+                        await enqueue_webhook_event(
+                            org_id=m_info.get("org_id") or institute_id,
+                            target_service="edushamiit_backend",
+                            event_type="SMS_DELIVERY_EVENT",
+                            target_url=cb_url,
+                            endpoint_path="/api/internal/sms-gateway/delivery-event",
+                            payload={
+                                "event": "SMS_DELIVERY_EVENT",
+                                "message_uuid": ev.message_uuid,
+                                "external_queue_id": m_info.get("external_queue_id"),
+                                "reference_id": m_info.get("reference_id"),
+                                "recipient_number": m_info.get("recipient_number"),
+                                "event_type": etype,
+                                "device_id": payload.device_id,
+                                "sim_slot": ev.sim_slot,
+                                "subscription_id": ev.subscription_id,
+                                "carrier_name": ev.carrier_name,
+                                "failure_reason": ev.failure_reason or ev.description,
+                                "part_statuses": ev.part_statuses or [],
+                                "event_timestamp": ev.event_timestamp,
+                            },
+                        )
+            except Exception as wh_err:
+                logger.warning(f"[SMS Gateway] Webhook delivery enqueue failed: {wh_err}")
 
     return {"success": True, "processed": processed}
 
@@ -2295,12 +2388,13 @@ async def sms_gateway_websocket(
     resolved_sid = None
     if token:
         try:
-            jwt_secret = settings.SUPABASE_JWT_SECRET or settings.JWT_SECRET
-            claims = jose_jwt.decode(token, jwt_secret, algorithms=["HS256"], options={"verify_aud": False})
-            resolved_sid = claims.get("institute_id")
-            if not resolved_sid and str(claims.get("role") or "").lower() in ("platform_owner", "super_admin", "platform_super_admin"):
-                resolved_sid = institute_id
-        except JWTError:
+            from app.services.central_identity_service import decode_central_token
+            claims = decode_central_token(token)
+            resolved_sid = claims.get("org_id") or claims.get("institute_id")
+            if claims.get("is_company_owner") or str(claims.get("role") or "").lower() in ("platform_owner", "super_admin", "platform_super_admin"):
+                if institute_id:
+                    resolved_sid = institute_id
+        except Exception:
             await websocket.close(code=1008)
             return
     elif device_token:

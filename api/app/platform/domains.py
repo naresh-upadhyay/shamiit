@@ -143,6 +143,20 @@ async def bind_institute_domain(
     hosting_info = get_dynamic_hosting_info(request)
     domain_row = dict(res.get("data") or {})
 
+    try:
+        from app.services.central_identity_service import ensure_central_domain
+        await ensure_central_domain(
+            org_id=target_id,
+            domain=clean_dom,
+            portal_type=body.portal_type or "partner",
+            app_code="edushamiit_partners" if (body.portal_type or "partner") == "partner" else "edushamiit_admin",
+            is_primary=body.is_primary,
+            is_active=body.is_active,
+            enforce_https=body.enforce_https,
+        )
+    except Exception:
+        pass
+
     # Immediately probe DNS/TLS non-blockingly so already-configured DNS goes green right away
     try:
         probe = await verify_domain_dns_and_tls(domain_row, hosting_info)
@@ -206,6 +220,21 @@ async def update_institute_domain(
     await sync_nginx_portal_map()
     hosting_info = get_dynamic_hosting_info(request)
     domain_row = dict(res.get("data") or {})
+
+    try:
+        from app.services.central_identity_service import ensure_central_domain
+        eff_pt = body.portal_type or match.get("portal_type") or "admin"
+        await ensure_central_domain(
+            org_id=str(match["institute_id"]),
+            domain=target_domain,
+            portal_type=eff_pt,
+            app_code="edushamiit_partners" if eff_pt in ("partner", "partners_console") else "edushamiit_admin",
+            is_primary=body.is_primary if body.is_primary is not None else bool(match.get("is_primary", True)),
+            is_active=body.is_active if body.is_active is not None else bool(match.get("is_active", True)),
+            enforce_https=body.enforce_https if body.enforce_https is not None else bool(match.get("enforce_https", True)),
+        )
+    except Exception:
+        pass
 
     try:
         probe = await verify_domain_dns_and_tls(domain_row, hosting_info, auto_ssl=True)
@@ -334,6 +363,11 @@ async def remove_institute_domain(
 
     invalidate_domain_cache()
     await sync_nginx_portal_map()
+    if dom_name:
+        try:
+            await exec_sql("DELETE FROM public.central_organization_domains WHERE LOWER(domain) = LOWER(%s);", (dom_name,), fetch=False)
+        except Exception:
+            pass
     await record_platform_audit(
         actor,
         "INSTITUTE_DOMAIN_DELETED",
@@ -396,8 +430,9 @@ async def bulk_action_domains(
                 d_name = str(res.get("domain") or "").strip().lower()
                 i_id = str(res.get("institute_id") or "").strip()
                 await exec_sql(
-                    "DELETE FROM public.partner_domains WHERE id = %s::uuid OR (%s <> '' AND LOWER(TRIM(domain)) = LOWER(%s));",
-                    (did, d_name, d_name),
+                    "DELETE FROM public.partner_domains WHERE id = %s::uuid OR (%s <> '' AND LOWER(TRIM(domain)) = LOWER(%s)); "
+                    "DELETE FROM public.central_organization_domains WHERE (%s <> '' AND LOWER(domain) = LOWER(%s));",
+                    (did, d_name, d_name, d_name, d_name),
                     fetch=False,
                 )
                 if i_id:

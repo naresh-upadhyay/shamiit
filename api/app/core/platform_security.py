@@ -48,19 +48,11 @@ def _extract_bearer_token(request: Request) -> str:
 
 
 def decode_jwt_payload(token: str) -> Dict[str, Any]:
-    jwt_secret = settings.SUPABASE_JWT_SECRET or settings.JWT_SECRET
-    try:
-        payload = jwt.decode(
-            token,
-            jwt_secret,
-            algorithms=["HS256"],
-            options={"verify_aud": False},
-        )
-        if not payload.get("sub"):
-            raise HTTPException(status_code=401, detail="Invalid token: missing subject")
-        return payload
-    except JWTError as exc:
-        raise HTTPException(status_code=401, detail=f"Invalid or expired token: {exc}")
+    from app.services.central_identity_service import decode_central_token
+    payload = decode_central_token(token)
+    if not payload.get("sub"):
+        raise HTTPException(status_code=401, detail="Invalid token: missing subject")
+    return payload
 
 
 async def get_platform_user(request: Request) -> Dict[str, Any]:

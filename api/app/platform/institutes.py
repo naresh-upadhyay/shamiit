@@ -228,6 +228,48 @@ async def _sync_partner_owner_and_federated_edge(
             except Exception as exc:
                 logger.warning("[partner_sync] master_users sync warning: %s", exc)
 
+    # Keep Central Identity & Org Hub in sync automatically
+    try:
+        from app.services.central_identity_service import (
+            ensure_central_domain,
+            ensure_central_identity_membership,
+            ensure_central_org,
+        )
+        await ensure_central_org(
+            org_id=institute_id,
+            name=company_name,
+            org_type="PARTNER",
+            app_code="edushamiit_partners",
+            parent_org_id=settings.SHAMIIT_HQ_INSTITUTE_ID,
+            root_partner_id=institute_id,
+            primary_domain=clean_dom or "",
+            owner_email=clean_new or clean_old or "",
+            owner_name=clean_name,
+        )
+        if clean_dom and "." in clean_dom:
+            await ensure_central_domain(
+                org_id=institute_id,
+                domain=clean_dom,
+                portal_type="partner",
+                app_code="edushamiit_partners",
+                is_primary=True,
+                is_active=True,
+            )
+        if clean_new and "@" in clean_new:
+            await ensure_central_identity_membership(
+                email=clean_new,
+                org_id=institute_id,
+                role_code="platform_owner",
+                portal_scope="partner",
+                app_code="edushamiit_partners",
+                full_name=clean_name,
+                password=pw_val or None,
+                source_stack="master",
+                is_primary=True,
+            )
+    except Exception as exc:
+        logger.warning("[partner_sync] central identity sync warning: %s", exc)
+
     # 4. Federated push to EduSHAMIIT Edge API (/api/public/sync-partner-tenant)
     federated_res: Dict[str, Any] = {"synced": False}
     edge_sync_url = (os.environ.get("EDUSHAMIIT_EDGE_SYNC_URL") or "").strip()

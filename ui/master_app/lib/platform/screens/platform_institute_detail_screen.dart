@@ -826,6 +826,18 @@ class _PlatformInstituteDetailScreenState
                           icon: Icons.download_rounded,
                           label: 'Export CSV',
                         ),
+                        PlatformPageHeader.secondaryButton(
+                          context: ctx,
+                          onPressed: () => context.go('/platform/payment-bridge?org_id=${widget.instituteId}'),
+                          icon: Icons.qr_code_2_rounded,
+                          label: 'Payment Hub',
+                        ),
+                        PlatformPageHeader.secondaryButton(
+                          context: ctx,
+                          onPressed: () => context.go('/platform/sms-gateway?org_id=${widget.instituteId}'),
+                          icon: Icons.sms_rounded,
+                          label: 'SMS Hub',
+                        ),
                       ],
                     ),
                     const Divider(height: 22),

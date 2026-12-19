@@ -1,0 +1,669 @@
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'package:shamiit_core/shamiit_core.dart';
+
+import '../platform_providers.dart';
+
+/// Centralized Identity Provider, Organization Graph, Domain Resolver & Webhook Outbox (`/platform/identity`).
+class PlatformIdentityHubScreen extends ConsumerStatefulWidget {
+  final int initialTab;
+  const PlatformIdentityHubScreen({super.key, this.initialTab = 0});
+
+  @override
+  ConsumerState<PlatformIdentityHubScreen> createState() =>
+      _PlatformIdentityHubScreenState();
+}
+
+class _PlatformIdentityHubScreenState
+    extends ConsumerState<PlatformIdentityHubScreen>
+    with SingleTickerProviderStateMixin {
+  late final TabController _tabController;
+  int _tabIndex = 0;
+  bool _loading = true;
+  bool _simulating = false;
+
+  Map<String, dynamic> _overview = {};
+  List<Map<String, dynamic>> _orgs = [];
+  List<Map<String, dynamic>> _users = [];
+  List<Map<String, dynamic>> _clients = [];
+  List<Map<String, dynamic>> _outbox = [];
+
+  final TextEditingController _simDomainCtrl = TextEditingController();
+  final TextEditingController _simEmailCtrl = TextEditingController();
+  String _simAppCode = 'master';
+  Map<String, dynamic>? _simResult;
+
+  @override
+  void initState() {
+    super.initState();
+    _tabIndex = widget.initialTab.clamp(0, 3);
+    _tabController = TabController(length: 4, vsync: this, initialIndex: _tabIndex);
+    _tabController.addListener(() {
+      if (mounted && _tabIndex != _tabController.index) {
+        setState(() => _tabIndex = _tabController.index);
+      }
+    });
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _tabController.dispose();
+    _simDomainCtrl.dispose();
+    _simEmailCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    try {
+      final results = await Future.wait([
+        ApiService().get('/identity/admin/overview', useCache: false),
+        ApiService().get('/identity/admin/organizations', query: {'limit': '250'}, useCache: false),
+        ApiService().get('/identity/admin/users', query: {'limit': '200'}, useCache: false),
+        ApiService().get('/identity/admin/service-clients', useCache: false),
+        ApiService().get('/identity/admin/webhook-outbox', query: {'limit': '100'}, useCache: false),
+      ]);
+      if (!mounted) return;
+      setState(() {
+        _overview = Map<String, dynamic>.from((results[0]['data'] as Map?) ?? {});
+        _orgs = ((results[1]['data']?['items'] as List?) ?? [])
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+        _users = ((results[2]['data']?['items'] as List?) ?? [])
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+        _clients = ((results[3]['data'] as List?) ?? [])
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+        _outbox = ((results[4]['data'] as List?) ?? [])
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+        _loading = false;
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() => _loading = false);
+        showPlatformToast(context, e.toString(), isError: true);
+      }
+    }
+  }
+
+  Future<void> _runContextSimulation() async {
+    setState(() => _simulating = true);
+    try {
+      final res = await ApiService().post('/identity/resolve-context', {
+        if (_simDomainCtrl.text.trim().isNotEmpty) 'host': _simDomainCtrl.text.trim(),
+        if (_simEmailCtrl.text.trim().isNotEmpty) 'email': _simEmailCtrl.text.trim(),
+        'app_code': _simAppCode,
+      });
+      if (mounted) {
+        setState(() => _simResult = Map<String, dynamic>.from((res['data'] as Map?) ?? {}));
+      }
+    } catch (e) {
+      if (mounted) showPlatformToast(context, e.toString(), isError: true);
+    } finally {
+      if (mounted) setState(() => _simulating = false);
+    }
+  }
+
+  Future<void> _revokeUserSessions(Map<String, dynamic> userRow) async {
+    final ok = await showPlatformConfirmDialog(
+      context,
+      title: 'Revoke All SSO Sessions?',
+      message: 'Force sign-out "${userRow['email']}" across all connected portals and mobile apps?',
+      confirmLabel: 'Revoke All',
+      confirmColor: const Color(0xFFEF4444),
+    );
+    if (!ok) return;
+    try {
+      await ApiService().post('/identity/admin/users/${userRow['id']}/revoke-sessions', {});
+      if (mounted) showPlatformToast(context, 'Revoked all active sessions for ${userRow['email']}');
+      await _load();
+    } catch (e) {
+      if (mounted) showPlatformToast(context, e.toString(), isError: true);
+    }
+  }
+
+  Future<void> _replayWebhook(String deliveryId) async {
+    try {
+      final res = await ApiService().post('/identity/admin/webhook-outbox/$deliveryId/replay', {});
+      final delivered = res['data']?['delivered'] == true;
+      if (mounted) {
+        showPlatformToast(
+          context,
+          delivered ? 'Webhook delivered cleanly' : 'Webhook queued/re-attempted — check status',
+          isError: !delivered,
+        );
+      }
+      await _load();
+    } catch (e) {
+      if (mounted) showPlatformToast(context, e.toString(), isError: true);
+    }
+  }
+
+  Future<void> _openCreateOrgDialog([Map<String, dynamic>? existing]) async {
+    final lookups = ref.read(platformLookupsProvider);
+    final orgTypes = lookups.optionsFor('CENTRAL_ORG_TYPE').isNotEmpty
+        ? lookups.optionsFor('CENTRAL_ORG_TYPE').map((e) => e.code).toList()
+        : const ['PARTNER', 'INSTITUTE', 'SUB_ORGANIZATION', 'EXTERNAL_CLIENT'];
+    final appCodes = lookups.optionsFor('CENTRAL_APP_CODE').isNotEmpty
+        ? lookups.optionsFor('CENTRAL_APP_CODE').map((e) => e.code).toList()
+        : const ['master', 'edushamiit_partners', 'edushamiit_admin', 'shamiit_payment_bridge', 'shamiit_sms_gateway'];
+
+    final nameCtrl = TextEditingController(text: '${existing?['name'] ?? ''}');
+    final codeCtrl = TextEditingController(text: '${existing?['code'] ?? ''}');
+    final domainCtrl = TextEditingController(text: '${existing?['primary_domain'] ?? ''}');
+    final emailCtrl = TextEditingController(text: '${existing?['owner_email'] ?? ''}');
+    final webhookCtrl = TextEditingController(text: '${existing?['webhook_url'] ?? ''}');
+    String selectedType = '${existing?['org_type'] ?? 'SUB_ORGANIZATION'}';
+    if (!orgTypes.contains(selectedType)) selectedType = orgTypes.first;
+    String selectedApp = '${existing?['app_code'] ?? 'master'}';
+    if (!appCodes.contains(selectedApp)) selectedApp = appCodes.first;
+    String? parentOrgId = existing?['parent_org_id']?.toString();
+    bool sharedRelay = existing?['allow_shared_sms_relay'] == true;
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: Text(existing == null ? 'Register Organization / Sub-Org' : 'Edit ${existing['name']}'),
+          content: SizedBox(
+            width: 480,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Organization Name *', border: OutlineInputBorder())),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(child: TextField(controller: codeCtrl, decoration: const InputDecoration(labelText: 'Org Code', border: OutlineInputBorder()))),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: AppSearchableDropdown<String>(
+                          value: selectedType,
+                          label: 'Org Type',
+                          items: orgTypes,
+                          onChanged: (v) { if (v != null) setS(() => selectedType = v); },
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: AppSearchableDropdown<String>(
+                          value: selectedApp,
+                          label: 'Ecosystem App',
+                          items: appCodes,
+                          onChanged: (v) { if (v != null) setS(() => selectedApp = v); },
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: AppSearchableDropdown<String>(
+                          value: parentOrgId ?? (_orgs.isNotEmpty ? _orgs.first['id'].toString() : ''),
+                          label: 'Parent Org',
+                          items: _orgs.map((o) => o['id'].toString()).toList(),
+                          itemLabel: (id) => _orgs.firstWhere((o) => o['id'].toString() == id, orElse: () => {'name': id})['name'].toString(),
+                          onChanged: (v) => setS(() => parentOrgId = v),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(controller: domainCtrl, decoration: const InputDecoration(labelText: 'Primary / Custom Domain (optional)', hintText: 'app.client.com', border: OutlineInputBorder())),
+                  const SizedBox(height: 12),
+                  TextField(controller: emailCtrl, decoration: const InputDecoration(labelText: 'Owner Email', border: OutlineInputBorder())),
+                  const SizedBox(height: 12),
+                  TextField(controller: webhookCtrl, decoration: const InputDecoration(labelText: 'Webhook Callback URL (optional)', border: OutlineInputBorder())),
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Allow Shared Parent SMS Relay'),
+                    value: sharedRelay,
+                    onChanged: (v) => setS(() => sharedRelay = v),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: () async {
+                if (nameCtrl.text.trim().isEmpty) return;
+                try {
+                  if (existing == null) {
+                    await ApiService().post('/identity/admin/organizations', {
+                      'name': nameCtrl.text.trim(),
+                      'code': codeCtrl.text.trim(),
+                      'org_type': selectedType,
+                      'app_code': selectedApp,
+                      'parent_org_id': parentOrgId,
+                      'primary_domain': domainCtrl.text.trim(),
+                      'owner_email': emailCtrl.text.trim(),
+                      'webhook_url': webhookCtrl.text.trim(),
+                      'allow_shared_sms_relay': sharedRelay,
+                    });
+                  } else {
+                    await ApiService().put('/identity/admin/organizations/${existing['id']}', {
+                      'name': nameCtrl.text.trim(),
+                      'primary_domain': domainCtrl.text.trim(),
+                      'webhook_url': webhookCtrl.text.trim(),
+                      'allow_shared_sms_relay': sharedRelay,
+                    });
+                  }
+                  if (ctx.mounted) Navigator.pop(ctx, true);
+                } catch (e) {
+                  if (ctx.mounted) showPlatformToast(ctx, e.toString(), isError: true);
+                }
+              },
+              child: Text(existing == null ? 'Create Organization' : 'Save Changes'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (saved == true) {
+      if (mounted) showPlatformToast(context, 'Organization saved in Central Identity Hub');
+      await _load();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final orgTypes = ref.watch(platformLookupsProvider).optionsFor('CENTRAL_ORG_TYPE').map((e) => e.code).toList();
+    final whStatuses = ref.watch(platformLookupsProvider).optionsFor('WEBHOOK_OUTBOX_STATUS').map((e) => e.code).toList();
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          PlatformPageHeader(
+            eyebrow: 'OIDC • Multi-Org SSO & Domain Federation',
+            title: 'Central Identity & Organization Hub',
+            subtitle: 'Single source of truth resolving Company HQ, B2B Partners, Institutes, custom domains, and RS256 JWKS tokens across all SHAMIIT apps.',
+            icon: Icons.fingerprint_rounded,
+            isLoading: _loading,
+            onRefresh: _load,
+            actions: [
+              OutlinedButton.icon(
+                onPressed: () {
+                  final jwksUrl = '${AppConfig.apiBaseUrl}/identity/.well-known/jwks.json';
+                  Clipboard.setData(ClipboardData(text: jwksUrl));
+                  showPlatformToast(context, 'Copied JWKS URI: $jwksUrl');
+                },
+                icon: const Icon(Icons.key_rounded, size: 16),
+                label: const Text('Copy JWKS URL'),
+              ),
+              const SizedBox(width: 8),
+              PlatformPageHeader.primaryButton(
+                onPressed: () => _openCreateOrgDialog(),
+                icon: Icons.add_business_rounded,
+                label: 'Register Organization',
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          LayoutBuilder(
+            builder: (ctx, c) {
+              final w = c.maxWidth >= 900 ? (c.maxWidth - 42) / 4 : (c.maxWidth >= 560 ? (c.maxWidth - 14) / 2 : c.maxWidth);
+              return Wrap(
+                spacing: 14,
+                runSpacing: 14,
+                children: [
+                  SizedBox(width: w, child: PlatformKpiCard(label: 'Unified Organizations', value: '${_overview['total_orgs'] ?? _orgs.length}', sublabel: '${_overview['partner_orgs'] ?? 0} Partners • ${_overview['institute_and_client_orgs'] ?? 0} Institutes/Clients', icon: Icons.account_tree_rounded, color: cs.primary)),
+                  SizedBox(width: w, child: PlatformKpiCard(label: 'Active Domains Bound', value: '${_overview['active_domains'] ?? 0}', sublabel: 'Across Partner & Institute portals', icon: Icons.language_rounded, color: const Color(0xFF0EA5E9))),
+                  SizedBox(width: w, child: PlatformKpiCard(label: 'Central Identities', value: '${_overview['active_identities'] ?? _users.length}', sublabel: '${_overview['active_sso_sessions'] ?? 0} active SSO sessions', icon: Icons.people_alt_rounded, color: const Color(0xFF8B5CF6))),
+                  SizedBox(width: w, child: PlatformKpiCard(label: 'Hub Webhook Delivery', value: '${_overview['delivered_webhooks'] ?? 0}', sublabel: '${_overview['pending_or_failed_webhooks'] ?? 0} pending / retrying', icon: Icons.webhook_rounded, color: const Color(0xFF10B981))),
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 16),
+          PlatformTabBar(
+            controller: _tabController,
+            onTap: (i) => setState(() => _tabIndex = i),
+            tabs: const [
+              PlatformTabItem('Organizations & Hierarchy', icon: Icons.account_tree_rounded),
+              PlatformTabItem('Central Identities & SSO', icon: Icons.people_alt_rounded),
+              PlatformTabItem('Context & Claim Simulator', icon: Icons.radar_rounded),
+              PlatformTabItem('Service Clients & Outbox', icon: Icons.webhook_rounded),
+            ],
+          ),
+          const SizedBox(height: 16),
+          if (_tabIndex == 0)
+            SizedBox(
+              height: 540,
+              child: CommonGrid<Map<String, dynamic>>(
+                title: 'Unified Organization Hierarchy (${_orgs.length})',
+                items: _orgs,
+                itemKey: (o) => '${o['id']}',
+                mobileCardBuilder: (_, o) => ListTile(
+                  title: Text('${o['name']}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                  subtitle: Text('${o['org_type']} • ${o['primary_domain'] ?? 'No custom domain'}\n${o['owner_email'] ?? '-'}'),
+                  trailing: IconButton(
+                    icon: const Icon(Icons.edit_outlined),
+                    onPressed: () => _openCreateOrgDialog(o),
+                  ),
+                ),
+                onRefresh: _load,
+                searchMatcher: (o) => '${o['name']} ${o['code']} ${o['primary_domain']} ${o['owner_email']} ${o['org_type']}',
+                filters: [
+                  CommonGridFilter<Map<String, dynamic>>(
+                    label: 'Org Type',
+                    options: orgTypes.isNotEmpty ? orgTypes : const ['COMPANY_HQ', 'PARTNER', 'INSTITUTE', 'SUB_ORGANIZATION', 'EXTERNAL_CLIENT'],
+                    filterFn: (o, opt) => '${o['org_type']}'.toUpperCase() == opt.toUpperCase(),
+                  ),
+                ],
+                columns: [
+                  CommonGridColumn(
+                    label: 'Organization',
+                    width: 240,
+                    cellBuilder: (o) => Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text('${o['name']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
+                        Text('${o['code']} • Parent: ${o['parent_org_name'] ?? 'Root HQ'}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, color: Colors.grey)),
+                      ],
+                    ),
+                  ),
+                  CommonGridColumn(
+                    label: 'Tier & App',
+                    width: 170,
+                    cellBuilder: (o) => Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text('${o['org_type']}', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: cs.primary)),
+                        Text('${o['app_code']}', style: const TextStyle(fontSize: 11, color: Colors.grey)),
+                      ],
+                    ),
+                  ),
+                  CommonGridColumn(
+                    label: 'Domain & Owner',
+                    width: 230,
+                    cellBuilder: (o) => Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text('${o['primary_domain'] ?? ''}'.isNotEmpty ? '${o['primary_domain']}' : 'No custom domain', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
+                        Text('${o['owner_email'] ?? '-'}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, color: Colors.grey)),
+                      ],
+                    ),
+                  ),
+                  CommonGridColumn(
+                    label: 'Connected Assets',
+                    width: 180,
+                    cellBuilder: (o) => Text(
+                      '${o['domain_count'] ?? 0} dom • ${o['member_count'] ?? 0} usr • ${o['payment_terminal_count'] ?? 0} pay • ${o['sms_gateway_count'] ?? 0} sms',
+                      style: const TextStyle(fontSize: 11),
+                    ),
+                  ),
+                  CommonGridColumn(
+                    label: 'Actions',
+                    width: 130,
+                    cellBuilder: (o) => Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: 'Edit Org & Webhook',
+                          icon: const Icon(Icons.edit_outlined, size: 18),
+                          onPressed: () => _openCreateOrgDialog(o),
+                        ),
+                        IconButton(
+                          tooltip: 'Open Payment Terminals',
+                          icon: const Icon(Icons.qr_code_2_rounded, size: 18),
+                          onPressed: () => context.go('/platform/payment-bridge?org_id=${o['id']}'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else if (_tabIndex == 1)
+            SizedBox(
+              height: 540,
+              child: CommonGrid<Map<String, dynamic>>(
+                title: 'Central Identities & Organization Memberships (${_users.length})',
+                items: _users,
+                itemKey: (u) => '${u['id']}',
+                mobileCardBuilder: (_, u) => ListTile(
+                  title: Text('${u['full_name'] ?? u['email']}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                  subtitle: Text('${u['email']} • ${u['active_sessions'] ?? 0} active session(s)'),
+                  trailing: TextButton(onPressed: () => _revokeUserSessions(u), child: const Text('Revoke')),
+                ),
+                onRefresh: _load,
+                searchMatcher: (u) => '${u['email']} ${u['full_name']} ${u['source_stack']} ${jsonEncode(u['memberships'] ?? [])}',
+                columns: [
+                  CommonGridColumn(
+                    label: 'Identity',
+                    width: 240,
+                    cellBuilder: (u) => Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text('${u['full_name'] ?? u['email']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
+                        Text('${u['email']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, color: Colors.grey)),
+                      ],
+                    ),
+                  ),
+                  CommonGridColumn(
+                    label: 'Organization Memberships',
+                    width: 340,
+                    cellBuilder: (u) {
+                      final mems = (u['memberships'] as List?) ?? [];
+                      final shown = mems.take(2).toList();
+                      final extra = mems.length - shown.length;
+                      return SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            ...shown.map((m) {
+                              final map = Map<String, dynamic>.from(m as Map);
+                              return Padding(
+                                padding: const EdgeInsets.only(right: 6),
+                                child: Chip(
+                                  label: Text('${map['org_name']} (${map['role_code']})', style: const TextStyle(fontSize: 10)),
+                                  visualDensity: VisualDensity.compact,
+                                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                  padding: EdgeInsets.zero,
+                                ),
+                              );
+                            }),
+                            if (extra > 0)
+                              Tooltip(
+                                message: mems.skip(2).map((m) {
+                                  final map = Map<String, dynamic>.from(m as Map);
+                                  return '${map['org_name']} (${map['role_code']})';
+                                }).join('\n'),
+                                child: Chip(
+                                  label: Text('+$extra', style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700)),
+                                  visualDensity: VisualDensity.compact,
+                                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                  padding: EdgeInsets.zero,
+                                ),
+                              ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                  CommonGridColumn(
+                    label: 'SSO Sessions',
+                    width: 110,
+                    cellBuilder: (u) => Text('${u['active_sessions'] ?? 0} active', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
+                  ),
+                  CommonGridColumn(
+                    label: 'Actions',
+                    width: 140,
+                    cellBuilder: (u) => TextButton.icon(
+                      onPressed: () => _revokeUserSessions(u),
+                      icon: const Icon(Icons.logout_rounded, size: 15, color: Color(0xFFEF4444)),
+                      label: const Text('Revoke', style: TextStyle(color: Color(0xFFEF4444), fontSize: 12)),
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else if (_tabIndex == 2)
+            PlatformSectionCard(
+              title: 'Live Organization / Domain Context & Claim Simulator',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 12,
+                    children: [
+                      SizedBox(
+                        width: 280,
+                        child: TextField(
+                          controller: _simDomainCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'Custom Domain / Host (optional)',
+                            hintText: 'e.g. partners.example.com',
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 280,
+                        child: TextField(
+                          controller: _simEmailCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'User Email (optional)',
+                            hintText: 'e.g. owner@shamiit.com',
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 220,
+                        child: AppSearchableDropdown<String>(
+                          value: _simAppCode,
+                          label: 'App Code',
+                          items: const ['master', 'edushamiit_partners', 'edushamiit_admin', 'shamiit_payment_bridge', 'shamiit_sms_gateway'],
+                          onChanged: (v) { if (v != null) setState(() => _simAppCode = v); },
+                        ),
+                      ),
+                      FilledButton.icon(
+                        onPressed: _simulating ? null : _runContextSimulation,
+                        icon: const Icon(Icons.play_arrow_rounded),
+                        label: Text(_simulating ? 'Resolving...' : 'Simulate Context'),
+                      ),
+                    ],
+                  ),
+                  if (_simResult != null) ...[
+                    const SizedBox(height: 16),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: Theme.of(context).brightness == Brightness.dark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: Theme.of(context).dividerColor),
+                      ),
+                      child: SelectableText(
+                        const JsonEncoder.withIndent('  ').convert(_simResult),
+                        style: GoogleFonts.jetBrainsMono(fontSize: 12),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            )
+          else
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                PlatformSectionCard(
+                  title: 'Registered Ecosystem Applications (${_clients.length})',
+                  child: Wrap(
+                    spacing: 12,
+                    runSpacing: 12,
+                    children: _clients.map((c) => Chip(
+                      avatar: const Icon(Icons.apps_rounded, size: 16),
+                      label: Text('${c['name']} (${c['client_code']}) • ${c['app_type']}'),
+                    )).toList(),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                SizedBox(
+                  height: 440,
+                  child: CommonGrid<Map<String, dynamic>>(
+                    title: 'Signed Webhook Outbox (${_outbox.length})',
+                    items: _outbox,
+                    itemKey: (w) => '${w['id']}',
+                    mobileCardBuilder: (_, w) => ListTile(
+                      title: Text('${w['event_type']}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                      subtitle: Text('${w['status']} (${w['attempts']}/${w['max_attempts']}) • ${w['target_url']}'),
+                      trailing: IconButton(icon: const Icon(Icons.replay_rounded), onPressed: () => _replayWebhook('${w['id']}')),
+                    ),
+                    onRefresh: _load,
+                    searchMatcher: (w) => '${w['event_type']} ${w['target_url']} ${w['org_name']} ${w['status']}',
+                    filters: [
+                      CommonGridFilter<Map<String, dynamic>>(
+                        label: 'Status',
+                        options: whStatuses.isNotEmpty ? whStatuses : const ['PENDING', 'DELIVERED', 'RETRYING', 'DEAD_LETTER'],
+                        filterFn: (w, opt) => '${w['status']}'.toUpperCase() == opt.toUpperCase(),
+                      ),
+                    ],
+                    columns: [
+                      CommonGridColumn(
+                        label: 'Event & Target',
+                        width: 280,
+                        cellBuilder: (w) => Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text('${w['event_type']}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
+                            Text('${w['target_url']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, color: Colors.grey)),
+                          ],
+                        ),
+                      ),
+                      CommonGridColumn(
+                        label: 'Organization',
+                        width: 180,
+                        cellBuilder: (w) => Text('${w['org_name'] ?? w['org_id'] ?? '-'}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
+                      ),
+                      CommonGridColumn(
+                        label: 'Status / Attempts',
+                        width: 160,
+                        cellBuilder: (w) => Text('${w['status']} (${w['attempts']}/${w['max_attempts']})', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: w['status'] == 'DELIVERED' ? const Color(0xFF10B981) : const Color(0xFFF59E0B))),
+                      ),
+                      CommonGridColumn(
+                        label: 'Action',
+                        width: 120,
+                        cellBuilder: (w) => TextButton.icon(
+                          onPressed: () => _replayWebhook('${w['id']}'),
+                          icon: const Icon(Icons.replay_rounded, size: 16),
+                          label: const Text('Replay'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+}

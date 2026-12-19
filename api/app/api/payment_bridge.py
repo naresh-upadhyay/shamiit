@@ -144,8 +144,12 @@ async def resolve_institute_id(
     if request:
         explicit_institute = (
             explicit_institute
+            or request.headers.get("x-org-id")
+            or request.headers.get("X-Org-ID")
             or request.headers.get("x-institute-id")
             or request.headers.get("X-Institute-ID")
+            or request.headers.get("x-school-id")
+            or request.headers.get("X-School-ID")
         )
         # 1. Check verified Payment Bridge device token / API key credential
         dev_tok = (
@@ -300,12 +304,26 @@ class CustomParserConfig(BaseModel):
 # ============================================================================
 # 1. DEVICE MANAGEMENT ENDPOINTS
 # ============================================================================
+_ALLOWED_BRIDGE_ADMIN_ROLES = (
+    "admin",
+    "super_admin",
+    "platform_owner",
+    "partner_owner",
+    "company_owner",
+    "finance_ops",
+    "director",
+    "principal",
+    "finance",
+    "accountant",
+)
+
+
 @router.post("/devices/register", tags=["Device Management"])
 async def register_device(req: DeviceRegisterRequest, request: Request):
-    """Enrolls an Android device and provisions API keys (requires authenticated admin)."""
+    """Enrolls an Android device and provisions API keys (requires authenticated org admin)."""
     from app.middleware.auth import get_current_user, resolve_institute_id as _auth_resolve_institute_id
     user = await get_current_user(request)
-    if str(user.get("role") or "").lower() not in ("admin", "super_admin", "director", "principal", "finance"):
+    if not (user.get("is_company_owner") or user.get("is_partner_owner") or str(user.get("role") or "").lower() in _ALLOWED_BRIDGE_ADMIN_ROLES):
         raise HTTPException(status_code=403, detail="Admin privileges required to register payment bridge device")
     institute_id = _auth_resolve_institute_id(user, explicit_institute_id=req.institute_id)
 
@@ -459,20 +477,43 @@ async def device_heartbeat(req: DeviceHeartbeatRequest, request: Request):
     return {"success": True, "status": "HEARTBEAT_ACK"}
 
 
+@router.get("/org-info", tags=["Institute Info"])
 @router.get("/institute-info", tags=["Institute Info"])
 async def get_payment_bridge_institute_info(
     request: Request,
     institute_id: Optional[str] = Query(None),
+    org_id: Optional[str] = Query(None),
 ):
-    """Retrieve authenticated institute identity details."""
-    target_institute_id = await resolve_institute_id(request, x_institute_id=institute_id)
+    """Retrieve authenticated organization identity details."""
+    target_institute_id = await resolve_institute_id(request, x_institute_id=org_id or institute_id)
     rows = await exec_sql(
-        "SELECT id, name FROM public.institutes WHERE id = %s::UUID LIMIT 1",
+        """
+        SELECT COALESCE(co.id, s.id) AS id,
+               COALESCE(co.name, s.name) AS name,
+               COALESCE(co.org_type, 'INSTITUTE') AS org_type,
+               COALESCE(co.code, s.institute_code, '') AS code,
+               co.primary_domain
+        FROM (SELECT %s::UUID AS tid) t
+        LEFT JOIN public.central_organizations co ON co.id = t.tid AND co.deleted_at IS NULL
+        LEFT JOIN public.institutes s ON s.id = t.tid
+        WHERE co.id IS NOT NULL OR s.id IS NOT NULL
+        LIMIT 1
+        """,
         (target_institute_id,),
     )
     if not rows:
-        raise HTTPException(status_code=404, detail="Institute not found")
-    return {"success": True, "institute_id": str(rows[0]["id"]), "institute_name": rows[0]["name"]}
+        raise HTTPException(status_code=404, detail="Organization not found")
+    r = rows[0]
+    return {
+        "success": True,
+        "org_id": str(r["id"]),
+        "org_name": r["name"],
+        "org_type": r["org_type"],
+        "org_code": r["code"],
+        "primary_domain": r.get("primary_domain") or "",
+        "institute_id": str(r["id"]),
+        "institute_name": r["name"],
+    }
 
 
 @router.get("/devices/me", tags=["Device Management"])
@@ -486,10 +527,11 @@ async def get_device_me(
     if target_id:
         rows = await exec_sql(
             """
-            SELECT d.*, s.name as institute_name
+            SELECT d.*, COALESCE(co.name, s.name) as institute_name
             FROM public.payment_bridge_devices d
-            JOIN public.institutes s ON s.id = d.institute_id
-            WHERE d.device_id = %s AND d.institute_id = %s::UUID
+            LEFT JOIN public.central_organizations co ON co.id = COALESCE(d.org_id, d.institute_id)
+            LEFT JOIN public.institutes s ON s.id = d.institute_id
+            WHERE d.device_id = %s AND COALESCE(d.org_id, d.institute_id) = %s::UUID
             LIMIT 1
             """,
             (target_id, institute_id),
@@ -499,10 +541,11 @@ async def get_device_me(
 
     dev_rows = await exec_sql(
         """
-        SELECT d.*, s.name as institute_name
+        SELECT d.*, COALESCE(co.name, s.name) as institute_name
         FROM public.payment_bridge_devices d
-        JOIN public.institutes s ON s.id = d.institute_id
-        WHERE d.institute_id = %s::UUID
+        LEFT JOIN public.central_organizations co ON co.id = COALESCE(d.org_id, d.institute_id)
+        LEFT JOIN public.institutes s ON s.id = d.institute_id
+        WHERE COALESCE(d.org_id, d.institute_id) = %s::UUID
         ORDER BY d.last_heartbeat_at DESC NULLS LAST
         LIMIT 1
         """,
@@ -511,12 +554,16 @@ async def get_device_me(
     if dev_rows:
         return serialize_rows(dev_rows)[0]
 
-    s_rows = await exec_sql("SELECT name FROM public.institutes WHERE id = %s::UUID LIMIT 1", (institute_id,))
+    s_rows = await exec_sql(
+        "SELECT COALESCE(co.name, s.name) AS name FROM (SELECT %s::UUID AS tid) t LEFT JOIN public.central_organizations co ON co.id = t.tid LEFT JOIN public.institutes s ON s.id = t.tid WHERE co.id IS NOT NULL OR s.id IS NOT NULL LIMIT 1",
+        (institute_id,),
+    )
     if not s_rows:
-        raise HTTPException(status_code=404, detail="Institute not found")
+        raise HTTPException(status_code=404, detail="Organization not found")
     return {
         "device_id": target_id or "",
         "institute_id": institute_id,
+        "org_id": institute_id,
         "institute_name": s_rows[0]["name"],
         "registered": False,
         "is_online": False,
@@ -528,7 +575,7 @@ async def get_device_me(
 async def get_payment_bridge_user_profile(
     request: Request,
 ):
-    """Returns authenticated user profile information."""
+    """Returns authenticated user profile information across Central Identity & ERP profiles."""
     user = await get_current_user_optional(request)
     if not user or not (user.get("id") or user.get("sub")):
         raise HTTPException(status_code=401, detail="Authentication required")
@@ -538,8 +585,9 @@ async def get_payment_bridge_user_profile(
 
     rows = await exec_sql(
         """
-        SELECT p.full_name, p.email, p.role, p.avatar_url, s.name as institute_name
+        SELECT p.full_name, p.email, p.role, p.avatar_url, COALESCE(co.name, s.name) as institute_name
         FROM public.profiles p
+        LEFT JOIN public.central_organizations co ON co.id = p.institute_id
         LEFT JOIN public.institutes s ON s.id = p.institute_id
         WHERE p.id::text = %s OR p.user_id::text = %s
         LIMIT 1
@@ -549,23 +597,43 @@ async def get_payment_bridge_user_profile(
     if not rows and email:
         rows = await exec_sql(
             """
-            SELECT p.full_name, p.email, p.role, p.avatar_url, s.name as institute_name
+            SELECT p.full_name, p.email, p.role, p.avatar_url, COALESCE(co.name, s.name) as institute_name
             FROM public.profiles p
+            LEFT JOIN public.central_organizations co ON co.id = p.institute_id
             LEFT JOIN public.institutes s ON s.id = p.institute_id
-            WHERE p.email = %s
+            WHERE LOWER(p.email) = LOWER(%s)
+            LIMIT 1
+            """,
+            (email,),
+        )
+    if not rows and email:
+        rows = await exec_sql(
+            """
+            SELECT ci.full_name, ci.email, m.role_code AS role, ci.avatar_url, o.name AS institute_name
+            FROM public.central_identities ci
+            LEFT JOIN public.central_identity_memberships m ON m.identity_id = ci.id
+            LEFT JOIN public.central_organizations o ON o.id = m.org_id
+            WHERE LOWER(ci.email) = LOWER(%s) AND ci.deleted_at IS NULL
+            ORDER BY m.is_primary DESC NULLS LAST
             LIMIT 1
             """,
             (email,),
         )
     if not rows:
-        raise HTTPException(status_code=404, detail="User profile not found")
+        return {
+            "name": user.get("full_name") or (email.split("@")[0] if email else "User"),
+            "email": email or "",
+            "role": user.get("role") or "user",
+            "institution": user.get("org_name") or "Shami Innovation & Technologies LLP",
+            "photo_url": "",
+        }
 
     r = rows[0]
     return {
-        "name": r.get("full_name") or "",
+        "name": r.get("full_name") or user.get("full_name") or "",
         "email": r.get("email") or email or "",
-        "role": r.get("role") or "user",
-        "institution": r.get("institute_name") or "",
+        "role": r.get("role") or user.get("role") or "user",
+        "institution": r.get("institute_name") or user.get("org_name") or "",
         "photo_url": r.get("avatar_url") or "",
     }
 
@@ -580,10 +648,10 @@ async def test_device_active(device_id: str, request: Request):
                status, is_online, battery_level, listener_service_running,
                notification_access_granted, last_heartbeat_at, last_sync_at
         FROM public.payment_bridge_devices
-        WHERE device_id = %s
+        WHERE device_id = %s AND institute_id = %s::uuid
         LIMIT 1
         """,
-        (device_id.strip(),),
+        (device_id.strip(), institute_id),
     )
     if not rows:
         return {
@@ -672,7 +740,7 @@ async def get_device_status(request: Request):
 async def rotate_device_credentials(request: Request, device_id: str = Query(...)):
     from app.middleware.auth import get_current_user, resolve_institute_id as _auth_resolve_institute_id
     user = await get_current_user(request)
-    if str(user.get("role") or "").lower() not in ("admin", "super_admin", "director", "principal", "finance"):
+    if not (user.get("is_company_owner") or user.get("is_partner_owner") or str(user.get("role") or "").lower() in _ALLOWED_BRIDGE_ADMIN_ROLES):
         raise HTTPException(status_code=403, detail="Admin privileges required")
     institute_id = _auth_resolve_institute_id(user)
     devs = await exec_sql(
@@ -716,7 +784,7 @@ async def rotate_device_credentials(request: Request, device_id: str = Query(...
 async def revoke_device(request: Request, device_id: str = Query(...)):
     from app.middleware.auth import get_current_user, resolve_institute_id as _auth_resolve_institute_id
     user = await get_current_user(request)
-    if str(user.get("role") or "").lower() not in ("admin", "super_admin", "director", "principal", "finance"):
+    if not (user.get("is_company_owner") or user.get("is_partner_owner") or str(user.get("role") or "").lower() in _ALLOWED_BRIDGE_ADMIN_ROLES):
         raise HTTPException(status_code=403, detail="Admin privileges required")
     institute_id = _auth_resolve_institute_id(user)
     await exec_sql(
@@ -794,9 +862,10 @@ async def process_notification_matching(
             )
             st_rows = await exec_sql(
                 """
-                SELECT p.full_name, inv.invoice_number
+                SELECT COALESCE(pi.payer_name, p.full_name, 'Payer') AS full_name,
+                       COALESCE(pi.entity_id, inv.invoice_number) AS invoice_number
                 FROM public.payment_intents pi
-                JOIN public.profiles p ON p.id = pi.student_id
+                LEFT JOIN public.profiles p ON p.id = pi.student_id
                 LEFT JOIN public.student_fee_invoices inv ON inv.id = pi.invoice_id
                 WHERE pi.id = %s
                 """,
@@ -830,11 +899,13 @@ async def process_notification_matching(
     amount_intents = await exec_sql(
         """
         SELECT pi.id, pi.student_id, pi.invoice_id, pi.total_amount_paise, pi.base_amount_paise,
-               pi.unique_paise, p.full_name as student_name, inv.invoice_number
+               pi.unique_paise,
+               COALESCE(pi.payer_name, p.full_name, 'Payer') AS student_name,
+               COALESCE(pi.entity_id, inv.invoice_number) AS invoice_number
         FROM public.payment_intents pi
-        JOIN public.profiles p ON p.id = pi.student_id
+        LEFT JOIN public.profiles p ON p.id = pi.student_id
         LEFT JOIN public.student_fee_invoices inv ON inv.id = pi.invoice_id
-        WHERE pi.institute_id = %s
+        WHERE COALESCE(pi.org_id, pi.institute_id) = %s
           AND pi.total_amount_paise = %s
           AND pi.status IN ('PENDING', 'AWAITING_VERIFICATION')
           AND (pi.grace_expires_at IS NULL OR pi.grace_expires_at >= (NOW() - INTERVAL '5 minutes'))
@@ -975,7 +1046,8 @@ async def associate_candidate(
         UPDATE public.payment_intents
         SET status = 'VERIFYING', updated_at = NOW()
         WHERE id = %s AND status != 'VERIFIED_SUCCESS'
-        RETURNING id, student_id, invoice_id, base_amount_paise, unique_paise, intent_reference, receipt_number
+        RETURNING id, student_id, invoice_id, base_amount_paise, unique_paise, intent_reference, receipt_number,
+                  org_id, source_app, entity_type, entity_id, payer_name, callback_url
         """,
         (intent_id,),
     )
@@ -985,6 +1057,7 @@ async def associate_candidate(
         return chk[0].get("receipt_number") or "" if chk else ""
 
     intent_details = claimed
+    i_row = intent_details[0]
 
     # 1. Update notification event
     await exec_sql(
@@ -1054,18 +1127,40 @@ async def associate_candidate(
     )
     tx_id = tx_rows[0]["id"] if tx_rows else None
 
-    # 5. Atomic Stored Procedure Settlement: single/multi invoice allocation, excess -> Student Wallet,
-    #    payment receipt creation/promotion, intent VERIFIED_SUCCESS, and audit logging.
+    # 5. Settle intent: run local invoice settlement SP only when invoice exists locally;
+    #    always finalize intent row on Master and push HMAC webhook to originating app/service.
     paid_decimal = Decimal(amount_paise) / Decimal(100)
-    sp_rows = await exec_sql(
-        """
-        SELECT public.fn_settle_payment_intent_from_bridge(
-            %s::UUID, %s::UUID, %s::BIGINT, %s, %s, %s, 'SHAMIIT Payment Bridge'
-        ) AS result;
-        """,
-        (institute_id, intent_id, amount_paise, utr_val, receipt_num, source_app),
-    )
-    sp_res = (sp_rows[0].get("result") if sp_rows else None) or {}
+    sp_res: Dict[str, Any] = {}
+    has_local_invoice = False
+    if invoice_id:
+        inv_chk = await exec_sql("SELECT 1 FROM public.student_fee_invoices WHERE id = %s LIMIT 1", (invoice_id,))
+        has_local_invoice = bool(inv_chk)
+
+    if has_local_invoice:
+        sp_rows = await exec_sql(
+            """
+            SELECT public.fn_settle_payment_intent_from_bridge(
+                %s::UUID, %s::UUID, %s::BIGINT, %s, %s, %s, 'SHAMIIT Payment Bridge'
+            ) AS result;
+            """,
+            (institute_id, intent_id, amount_paise, utr_val, receipt_num, source_app),
+        )
+        sp_res = (sp_rows[0].get("result") if sp_rows else None) or {}
+    else:
+        await exec_sql(
+            """
+            UPDATE public.payment_intents
+            SET status = 'VERIFIED_SUCCESS',
+                utr_number = %s,
+                receipt_number = %s,
+                paid_at = NOW(),
+                updated_at = NOW()
+            WHERE id = %s::uuid
+            """,
+            (utr_val, receipt_num, intent_id),
+            fetch=False,
+        )
+
     if sp_res.get("receipt_number"):
         receipt_num = str(sp_res["receipt_number"])
         if tx_id:
@@ -1087,6 +1182,41 @@ async def associate_candidate(
         (institute_id, event_id, intent_id, receipt_num, rule),
         fetch=False,
     )
+
+    # 9. Dispatch signed settlement webhook to EduSHAMIIT or custom callback_url via Central Outbox
+    try:
+        src_app = str(i_row.get("source_app") or "").lower()
+        cb_url = (i_row.get("callback_url") or "").strip() or None
+        if cb_url or src_app in ("edushamiit", "edushamiit_admin", "edushamiit_partners"):
+            from app.services.webhook_outbox import enqueue_webhook_event
+            await enqueue_webhook_event(
+                org_id=str(i_row.get("org_id") or institute_id),
+                target_service="edushamiit_backend",
+                event_type="PAYMENT_INTENT_SETTLED",
+                target_url=cb_url,
+                endpoint_path="/api/internal/payment-bridge/webhook",
+                payload={
+                    "event": "PAYMENT_INTENT_SETTLED",
+                    "org_id": str(i_row.get("org_id") or institute_id),
+                    "institute_id": str(institute_id),
+                    "intent_id": str(intent_id),
+                    "transaction_id": str(tx_id) if tx_id else None,
+                    "notification_event_id": str(event_id),
+                    "invoice_id": str(invoice_id) if invoice_id else None,
+                    "student_id": str(student_id) if student_id else None,
+                    "entity_type": i_row.get("entity_type") or "custom",
+                    "entity_id": i_row.get("entity_id"),
+                    "amount_paise": int(amount_paise),
+                    "utr": utr_val,
+                    "receipt_number": receipt_num,
+                    "source_app": source_app,
+                    "masked_sender": masked_sender,
+                    "rule": rule,
+                    "settled_at": datetime.now(timezone.utc).isoformat(),
+                },
+            )
+    except Exception as wh_err:
+        logger.warning(f"[Webhook] Outbox enqueue error: {wh_err}")
 
     # 9. Real-time push notification via WebSocket (Broadcast to QR modal & Admin portal)
     try:
@@ -2285,7 +2415,7 @@ async def get_settings(request: Request):
             "retry_interval_seconds": 60,
             "duplicate_detection_window_minutes": 5,
             "auto_start_on_boot": True,
-            "server_url": "https://shamiit.com/api/v1/payments",
+            "server_url": "https://shamiit.com/api/v1/payment-bridge",
         }
     return serialize_rows(rows)[0]
 
@@ -2336,7 +2466,7 @@ async def update_settings(req: SettingsUpdateRequest, request: Request):
                 req.retry_interval_seconds or 60,
                 req.duplicate_detection_window_minutes or 5,
                 req.auto_start_on_boot if req.auto_start_on_boot is not None else True,
-                req.server_url or "https://shamiit.com/api/v1/payments",
+                req.server_url or "https://shamiit.com/api/v1/payment-bridge",
             ),
             fetch=False,
         )
@@ -2415,20 +2545,22 @@ async def add_monitored_app(req: MonitoredAppCreate, request: Request):
 
 
 @router.put("/monitored-apps/{app_id}", tags=["Settings"])
-async def toggle_monitored_app(app_id: str, is_enabled: bool = Query(...)):
+async def toggle_monitored_app(app_id: str, request: Request, is_enabled: bool = Query(...)):
+    institute_id = await resolve_institute_id(request)
     await exec_sql(
-        "UPDATE public.payment_bridge_monitored_apps SET is_enabled = %s WHERE id = %s",
-        (is_enabled, app_id),
+        "UPDATE public.payment_bridge_monitored_apps SET is_enabled = %s WHERE id = %s AND institute_id = %s::uuid",
+        (is_enabled, app_id, institute_id),
         fetch=False,
     )
     return {"success": True}
 
 
 @router.delete("/monitored-apps/{app_id}", tags=["Settings"])
-async def delete_monitored_app(app_id: str):
+async def delete_monitored_app(app_id: str, request: Request):
+    institute_id = await resolve_institute_id(request)
     await exec_sql(
-        "DELETE FROM public.payment_bridge_monitored_apps WHERE id = %s",
-        (app_id,),
+        "DELETE FROM public.payment_bridge_monitored_apps WHERE id = %s AND institute_id = %s::uuid",
+        (app_id, institute_id),
         fetch=False,
     )
     return {"success": True}
@@ -2653,12 +2785,13 @@ async def websocket_endpoint(
     resolved_sid = None
     if token:
         try:
-            jwt_secret = settings.SUPABASE_JWT_SECRET or settings.JWT_SECRET
-            claims = jose_jwt.decode(token, jwt_secret, algorithms=["HS256"], options={"verify_aud": False})
-            resolved_sid = claims.get("institute_id")
-            if not resolved_sid and str(claims.get("role") or "").lower() in ("platform_owner", "super_admin", "platform_super_admin"):
-                resolved_sid = institute_id
-        except JWTError:
+            from app.services.central_identity_service import decode_central_token
+            claims = decode_central_token(token)
+            resolved_sid = claims.get("org_id") or claims.get("institute_id")
+            if claims.get("is_company_owner") or str(claims.get("role") or "").lower() in ("platform_owner", "super_admin", "platform_super_admin"):
+                if institute_id:
+                    resolved_sid = institute_id
+        except Exception:
             await websocket.close(code=1008)
             return
     elif device_token:

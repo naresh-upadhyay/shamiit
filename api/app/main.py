@@ -21,6 +21,8 @@ from fastapi.responses import JSONResponse
 from app.config import settings
 from app.routers import (
     auth as master_auth,
+    communication_payment_hub,
+    identity as central_identity,
     leaderboard_hr,
     operations,
     partners,
@@ -135,6 +137,12 @@ async def lifespan(app: FastAPI):
             await start_contact_sla_worker()
         except Exception as e:
             print(f"[ContactSLA] Startup skipped: {e}", flush=True)
+
+        try:
+            from app.services.webhook_outbox import start_webhook_outbox_worker
+            await start_webhook_outbox_worker()
+        except Exception as e:
+            print(f"[WebhookOutbox] Startup skipped: {e}", flush=True)
 
     yield
     reset_pool()
@@ -369,7 +377,9 @@ app.add_middleware(
 app.add_middleware(DynamicCustomDomainCorsMiddleware)
 
 
-# 1. Master Control Plane Core Routers
+# 1. Master Control Plane & Central Identity / Payment / SMS Hubs
+app.include_router(central_identity.router)
+app.include_router(communication_payment_hub.router)
 app.include_router(master_auth.router)
 app.include_router(partners.router)
 app.include_router(master_profile.router)

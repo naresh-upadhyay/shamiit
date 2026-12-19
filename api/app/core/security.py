@@ -37,12 +37,8 @@ def create_access_token(
 
 
 def decode_token(token: str) -> Dict[str, Any]:
-    try:
-        return jwt.decode(
-            token, settings.JWT_SECRET, algorithms=[settings.JWT_ALGORITHM]
-        )
-    except JWTError as e:
-        raise HTTPException(status_code=401, detail=f"Invalid or expired token: {e}")
+    from app.services.central_identity_service import decode_central_token
+    return decode_central_token(token)
 
 
 def verify_totp(secret: str, code: str, window: int = 1, step: int = 30) -> bool:

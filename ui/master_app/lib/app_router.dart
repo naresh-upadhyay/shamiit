@@ -17,6 +17,9 @@ import 'package:master_shamiit_com/platform/screens/platform_login_screen.dart';
 import 'package:master_shamiit_com/platform/screens/platform_subscriptions_screen.dart';
 import 'package:master_shamiit_com/platform/screens/platform_support_sessions_screen.dart';
 import 'package:master_shamiit_com/platform/screens/platform_tickets_screen.dart';
+import 'package:master_shamiit_com/platform/screens/platform_identity_hub_screen.dart';
+import 'package:master_shamiit_com/platform/screens/platform_payment_bridge_screen.dart';
+import 'package:master_shamiit_com/platform/screens/platform_sms_gateway_screen.dart';
 import 'package:master_shamiit_com/admin/tickets/contact_queries_screen.dart';
 import 'package:master_shamiit_com/admin/tickets/live_chat_screen.dart';
 import 'package:master_shamiit_com/admin/recruit/hr_overview_screen.dart';
@@ -634,6 +637,19 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           ),
           GoRoute(path: '/platform/documents', pageBuilder: (_, __) => const NoTransitionPage(child: DocumentsScreen())),
           GoRoute(path: '/platform/vault', pageBuilder: (_, __) => const NoTransitionPage(child: VaultSecretsScreen())),
+          GoRoute(path: '/platform/identity', pageBuilder: (context, state) => const NoTransitionPage(child: PlatformIdentityHubScreen())),
+          GoRoute(
+            path: '/platform/payment-bridge',
+            pageBuilder: (context, state) => NoTransitionPage(
+              child: PlatformPaymentBridgeScreen(preselectedOrgId: state.uri.queryParameters['org_id']),
+            ),
+          ),
+          GoRoute(
+            path: '/platform/sms-gateway',
+            pageBuilder: (context, state) => NoTransitionPage(
+              child: PlatformSmsGatewayScreen(preselectedOrgId: state.uri.queryParameters['org_id']),
+            ),
+          ),
           GoRoute(path: '/platform/calendar', pageBuilder: (_, __) => const NoTransitionPage(child: UniversalCalendarScreen())),
           GoRoute(path: '/platform/announcements', pageBuilder: (_, __) => const NoTransitionPage(child: AnnouncementsScreen())),
           GoRoute(
