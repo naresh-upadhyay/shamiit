@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'package:shamiit_core/widgets/platform_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:shamiit_core/services/api_service.dart';
 import 'package:shamiit_core/theme/responsive_dialog_padding.dart';
@@ -87,21 +88,12 @@ class _PolicyAcknowledgementDialogState
 
   Future<void> _submitSignOff() async {
     if (!_hasAgreed) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-            content: Text(
-                'Please check the confirmation box to agree to the policy.'),
-            backgroundColor: Colors.red),
-      );
+      showPlatformToast(context, 'Please check the confirmation box to agree to the policy.', isError: true);
       return;
     }
 
     if (_signatureController.text.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-            content: Text('Digital signature / full name is required.'),
-            backgroundColor: Colors.red),
-      );
+      showPlatformToast(context, 'Digital signature / full name is required.', isError: true);
       return;
     }
 
@@ -118,11 +110,7 @@ class _PolicyAcknowledgementDialogState
         widget.onAcknowledged();
         if (mounted) {
           Navigator.pop(context);
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-                content: Text('Policy acknowledged and signed successfully!'),
-                backgroundColor: Colors.green),
-          );
+          showPlatformToast(context, 'Policy acknowledged and signed successfully!');
         }
       } else {
         throw Exception(res['message'] ?? 'Submission failed');

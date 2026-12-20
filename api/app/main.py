@@ -145,7 +145,16 @@ async def lifespan(app: FastAPI):
         except Exception as e:
             print(f"[WebhookOutbox] Startup skipped: {e}", flush=True)
 
+        asyncio.create_task(_maintenance_housekeeping_loop())
+
+    _log_flusher_task = None
+    if os.environ.get("TESTING") != "1":
+        _log_flusher_task = asyncio.create_task(_api_log_flusher_loop())
+
     yield
+    if _log_flusher_task is not None:
+        _log_flusher_task.cancel()
+    await _flush_api_log_batch(drain=True)
     reset_pool()
     print("SHAMIIT Master Control Plane API shutting down.", flush=True)
 
@@ -159,38 +168,96 @@ app = FastAPI(
 
 _SUPABASE_LOGGING_DISABLED_UNTIL = 0.0
 _MAINT_CACHE = {"ts": 0.0, "global": False, "institutes": set()}
+_API_LOG_QUEUE: asyncio.Queue = asyncio.Queue(maxsize=2000)
 
 
 def invalidate_maintenance_cache():
     _MAINT_CACHE["ts"] = 0.0
 
 
-async def log_api_request_to_db(
-    path: str, method: str, status_code: int, response_time_ms: float, ip_address: str, user_id: str = None
-):
-    if os.environ.get("TESTING") == "1":
-        return
+async def _flush_api_log_batch(drain: bool = False) -> None:
     global _SUPABASE_LOGGING_DISABLED_UNTIL
-    if time.time() < _SUPABASE_LOGGING_DISABLED_UNTIL:
+    if os.environ.get("TESTING") == "1" or time.time() < _SUPABASE_LOGGING_DISABLED_UNTIL:
+        while drain and not _API_LOG_QUEUE.empty():
+            try:
+                _API_LOG_QUEUE.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+        return
+
+    batch = []
+    limit = 2000 if drain else 100
+    while len(batch) < limit:
+        try:
+            batch.append(_API_LOG_QUEUE.get_nowait())
+        except asyncio.QueueEmpty:
+            break
+    if not batch:
         return
     try:
-        from app.services.db_pool import exec_sql
-        await exec_sql(
+        from app.services.db_pool import exec_many
+        await exec_many(
             """
             INSERT INTO public.api_request_logs (path, method, status_code, response_time_ms, ip_address, user_id)
             VALUES (%s, %s, %s, %s, %s, %s::uuid);
             """,
-            (path[:255], method[:12], status_code, round(response_time_ms, 2), ip_address[:64], user_id),
-            fetch=False,
+            batch,
         )
     except Exception:
         _SUPABASE_LOGGING_DISABLED_UNTIL = time.time() + 120
 
 
+async def _api_log_flusher_loop() -> None:
+    while True:
+        try:
+            await asyncio.sleep(2.0)
+            await _flush_api_log_batch(drain=False)
+        except asyncio.CancelledError:
+            break
+        except Exception:
+            await asyncio.sleep(5.0)
+
+
+async def _maintenance_housekeeping_loop() -> None:
+    """Prune expired request logs and orphaned public enquiry uploads once per hour."""
+    while True:
+        try:
+            await asyncio.sleep(3600)
+            from app.services.db_pool import call_sp
+            await call_sp("fn_prune_api_request_logs", "%s::INT", (30,))
+        except asyncio.CancelledError:
+            break
+        except Exception:
+            pass
+        try:
+            from app.routers.website_cms import cleanup_orphaned_project_uploads
+            await cleanup_orphaned_project_uploads(max_age_hours=24)
+        except asyncio.CancelledError:
+            break
+        except Exception:
+            pass
+
+
+async def log_api_request_to_db(
+    path: str, method: str, status_code: int, response_time_ms: float, ip_address: str, user_id: str = None
+):
+    if os.environ.get("TESTING") == "1" or time.time() < _SUPABASE_LOGGING_DISABLED_UNTIL:
+        return
+    item = (path[:255], method[:12], status_code, round(response_time_ms, 2), ip_address[:64], user_id)
+    try:
+        _API_LOG_QUEUE.put_nowait(item)
+    except asyncio.QueueFull:
+        pass
+
+
 @app.middleware("http")
 async def api_gateway_logging_middleware(request: Request, call_next):
     path = request.url.path
-    if not path.startswith("/api/") or "gateway" in path:
+    if (
+        not path.startswith("/api/")
+        or path.startswith("/api/platform/api-gateway")
+        or path.startswith("/api/platform/apis/logs")
+    ):
         return await call_next(request)
 
     start_time = time.time()
@@ -217,9 +284,7 @@ async def api_gateway_logging_middleware(request: Request, call_next):
                         user_id = str(sub)
             except Exception:
                 pass
-            asyncio.create_task(
-                log_api_request_to_db(path, request.method, status_code, elapsed_ms, ip_address, user_id)
-            )
+            await log_api_request_to_db(path, request.method, status_code, elapsed_ms, ip_address, user_id)
 
 
 @app.middleware("http")
@@ -334,7 +399,14 @@ async def rate_limit_middleware(request: Request, call_next):
         try:
             from app.middleware.rate_limit import rate_limit_api
             client_ip = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip() or (request.client.host if request.client else "127.0.0.1")
-            if path.startswith("/api/auth/") or path.startswith("/api/platform/auth/"):
+            if (
+                path.startswith("/api/auth/")
+                or path.startswith("/api/platform/auth/")
+                or path.startswith("/api/identity/login")
+                or path.startswith("/api/identity/otp/")
+                or path.startswith("/api/v1/identity/login")
+                or path.startswith("/api/v1/identity/otp/")
+            ):
                 await rate_limit_api(f"auth:{client_ip}", limit=30, window=60)
             else:
                 await rate_limit_api(f"api:{client_ip}", limit=240, window=60)

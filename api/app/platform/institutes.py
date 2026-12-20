@@ -8,6 +8,7 @@ activate / reactivate, bulk status transitions, CSV export, and institute user o
 
 from __future__ import annotations
 
+from app.utils.csv_safety import SafeCsvDictWriter, SafeCsvWriter
 import csv
 import hashlib
 import io
@@ -433,7 +434,7 @@ async def export_platform_institutes(
     )
     items = (data or {}).get("items") or []
     buf = io.StringIO()
-    w = csv.writer(buf)
+    w = SafeCsvWriter(buf)
     w.writerow(["Partner ID", "Partner Code", "Organization", "Region", "Status", "Plan", "Institutes Managed", "Max Institutes Quota", "Students Managed", "Monthly Base Fee", "Owner Email", "Primary Domain", "Created At"])
     for s in items:
         w.writerow([

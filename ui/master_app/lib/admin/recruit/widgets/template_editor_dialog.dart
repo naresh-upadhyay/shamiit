@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'package:shamiit_core/widgets/platform_widgets.dart';
 import 'package:shamiit_core/widgets/dropdowns/dropdowns.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -287,11 +288,7 @@ class _TemplateEditorDialogState extends State<TemplateEditorDialog>
   Future<void> _saveTemplate() async {
     final name = _nameController.text.trim();
     if (name.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-            content: Text('Please enter a Template Name'),
-            backgroundColor: Colors.red),
-      );
+      showPlatformToast(context, 'Please enter a Template Name', isError: true);
       return;
     }
 
@@ -300,11 +297,7 @@ class _TemplateEditorDialogState extends State<TemplateEditorDialog>
         : _codeController.text.trim();
     final content = _contentController.text.trim();
     if (content.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-            content: Text('Template content cannot be empty'),
-            backgroundColor: Colors.red),
-      );
+      showPlatformToast(context, 'Template content cannot be empty', isError: true);
       return;
     }
 
@@ -364,9 +357,7 @@ class _TemplateEditorDialogState extends State<TemplateEditorDialog>
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red),
-        );
+        showPlatformToast(context, 'Error: $e', isError: true);
       }
     } finally {
       if (mounted) setState(() => _isSaving = false);
@@ -419,9 +410,7 @@ class _TemplateEditorDialogState extends State<TemplateEditorDialog>
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red),
-        );
+        showPlatformToast(context, 'Error: $e', isError: true);
       }
     }
   }

@@ -1,6 +1,7 @@
 import 'dart:math' as math;
+import 'package:shamiit_core/widgets/platform_widgets.dart';
 import 'package:shamiit_core/widgets/dropdowns/dropdowns.dart';
-import 'package:shamiit_core/widgets/pagination/app_pagination_bar.dart';
+import 'package:shamiit_core/widgets/common_grid.dart';
 import 'package:flutter/material.dart';
 import 'package:master_shamiit_com/admin/widgets/hr_management_tab_header.dart';
 import 'package:shamiit_core/services/api_service.dart';
@@ -35,7 +36,6 @@ class _HRTrainingScreenState extends State<HRTrainingScreen> {
   int _currentPage = 1;
   int _pageSize = 5;
   int _totalPrograms = 28;
-  int _totalPages = 6;
   String _sortBy = 'created_at';
   bool _sortAsc = false;
   int? _sortColumnIndex;
@@ -389,7 +389,6 @@ class _HRTrainingScreenState extends State<HRTrainingScreen> {
         setState(() {
           _programs = res['data'] ?? [];
           _totalPrograms = res['total'] ?? _programs.length;
-          _totalPages = res['total_pages'] ?? 1;
           _tabCounts = res['tab_counts'] ?? {};
         });
       }
@@ -781,11 +780,7 @@ class _HRTrainingScreenState extends State<HRTrainingScreen> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text('Error updating status: $e'),
-              backgroundColor: Colors.red),
-        );
+        showPlatformToast(context, 'Error updating status: $e', isError: true);
       }
     }
   }
@@ -873,11 +868,7 @@ class _HRTrainingScreenState extends State<HRTrainingScreen> {
                 }
               } catch (e) {
                 if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                        content: Text('Error deleting program: $e'),
-                        backgroundColor: Colors.red),
-                  );
+                  showPlatformToast(context, 'Error deleting program: $e', isError: true);
                 }
               }
             },
@@ -2066,427 +2057,30 @@ class _HRTrainingScreenState extends State<HRTrainingScreen> {
           const SizedBox(height: 12),
           const Divider(height: 1),
 
-          // Primary Table (Flexible & responsive for all screen sizes)
-          LayoutBuilder(
-            builder: (ctx, tableConstraints) {
-              final availableWidth = tableConstraints.maxWidth;
-              const minTableWidth = 860.0;
-              final tableWidth = availableWidth > minTableWidth
-                  ? availableWidth
-                  : minTableWidth;
-
-              // Fixed column widths:
-              const typeWidth = 75.0;
-              const durationWidth = 80.0;
-              const participantsWidth = 85.0;
-              const statusWidth = 100.0;
-              const actionsWidth = 92.0;
-              const colSpacing = 16.0;
-              const horizMargin = 12.0;
-
-              // Total non-flexible width (5 fixed columns + 2 margins + 6 column spacings)
-              const fixedWidth = typeWidth +
-                  durationWidth +
-                  participantsWidth +
-                  statusWidth +
-                  actionsWidth +
-                  (horizMargin * 2) +
-                  (colSpacing * 6);
-              final flexWidth = tableWidth - fixedWidth;
-
-              // Proportional distribution between Course Name (60%) and Department (40%)
-              final courseNameWidth = (flexWidth * 0.60).clamp(240.0, 1000.0);
-              final deptWidth =
-                  (flexWidth - courseNameWidth).clamp(120.0, 600.0);
-
-              return SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(minWidth: tableWidth),
-                  child: DataTable(
-                    showCheckboxColumn: false,
-                    columnSpacing: colSpacing,
-                    horizontalMargin: horizMargin,
-                    headingRowHeight: 40,
-                    dataRowMinHeight: 52,
-                    dataRowMaxHeight: 60,
-                    sortColumnIndex: _sortColumnIndex,
-                    sortAscending: _sortAsc,
-                    columns: [
-                      DataColumn(
-                        label: SizedBox(
-                            width: courseNameWidth,
-                            child: const Text('Course Name',
-                                style: TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 12))),
-                        onSort: (idx, asc) {
-                          setState(() {
-                            _sortColumnIndex = idx;
-                            _sortBy = 'title';
-                            _sortAsc = asc;
-                            _currentPage = 1;
-                          });
-                          _fetchPrograms();
-                        },
-                      ),
-                      DataColumn(
-                        label: const SizedBox(
-                            width: typeWidth,
-                            child: Text('Type',
-                                style: TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 12))),
-                        onSort: (idx, asc) {
-                          setState(() {
-                            _sortColumnIndex = idx;
-                            _sortBy = 'mode';
-                            _sortAsc = asc;
-                            _currentPage = 1;
-                          });
-                          _fetchPrograms();
-                        },
-                      ),
-                      DataColumn(
-                        label: SizedBox(
-                            width: deptWidth,
-                            child: const Text('Department',
-                                style: TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 12))),
-                        onSort: (idx, asc) {
-                          setState(() {
-                            _sortColumnIndex = idx;
-                            _sortBy = 'target_audience';
-                            _sortAsc = asc;
-                            _currentPage = 1;
-                          });
-                          _fetchPrograms();
-                        },
-                      ),
-                      DataColumn(
-                        label: const SizedBox(
-                            width: durationWidth,
-                            child: Text('Duration',
-                                style: TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 12))),
-                        onSort: (idx, asc) {
-                          setState(() {
-                            _sortColumnIndex = idx;
-                            _sortBy = 'duration_hours';
-                            _sortAsc = asc;
-                            _currentPage = 1;
-                          });
-                          _fetchPrograms();
-                        },
-                      ),
-                      DataColumn(
-                        label: const SizedBox(
-                            width: participantsWidth,
-                            child: Text('Participants',
-                                style: TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 12))),
-                        onSort: (idx, asc) {
-                          setState(() {
-                            _sortColumnIndex = idx;
-                            _sortBy = 'enrolled_count';
-                            _sortAsc = asc;
-                            _currentPage = 1;
-                          });
-                          _fetchPrograms();
-                        },
-                      ),
-                      DataColumn(
-                        label: const SizedBox(
-                            width: statusWidth,
-                            child: Text('Status',
-                                style: TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 12))),
-                        onSort: (idx, asc) {
-                          setState(() {
-                            _sortColumnIndex = idx;
-                            _sortBy = 'status';
-                            _sortAsc = asc;
-                            _currentPage = 1;
-                          });
-                          _fetchPrograms();
-                        },
-                      ),
-                      const DataColumn(
-                          label: SizedBox(
-                              width: actionsWidth,
-                              child: Text('Actions',
-                                  style: TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 12)))),
-                    ],
-                    rows: _programs.map((p) {
-                      final id = p['id'].toString();
-                      final title = p['title'] ?? 'Course';
-                      final code = p['program_code'] ?? 'TRN';
-                      final type = p['mode'] ?? 'Online';
-                      final dept = p['target_audience'] ?? 'Administration';
-                      final duration = p['duration_display'] ?? '2 Hours';
-                      final enrolled = p['enrolled_count'] ?? 0;
-                      final stat =
-                          (p['status'] ?? 'COMPLETED').toString().toUpperCase();
-
-                      Color badgeColor = const Color(0xFF10B981);
-                      Color badgeBg =
-                          const Color(0xFF10B981).withValues(alpha: 0.1);
-                      if (stat == 'IN_PROGRESS') {
-                        badgeColor = const Color(0xFF0284C7);
-                        badgeBg =
-                            const Color(0xFF0284C7).withValues(alpha: 0.1);
-                      } else if (stat == 'SCHEDULED') {
-                        badgeColor = const Color(0xFF7C3AED);
-                        badgeBg =
-                            const Color(0xFF7C3AED).withValues(alpha: 0.1);
-                      } else if (stat == 'UPCOMING') {
-                        badgeColor = const Color(0xFFF59E0B);
-                        badgeBg =
-                            const Color(0xFFF59E0B).withValues(alpha: 0.1);
-                      }
-
-                      return DataRow(
-                        cells: [
-                          DataCell(
-                            SizedBox(
-                              width: courseNameWidth,
-                              child: Row(
-                                children: [
-                                  Container(
-                                    padding: const EdgeInsets.all(6),
-                                    decoration: BoxDecoration(
-                                      color: Theme.of(context)
-                                          .colorScheme
-                                          .primary
-                                          .withValues(alpha: 0.1),
-                                      borderRadius: BorderRadius.circular(6),
-                                    ),
-                                    child: Icon(Icons.menu_book_rounded,
-                                        size: 16,
-                                        color: Theme.of(context)
-                                            .colorScheme
-                                            .primary),
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.center,
-                                      children: [
-                                        Text(
-                                          title,
-                                          style: const TextStyle(
-                                              fontWeight: FontWeight.w600,
-                                              fontSize: 13),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                        Text(
-                                          code,
-                                          style: TextStyle(
-                                              fontSize: 11,
-                                              color: Colors.grey.shade600),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                          DataCell(SizedBox(
-                              width: typeWidth,
-                              child: Text(type,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(fontSize: 12)))),
-                          DataCell(SizedBox(
-                              width: deptWidth,
-                              child: Text(dept,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(fontSize: 12)))),
-                          DataCell(SizedBox(
-                              width: durationWidth,
-                              child: Text(duration,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(fontSize: 12)))),
-                          DataCell(SizedBox(
-                              width: participantsWidth,
-                              child: Text('$enrolled',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                      fontWeight: FontWeight.w600,
-                                      fontSize: 12)))),
-                          DataCell(
-                            SizedBox(
-                              width: statusWidth,
-                              child: Align(
-                                alignment: Alignment.centerLeft,
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 8, vertical: 3),
-                                  decoration: BoxDecoration(
-                                    color: badgeBg,
-                                    borderRadius: BorderRadius.circular(12),
-                                    border: Border.all(
-                                        color:
-                                            badgeColor.withValues(alpha: 0.3)),
-                                  ),
-                                  child: Text(
-                                    stat.replaceAll('_', ' '),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                        color: badgeColor,
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 11),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                          DataCell(
-                            SizedBox(
-                              width: actionsWidth,
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  SizedBox(
-                                    width: 36,
-                                    height: 36,
-                                    child: IconButton(
-                                      padding: EdgeInsets.zero,
-                                      visualDensity: VisualDensity.compact,
-                                      icon: const Icon(
-                                          Icons.visibility_outlined,
-                                          size: 18),
-                                      tooltip: 'View Training Details',
-                                      onPressed: () => _openTrainingDetail(id),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 4),
-                                  SizedBox(
-                                    width: 36,
-                                    height: 36,
-                                    child: PopupMenuButton<String>(
-                                      padding: EdgeInsets.zero,
-                                      icon:
-                                          const Icon(Icons.more_vert, size: 18),
-                                      onSelected: (val) {
-                                        if (val == 'view') {
-                                          _openTrainingDetail(id);
-                                        } else if (val == 'status') {
-                                          _openStatusChangeDialog(
-                                              id, stat, title);
-                                        } else if (val == 'assign') {
-                                          showDialog(
-                                            context: context,
-                                            builder: (_) =>
-                                                AssignEmployeesDialog(
-                                              programId: id,
-                                              programTitle: title,
-                                              onAssigned: _loadAllData,
-                                            ),
-                                          );
-                                        } else if (val == 'session') {
-                                          showDialog(
-                                            context: context,
-                                            builder: (_) => AddSessionDialog(
-                                              programId: id,
-                                              programTitle: title,
-                                              onSessionAdded: _loadAllData,
-                                            ),
-                                          );
-                                        } else if (val == 'delete') {
-                                          _confirmDeleteProgram(id, title);
-                                        }
-                                      },
-                                      itemBuilder: (_) => const [
-                                        PopupMenuItem(
-                                            value: 'view',
-                                            child: Row(children: [
-                                              Icon(Icons.open_in_new, size: 16),
-                                              SizedBox(width: 8),
-                                              Text('Open Drawer')
-                                            ])),
-                                        PopupMenuItem(
-                                            value: 'status',
-                                            child: Row(children: [
-                                              Icon(
-                                                  Icons
-                                                      .published_with_changes_rounded,
-                                                  size: 16),
-                                              SizedBox(width: 8),
-                                              Text('Change Status')
-                                            ])),
-                                        PopupMenuItem(
-                                            value: 'assign',
-                                            child: Row(children: [
-                                              Icon(Icons.person_add, size: 16),
-                                              SizedBox(width: 8),
-                                              Text('Assign Employees')
-                                            ])),
-                                        PopupMenuItem(
-                                            value: 'session',
-                                            child: Row(children: [
-                                              Icon(Icons.event, size: 16),
-                                              SizedBox(width: 8),
-                                              Text('Add Session')
-                                            ])),
-                                        PopupMenuItem(
-                                            value: 'delete',
-                                            child: Row(children: [
-                                              Icon(Icons.delete_outline,
-                                                  size: 16, color: Colors.red),
-                                              SizedBox(width: 8),
-                                              Text('Delete Program',
-                                                  style: TextStyle(
-                                                      color: Colors.red))
-                                            ])),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ],
-                      );
-                    }).toList(),
-                  ),
-                ),
-              );
+          // Primary Table (CommonGrid)
+          CommonGrid<dynamic>(
+            title: 'Training Programs',
+            items: _programs,
+            loading: _isLoading,
+            disableVerticalScroll: true,
+            searchHint: 'Search courses...',
+            totalItemsOverride: _totalPrograms,
+            currentPageOverride: (_currentPage - 1).clamp(0, 999999),
+            pageSizeOverride: _pageSize,
+            initialSortColumnIndex: _sortColumnIndex,
+            initialSortAscending: _sortAsc,
+            onSortChanged: (idx, sortKey, asc) {
+              if (sortKey == null || sortKey.isEmpty) return;
+              setState(() {
+                _sortColumnIndex = idx;
+                _sortBy = sortKey;
+                _sortAsc = asc;
+                _currentPage = 1;
+              });
+              _fetchPrograms();
             },
-          ),
-
-          // Pagination Footer (Responsive)
-          const SizedBox(height: 12),
-          const Divider(height: 1),
-          const SizedBox(height: 8),
-          AppPaginationBar(
-            currentPage: _currentPage,
-            totalItems: _totalPrograms,
-            pageSize: _pageSize,
-            currentItemCount: _programs.length,
-            pageSizes: const [5, 10, 20, 50, 100],
-            itemLabel: 'programs',
-            showContainer: false,
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            onPageChanged: (page) {
-              setState(() => _currentPage = page);
+            onPageChanged: (p0) {
+              setState(() => _currentPage = p0 + 1);
               _fetchPrograms();
             },
             onPageSizeChanged: (newSize) {
@@ -2498,6 +2092,248 @@ class _HRTrainingScreenState extends State<HRTrainingScreen> {
                 _fetchPrograms();
               }
             },
+            onRowTap: (p) => _openTrainingDetail(p['id'].toString()),
+            columns: [
+              CommonGridColumn<dynamic>(
+                label: 'Course Name',
+                width: 240,
+                sortKey: 'title',
+                cellBuilder: (p) {
+                  final title = p['title'] ?? 'Course';
+                  final code = p['program_code'] ?? 'TRN';
+                  return Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(6),
+                        decoration: BoxDecoration(
+                          color: Theme.of(context)
+                              .colorScheme
+                              .primary
+                              .withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Icon(Icons.menu_book_rounded,
+                            size: 16,
+                            color: Theme.of(context).colorScheme.primary),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Text(title,
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w600, fontSize: 13),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis),
+                            Text(code,
+                                style: TextStyle(
+                                    fontSize: 11, color: Colors.grey.shade600),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis),
+                          ],
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+              CommonGridColumn<dynamic>(
+                label: 'Type',
+                width: 90,
+                sortKey: 'mode',
+                cellBuilder: (p) => Text(p['mode'] ?? 'Online',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12)),
+              ),
+              CommonGridColumn<dynamic>(
+                label: 'Department',
+                width: 140,
+                sortKey: 'target_audience',
+                cellBuilder: (p) => Text(
+                    p['target_audience'] ?? 'Administration',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12)),
+              ),
+              CommonGridColumn<dynamic>(
+                label: 'Duration',
+                width: 95,
+                sortKey: 'duration_hours',
+                cellBuilder: (p) => Text(p['duration_display'] ?? '2 Hours',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12)),
+              ),
+              CommonGridColumn<dynamic>(
+                label: 'Participants',
+                width: 100,
+                sortKey: 'enrolled_count',
+                cellBuilder: (p) => Text('${p['enrolled_count'] ?? 0}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontWeight: FontWeight.w600, fontSize: 12)),
+              ),
+              CommonGridColumn<dynamic>(
+                label: 'Status',
+                width: 115,
+                sortKey: 'status',
+                cellBuilder: (p) {
+                  final stat =
+                      (p['status'] ?? 'COMPLETED').toString().toUpperCase();
+                  Color badgeColor = const Color(0xFF10B981);
+                  Color badgeBg = const Color(0xFF10B981).withValues(alpha: 0.1);
+                  if (stat == 'IN_PROGRESS') {
+                    badgeColor = const Color(0xFF0284C7);
+                    badgeBg = const Color(0xFF0284C7).withValues(alpha: 0.1);
+                  } else if (stat == 'SCHEDULED') {
+                    badgeColor = const Color(0xFF7C3AED);
+                    badgeBg = const Color(0xFF7C3AED).withValues(alpha: 0.1);
+                  } else if (stat == 'UPCOMING') {
+                    badgeColor = const Color(0xFFF59E0B);
+                    badgeBg = const Color(0xFFF59E0B).withValues(alpha: 0.1);
+                  }
+                  return Align(
+                    alignment: Alignment.centerLeft,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: badgeBg,
+                        borderRadius: BorderRadius.circular(12),
+                        border:
+                            Border.all(color: badgeColor.withValues(alpha: 0.3)),
+                      ),
+                      child: Text(
+                        stat.replaceAll('_', ' '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            color: badgeColor,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 11),
+                      ),
+                    ),
+                  );
+                },
+              ),
+              CommonGridColumn<dynamic>(
+                label: 'Actions',
+                width: 96,
+                cellBuilder: (p) {
+                  final id = p['id'].toString();
+                  final title = p['title'] ?? 'Course';
+                  final stat =
+                      (p['status'] ?? 'COMPLETED').toString().toUpperCase();
+                  return Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SizedBox(
+                        width: 36,
+                        height: 36,
+                        child: IconButton(
+                          padding: EdgeInsets.zero,
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(Icons.visibility_outlined, size: 18),
+                          tooltip: 'View Training Details',
+                          onPressed: () => _openTrainingDetail(id),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      SizedBox(
+                        width: 36,
+                        height: 36,
+                        child: PopupMenuButton<String>(
+                          padding: EdgeInsets.zero,
+                          icon: const Icon(Icons.more_vert, size: 18),
+                          onSelected: (val) {
+                            if (val == 'view') {
+                              _openTrainingDetail(id);
+                            } else if (val == 'status') {
+                              _openStatusChangeDialog(id, stat, title);
+                            } else if (val == 'assign') {
+                              showDialog(
+                                context: context,
+                                builder: (_) => AssignEmployeesDialog(
+                                  programId: id,
+                                  programTitle: title,
+                                  onAssigned: _loadAllData,
+                                ),
+                              );
+                            } else if (val == 'session') {
+                              showDialog(
+                                context: context,
+                                builder: (_) => AddSessionDialog(
+                                  programId: id,
+                                  programTitle: title,
+                                  onSessionAdded: _loadAllData,
+                                ),
+                              );
+                            } else if (val == 'delete') {
+                              _confirmDeleteProgram(id, title);
+                            }
+                          },
+                          itemBuilder: (_) => const [
+                            PopupMenuItem(
+                                value: 'view',
+                                child: Row(children: [
+                                  Icon(Icons.open_in_new, size: 16),
+                                  SizedBox(width: 8),
+                                  Text('Open Drawer')
+                                ])),
+                            PopupMenuItem(
+                                value: 'status',
+                                child: Row(children: [
+                                  Icon(Icons.published_with_changes_rounded,
+                                      size: 16),
+                                  SizedBox(width: 8),
+                                  Text('Change Status')
+                                ])),
+                            PopupMenuItem(
+                                value: 'assign',
+                                child: Row(children: [
+                                  Icon(Icons.person_add, size: 16),
+                                  SizedBox(width: 8),
+                                  Text('Assign Employees')
+                                ])),
+                            PopupMenuItem(
+                                value: 'session',
+                                child: Row(children: [
+                                  Icon(Icons.event, size: 16),
+                                  SizedBox(width: 8),
+                                  Text('Add Session')
+                                ])),
+                            PopupMenuItem(
+                                value: 'delete',
+                                child: Row(children: [
+                                  Icon(Icons.delete_outline,
+                                      size: 16, color: Colors.red),
+                                  SizedBox(width: 8),
+                                  Text('Delete Program',
+                                      style: TextStyle(color: Colors.red))
+                                ])),
+                          ],
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ],
+            mobileCardBuilder: (ctx, p) => ListTile(
+              onTap: () => _openTrainingDetail(p['id'].toString()),
+              title: Text('${p['title'] ?? 'Course'}',
+                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+              subtitle: Text(
+                  '${p['mode'] ?? 'Online'} • ${p['target_audience'] ?? ''} • ${p['duration_display'] ?? ''}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis),
+              trailing: Text('${p['status'] ?? 'COMPLETED'}',
+                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 11)),
+            ),
           ),
         ],
       ),

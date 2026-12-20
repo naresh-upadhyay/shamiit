@@ -7,6 +7,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 class PublicWebsiteData {
   final bool loaded;
   final Map<String, dynamic> globalSettings;
+  final Map<String, dynamic> headerSettings;
+  final Map<String, dynamic> footerSettings;
   final Map<String, dynamic> bookingSettings;
   final Map<String, dynamic> careersSettings;
   final Map<String, Map<String, dynamic>> pagesByKey;
@@ -25,6 +27,8 @@ class PublicWebsiteData {
   const PublicWebsiteData({
     this.loaded = false,
     this.globalSettings = const {},
+    this.headerSettings = const {},
+    this.footerSettings = const {},
     this.bookingSettings = const {},
     this.careersSettings = const {},
     this.pagesByKey = const {},
@@ -42,6 +46,54 @@ class PublicWebsiteData {
   });
 
   Map<String, dynamic> page(String key) => pagesByKey[key] ?? const {};
+
+  Map<String, dynamic> sectionsFor(String pageKey) {
+    final p = page(pageKey);
+    final raw = p['sections_json'];
+    return raw is Map ? Map<String, dynamic>.from(raw) : const {};
+  }
+
+  String sectionText(String pageKey, String key, String fallback) {
+    final val = sectionsFor(pageKey)[key];
+    if (val == null) return fallback;
+    final s = '$val'.trim();
+    return s.isEmpty ? fallback : s;
+  }
+
+  Map<String, dynamic>? bannerFor(String pageKey) {
+    final secBanner = sectionsFor(pageKey)['cta_banner'];
+    final defBanner = footerSettings['default_cta_banner'];
+    if (secBanner is Map) {
+      return {
+        if (defBanner is Map) ...Map<String, dynamic>.from(defBanner),
+        ...Map<String, dynamic>.from(secBanner),
+      };
+    }
+    return defBanner is Map ? Map<String, dynamic>.from(defBanner) : null;
+  }
+
+  bool isProductPurchasable(Map<String, dynamic> p) {
+    if (p['is_purchasable'] == true) return true;
+    final cg = '${p['catalog_group'] ?? ''}'.toLowerCase();
+    if (cg == 'store') return true;
+    final pk = '${p['product_key'] ?? ''}'.toLowerCase();
+    return shopItemsForProduct(pk).isNotEmpty;
+  }
+
+  List<Map<String, dynamic>> get purchasableProducts =>
+      products.where(isProductPurchasable).toList();
+
+  List<Map<String, dynamic>> get dedicatedPlatformProducts => products
+      .where((p) =>
+          !isProductPurchasable(p) &&
+          '${p['catalog_group'] ?? p['tier'] ?? ''}'.toLowerCase() != 'pipeline')
+      .toList();
+
+  List<Map<String, dynamic>> get pipelineProducts => products
+      .where((p) =>
+          '${p['catalog_group'] ?? ''}'.toLowerCase() == 'pipeline' ||
+          '${p['tier'] ?? ''}'.toLowerCase() == 'pipeline')
+      .toList();
 
   Map<String, dynamic>? blogBySlug(String slug) {
     final clean = Uri.decodeComponent(slug).replaceAll('/', '').trim().toLowerCase();
@@ -126,6 +178,10 @@ class PublicWebsiteNotifier extends StateNotifier<PublicWebsiteData> {
         loaded: true,
         globalSettings:
             Map<String, dynamic>.from(settings['global'] as Map? ?? {}),
+        headerSettings:
+            Map<String, dynamic>.from(settings['header'] as Map? ?? {}),
+        footerSettings:
+            Map<String, dynamic>.from(settings['footer'] as Map? ?? {}),
         bookingSettings:
             Map<String, dynamic>.from(settings['booking'] as Map? ?? {}),
         careersSettings:
@@ -147,6 +203,8 @@ class PublicWebsiteNotifier extends StateNotifier<PublicWebsiteData> {
       state = const PublicWebsiteData(loaded: true);
     }
   }
+
+  Future<void> refresh() => load(force: true);
 }
 
 final publicWebsiteProvider =

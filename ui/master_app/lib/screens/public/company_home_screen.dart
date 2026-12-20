@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'public_website_provider.dart';
+import '../../utils/currency_formatter.dart';
 import 'widgets/shamiit_3d_hero.dart';
 import 'widgets/shamiit_design_tokens.dart';
 import 'widgets/shamiit_product_art.dart';
@@ -74,7 +76,7 @@ class _CompanyHomeScreenState extends ConsumerState<CompanyHomeScreen> {
     ('01', 'Discover', 'Clarify business goals, workflows and constraints.'),
     ('02', 'Analyze', 'Map domain entities, integrations and security boundaries.'),
     ('03', 'Design', 'Craft responsive interfaces and modular system schemas.'),
-    ('04', 'Develop', 'Build cleanly across Flutter, FastAPI, AI and PostgreSQL.'),
+    ('04', 'Develop', 'Build cleanly across web, mobile, AI workflows, and cloud APIs.'),
     ('05', 'Validate', 'Automated regression, responsiveness and SEO audits.'),
     ('06', 'Deploy & Scale', 'Production rollout, TLS domains and monitoring.'),
   ];
@@ -98,7 +100,7 @@ class _CompanyHomeScreenState extends ConsumerState<CompanyHomeScreen> {
     (
       Icons.bar_chart_rounded,
       'Practical, scalable architecture.',
-      'PostgreSQL RLS, cloud-ready services and fast multi-platform UI.',
+      'Multi-tenant data isolation, cloud-ready services and responsive multi-platform UI.',
     ),
   ];
 
@@ -208,6 +210,110 @@ class _CompanyHomeScreenState extends ConsumerState<CompanyHomeScreen> {
     }
   }
 
+  IconData _serviceIcon(String? iconName) {
+    switch ((iconName ?? '').toLowerCase()) {
+      case 'ai':
+      case 'sparkles':
+      case 'brain':
+        return Icons.auto_awesome_rounded;
+      case 'smartphone':
+      case 'mobile':
+        return Icons.smartphone_rounded;
+      case 'layers':
+      case 'erp':
+        return Icons.layers_rounded;
+      case 'cloud':
+        return Icons.cloud_done_rounded;
+      case 'draw':
+      case 'design':
+      case 'seo':
+        return Icons.draw_rounded;
+      default:
+        return Icons.code_rounded;
+    }
+  }
+
+  IconData _pillarIcon(String? iconName) {
+    switch ((iconName ?? '').toLowerCase()) {
+      case 'layers':
+        return Icons.layers_rounded;
+      case 'groups':
+      case 'team':
+        return Icons.groups_outlined;
+      case 'chart':
+      case 'scale':
+        return Icons.bar_chart_rounded;
+      default:
+        return Icons.track_changes_rounded;
+    }
+  }
+
+  List<(IconData, String, String, Color, Color, String)> _resolveServices(
+      PublicWebsiteData data) {
+    final dbFeatured =
+        data.services.where((s) => s['is_featured'] == true).take(6).toList();
+    if (dbFeatured.length >= 4) {
+      const palette = [
+        (Color(0xFF2563EB), Color(0xFFF0F9FF)),
+        (Color(0xFF0284C7), Color(0xFFEFF6FF)),
+        (Color(0xFF7C3AED), Color(0xFFFDF4FF)),
+        (Color(0xFF0891B2), Color(0xFFF0FDFA)),
+        (Color(0xFF059669), Color(0xFFECFDF5)),
+        (Color(0xFF9333EA), Color(0xFFF5F3FF)),
+      ];
+      return List.generate(dbFeatured.length, (i) {
+        final s = dbFeatured[i];
+        final pal = palette[i % palette.length];
+        return (
+          _serviceIcon('${s['icon_name'] ?? ''}'),
+          '${s['name'] ?? s['category_title'] ?? ''}',
+          '${s['short_desc'] ?? ''}',
+          pal.$1,
+          pal.$2,
+          '${s['target_href'] ?? '/solutions'}',
+        );
+      });
+    }
+    return _serviceHighlights;
+  }
+
+  List<(String, String, String)> _resolveProcessSteps(PublicWebsiteData data) {
+    final raw = data.sectionsFor('home')['process_steps'];
+    if (raw is List && raw.isNotEmpty) {
+      final parsed = <(String, String, String)>[];
+      for (var i = 0; i < raw.length; i++) {
+        final m = raw[i];
+        if (m is Map) {
+          parsed.add((
+            '${m['step'] ?? (i + 1).toString().padLeft(2, '0')}',
+            '${m['title'] ?? ''}',
+            '${m['desc'] ?? m['description'] ?? ''}',
+          ));
+        }
+      }
+      if (parsed.isNotEmpty) return parsed;
+    }
+    return _processSteps;
+  }
+
+  List<(IconData, String, String)> _resolvePillars(PublicWebsiteData data) {
+    final raw = data.sectionsFor('home')['pillars'];
+    if (raw is List && raw.isNotEmpty) {
+      final parsed = <(IconData, String, String)>[];
+      for (final m in raw) {
+        if (m is Map) {
+          parsed.add((
+            _pillarIcon('${m['icon'] ?? m['icon_name'] ?? ''}'),
+            '${m['title'] ?? ''}',
+            '${m['desc'] ?? m['description'] ?? ''}',
+          ));
+        }
+      }
+      if (parsed.isNotEmpty) return parsed;
+    }
+    return _pillars;
+  }
+
   @override
   Widget build(BuildContext context) {
     final data = ref.watch(publicWebsiteProvider);
@@ -218,22 +324,29 @@ class _CompanyHomeScreenState extends ConsumerState<CompanyHomeScreen> {
         data.products.where((p) => '${p['tier'] ?? 'flagship'}' == 'flagship').take(6).toList();
     final pipeline =
         data.products.where((p) => '${p['tier'] ?? ''}' == 'pipeline').toList();
+    final bannerCfg = data.bannerFor('home');
+    final servicesList = _resolveServices(data);
+    final stepsList = _resolveProcessSteps(data);
+    final pillarsList = _resolvePillars(data);
+    final currencyCode = CurrencyFormatter.codeFromSettings(data.globalSettings);
 
     return ShamiitPublicScaffold(
       activeNav: 'home',
-      bannerTitle: 'Have a bold idea? ',
-      bannerHighlight: 'Let’s engineer it.',
+      pageKey: 'home',
+      bannerTitle: '${bannerCfg?['title'] ?? 'Have a bold idea? '}',
+      bannerHighlight: '${bannerCfg?['highlight'] ?? 'Let’s engineer it.'}',
       bannerSub:
-          'From concept to scalable product, we turn your vision into real, high-impact digital solutions.',
-      bannerButtonLabel: 'Start a Project',
-      bannerButtonRoute: '/start-a-project',
+          '${bannerCfg?['subtitle'] ?? 'From concept to scalable product, we turn your vision into real, high-impact digital solutions.'}',
+      bannerButtonLabel: '${bannerCfg?['button_label'] ?? 'Start a Project'}',
+      bannerButtonRoute: '${bannerCfg?['button_route'] ?? '/start-a-project'}',
       child: Column(
         children: [
           // 1. CINEMATIC 3D HERO + CAPABILITY STRIP
           Shamiit3DHeroSection(
             stats: data.stats,
-            onDiscussProject: () => context.go('/start-a-project'),
-            onExploreProducts: () => context.go('/products'),
+            homePage: data.page('home'),
+            onDiscussProject: () => _goClean('${data.page('home')['primary_cta_href'] ?? '/start-a-project'}'),
+            onExploreProducts: () => _goClean('${data.page('home')['secondary_cta_href'] ?? '/products'}'),
             onCompanyLogin: () => context.go('/login'),
           ),
 
@@ -250,20 +363,22 @@ class _CompanyHomeScreenState extends ConsumerState<CompanyHomeScreen> {
                   children: [
                     Wrap(
                       alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.end,
                       spacing: 20,
-                      runSpacing: 10,
+                      runSpacing: 12,
                       children: [
                         Wrap(
                           crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 8,
                           children: [
                             Text(
-                              'One innovation ecosystem. ',
+                              data.sectionText('home', 'products_title', 'One innovation ecosystem.'),
                               style: ShamiitPalette.serif(
                                   fontSize: isWide ? 36 : 26,
                                   color: ShamiitPalette.ink),
                             ),
                             GradientText(
-                              'Multiple products.',
+                              data.sectionText('home', 'products_highlight', 'Multiple products.'),
                               gradient: ShamiitPalette.textDarkGradient,
                               style: ShamiitPalette.serif(
                                   fontSize: isWide ? 36 : 26,
@@ -271,13 +386,32 @@ class _CompanyHomeScreenState extends ConsumerState<CompanyHomeScreen> {
                             ),
                           ],
                         ),
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 420),
-                          child: Text(
-                            'Our product suite solves real-world needs across education, fitness, agriculture, careers and more — built with technology, at scale.',
-                            style: ShamiitPalette.sans(
-                                fontSize: 13.8, color: ShamiitPalette.inkMuted),
-                          ),
+                        Wrap(
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 14,
+                          runSpacing: 10,
+                          children: [
+                            ConstrainedBox(
+                              constraints: BoxConstraints(
+                                maxWidth: isWide ? 420 : (w - 40).clamp(200.0, 420.0),
+                              ),
+                              child: Text(
+                                data.sectionText(
+                                  'home',
+                                  'products_subtitle',
+                                  'Our product suite solves real-world needs across education, fitness, agriculture, careers and more — built with technology, at scale.',
+                                ),
+                                style: ShamiitPalette.sans(
+                                    fontSize: 13.8, color: ShamiitPalette.inkMuted),
+                              ),
+                            ),
+                            if (isWide)
+                              OutlinedButton.icon(
+                                onPressed: () => context.go('/shop'),
+                                icon: const Icon(Icons.storefront_outlined, size: 16),
+                                label: const Text('Software Store'),
+                              ),
+                          ],
                         ),
                       ],
                     ),
@@ -298,6 +432,8 @@ class _CompanyHomeScreenState extends ConsumerState<CompanyHomeScreen> {
                           children: flagship.map((p) {
                             final key = '${p['product_key'] ?? ''}';
                             final accent = _productAccent(key);
+                            final isStore = data.isProductPurchasable(p);
+                            final extUrl = '${p['external_url'] ?? ''}'.trim();
                             return SizedBox(
                               width: cw,
                               child: ShamiitRouteLink(
@@ -318,6 +454,32 @@ class _CompanyHomeScreenState extends ConsumerState<CompanyHomeScreen> {
                                   child: Column(
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
+                                      Align(
+                                        alignment: Alignment.centerRight,
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 8, vertical: 2),
+                                          decoration: BoxDecoration(
+                                            color: Colors.white,
+                                            borderRadius:
+                                                BorderRadius.circular(99),
+                                            border: Border.all(
+                                                color: accent.withValues(alpha: 0.25)),
+                                          ),
+                                          child: Text(
+                                            isStore
+                                                ? 'Store License'
+                                                : (extUrl.isNotEmpty
+                                                    ? 'External Site ↗'
+                                                    : 'Platform'),
+                                            style: ShamiitPalette.sans(
+                                                fontSize: 9.8,
+                                                fontWeight: FontWeight.w800,
+                                                color: accent),
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 6),
                                       Row(
                                         children: [
                                           Container(
@@ -382,16 +544,43 @@ class _CompanyHomeScreenState extends ConsumerState<CompanyHomeScreen> {
                                       ),
                                       const SizedBox(height: 10),
                                       Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.spaceBetween,
                                         children: [
-                                          Text('Explore',
-                                              style: ShamiitPalette.sans(
-                                                  fontSize: 12.2,
-                                                  fontWeight: FontWeight.w700,
-                                                  color: ShamiitPalette.violet)),
-                                          const SizedBox(width: 4),
-                                          const Icon(Icons.arrow_forward_rounded,
-                                              size: 13,
-                                              color: ShamiitPalette.violet),
+                                          Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Text(
+                                                data.isProductPurchasable(p)
+                                                    ? 'Buy / Explore'
+                                                    : 'Explore',
+                                                style: ShamiitPalette.sans(
+                                                    fontSize: 12.2,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: ShamiitPalette.violet),
+                                              ),
+                                              const SizedBox(width: 4),
+                                              const Icon(Icons.arrow_forward_rounded,
+                                                  size: 13,
+                                                  color: ShamiitPalette.violet),
+                                            ],
+                                          ),
+                                          if ('${p['external_url'] ?? ''}'.trim().isNotEmpty)
+                                            InkWell(
+                                              onTap: () {
+                                                final u = Uri.tryParse('${p['external_url']}'.trim());
+                                                if (u != null) {
+                                                  launchUrl(u, mode: LaunchMode.externalApplication);
+                                                }
+                                              },
+                                              child: Text(
+                                                'Visit Site ↗',
+                                                style: ShamiitPalette.sans(
+                                                    fontSize: 11.2,
+                                                    fontWeight: FontWeight.w800,
+                                                    color: accent),
+                                              ),
+                                            ),
                                         ],
                                       ),
                                     ],
@@ -470,13 +659,17 @@ class _CompanyHomeScreenState extends ConsumerState<CompanyHomeScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text('Our Services',
+                              Text(data.sectionText('home', 'services_title', 'Our Services'),
                                   style: ShamiitPalette.serif(
                                       fontSize: isWide ? 36 : 26,
                                       color: ShamiitPalette.ink)),
                               const SizedBox(height: 6),
                               Text(
-                                'End-to-end technology services to design, build and scale your digital vision.',
+                                data.sectionText(
+                                  'home',
+                                  'services_subtitle',
+                                  'End-to-end technology services to design, build and scale your digital vision.',
+                                ),
                                 style: ShamiitPalette.sans(
                                     fontSize: 14,
                                     color: ShamiitPalette.inkMuted),
@@ -505,7 +698,7 @@ class _CompanyHomeScreenState extends ConsumerState<CompanyHomeScreen> {
                         return Wrap(
                           spacing: gap,
                           runSpacing: gap,
-                          children: _serviceHighlights
+                          children: servicesList
                               .map((s) => SizedBox(
                                     width: cw,
                                     child: ShamiitRouteLink(
@@ -576,7 +769,7 @@ class _CompanyHomeScreenState extends ConsumerState<CompanyHomeScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'INDUSTRIES WE SERVE',
+                      data.sectionText('home', 'industries_eyebrow', 'INDUSTRIES WE SERVE'),
                       style: ShamiitPalette.sans(
                           fontSize: 11.5,
                           fontWeight: FontWeight.w700,
@@ -592,12 +785,13 @@ class _CompanyHomeScreenState extends ConsumerState<CompanyHomeScreen> {
                       children: [
                         Wrap(
                           crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 8,
                           children: [
-                            Text('Technology built for ',
+                            Text(data.sectionText('home', 'industries_title', 'Technology built for'),
                                 style: ShamiitPalette.serif(
                                     fontSize: isWide ? 36 : 26,
                                     color: ShamiitPalette.ink)),
-                            GradientText('every ambition.',
+                            GradientText(data.sectionText('home', 'industries_highlight', 'every ambition.'),
                                 gradient: ShamiitPalette.textDarkGradient,
                                 style: ShamiitPalette.serif(
                                     fontSize: isWide ? 36 : 26,
@@ -700,7 +894,7 @@ class _CompanyHomeScreenState extends ConsumerState<CompanyHomeScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'From your idea to a working solution.',
+                      data.sectionText('home', 'process_title', 'From your idea to a working solution.'),
                       style: ShamiitPalette.serif(
                           fontSize: isWide ? 34 : 25,
                           color: ShamiitPalette.ink),
@@ -716,7 +910,7 @@ class _CompanyHomeScreenState extends ConsumerState<CompanyHomeScreen> {
                         return Wrap(
                           spacing: gap,
                           runSpacing: gap,
-                          children: _processSteps
+                          children: stepsList
                               .map((st) => SizedBox(
                                     width: cw,
                                     child: Container(
@@ -759,7 +953,7 @@ class _CompanyHomeScreenState extends ConsumerState<CompanyHomeScreen> {
 
                     const SizedBox(height: 44),
                     Text(
-                      'Engineering-led thinking. Business-focused solutions.',
+                      data.sectionText('home', 'pillars_title', 'Engineering-led thinking. Business-focused solutions.'),
                       style: ShamiitPalette.serif(
                           fontSize: isWide ? 32 : 24,
                           color: ShamiitPalette.ink),
@@ -775,7 +969,7 @@ class _CompanyHomeScreenState extends ConsumerState<CompanyHomeScreen> {
                         return Wrap(
                           spacing: gap,
                           runSpacing: gap,
-                          children: _pillars
+                          children: pillarsList
                               .map((p) => SizedBox(
                                     width: cw,
                                     child: Container(
@@ -994,7 +1188,10 @@ class _CompanyHomeScreenState extends ConsumerState<CompanyHomeScreen> {
                                               color: ShamiitPalette.ink)),
                                       const SizedBox(height: 6),
                                       Text(
-                                        '$price'.isNotEmpty ? '₹$price' : 'Custom Quote',
+                                        '$price'.isNotEmpty
+                                            ? CurrencyFormatter.format(price,
+                                                currencyCode: currencyCode)
+                                            : 'Custom Quote',
                                         style: ShamiitPalette.serif(
                                             fontSize: 28,
                                             color: ShamiitPalette.violet),
@@ -1022,7 +1219,7 @@ class _CompanyHomeScreenState extends ConsumerState<CompanyHomeScreen> {
                     ],
 
                     if (data.faqs.isNotEmpty) ...[
-                      Text('Frequently Asked Questions',
+                      Text(data.sectionText('home', 'faqs_title', 'Frequently Asked Questions'),
                           style: ShamiitPalette.serif(
                               fontSize: isWide ? 32 : 24,
                               color: ShamiitPalette.ink)),

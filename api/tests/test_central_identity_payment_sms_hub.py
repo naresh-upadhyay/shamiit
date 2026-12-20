@@ -213,16 +213,42 @@ def test_central_identity_multi_org_isolation_switch_otp_and_admin_governance():
             sw_data = sw.json()["data"]
             assert sw_data["organization"]["id"] == org_b_id
 
-            # 6. Admin governance endpoints
+            # 6. Admin governance endpoints (Stored Function filters, dynamic sorting & DB pagination)
             ov = client.get("/api/identity/admin/overview", headers=owner_hdr)
             assert ov.status_code == 200 and ov.json()["data"]["active_identities"] >= 1
-            orgs_list = client.get("/api/identity/admin/organizations", headers=owner_hdr, params={"search": suffix})
-            assert orgs_list.status_code == 200 and len(orgs_list.json()["data"]) >= 2
-            users_list = client.get("/api/identity/admin/users", headers=owner_hdr, params={"search": user_email})
+            orgs_list = client.get(
+                "/api/identity/admin/organizations",
+                headers=owner_hdr,
+                params={"search": suffix, "sort_by": "name", "sort_dir": "ASC", "limit": 2, "offset": 0},
+            )
+            assert orgs_list.status_code == 200
+            assert len(orgs_list.json()["data"]) >= 2
+            assert orgs_list.json()["data"]["total"] >= 2
+            orgs_bound = client.get(
+                "/api/identity/admin/organizations",
+                headers=owner_hdr,
+                params={"search": suffix, "has_domain": "bound", "status": "active", "sort_by": "assets", "sort_dir": "DESC"},
+            )
+            assert orgs_bound.status_code == 200 and orgs_bound.json()["data"]["total"] >= 1
+            users_list = client.get(
+                "/api/identity/admin/users",
+                headers=owner_hdr,
+                params={"search": user_email, "sort_by": "membership_count", "sort_dir": "DESC", "limit": 10, "offset": 0},
+            )
             assert users_list.status_code == 200 and users_list.json()["data"]["total"] == 1
             ident_id = users_list.json()["data"]["items"][0]["id"]
-            assert client.get("/api/identity/admin/service-clients", headers=owner_hdr).status_code == 200
-            assert client.get("/api/identity/admin/webhook-outbox", headers=owner_hdr).status_code == 200
+            sc_res = client.get(
+                "/api/identity/admin/service-clients",
+                headers=owner_hdr,
+                params={"is_active": "active", "sort_by": "name", "sort_dir": "ASC", "limit": 10, "offset": 0},
+            )
+            assert sc_res.status_code == 200 and isinstance(sc_res.json()["data"], list) and "total" in sc_res.json()
+            wb_res = client.get(
+                "/api/identity/admin/webhook-outbox",
+                headers=owner_hdr,
+                params={"sort_by": "created_at", "sort_dir": "DESC", "limit": 10, "offset": 0},
+            )
+            assert wb_res.status_code == 200 and isinstance(wb_res.json()["data"], list) and "total" in wb_res.json()
 
             # Revoke user sessions & verify token works -> revoke marks revoked
             rev = client.post(f"/api/identity/admin/users/{ident_id}/revoke-sessions", headers=owner_hdr)
@@ -553,3 +579,41 @@ def test_generic_payment_bridge_and_sms_gateway_hubs_end_to_end():
             exec_sql_sync("DELETE FROM public.sms_gateway_devices WHERE device_id = %s;", (sms_dev_id,), fetch=False)
             exec_sql_sync("DELETE FROM public.central_organization_domains WHERE org_id IN (%s::uuid, %s::uuid);", (parent_org_id, child_org_id), fetch=False)
             exec_sql_sync("DELETE FROM public.central_organizations WHERE id IN (%s::uuid, %s::uuid);", (parent_org_id, child_org_id), fetch=False)
+
+
+def test_platform_login_token_accesses_identity_payment_and_sms_hubs():
+    """Platform Console login JWTs (jti + platform_user_sessions) must authorize Identity, Payment Bridge & SMS Hub endpoints."""
+    owner_email, owner_pw = owner_creds()
+    with TestClient(app) as client:
+        login_res = client.post(
+            "/api/platform/auth/login",
+            json={"email": owner_email, "password": owner_pw},
+        )
+        assert login_res.status_code == 200, login_res.text
+        d_login = login_res.json().get("data") or {}
+        plat_token = d_login.get("token") or d_login.get("access_token")
+        assert plat_token, login_res.json()
+        plat_hdr = {"Authorization": f"Bearer {plat_token}"}
+
+        for path in [
+            "/api/identity/admin/overview",
+            "/api/identity/admin/organizations?limit=10&offset=0",
+            "/api/identity/admin/users?limit=10&offset=0",
+            "/api/identity/admin/service-clients?limit=10&offset=0",
+            "/api/identity/admin/webhook-outbox?limit=10&offset=0",
+            "/api/master/payment-bridge/overview",
+            "/api/master/payment-bridge/devices?limit=10&offset=0",
+            "/api/master/sms-gateway/overview",
+            "/api/master/sms-gateway/devices?limit=10&offset=0",
+            "/api/platform/global-search?q=shamiit&limit=3",
+        ]:
+            r = client.get(path, headers=plat_hdr)
+            assert r.status_code == 200, f"{path} failed with {r.status_code}: {r.text}"
+
+        gs = client.get("/api/platform/global-search?q=shamiit&limit=3", headers=plat_hdr).json()
+        assert gs["success"] is True
+        assert gs["data"]["total"] >= 1
+        assert all("route" in it and "title" in it for it in gs["data"]["items"])
+        gs_short = client.get("/api/platform/global-search?q=a", headers=plat_hdr).json()
+        assert gs_short["data"]["total"] == 0
+

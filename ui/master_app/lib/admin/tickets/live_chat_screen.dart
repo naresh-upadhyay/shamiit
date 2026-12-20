@@ -376,8 +376,7 @@ class _LiveChatSupportScreenState extends ConsumerState<LiveChatSupportScreen> {
       await _fetchInbox(silent: true);
     } catch (e) {
       if (mounted)
-        ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Failed: $e'), backgroundColor: Colors.red));
+        showPlatformToast(context, 'Failed: $e', isError: true);
     } finally {
       if (mounted) setState(() => _sending = false);
     }
@@ -459,19 +458,11 @@ class _LiveChatSupportScreenState extends ConsumerState<LiveChatSupportScreen> {
       await _selectConversation(convId, silent: true);
       await _fetchInbox(silent: true);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-              content: Text('Conversation handed over to AI Assistant.'),
-              backgroundColor: Colors.green),
-        );
+        showPlatformToast(context, 'Conversation handed over to AI Assistant.');
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text('Handover failed: $e'),
-              backgroundColor: Colors.red),
-        );
+        showPlatformToast(context, 'Handover failed: $e', isError: true);
       }
     }
   }

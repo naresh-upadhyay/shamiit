@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'package:shamiit_core/widgets/platform_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:shamiit_core/services/api_service.dart';
 import 'package:shamiit_core/theme/responsive_dialog_padding.dart';
@@ -82,9 +83,7 @@ class _ManageCategoriesDialogState extends State<ManageCategoriesDialog> {
 
   Future<void> _createCategory() async {
     if (_nameController.text.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Category name is required')),
-      );
+      showPlatformToast(context, 'Category name is required');
       return;
     }
 
@@ -107,9 +106,7 @@ class _ManageCategoriesDialogState extends State<ManageCategoriesDialog> {
         widget.onCategoriesChanged();
         await _fetchCategories();
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Category created successfully'), backgroundColor: Colors.green),
-          );
+          showPlatformToast(context, 'Category created successfully');
         }
       }
     } catch (e) {
@@ -125,9 +122,7 @@ class _ManageCategoriesDialogState extends State<ManageCategoriesDialog> {
 
   Future<void> _deleteCategory(String id, String name, bool isSystem) async {
     if (isSystem) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('System categories cannot be deleted.')),
-      );
+      showPlatformToast(context, 'System categories cannot be deleted.');
       return;
     }
 
@@ -156,16 +151,12 @@ class _ManageCategoriesDialogState extends State<ManageCategoriesDialog> {
         widget.onCategoriesChanged();
         await _fetchCategories();
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Category deleted'), backgroundColor: Colors.green),
-          );
+          showPlatformToast(context, 'Category deleted');
         }
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
-        );
+        showPlatformToast(context, e.toString(), isError: true);
       }
     }
   }

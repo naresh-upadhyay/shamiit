@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'package:shamiit_core/widgets/platform_widgets.dart';
 import 'package:shamiit_core/widgets/dropdowns/dropdowns.dart';
 import 'package:flutter/material.dart';
 import 'package:shamiit_core/services/api_service.dart';
@@ -101,9 +102,7 @@ class _AssignEmployeesDialogState extends State<AssignEmployeesDialog> {
 
   Future<void> _submitAssignment() async {
     if (_selectedEmployeeIds.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please select at least one employee to assign.')),
-      );
+      showPlatformToast(context, 'Please select at least one employee to assign.');
       return;
     }
 
@@ -128,9 +127,7 @@ class _AssignEmployeesDialogState extends State<AssignEmployeesDialog> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error assigning employees: $e'), backgroundColor: Colors.red),
-        );
+        showPlatformToast(context, 'Error assigning employees: $e', isError: true);
       }
     } finally {
       if (mounted) setState(() => _isSubmitting = false);

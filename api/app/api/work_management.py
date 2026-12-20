@@ -5,6 +5,7 @@ Provides high-performance endpoints executing PostgreSQL stored procedures and f
 Kanban Boards, Data Grid Lists, Backlog Hierarchy, Sprint Iterations, and Academic Homework.
 """
 
+from app.utils.csv_safety import SafeCsvDictWriter, SafeCsvWriter
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status, UploadFile, File
 from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel, Field
@@ -2760,7 +2761,7 @@ async def export_sprint_capacity_csv(
         members = data.get("members", [])
 
         output = io.StringIO()
-        writer = csv.writer(output)
+        writer = SafeCsvWriter(output)
         writer.writerow(["Team Member", "Role", "Department", "Capacity (h)", "Planned (h)", "Actual (h)", "Remaining (h)", "Utilization (%)", "Work Items", "Status"])
         for m in members:
             writer.writerow([
@@ -2813,7 +2814,7 @@ async def export_teams_csv(
         teams = data.get("teams", [])
 
         output = io.StringIO()
-        writer = csv.writer(output)
+        writer = SafeCsvWriter(output)
         writer.writerow(["Team Name", "Key", "Department", "Lead", "Members Count", "Capacity (h)", "Allocated (h)", "Utilization (%)", "Status"])
         for t in teams:
             lead = t.get("lead", {})
@@ -4214,7 +4215,7 @@ async def export_sprint_retrospective_csv(
         action_items = ws.get("action_items", [])
 
         output = io.StringIO()
-        writer = csv.writer(output)
+        writer = SafeCsvWriter(output)
         writer.writerow(["ID", "Action Item", "Owner", "Priority", "Due Date", "Status", "Progress", "Linked Work Item"])
 
         for ai in action_items:

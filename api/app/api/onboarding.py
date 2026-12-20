@@ -4,6 +4,7 @@ End-to-End Production-Ready REST API handling New Hires, Onboarding Pipeline,
 Document Collection & Verification, Checklist Tasks, Joining Formalities,
 Audit Logging, Multi-Tenant Isolation, and RBAC Enforcement.
 """
+from app.utils.csv_safety import SafeCsvDictWriter, SafeCsvWriter
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status, UploadFile, File, Form
 from fastapi.responses import StreamingResponse, JSONResponse
 from pydantic import BaseModel, Field
@@ -1608,7 +1609,7 @@ async def export_onboardings_csv(
     rows = await exec_sql(query, tuple(params))
 
     output = io.StringIO()
-    writer = csv.writer(output)
+    writer = SafeCsvWriter(output)
     writer.writerow([
         "Employee ID", "Candidate Name", "Email", "Phone",
         "Department", "Designation", "Employment Type", "Stage", "Status",

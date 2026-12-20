@@ -1398,6 +1398,12 @@ class _PlatformAnalyticsScreenState
         .where((s) => const ['grace_period', 'suspended', 'expired']
             .contains('${s['status']}'.toLowerCase()))
         .toList();
+    final planOptions = topInstitutes
+        .map((s) => '${s['plan_name'] ?? ''}'.trim())
+        .where((p) => p.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1421,11 +1427,18 @@ class _PlatformAnalyticsScreenState
                     : const ['active', 'trial', 'grace_period', 'suspended'],
                 filterFn: (s, opt) => '${s['status']}'.toLowerCase() == opt.toLowerCase(),
               ),
+              if (planOptions.isNotEmpty)
+                CommonGridFilter<Map<String, dynamic>>(
+                  label: 'Plan',
+                  options: planOptions,
+                  filterFn: (s, opt) => '${s['plan_name'] ?? ''}'.trim().toLowerCase() == opt.toLowerCase(),
+                ),
             ],
             columns: [
               CommonGridColumn(
                 label: 'Institute (Click for 360)',
                 width: 230,
+                compare: (a, b) => '${a['institute_name'] ?? ''}'.toLowerCase().compareTo('${b['institute_name'] ?? ''}'.toLowerCase()),
                 cellBuilder: (s) => InkWell(
                   onTap: () =>
                       context.go('/platform/institutes/${s['institute_id']}'),
@@ -1456,11 +1469,13 @@ class _PlatformAnalyticsScreenState
               CommonGridColumn(
                 label: 'Status',
                 width: 115,
+                compare: (a, b) => '${a['status'] ?? ''}'.toLowerCase().compareTo('${b['status'] ?? ''}'.toLowerCase()),
                 cellBuilder: (s) => PlatformStatusBadge('${s['status']}'),
               ),
               CommonGridColumn(
                 label: 'Students / Cap',
                 width: 155,
+                compare: (a, b) => ((a['students_count'] as num?) ?? 0).compareTo((b['students_count'] as num?) ?? 0),
                 cellBuilder: (s) {
                   final cur = (s['students_count'] as num?)?.toInt() ?? 0;
                   final max = (s['max_students'] as num?)?.toInt() ?? 500;
@@ -1489,11 +1504,13 @@ class _PlatformAnalyticsScreenState
               CommonGridColumn(
                 label: 'Teachers',
                 width: 90,
+                compare: (a, b) => ((a['teachers_count'] as num?) ?? 0).compareTo((b['teachers_count'] as num?) ?? 0),
                 cellBuilder: (s) => Text('${s['teachers_count'] ?? 0}'),
               ),
               CommonGridColumn(
                 label: 'Storage %',
                 width: 110,
+                compare: (a, b) => ((a['storage_utilization_pct'] as num?) ?? 0).compareTo((b['storage_utilization_pct'] as num?) ?? 0),
                 cellBuilder: (s) => Text(
                   '${s['storage_utilization_pct'] ?? 0}%',
                   style: const TextStyle(fontWeight: FontWeight.w700),
@@ -1502,6 +1519,7 @@ class _PlatformAnalyticsScreenState
               CommonGridColumn(
                 label: 'MRR Contribution',
                 width: 140,
+                compare: (a, b) => ((a['mrr_inr'] as num?) ?? 0).compareTo((b['mrr_inr'] as num?) ?? 0),
                 cellBuilder: (s) => Text(
                   formatInr(s['mrr_inr'] as num?),
                   style: const TextStyle(fontWeight: FontWeight.w700),
@@ -1510,6 +1528,7 @@ class _PlatformAnalyticsScreenState
               CommonGridColumn(
                 label: 'Open Tickets',
                 width: 105,
+                compare: (a, b) => ((a['open_tickets'] as num?) ?? 0).compareTo((b['open_tickets'] as num?) ?? 0),
                 cellBuilder: (s) => Text('${s['open_tickets'] ?? 0}'),
               ),
             ],

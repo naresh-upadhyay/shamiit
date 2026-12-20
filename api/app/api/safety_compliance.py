@@ -9,6 +9,7 @@ Provides high-performance endpoints executing PostgreSQL stored procedures:
 - Streaming CSV Export
 """
 
+from app.utils.csv_safety import SafeCsvDictWriter, SafeCsvWriter
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
@@ -550,7 +551,7 @@ async def export_safety_data(
 ):
     institute_id = get_institute_id(current_user)
     output = io.StringIO()
-    writer = csv.writer(output)
+    writer = SafeCsvWriter(output)
 
     if export_type == "certificates":
         sql = "SELECT certificate_code, title, category, issuing_authority, certificate_number, issue_date, expiry_date, status FROM public.compliance_certificates WHERE institute_id = %s::UUID AND deleted_at IS NULL ORDER BY expiry_date ASC;"

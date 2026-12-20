@@ -3,6 +3,7 @@ SHAMIIT Master Control Plane — Partners Registry, Billing, Domains, Entitlemen
 """
 from __future__ import annotations
 
+from app.utils.csv_safety import SafeCsvDictWriter, SafeCsvWriter
 import csv
 import hashlib
 import io
@@ -267,7 +268,7 @@ async def export_partners_csv(user: dict = Depends(require_permission("master.pa
         """
     )
     buf = io.StringIO()
-    writer = csv.writer(buf)
+    writer = SafeCsvWriter(buf)
     writer.writerow(["Code", "Company", "Owner", "Email", "Domain", "Status", "Plan", "InstituteQuota", "InstitutesReported", "RevSharePct", "MonthlyFee", "Region"])
     for r in rows:
         writer.writerow([

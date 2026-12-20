@@ -1,4 +1,5 @@
 import 'package:shamiit_core/widgets/dropdowns/dropdowns.dart';
+import 'package:shamiit_core/widgets/platform_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:shamiit_core/services/api_service.dart';
 import 'package:shamiit_core/theme/responsive_dialog_padding.dart';
@@ -131,10 +132,7 @@ class _OnboardingStageTransitionDialogState
 
   Future<void> _submitTransition() async {
     if (_selectedStage == widget.currentStage) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-            content: Text('Please select a different stage to transition to.')),
-      );
+      showPlatformToast(context, 'Please select a different stage to transition to.');
       return;
     }
 

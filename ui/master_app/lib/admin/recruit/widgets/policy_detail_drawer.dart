@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'package:shamiit_core/widgets/platform_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:shamiit_core/services/api_service.dart';
 import 'package:shamiit_core/theme/responsive_dialog_padding.dart';
@@ -86,11 +87,7 @@ class _PolicyDetailDrawerState extends State<PolicyDetailDrawer>
         widget.onPolicyUpdated();
         await _fetchDetails();
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-                content: Text('Action $action completed successfully'),
-                backgroundColor: Colors.green),
-          );
+          showPlatformToast(context, 'Action $action completed successfully');
         }
       }
     } catch (e) {
@@ -259,12 +256,7 @@ class _PolicyDetailDrawerState extends State<PolicyDetailDrawer>
               onPressed: () {
                 if (selectedReviewer == null &&
                     searchController.text.trim().isEmpty) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                        content: Text(
-                            'Please select or specify a reviewer for this policy.'),
-                        backgroundColor: Colors.orange),
-                  );
+                  showPlatformToast(context, 'Please select or specify a reviewer for this policy.');
                   return;
                 }
                 Navigator.pop(ctx, true);
@@ -386,20 +378,12 @@ class _PolicyDetailDrawerState extends State<PolicyDetailDrawer>
           widget.onPolicyUpdated();
           await _fetchDetails();
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                  content: Text('New version created!'),
-                  backgroundColor: Colors.green),
-            );
+            showPlatformToast(context, 'New version created!');
           }
         }
       } catch (e) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-                content: Text('Failed to create version: $e'),
-                backgroundColor: Colors.red),
-          );
+          showPlatformToast(context, 'Failed to create version: $e', isError: true);
         }
       }
     }

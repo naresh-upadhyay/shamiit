@@ -2,15 +2,19 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shamiit_core/shamiit_core.dart';
 import 'package:master_shamiit_com/app_router.dart';
 import 'package:master_shamiit_com/main.dart';
+import 'package:master_shamiit_com/platform/global_search_palette.dart';
 import 'package:master_shamiit_com/platform/platform_providers.dart';
+import 'package:master_shamiit_com/platform/platform_shell_screen.dart';
 import 'package:master_shamiit_com/screens/auth/company_login_screen.dart';
 import 'package:master_shamiit_com/screens/auth/partner_activation_screen.dart';
 import 'package:master_shamiit_com/platform/screens/platform_login_screen.dart';
@@ -19,6 +23,7 @@ import 'package:master_shamiit_com/platform/screens/platform_compliance_screen.d
 import 'package:master_shamiit_com/platform/screens/platform_dashboard_screen.dart';
 import 'package:master_shamiit_com/platform/screens/platform_data_backups_screen.dart';
 import 'package:master_shamiit_com/platform/screens/platform_domains_screen.dart';
+import 'package:master_shamiit_com/platform/screens/platform_identity_hub_screen.dart';
 import 'package:master_shamiit_com/platform/screens/platform_institute_register_screen.dart';
 import 'package:master_shamiit_com/platform/screens/platform_institutes_screen.dart';
 import 'package:master_shamiit_com/platform/screens/platform_subscriptions_screen.dart';
@@ -26,6 +31,9 @@ import 'package:master_shamiit_com/platform/screens/platform_support_sessions_sc
 import 'package:master_shamiit_com/platform/screens/platform_tickets_screen.dart';
 import 'package:master_shamiit_com/admin/tickets/contact_queries_screen.dart';
 import 'package:master_shamiit_com/screens/public/company_home_screen.dart';
+import 'package:master_shamiit_com/screens/public/products_about_screens.dart';
+import 'package:master_shamiit_com/screens/public/public_website_provider.dart';
+import 'package:master_shamiit_com/screens/public/widgets/shamiit_public_scaffold.dart';
 
 class _FakeHttpOverrides extends HttpOverrides {
   static final List<String> recordedPaths = [];
@@ -292,6 +300,98 @@ class _FakeHttpClientRequest implements HttpClientRequest {
         'data': [
           {'id': 'ai1', 'title': 'Partner Metrics'}
         ],
+      };
+    } else if (p.endsWith('/api/identity/admin/overview')) {
+      payload = {
+        'success': true,
+        'data': {
+          'total_orgs': 2,
+          'active_domains': 1,
+          'total_identities': 3,
+          'active_sso_sessions': 2,
+          'pending_webhooks': 0,
+        },
+      };
+    } else if (p.endsWith('/api/identity/admin/organizations')) {
+      payload = {
+        'success': true,
+        'data': {
+          'total': 2,
+          'items': [
+            {
+              'id': 'org-1',
+              'code': 'SHAMIIT-HQ',
+              'name': 'Shami Innovation and Technologies LLP',
+              'org_type': 'COMPANY_HQ',
+              'app_code': 'master',
+              'status': 'active',
+              'primary_domain': 'shamiit.com',
+              'owner_email': 'owner@shamiit.com',
+              'domain_count': 1,
+              'membership_count': 6,
+              'payment_device_count': 1,
+              'sms_device_count': 1,
+            },
+            {
+              'id': 'org-2',
+              'code': 'PRT-001',
+              'name': 'Apex EduPartners',
+              'org_type': 'PARTNER',
+              'app_code': 'edushamiit_partners',
+              'status': 'active',
+              'primary_domain': null,
+              'owner_email': 'apex@partner.edu',
+              'domain_count': 0,
+              'membership_count': 2,
+              'payment_device_count': 0,
+              'sms_device_count': 0,
+            },
+          ],
+        },
+      };
+    } else if (p.endsWith('/api/identity/admin/users')) {
+      payload = {
+        'success': true,
+        'total': 1,
+        'data': {
+          'total': 1,
+          'items': [
+            {
+              'id': 'uid-1',
+              'email': 'owner@shamiit.com',
+              'display_name': 'Aarav Sharma',
+              'status': 'active',
+              'mfa_enabled': true,
+              'org_count': 2,
+              'active_session_count': 1,
+            },
+          ],
+        },
+      };
+    } else if (p.endsWith('/api/identity/admin/service-clients')) {
+      payload = {'success': true, 'total': 0, 'data': []};
+    } else if (p.endsWith('/api/identity/admin/webhook-outbox')) {
+      payload = {'success': true, 'total': 0, 'data': []};
+    } else if (p.endsWith('/api/platform/global-search')) {
+      payload = {
+        'success': true,
+        'data': {
+          'query': uri.queryParameters['q'] ?? '',
+          'total': 1,
+          'items': [
+            {
+              'category': 'partners',
+              'badge': 'Partner 360',
+              'entity_type': 'partner',
+              'id': 'p1',
+              'title': 'Apex EduPartners',
+              'subtitle': 'PRT-001 • partners.apex.edu',
+              'route': '/platform/institutes/p1',
+              'status': 'active',
+              'permission': null,
+            },
+          ],
+        },
       };
     } else if (p.contains('/api/ai-chat/sessions/') && p.endsWith('/messages')) {
       payload = {
@@ -586,14 +686,20 @@ void main() {
     expect(selected, equals('software'));
   });
 
-  testWidgets('DesktopViewportScale preserves responsive scaling wrapper defaults', (tester) async {
-    const widget = DesktopViewportScale(child: Text('Scaled Content'));
-    expect(widget.scale, equals(0.75));
-    expect(widget.minDesktopWidth, equals(900.0));
+  testWidgets('DesktopViewportScale defaults to 1.0 (100%) and supports custom zoom scales', (tester) async {
+    const defaultWidget = DesktopViewportScale(child: Text('Scaled Content'));
+    expect(defaultWidget.scale, equals(1.0));
+    expect(defaultWidget.minDesktopWidth, equals(900.0));
     await tester.pumpWidget(
-      const MaterialApp(home: Scaffold(body: widget)),
+      const MaterialApp(home: Scaffold(body: defaultWidget)),
     );
     expect(find.text('Scaled Content'), findsOneWidget);
+
+    const customWidget = DesktopViewportScale(scale: 0.75, child: Text('Custom 75%'));
+    await tester.pumpWidget(
+      const MaterialApp(home: Scaffold(body: customWidget)),
+    );
+    expect(find.text('Custom 75%'), findsOneWidget);
   });
 
   test('Invalid credentials 401 never triggers onUnauthorized or logout loop', () async {
@@ -698,4 +804,572 @@ void main() {
     expect(AppConfig.appName, equals('SHAMIIT Cloud'));
     expect(() => downloadFile('a,b\n1,2\n', 'test_export.csv'), returnsNormally);
   });
+
+  test('UserAppearanceNotifier syncs custom zoom & horizontal scrollbar preferences and resets on logout', () async {
+    SharedPreferences.setMockInitialValues({});
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+
+    final notifier = container.read(userAppearanceProvider.notifier);
+    await notifier.initialize();
+    expect(container.read(userAppearanceProvider).desktopZoomScale, equals(1.0));
+    expect(container.read(userAppearanceProvider).hideHorizontalScrollbar, isFalse);
+
+    await notifier.syncFromProfile({
+      'preferred_theme': 'Dark',
+      'preferred_primary_color': '#853BFF',
+      'preferred_zoom_scale': 0.75,
+      'preferred_hide_horizontal_scrollbar': true,
+    });
+    expect(container.read(userAppearanceProvider).desktopZoomScale, equals(0.75));
+    expect(container.read(userAppearanceProvider).hideHorizontalScrollbar, isTrue);
+
+    await notifier.setDesktopZoomScale(1.85);
+    expect(container.read(userAppearanceProvider).desktopZoomScale, equals(1.5));
+
+    await notifier.resetSessionPreferences();
+    expect(container.read(userAppearanceProvider).desktopZoomScale, equals(1.0));
+    expect(container.read(userAppearanceProvider).hideHorizontalScrollbar, isFalse);
+  });
+
+  testWidgets('EduShamiitScrollBehavior hides horizontal scrollbar visually while keeping horizontal scroll and TabBar stable', (tester) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    try {
+      final ctrl = ScrollController();
+      addTearDown(ctrl.dispose);
+
+      bool showBar = true;
+      final hideNotifier = ValueNotifier<bool>(false);
+      addTearDown(hideNotifier.dispose);
+
+      await tester.pumpWidget(
+        ValueListenableBuilder<bool>(
+          valueListenable: hideNotifier,
+          builder: (_, hide, __) => MaterialApp(
+            scrollBehavior: const EduShamiitScrollBehavior(),
+            home: HorizontalScrollbarPreferenceScope(
+              hideHorizontalScrollbar: hide,
+              child: DefaultTabController(
+                length: 6,
+                child: Scaffold(
+                  body: Builder(
+                    builder: (context) {
+                      showBar = EduShamiitScrollBehavior.showHorizontalScrollbar(context);
+                      return Column(
+                        children: [
+                          const TabBar(
+                            isScrollable: true,
+                            tabs: [
+                              Tab(text: 'Tab One'),
+                              Tab(text: 'Tab Two'),
+                              Tab(text: 'Tab Three'),
+                              Tab(text: 'Tab Four'),
+                              Tab(text: 'Tab Five'),
+                              Tab(text: 'Tab Six'),
+                            ],
+                          ),
+                          SizedBox(
+                            width: 400,
+                            height: 120,
+                            child: DesktopHorizontalScrollbar(
+                              controller: ctrl,
+                              child: SingleChildScrollView(
+                                controller: ctrl,
+                                scrollDirection: Axis.horizontal,
+                                child: const SizedBox(
+                                  width: 1600,
+                                  height: 100,
+                                  child: Text('Wide Table Data'),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(showBar, isTrue);
+
+      // Dynamically toggle horizontal scrollbar off & back on with live TabBar mounted
+      hideNotifier.value = true;
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(showBar, isFalse);
+
+      final hiddenBar = tester.widgetList<Scrollbar>(find.byType(Scrollbar)).last;
+      expect(hiddenBar.thickness, equals(0.0));
+      expect(hiddenBar.thumbVisibility, isFalse);
+      expect(hiddenBar.trackVisibility, isFalse);
+      expect(hiddenBar.interactive, isFalse);
+
+      ctrl.jumpTo(300.0);
+      await tester.pump();
+      expect(ctrl.offset, equals(300.0));
+
+      hideNotifier.value = false;
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(showBar, isTrue);
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  test('PublicWebsiteData cleanly separates Store vs External Platform vs Pipeline', () {
+    const data = PublicWebsiteData(
+      loaded: true,
+      products: [
+        {
+          'product_key': 'apna-school',
+          'name': 'Apna School',
+          'is_purchasable': true,
+          'catalog_group': 'store',
+          'tier': 'flagship',
+        },
+        {
+          'product_key': 'offcampuscareer',
+          'name': 'Offcampuscareer',
+          'is_purchasable': false,
+          'catalog_group': 'dedicated_platform',
+          'external_url': 'https://offcampuscareer.com',
+          'tier': 'flagship',
+        },
+        {
+          'product_key': 'parth-ai',
+          'name': 'Parth AI',
+          'is_purchasable': false,
+          'catalog_group': 'pipeline',
+          'tier': 'pipeline',
+        },
+      ],
+      pagesByKey: {
+        'home': {
+          'page_key': 'home',
+          'sections_json': {
+            'products_title': 'Custom Products Heading ',
+            'cta_banner': {'show': true, 'title': 'Custom CTA '},
+          },
+        },
+      },
+      footerSettings: {
+        'default_cta_banner': {'show': true, 'button_label': 'Fallback CTA'},
+      },
+    );
+
+    expect(data.purchasableProducts.map((e) => e['product_key']), ['apna-school']);
+    expect(data.dedicatedPlatformProducts.map((e) => e['product_key']), ['offcampuscareer']);
+    expect(data.pipelineProducts.map((e) => e['product_key']), ['parth-ai']);
+    expect(data.sectionText('home', 'products_title', 'Default'), 'Custom Products Heading');
+    expect(data.bannerFor('home')?['title'], 'Custom CTA ');
+    expect(data.bannerFor('home')?['button_label'], 'Fallback CTA');
+  });
+
+  testWidgets('ShamiitPublicScaffold renders Store nav tab and custom CMS footer', (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final notifier = _FixedPublicWebsiteNotifier(
+      const PublicWebsiteData(
+        loaded: true,
+        headerSettings: {
+          'brand_name': 'SHAMIIT',
+          'show_store_tab': true,
+          'cta_label': 'Launch Build',
+        },
+        footerSettings: {
+          'brand_name': 'SHAMIIT',
+          'legal_name': 'Shami Innovation and Technologies LLP',
+          'quick_links_title': 'Quick Links',
+          'quick_links': [
+            {'label': 'Custom Footer QLink', 'route': '/solutions'},
+          ],
+          'product_links_title': 'Platforms & Store',
+          'product_links': [
+            {'label': 'Offcampuscareer Ext', 'route': 'https://offcampuscareer.com', 'external': true},
+          ],
+          'legal_links': [
+            {'label': 'Custom Privacy Policy', 'route': '/privacy-policy'},
+          ],
+          'copyright_text': '© 2026 CMS Custom Footer Verified.',
+        },
+      ),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          publicWebsiteProvider.overrideWith((_) => notifier),
+        ],
+        child: const MaterialApp(
+          home: ShamiitPublicScaffold(
+            activeNav: 'store',
+            child: SizedBox(height: 120, child: Center(child: Text('Store Body'))),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Store'), findsOneWidget);
+    expect(find.text('Products'), findsOneWidget);
+    expect(find.text('Launch Build'), findsOneWidget);
+    expect(find.text('Custom Footer QLink'), findsOneWidget);
+    expect(find.text('Offcampuscareer Ext'), findsOneWidget);
+    expect(find.text('Custom Privacy Policy'), findsOneWidget);
+    expect(find.text('© 2026 CMS Custom Footer Verified.'), findsOneWidget);
+  });
+
+  testWidgets('PublicInfoPageScreen renders Legal TOC, Markdown sections, and Governance Switcher cleanly',
+      (tester) async {
+    final notifier = _FixedPublicWebsiteNotifier(
+      const PublicWebsiteData(
+        loaded: true,
+        legalDocs: [
+          {
+            'doc_key': 'app-privacy-policy',
+            'slug': 'app-privacy-policy',
+            'badge': 'MOBILE APP POLICY',
+            'title': 'Mobile Application Privacy Policy',
+            'subtitle': 'Google Play & Android privacy framework.',
+            'effective_date': '2026',
+            'content_md':
+                '## 1. Scope & Ownership\n\nPolicy for **SHAMIIT** LLPIN `ABZ-3395`.\n\n- **Privacy:** Protected\n\n## 2. Information We Collect\n\nMinimal diagnostic data only.',
+          },
+          {
+            'doc_key': 'privacy-policy',
+            'slug': 'privacy-policy',
+            'badge': 'DPDP 2023',
+            'title': 'Privacy Policy',
+            'subtitle': 'Main corporate privacy policy.',
+            'effective_date': '2026',
+            'content_md': '## 1. Scope\n\nCorporate DPDP policy.',
+          },
+        ],
+        footerSettings: {
+          'email': 'info@shamiit.com',
+          'phone': '+91 95484 50539',
+          'legal_name': 'Shami Innovation and Technologies LLP',
+        },
+      ),
+    );
+
+    for (final size in [const Size(1440, 960), const Size(390, 844)]) {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            publicWebsiteProvider.overrideWith((_) => notifier),
+          ],
+          child: const MaterialApp(
+            home: PublicInfoPageScreen(pageKey: 'app-privacy-policy'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.text('Mobile Application Privacy Policy'), findsWidgets);
+      expect(find.text('POLICY CONTENTS'), findsOneWidget);
+      expect(find.text('01'), findsOneWidget);
+      expect(find.text('02'), findsOneWidget);
+      expect(find.text('Scope & Ownership'), findsWidgets);
+    }
+  });
+
+  testWidgets('FaqPageScreen filters dynamically by CMS categories cleanly', (tester) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final notifier = _FixedPublicWebsiteNotifier(
+      const PublicWebsiteData(
+        loaded: true,
+        pagesByKey: {
+          'faq': {
+            'page_key': 'faq',
+            'hero_title': 'Frequently Asked',
+            'hero_highlight': 'Questions',
+            'hero_subtitle': 'Dynamic CMS FAQ.',
+            'sections_json': {'faq_list_title': 'CMS FAQ Directory'},
+          },
+        },
+        faqs: [
+          {
+            'faq_key': 'f1',
+            'category': 'licensing',
+            'question': 'Do Store licenses include lifetime keys?',
+            'answer': 'Yes, one-time desktop/single-campus licenses include activation keys.',
+          },
+          {
+            'faq_key': 'f2',
+            'category': 'engineering',
+            'question': 'Who owns custom software source code?',
+            'answer': 'Clients own 100% of custom repository IP upon milestone settlement.',
+          },
+        ],
+      ),
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          publicWebsiteProvider.overrideWith((_) => notifier),
+        ],
+        child: const MaterialApp(home: FaqPageScreen()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('Do Store licenses include lifetime keys?'), findsOneWidget);
+    expect(find.text('Who owns custom software source code?'), findsOneWidget);
+
+    await tester.tap(find.text('Licensing'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Do Store licenses include lifetime keys?'), findsOneWidget);
+    expect(find.text('Who owns custom software source code?'), findsNothing);
+  });
+
+  testWidgets('CommonGrid supports server-driven search debounce, filters, sorting, reset, and pagination', (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    String lastSearch = '';
+    String? lastFilterLabel;
+    String? lastFilterVal;
+    String? lastSortKey;
+    bool? lastSortAsc;
+    int lastPage = 0;
+    int lastPageSize = 10;
+    int resetCalls = 0;
+
+    final rows = List.generate(
+      10,
+      (i) => {
+        'id': 'row-$i',
+        'name': 'Org ${i + 1}',
+        'status': i.isEven ? 'active' : 'suspended',
+      },
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildMasterTheme(brightness: Brightness.light),
+        home: Scaffold(
+          body: SizedBox(
+            height: 600,
+            child: StatefulBuilder(
+              builder: (ctx, setState) => CommonGrid<Map<String, dynamic>>(
+                title: 'Server Paged Orgs',
+                items: rows,
+                totalItemsOverride: 25,
+                currentPageOverride: lastPage,
+                pageSizeOverride: lastPageSize,
+                searchHint: 'Search org...',
+                onSearchChanged: (q) => lastSearch = q,
+                onFilterChanged: (lbl, val) {
+                  lastFilterLabel = lbl;
+                  lastFilterVal = val;
+                },
+                onSortChanged: (_, sortKey, asc) {
+                  lastSortKey = sortKey;
+                  lastSortAsc = asc;
+                },
+                onPageChanged: (p) => setState(() => lastPage = p),
+                onPageSizeChanged: (ps) => setState(() => lastPageSize = ps),
+                onResetFilters: () => resetCalls++,
+                filters: [
+                  CommonGridFilter<Map<String, dynamic>>(
+                    label: 'Status',
+                    options: const ['active', 'suspended'],
+                    filterFn: (r, opt) => r['status'] == opt,
+                  ),
+                ],
+                columns: [
+                  CommonGridColumn(
+                    label: 'Name',
+                    sortKey: 'name',
+                    width: 200,
+                    cellBuilder: (r) => Text('${r['name']}'),
+                  ),
+                  CommonGridColumn(
+                    label: 'Status',
+                    sortKey: 'status',
+                    width: 140,
+                    cellBuilder: (r) => Text('${r['status']}'),
+                  ),
+                ],
+                mobileCardBuilder: (_, r) => Text('${r['name']}'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    // Search debounce triggers onSearchChanged after 300ms
+    await tester.enterText(find.byType(TextField).first, 'apex');
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(lastSearch, 'apex');
+    expect(find.text('Reset (1)'), findsOneWidget);
+
+    // Clicking sortable column header triggers onSortChanged with sortKey
+    await tester.tap(find.text('Name'));
+    await tester.pumpAndSettle();
+    expect(lastSortKey, 'name');
+    expect(lastSortAsc, isTrue);
+
+    // Filter selection triggers onFilterChanged and increments Reset count
+    await tester.tap(find.text('Status: All'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('active').last);
+    await tester.pumpAndSettle();
+    expect(lastFilterLabel, 'Status');
+    expect(lastFilterVal, 'active');
+    expect(find.text('Reset (2)'), findsOneWidget);
+
+    // Clicking Reset triggers onResetFilters
+    await tester.tap(find.text('Reset (2)'));
+    await tester.pumpAndSettle();
+    expect(resetCalls, 1);
+
+    // Pagination Next button updates page callback cleanly
+    await tester.tap(find.byIcon(Icons.chevron_right_rounded));
+    await tester.pumpAndSettle();
+    expect(lastPage, 1);
+  });
+
+  testWidgets('PlatformIdentityHubScreen renders all filters, sortable headers, and pagination across desktop & mobile without overflow', (tester) async {
+    for (final size in [const Size(1440, 900), const Size(390, 844)]) {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            theme: buildMasterTheme(brightness: Brightness.light),
+            home: const Scaffold(body: PlatformIdentityHubScreen()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.text('Central Identity & Organization Hub'), findsOneWidget);
+      expect(find.text('Shami Innovation and Technologies LLP'), findsWidgets);
+    }
+  });
+
+  testWidgets('TopHeaderGlobalSearchTrigger & Global Search Palette navigate to deep tabs, settings & live DB entities', (tester) async {
+    String? navigatedRoute;
+    for (final size in [const Size(1440, 900), const Size(390, 844)]) {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+
+      final testRouter = GoRouter(
+        initialLocation: '/platform/dashboard',
+        routes: [
+          ShellRoute(
+            builder: (_, __, child) => PlatformShellScreen(child: child),
+            routes: [
+              GoRoute(
+                path: '/platform/dashboard',
+                builder: (_, __) => const Center(child: Text('Body')),
+              ),
+            ],
+          ),
+        ],
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp.router(
+            theme: buildMasterTheme(brightness: Brightness.light),
+            routerConfig: testRouter,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const Key('global_search_header_trigger')), findsOneWidget);
+    }
+
+    // Verify Global Search dialog fuzzy filtering + live records + Enter navigation
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          theme: buildMasterTheme(brightness: Brightness.light),
+          home: Scaffold(
+            body: Builder(
+              builder: (ctx) => TopHeaderGlobalSearchTrigger(
+                onTap: () => showGlobalSearchPalette(
+                  context: ctx,
+                  authState: const PlatformAuthState(
+                    user: {'id': 'u1', 'is_platform_owner': true},
+                    isAuthenticated: true,
+                    permissions: {'*'},
+                  ),
+                  onNavigate: (r) => navigatedRoute = r,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('global_search_header_trigger')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('global_search_dialog_input')), findsOneWidget);
+
+    // Search for deep setting "zoom" -> Desktop Zoom Level Preference (/platform/profile?tab=4)
+    await tester.enterText(find.byKey(const Key('global_search_dialog_input')), 'zoom');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Desktop Zoom Level Preference', findRichText: true),
+      findsWidgets,
+    );
+    expect(
+      find.textContaining('Apex EduPartners', findRichText: true),
+      findsOneWidget,
+    ); // live DB match
+
+    // Press Enter (or tap first match) to jump directly to /platform/profile?tab=4
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(navigatedRoute, '/platform/profile?tab=4');
+  });
+}
+
+class _FixedPublicWebsiteNotifier extends PublicWebsiteNotifier {
+  _FixedPublicWebsiteNotifier(PublicWebsiteData initial) : super() {
+    state = initial;
+  }
+
+  @override
+  Future<void> load({bool force = false}) async {}
 }

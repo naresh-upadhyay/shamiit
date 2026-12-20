@@ -29,9 +29,16 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
   List<Map<String, dynamic>> _domains = [];
   Map<String, dynamic>? _selected;
 
+  int _total = 0;
+  int _page = 0;
+  int _pageSize = 25;
   String _search = '';
   String _statusFilter = 'all';
+  String _portalFilter = 'all';
+  String _tlsFilter = 'all';
   String _instituteFilter = 'all';
+  String _sortBy = 'default';
+  String _sortDir = 'DESC';
   final TextEditingController _searchCtrl = TextEditingController();
 
   @override
@@ -58,7 +65,13 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
         query: {
           if (_instituteFilter != 'all') 'institute_id': _instituteFilter,
           if (_statusFilter != 'all') 'status': _statusFilter,
+          if (_portalFilter != 'all') 'portal_type': _portalFilter,
+          if (_tlsFilter != 'all') 'tls_status': _tlsFilter,
           if (_search.trim().isNotEmpty) 'search': _search.trim(),
+          'sort_by': _sortBy,
+          'sort_dir': _sortDir,
+          'limit': _pageSize,
+          'offset': _page * _pageSize,
         },
         useCache: false,
       );
@@ -72,6 +85,7 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
             .whereType<Map>()
             .map((e) => Map<String, dynamic>.from(e))
             .toList();
+        final totalCount = (d['total'] as num?)?.toInt() ?? list.length;
 
         Map<String, dynamic>? nextSel;
         if (list.isNotEmpty) {
@@ -89,6 +103,7 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
             _stats = Map<String, dynamic>.from(d['stats'] as Map? ?? {});
             _institutes = institutesList;
             _domains = list;
+            _total = totalCount;
             _selected = nextSel;
             _loading = false;
           });
@@ -646,26 +661,82 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
     final dnsStatusOpts = lookups.optionsFor('DOMAIN_DNS_STATUS');
     final portalTypeOpts = lookups.optionsFor('DOMAIN_PORTAL_TYPE');
 
+    final dnsChoices = [
+      'all',
+      ...(dnsStatusOpts.isNotEmpty
+          ? dnsStatusOpts.map((e) => e.code)
+          : const ['verified', 'pending', 'error']),
+    ];
+    final portalChoices = [
+      'all',
+      ...(portalTypeOpts.isNotEmpty
+          ? portalTypeOpts.map((e) => e.code)
+          : const ['partner', 'admin']),
+    ];
+
     return SizedBox(
-      height: 520,
+      height: 540,
       child: CommonGrid<Map<String, dynamic>>(
-        title: 'Registered Partner Domains (${_domains.length})',
+        title: 'Registered Partner Domains ($_total)',
         items: _domains,
+        totalItemsOverride: _total,
+        currentPageOverride: _page,
+        pageSizeOverride: _pageSize,
+        searchHint: 'Search domain hostname or partner...',
+        onPageChanged: (p) {
+          setState(() => _page = p);
+          _load();
+        },
+        onPageSizeChanged: (ps) {
+          setState(() {
+            _pageSize = ps;
+            _page = 0;
+          });
+          _load();
+        },
+        onSearchChanged: (q) {
+          setState(() {
+            _search = q;
+            _page = 0;
+          });
+          _load();
+        },
+        onSortChanged: (_, sortKey, asc) {
+          if (sortKey != null) {
+            setState(() {
+              _sortBy = sortKey;
+              _sortDir = asc ? 'ASC' : 'DESC';
+              _page = 0;
+            });
+            _load();
+          }
+        },
+        onResetFilters: () {
+          setState(() {
+            _search = '';
+            _instituteFilter = 'all';
+            _statusFilter = 'all';
+            _portalFilter = 'all';
+            _tlsFilter = 'all';
+            _sortBy = 'default';
+            _sortDir = 'DESC';
+            _page = 0;
+          });
+          _load();
+        },
       itemKey: (d) => '${d['id'] ?? d['domain']}',
       loading: _loading,
       enableSelection: true,
       onRefresh: _load,
       onRowTap: (item) => setState(() => _selected = item),
-      searchMatcher: (item) =>
-          '${item['domain']} ${item['company_name'] ?? item['institute_name'] ?? ''} ${item['dns_status']} ${item['portal_type']}',
       extraCommandFilters: [
         SizedBox(
-          width: 210,
+          width: 205,
           child: AppSearchableDropdownFormField<String>.fromMenuItems(
             value: _institutes.any((s) => s['id']?.toString() == _instituteFilter)
                 ? _instituteFilter
                 : 'all',
-            labelText: 'Partner Filter',
+            labelText: 'Partner',
             items: [
               const DropdownMenuItem(
                   value: 'all', child: Text('All Partners')),
@@ -676,29 +747,69 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
             ],
             onChanged: (v) {
               if (v != null) {
-                setState(() => _instituteFilter = v);
+                setState(() {
+                  _instituteFilter = v;
+                  _page = 0;
+                });
                 _load();
               }
             },
           ),
         ),
-      ],
-      filters: [
-        CommonGridFilter<Map<String, dynamic>>(
-          label: 'DNS Status',
-          options: dnsStatusOpts.isNotEmpty
-              ? dnsStatusOpts.map((e) => e.code).toList()
-              : const ['verified', 'pending', 'error'],
-          filterFn: (d, opt) =>
-              '${d['dns_status'] ?? 'pending'}'.toLowerCase() == opt.toLowerCase(),
-        ),
-        if (portalTypeOpts.isNotEmpty)
-          CommonGridFilter<Map<String, dynamic>>(
-            label: 'Portal Type',
-            options: portalTypeOpts.map((e) => e.code).toList(),
-            filterFn: (d, opt) =>
-                '${d['portal_type'] ?? 'partner'}'.toLowerCase() == opt.toLowerCase(),
+        SizedBox(
+          width: 145,
+          child: AppSearchableDropdown<String>(
+            value: dnsChoices.contains(_statusFilter) ? _statusFilter : 'all',
+            label: 'DNS Status',
+            items: dnsChoices,
+            itemLabel: (v) => v == 'all' ? 'All DNS' : v.toUpperCase(),
+            onChanged: (v) {
+              if (v != null) {
+                setState(() {
+                  _statusFilter = v;
+                  _page = 0;
+                });
+                _load();
+              }
+            },
           ),
+        ),
+        SizedBox(
+          width: 140,
+          child: AppSearchableDropdown<String>(
+            value: portalChoices.contains(_portalFilter) ? _portalFilter : 'all',
+            label: 'Portal Type',
+            items: portalChoices,
+            itemLabel: (v) => v == 'all' ? 'All Portals' : (v.toLowerCase() == 'admin' ? 'ALIAS' : v.toUpperCase()),
+            onChanged: (v) {
+              if (v != null) {
+                setState(() {
+                  _portalFilter = v;
+                  _page = 0;
+                });
+                _load();
+              }
+            },
+          ),
+        ),
+        SizedBox(
+          width: 135,
+          child: AppSearchableDropdown<String>(
+            value: _tlsFilter,
+            label: 'HTTPS / SSL',
+            items: const ['all', 'active', 'pending'],
+            itemLabel: (v) => v == 'all' ? 'All SSL' : (v == 'active' ? 'HTTPS Active' : 'SSL Pending'),
+            onChanged: (v) {
+              if (v != null) {
+                setState(() {
+                  _tlsFilter = v;
+                  _page = 0;
+                });
+                _load();
+              }
+            },
+          ),
+        ),
       ],
       bulkActions: (bCtx, selected) => [
         PlatformPageHeader.secondaryButton(
@@ -745,8 +856,8 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
       columns: [
         CommonGridColumn(
           label: 'Domain Hostname',
+          sortKey: 'domain',
           width: 220,
-          compare: (a, b) => '${a['domain']}'.compareTo('${b['domain']}'),
           cellBuilder: (item) {
             final isSel = _selected?['id']?.toString() == item['id']?.toString();
             final dom = item['domain']?.toString() ?? '';
@@ -777,6 +888,7 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
         ),
         CommonGridColumn(
           label: 'Portal',
+          sortKey: 'portal_type',
           width: 95,
           cellBuilder: (item) {
             final portal = (item['portal_type']?.toString() ?? 'partner').toUpperCase();
@@ -796,11 +908,13 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
         ),
         CommonGridColumn(
           label: 'DNS',
+          sortKey: 'dns_status',
           width: 110,
           cellBuilder: (item) => PlatformStatusBadge('${item['dns_status'] ?? 'pending'}'),
         ),
         CommonGridColumn(
           label: 'HTTPS / SSL',
+          sortKey: 'tls_status',
           width: 105,
           cellBuilder: (item) {
             final tlsStatus = item['tls_status']?.toString() ?? 'pending';

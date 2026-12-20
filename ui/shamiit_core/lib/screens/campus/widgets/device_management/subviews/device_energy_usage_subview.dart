@@ -1,4 +1,4 @@
-import 'package:shamiit_core/widgets/dropdowns/dropdowns.dart';
+﻿import 'package:shamiit_core/widgets/dropdowns/dropdowns.dart';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
@@ -8,7 +8,6 @@ import 'package:shamiit_core/config/app_config.dart';
 import '../../../../../providers/auth_provider.dart';
 import '../../../models/device_management_models.dart';
 import '../../../services/device_management_api_service.dart';
-import '../../../../../services/api_service.dart';
 
 /// Enterprise Energy & Usage subview matching canonical EduSHAMIIT ERP design
 class DeviceEnergyUsageSubview extends StatefulWidget {
@@ -1600,7 +1599,7 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
       },
       {
         'title': 'Total Cost (Today)',
-        'value': '₹ ${_kpis.totalCostTodayInr.toStringAsFixed(0)}',
+        'value': 'â‚¹ ${_kpis.totalCostTodayInr.toStringAsFixed(0)}',
         'trend': '${_kpis.totalCostTodayTrend.toStringAsFixed(1)}%',
         'isNegative': _kpis.totalCostTodayTrend <= 0,
         'icon': Icons.currency_rupee_rounded,
@@ -1618,7 +1617,7 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
       },
       {
         'title': 'Monthly Cost',
-        'value': '₹ ${_kpis.monthlyCostInr.toStringAsFixed(0)}',
+        'value': 'â‚¹ ${_kpis.monthlyCostInr.toStringAsFixed(0)}',
         'trend': '${_kpis.monthlyCostTrend.toStringAsFixed(1)}%',
         'isNegative': _kpis.monthlyCostTrend <= 0,
         'icon': Icons.calendar_month_rounded,
@@ -1626,8 +1625,8 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
         'iconBg': const Color(0xFFFEF3C7),
       },
       {
-        'title': 'CO₂ Emission (Monthly)',
-        'value': '${_kpis.co2EmissionMonthlyTonnes.toStringAsFixed(1)} tCO₂',
+        'title': 'COâ‚‚ Emission (Monthly)',
+        'value': '${_kpis.co2EmissionMonthlyTonnes.toStringAsFixed(1)} tCOâ‚‚',
         'trend': '${_kpis.co2EmissionTrend.toStringAsFixed(1)}%',
         'isNegative': _kpis.co2EmissionTrend <= 0,
         'icon': Icons.eco_rounded,
@@ -2631,9 +2630,9 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
           // 2. Cost Target
           _buildGoalItem(
             label: 'Cost Target',
-            targetStr: '₹ ${_goals.costTargetInr.toStringAsFixed(0)}',
+            targetStr: 'â‚¹ ${_goals.costTargetInr.toStringAsFixed(0)}',
             currentStr:
-                '₹ ${_goals.costActualInr.toStringAsFixed(0)} (${_goals.costPct.toStringAsFixed(1)}%)',
+                'â‚¹ ${_goals.costActualInr.toStringAsFixed(0)} (${_goals.costPct.toStringAsFixed(1)}%)',
             progress: _goals.costPct / 100.0,
             isDark: isDark,
           ),
@@ -2642,9 +2641,9 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
           // 3. Emission Target
           _buildGoalItem(
             label: 'Emission Target',
-            targetStr: '${_goals.emissionTargetTonnes.toStringAsFixed(1)} tCO₂',
+            targetStr: '${_goals.emissionTargetTonnes.toStringAsFixed(1)} tCOâ‚‚',
             currentStr:
-                '${_goals.emissionActualTonnes.toStringAsFixed(1)} tCO₂ (${_goals.emissionPct.toStringAsFixed(1)}%)',
+                '${_goals.emissionActualTonnes.toStringAsFixed(1)} tCOâ‚‚ (${_goals.emissionPct.toStringAsFixed(1)}%)',
             progress: _goals.emissionPct / 100.0,
             isDark: isDark,
           ),
@@ -2991,13 +2990,13 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
                     onSort: (idx, _) => _onSort(idx, 'avg_power_watts'),
                   ),
                   DataColumn(
-                    label: const Text('Cost (₹)\n(Last 30 Days)',
+                    label: const Text('Cost (â‚¹)\n(Last 30 Days)',
                         style: TextStyle(
                             fontWeight: FontWeight.bold, fontSize: 11)),
                     onSort: (idx, _) => _onSort(idx, 'cost_inr'),
                   ),
                   DataColumn(
-                    label: const Text('CO₂ Emission\n(kg CO₂)',
+                    label: const Text('COâ‚‚ Emission\n(kg COâ‚‚)',
                         style: TextStyle(
                             fontWeight: FontWeight.bold, fontSize: 11)),
                     onSort: (idx, _) => _onSort(idx, 'co2_kg'),
@@ -3129,7 +3128,7 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
                       // Cost INR
                       DataCell(
                         Text(
-                          '₹ ${dev.costInr.toStringAsFixed(0)}',
+                          'â‚¹ ${dev.costInr.toStringAsFixed(0)}',
                           style: const TextStyle(
                               fontWeight: FontWeight.w700, fontSize: 11.5),
                         ),
@@ -3422,7 +3421,7 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         Text(
-          'Showing $startIdx – $endIdx of $_totalDevices devices',
+          'Showing $startIdx â€“ $endIdx of $_totalDevices devices',
           style: TextStyle(
               fontSize: 11,
               color:
@@ -3567,7 +3566,7 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
                   },
                   style: ElevatedButton.styleFrom(
                       backgroundColor: const Color(0xFF10B981)),
-                  child: const Text('ECO Mode (24°C)',
+                  child: const Text('ECO Mode (24Â°C)',
                       style: TextStyle(color: Colors.white)),
                 ),
                 ElevatedButton(
@@ -3646,11 +3645,11 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
             Text(
                 'Configure campus-wide automated shutoff during non-academic hours:'),
             SizedBox(height: 12),
-            Text('• Night Shutdown: 07:00 PM to 06:00 AM (Mon - Fri)'),
+            Text('â€¢ Night Shutdown: 07:00 PM to 06:00 AM (Mon - Fri)'),
             SizedBox(height: 6),
-            Text('• Weekend Low Power: All Day (Sat - Sun)'),
+            Text('â€¢ Weekend Low Power: All Day (Sat - Sun)'),
             SizedBox(height: 6),
-            Text('• Est. Monthly Savings: ~1,240 kWh (₹ 14,880)'),
+            Text('â€¢ Est. Monthly Savings: ~1,240 kWh (â‚¹ 14,880)'),
           ],
         ),
         actions: [
@@ -3725,14 +3724,14 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
             TextField(
               controller: costCtrl,
               decoration:
-                  const InputDecoration(labelText: 'Cost Budget Target (₹)'),
+                  const InputDecoration(labelText: 'Cost Budget Target (â‚¹)'),
               keyboardType: TextInputType.number,
             ),
             const SizedBox(height: 10),
             TextField(
               controller: co2Ctrl,
               decoration:
-                  const InputDecoration(labelText: 'CO₂ Emission Cap (tCO₂)'),
+                  const InputDecoration(labelText: 'COâ‚‚ Emission Cap (tCOâ‚‚)'),
               keyboardType: TextInputType.number,
             ),
           ],
@@ -3811,7 +3810,7 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
                 style: TextStyle(fontWeight: FontWeight.bold)),
             SizedBox(height: 8),
             Text(
-                '1. Set HVAC to 24°C in Academic Block A (Saves 820 kWh / month)'),
+                '1. Set HVAC to 24Â°C in Academic Block A (Saves 820 kWh / month)'),
             SizedBox(height: 4),
             Text(
                 '2. Dim empty corridors after 11:00 PM (Saves 450 kWh / month)'),
@@ -3819,7 +3818,7 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
             Text(
                 '3. Night shutoff for all AV displays (Saves 380 kWh / month)'),
             SizedBox(height: 12),
-            Text('Total Potential Savings: 1,650 kWh (₹ 19,800 / month)',
+            Text('Total Potential Savings: 1,650 kWh (â‚¹ 19,800 / month)',
                 style: TextStyle(
                     fontWeight: FontWeight.w700, color: Color(0xFF10B981))),
           ],
@@ -3941,7 +3940,7 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          '7 Buildings • 18 Floors • 142 Rooms • Total: 14,860 kWh',
+                          '7 Buildings â€¢ 18 Floors â€¢ 142 Rooms â€¢ Total: 14,860 kWh',
                           style: TextStyle(
                               fontSize: 12,
                               color: isDark
@@ -4097,7 +4096,7 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
                                             ? const Color(0xFF94A3B8)
                                             : const Color(0xFF64748B))),
                                 const SizedBox(height: 2),
-                                Text('₹ ${loc.totalCostInr.toStringAsFixed(0)}',
+                                Text('â‚¹ ${loc.totalCostInr.toStringAsFixed(0)}',
                                     style: const TextStyle(
                                         fontSize: 14,
                                         fontWeight: FontWeight.w700,
@@ -4127,7 +4126,7 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
                           runSpacing: 4,
                           children: [
                             Text(
-                              '${loc.floorsCount} Floors • ${loc.roomsCount} Rooms',
+                              '${loc.floorsCount} Floors â€¢ ${loc.roomsCount} Rooms',
                               style: TextStyle(
                                   fontSize: 10,
                                   color: isDark
@@ -4135,7 +4134,7 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
                                       : const Color(0xFF64748B)),
                             ),
                             Text(
-                              'Intensity: ${loc.energyIntensityKwhPerSqm} kWh/m²',
+                              'Intensity: ${loc.energyIntensityKwhPerSqm} kWh/mÂ²',
                               style: TextStyle(
                                   fontSize: 10,
                                   fontWeight: FontWeight.w600,
@@ -4179,7 +4178,7 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
                             ),
                             InkWell(
                               onTap: () => _showLocationBreakdownDialog(loc),
-                              child: Text('Inspect Rooms →',
+                              child: Text('Inspect Rooms â†’',
                                   style: TextStyle(
                                       fontSize: 11,
                                       fontWeight: FontWeight.bold,
@@ -4253,7 +4252,7 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          '6 Monitored Categories • 136 Units • Breakdown by electrical load profile',
+                          '6 Monitored Categories â€¢ 136 Units â€¢ Breakdown by electrical load profile',
                           style: TextStyle(
                               fontSize: 12,
                               color: isDark
@@ -4446,14 +4445,14 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
                           spacing: 8,
                           runSpacing: 4,
                           children: [
-                            Text('Cost: ₹ ${cat.costInr.toStringAsFixed(0)}',
+                            Text('Cost: â‚¹ ${cat.costInr.toStringAsFixed(0)}',
                                 style: TextStyle(
                                     fontSize: 10.5,
                                     fontWeight: FontWeight.w600,
                                     color: isDark
                                         ? const Color(0xFF94A3B8)
                                         : const Color(0xFF64748B))),
-                            Text('CO₂: ${cat.co2Kg.toStringAsFixed(0)} kg',
+                            Text('COâ‚‚: ${cat.co2Kg.toStringAsFixed(0)} kg',
                                 style: TextStyle(
                                     fontSize: 10.5,
                                     fontWeight: FontWeight.w600,
@@ -4542,7 +4541,7 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
                   const Text('Metric: ',
                       style:
                           TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
-                  ...['kWh', 'Cost (₹)', 'Power (kW)', 'CO₂ (kg)'].map((m) {
+                  ...['kWh', 'Cost (â‚¹)', 'Power (kW)', 'COâ‚‚ (kg)'].map((m) {
                     final isSel = _trendMetric == m;
                     return ChoiceChip(
                       label: Text(m,
@@ -4599,7 +4598,7 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
                     isDark),
                 _buildMetricComparisonCard(
                     'Financial Savings',
-                    '₹ 17,376',
+                    'â‚¹ 17,376',
                     'Calculated bill reduction',
                     const Color(0xFF059669),
                     cardWidth,
@@ -4801,21 +4800,21 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
               children: [
                 _buildMetricComparisonCard(
                     'Total Electricity Cost',
-                    '₹ 178,320',
+                    'â‚¹ 178,320',
                     'This month to date',
                     Theme.of(context).colorScheme.primary,
                     cardWidth,
                     isDark),
                 _buildMetricComparisonCard(
                     'Effective Tariff Rate',
-                    '₹ 12.00 / kWh',
+                    'â‚¹ 12.00 / kWh',
                     'Average blended rate',
                     const Color(0xFF64748B),
                     cardWidth,
                     isDark),
                 _buildMetricComparisonCard(
                     'Projected Bill',
-                    '₹ 175,800',
+                    'â‚¹ 175,800',
                     'Forecasted month close',
                     const Color(0xFF10B981),
                     cardWidth,
@@ -4823,7 +4822,7 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
                 _buildMetricComparisonCard(
                     'Utility Reconciliation',
                     '-1.4% Variance',
-                    'Within acceptable ±2%',
+                    'Within acceptable Â±2%',
                     const Color(0xFF059669),
                     cardWidth,
                     isDark),
@@ -4959,21 +4958,21 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
                           spacing: 12,
                           runSpacing: 4,
                           children: [
-                            Text('Standard: ₹${t.ratePerKwhStandard}/kWh',
+                            Text('Standard: â‚¹${t.ratePerKwhStandard}/kWh',
                                 style: const TextStyle(
                                     fontSize: 11, fontWeight: FontWeight.w600)),
                             Text(
-                                'Peak: ₹${t.ratePerKwhPeak}/kWh (${t.peakHoursStart}–${t.peakHoursEnd})',
+                                'Peak: â‚¹${t.ratePerKwhPeak}/kWh (${t.peakHoursStart}â€“${t.peakHoursEnd})',
                                 style: const TextStyle(
                                     fontSize: 11,
                                     fontWeight: FontWeight.w600,
                                     color: Color(0xFFEF4444))),
-                            Text('Off-Peak: ₹${t.ratePerKwhOffPeak}/kWh',
+                            Text('Off-Peak: â‚¹${t.ratePerKwhOffPeak}/kWh',
                                 style: const TextStyle(
                                     fontSize: 11,
                                     fontWeight: FontWeight.w600,
                                     color: Color(0xFF10B981))),
-                            Text('Fixed: ₹${t.fixedChargeMonthly}/mo',
+                            Text('Fixed: â‚¹${t.fixedChargeMonthly}/mo',
                                 style: const TextStyle(fontSize: 11)),
                           ],
                         ),
@@ -5063,7 +5062,7 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
                             style: TextStyle(
                                 fontWeight: FontWeight.bold, fontSize: 11))),
                     DataColumn(
-                        label: Text('Billed Amount (₹)',
+                        label: Text('Billed Amount (â‚¹)',
                             style: TextStyle(
                                 fontWeight: FontWeight.bold, fontSize: 11))),
                     DataColumn(
@@ -5096,7 +5095,7 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
                       DataCell(Text(
                           '${b.unitsConsumedKwh.toStringAsFixed(0)} kWh',
                           style: const TextStyle(fontSize: 11))),
-                      DataCell(Text('₹ ${b.amountInr.toStringAsFixed(0)}',
+                      DataCell(Text('â‚¹ ${b.amountInr.toStringAsFixed(0)}',
                           style: const TextStyle(
                               fontWeight: FontWeight.bold, fontSize: 11))),
                       DataCell(Text(
@@ -5228,10 +5227,10 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
                     children: [
                       _buildRecommendationCard(
                         title:
-                            'Adjust AC setpoints to 24°C in Academic Block A',
+                            'Adjust AC setpoints to 24Â°C in Academic Block A',
                         savingsKwh: '180 kWh / mo',
-                        savingsInr: '₹ 2,160 / mo',
-                        co2Reduction: '135 kg CO₂',
+                        savingsInr: 'â‚¹ 2,160 / mo',
+                        co2Reduction: '135 kg COâ‚‚',
                         category: 'Schedule & Climate',
                         cardWidth: cardWidth,
                         isDark: isDark,
@@ -5240,8 +5239,8 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
                         title:
                             'Auto-close unoccupied classroom doors & lighting shutoff',
                         savingsKwh: '240 kWh / mo',
-                        savingsInr: '₹ 2,880 / mo',
-                        co2Reduction: '180 kg CO₂',
+                        savingsInr: 'â‚¹ 2,880 / mo',
+                        co2Reduction: '180 kg COâ‚‚',
                         category: 'Automation Rule',
                         cardWidth: cardWidth,
                         isDark: isDark,
@@ -5249,8 +5248,8 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
                       _buildRecommendationCard(
                         title: 'Projector auto power-off on zero HDMI input',
                         savingsKwh: '95 kWh / mo',
-                        savingsInr: '₹ 1,140 / mo',
-                        co2Reduction: '71 kg CO₂',
+                        savingsInr: 'â‚¹ 1,140 / mo',
+                        co2Reduction: '71 kg COâ‚‚',
                         category: 'Hardware Standby',
                         cardWidth: cardWidth,
                         isDark: isDark,
@@ -5259,8 +5258,8 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
                         title:
                             'Standby computer lab shutoff outside class hours',
                         savingsKwh: '310 kWh / mo',
-                        savingsInr: '₹ 3,720 / mo',
-                        co2Reduction: '232 kg CO₂',
+                        savingsInr: 'â‚¹ 3,720 / mo',
+                        co2Reduction: '232 kg COâ‚‚',
                         category: 'Schedule Policy',
                         cardWidth: cardWidth,
                         isDark: isDark,
@@ -5350,7 +5349,7 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
                         fontSize: 11,
                         fontWeight: FontWeight.bold,
                         color: Color(0xFF059669))),
-                Text('CO₂: $co2Reduction',
+                Text('COâ‚‚: $co2Reduction',
                     style: TextStyle(
                         fontSize: 11,
                         color: isDark
@@ -5759,7 +5758,7 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
                 ),
                 const SizedBox(height: 12),
                 Text(
-                    'Total: ${loc.totalKwh.toStringAsFixed(0)} kWh | ₹ ${loc.totalCostInr.toStringAsFixed(0)} | Area: ${loc.areaSqM} m²',
+                    'Total: ${loc.totalKwh.toStringAsFixed(0)} kWh | â‚¹ ${loc.totalCostInr.toStringAsFixed(0)} | Area: ${loc.areaSqM} mÂ²',
                     style: const TextStyle(fontSize: 12)),
                 const Divider(height: 20),
                 const Text('Rooms Breakdown:',
@@ -5767,12 +5766,12 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
                         TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
                 const SizedBox(height: 8),
                 const Text(
-                    '• Classroom A1-101: 482 kWh (AC, Lighting, Fan, Projector)'),
+                    'â€¢ Classroom A1-101: 482 kWh (AC, Lighting, Fan, Projector)'),
                 const Text(
-                    '• Classroom A1-102: 440 kWh (AC, Lighting, Fan, Display)'),
+                    'â€¢ Classroom A1-102: 440 kWh (AC, Lighting, Fan, Display)'),
                 const Text(
-                    '• Lab A1-105: 620 kWh (Workstations, HVAC, Safety Systems)'),
-                const Text('• Faculty Room: 280 kWh (AC, Lighting, Computers)'),
+                    'â€¢ Lab A1-105: 620 kWh (Workstations, HVAC, Safety Systems)'),
+                const Text('â€¢ Faculty Room: 280 kWh (AC, Lighting, Computers)'),
                 const SizedBox(height: 20),
                 Align(
                   alignment: Alignment.centerRight,
@@ -6384,7 +6383,7 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
                               controller: standardRateCtrl,
                               keyboardType: TextInputType.number,
                               decoration: const InputDecoration(
-                                  labelText: 'Standard Rate (₹/kWh)',
+                                  labelText: 'Standard Rate (â‚¹/kWh)',
                                   border: OutlineInputBorder(),
                                   isDense: true),
                             ),
@@ -6395,7 +6394,7 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
                               controller: fixedChargeCtrl,
                               keyboardType: TextInputType.number,
                               decoration: const InputDecoration(
-                                  labelText: 'Fixed Monthly (₹)',
+                                  labelText: 'Fixed Monthly (â‚¹)',
                                   border: OutlineInputBorder(),
                                   isDense: true),
                             ),
@@ -6410,7 +6409,7 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
                               controller: peakRateCtrl,
                               keyboardType: TextInputType.number,
                               decoration: const InputDecoration(
-                                  labelText: 'Peak Rate (₹/kWh)',
+                                  labelText: 'Peak Rate (â‚¹/kWh)',
                                   border: OutlineInputBorder(),
                                   isDense: true),
                             ),
@@ -6421,7 +6420,7 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
                               controller: offPeakRateCtrl,
                               keyboardType: TextInputType.number,
                               decoration: const InputDecoration(
-                                  labelText: 'Off-Peak (₹/kWh)',
+                                  labelText: 'Off-Peak (â‚¹/kWh)',
                                   border: OutlineInputBorder(),
                                   isDense: true),
                             ),
@@ -6662,7 +6661,7 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
                               controller: amountCtrl,
                               keyboardType: TextInputType.number,
                               decoration: const InputDecoration(
-                                  labelText: 'Amount Due (₹)',
+                                  labelText: 'Amount Due (â‚¹)',
                                   border: OutlineInputBorder(),
                                   isDense: true),
                             ),
@@ -7044,7 +7043,7 @@ class _DeviceAnalyticsDialog extends StatelessWidget {
                                         : const Color(0xFF0F172A)),
                               ),
                               Text(
-                                '${device.deviceType} • ${device.locationPath}',
+                                '${device.deviceType} â€¢ ${device.locationPath}',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
@@ -7079,9 +7078,9 @@ class _DeviceAnalyticsDialog extends StatelessWidget {
                   _buildMetricPill('Avg. Power',
                       '${device.avgPowerWatts.toInt()} W', isDark),
                   _buildMetricPill(
-                      'Estimated Cost', '₹ ${device.costInr.toInt()}', isDark),
+                      'Estimated Cost', 'â‚¹ ${device.costInr.toInt()}', isDark),
                   _buildMetricPill(
-                      'CO₂ Emission', '${device.co2Kg} kg', isDark),
+                      'COâ‚‚ Emission', '${device.co2Kg} kg', isDark),
                   _buildMetricPill(
                       'Trend',
                       '${device.trendPct > 0 ? "+" : ""}${device.trendPct}%',

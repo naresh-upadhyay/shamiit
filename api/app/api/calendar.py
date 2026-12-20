@@ -3,6 +3,7 @@ Universal Calendar, Timetable, and Scheduling Engine API for EduSHAMIIT ERP.
 Multi-tenant, enterprise-grade scheduling system supporting all user roles, recurrence rules,
 smart conflict detection, resource reservations, participant assignments, RSVP workflows, and audit logging.
 """
+from app.utils.csv_safety import SafeCsvDictWriter, SafeCsvWriter
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 from typing import Optional, List, Dict, Any, Union
@@ -2589,7 +2590,7 @@ async def export_calendar(
         import csv
         import io
         output = io.StringIO()
-        writer = csv.writer(output)
+        writer = SafeCsvWriter(output)
         writer.writerow(["Title", "Type", "Category", "Start Time", "End Time", "Location", "Virtual Link", "Status"])
         for r in rows:
             writer.writerow([

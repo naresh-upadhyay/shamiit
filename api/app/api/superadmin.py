@@ -3650,11 +3650,19 @@ async def global_search(
     try:
         from app.services.db_pool import call_sp
         is_super = is_cross_institution_caller(user)
-        institute_id = None if is_super else resolve_institute_id(user)
+        if is_super:
+            res = await call_sp(
+                "fn_platform_global_search",
+                "%s, %s::INT, %s::UUID[], %s::BOOLEAN",
+                (q.strip(), 8, None, True),
+            )
+            items = (res or {}).get("items") if isinstance(res, dict) else []
+            return {"success": True, "data": items if isinstance(items, list) else []}
+        institute_id = resolve_institute_id(user)
         res = await call_sp(
             "fn_global_search_scoped",
             "%s, %s::UUID, %s::BOOLEAN",
-            (q.strip(), institute_id, is_super),
+            (q.strip(), institute_id, False),
         )
         return {"success": True, "data": res if isinstance(res, list) else []}
     except Exception as e:
@@ -3830,6 +3838,18 @@ async def update_my_profile(
     # 3. Clean Language & Specialization decoupling
     pref_lang = request.get("preferredLanguage") or request.get("language")
     spec_val = request.get("specialization") # Only update specialization if explicitly provided
+    raw_zoom = request.get("preferredZoomScale") if "preferredZoomScale" in request else request.get("preferred_zoom_scale")
+    zoom_val = None
+    if raw_zoom is not None and str(raw_zoom).strip() != "":
+        try:
+            zoom_val = round(max(0.50, min(1.50, float(raw_zoom))), 2)
+        except Exception:
+            zoom_val = None
+    hide_hbar_val = (
+        request.get("preferredHideHorizontalScrollbar")
+        if "preferredHideHorizontalScrollbar" in request
+        else request.get("preferred_hide_horizontal_scrollbar")
+    )
 
     # 4. Construct update payload
     update_data = {
@@ -3843,6 +3863,9 @@ async def update_my_profile(
         "preferred_language": pref_lang,
         "timezone": request.get("timezone"),
         "preferred_theme": request.get("preferredTheme") or request.get("theme"),
+        "preferred_primary_color": request.get("preferredPrimaryColor") or request.get("preferred_primary_color"),
+        "preferred_zoom_scale": zoom_val,
+        "preferred_hide_horizontal_scrollbar": bool(hide_hbar_val) if hide_hbar_val is not None else None,
         # Structured Address
         "address": composite_addr,
         "address_line1": addr_line1,
@@ -3927,6 +3950,22 @@ async def update_my_preferences(
     sb = get_supabase()
     user_id = user["id"]
 
+    raw_zoom = request.get("preferredZoomScale") if "preferredZoomScale" in request else request.get("preferred_zoom_scale")
+    zoom_val = None
+    if raw_zoom is not None and str(raw_zoom).strip() != "":
+        try:
+            zoom_val = round(max(0.50, min(1.50, float(raw_zoom))), 2)
+        except Exception:
+            zoom_val = None
+    hide_hbar_raw = (
+        request.get("preferredHideHorizontalScrollbar")
+        if "preferredHideHorizontalScrollbar" in request
+        else request.get("preferred_hide_horizontal_scrollbar")
+    )
+    hide_hbar_val = None
+    if hide_hbar_raw is not None:
+        hide_hbar_val = hide_hbar_raw if isinstance(hide_hbar_raw, bool) else str(hide_hbar_raw).strip().lower() in ("true", "1", "yes")
+
     allowed_prefs = {
         "email_notifications": request.get("emailNotifications") if "emailNotifications" in request else request.get("email_notifications"),
         "sms_alerts": request.get("smsAlerts") if "smsAlerts" in request else request.get("sms_alerts"),
@@ -3935,6 +3974,8 @@ async def update_my_preferences(
         "preferred_language": request.get("preferredLanguage") or request.get("language"),
         "preferred_theme": request.get("preferredTheme") or request.get("theme"),
         "preferred_primary_color": request.get("preferredPrimaryColor") or request.get("preferred_primary_color"),
+        "preferred_zoom_scale": zoom_val,
+        "preferred_hide_horizontal_scrollbar": hide_hbar_val,
         "timezone": request.get("timezone"),
         "updated_at": datetime.now(timezone.utc).isoformat()
     }

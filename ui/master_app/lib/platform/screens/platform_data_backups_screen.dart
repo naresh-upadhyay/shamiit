@@ -622,6 +622,24 @@ class _PlatformDataBackupsScreenState
             itemKey: (s) => '${s['institute_id'] ?? s['institute_code']}',
             enableSelection: true,
             onRefresh: _load,
+            searchMatcher: (s) => '${s['institute_name']} ${s['institute_code']} ${s['plan_name']} ${s['status']}',
+            filters: [
+              CommonGridFilter<Map<String, dynamic>>(
+                label: 'Health',
+                options: const ['healthy', 'warning', 'critical'],
+                filterFn: (s, opt) => '${s['status'] ?? 'healthy'}'.toLowerCase() == opt,
+              ),
+              CommonGridFilter<Map<String, dynamic>>(
+                label: 'Plan',
+                options: _storage
+                    .map((s) => '${s['plan_name'] ?? ''}'.trim())
+                    .where((p) => p.isNotEmpty)
+                    .toSet()
+                    .toList()
+                  ..sort(),
+                filterFn: (s, opt) => '${s['plan_name'] ?? ''}'.trim().toLowerCase() == opt.toLowerCase(),
+              ),
+            ],
             bulkActions: (bCtx, selected) => [
               PlatformPageHeader.secondaryButton(
                 context: bCtx,
@@ -645,6 +663,7 @@ class _PlatformDataBackupsScreenState
               CommonGridColumn(
                 label: 'Institute Tenant',
                 width: 240,
+                compare: (a, b) => '${a['institute_name'] ?? ''}'.toLowerCase().compareTo('${b['institute_name'] ?? ''}'.toLowerCase()),
                 cellBuilder: (s) => Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
@@ -668,6 +687,7 @@ class _PlatformDataBackupsScreenState
               CommonGridColumn(
                 label: 'DB / Files',
                 width: 150,
+                compare: (a, b) => (_num(a['db_size_mb']) + _num(a['file_storage_mb'])).compareTo(_num(b['db_size_mb']) + _num(b['file_storage_mb'])),
                 cellBuilder: (s) => Text(
                   '${s['db_size_mb']} MB / ${s['file_storage_mb']} MB',
                   style: const TextStyle(fontSize: 12.5),
@@ -676,6 +696,7 @@ class _PlatformDataBackupsScreenState
               CommonGridColumn(
                 label: 'Rows / Objects',
                 width: 130,
+                compare: (a, b) => (_num(a['db_rows_estimate']) + _num(a['files_count'])).compareTo(_num(b['db_rows_estimate']) + _num(b['files_count'])),
                 cellBuilder: (s) => Text(
                   '${s['db_rows_estimate'] ?? 0} / ${s['files_count'] ?? 0}',
                   style: const TextStyle(fontSize: 12.5),
@@ -684,6 +705,7 @@ class _PlatformDataBackupsScreenState
               CommonGridColumn(
                 label: 'Used vs Quota',
                 width: 210,
+                compare: (a, b) => _num(a['utilization_pct']).compareTo(_num(b['utilization_pct'])),
                 cellBuilder: (s) {
                   final pct = (_num(s['utilization_pct']) / 100).clamp(0.0, 1.0);
                   final barColor = pct >= 0.9
@@ -716,6 +738,7 @@ class _PlatformDataBackupsScreenState
               CommonGridColumn(
                 label: 'Health',
                 width: 110,
+                compare: (a, b) => '${a['status'] ?? 'healthy'}'.compareTo('${b['status'] ?? 'healthy'}'),
                 cellBuilder: (s) => PlatformStatusBadge('${s['status'] ?? 'healthy'}'),
               ),
               CommonGridColumn(
@@ -889,6 +912,32 @@ class _PlatformDataBackupsScreenState
           enableSelection: true,
           disableVerticalScroll: compact,
           onRefresh: _load,
+          searchMatcher: (b) => '${b['backup_code']} ${b['scope']} ${b['institute_name'] ?? ''} ${b['backup_type']} ${b['status']}',
+          filters: [
+            CommonGridFilter<Map<String, dynamic>>(
+              label: 'Status',
+              options: const ['verified', 'completed', 'pending', 'failed'],
+              filterFn: (b, opt) => '${b['status']}'.toLowerCase() == opt,
+            ),
+            CommonGridFilter<Map<String, dynamic>>(
+              label: 'Type',
+              options: _backups
+                  .map((b) => '${b['backup_type'] ?? ''}'.trim())
+                  .where((t) => t.isNotEmpty)
+                  .toSet()
+                  .toList(),
+              filterFn: (b, opt) => '${b['backup_type'] ?? ''}'.trim().toLowerCase() == opt.toLowerCase(),
+            ),
+            CommonGridFilter<Map<String, dynamic>>(
+              label: 'Scope',
+              options: _backups
+                  .map((b) => '${b['scope'] ?? ''}'.trim())
+                  .where((sc) => sc.isNotEmpty)
+                  .toSet()
+                  .toList(),
+              filterFn: (b, opt) => '${b['scope'] ?? ''}'.trim().toLowerCase() == opt.toLowerCase(),
+            ),
+          ],
           bulkActions: (bCtx, selected) => [
             PlatformPageHeader.secondaryButton(
               context: bCtx,
@@ -913,6 +962,7 @@ class _PlatformDataBackupsScreenState
               CommonGridColumn(
                 label: 'Snapshot Code',
                 width: 185,
+                compare: (a, b) => '${a['backup_code']}'.compareTo('${b['backup_code']}'),
                 cellBuilder: (b) => Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
@@ -939,6 +989,7 @@ class _PlatformDataBackupsScreenState
               CommonGridColumn(
                 label: 'Scope / Target',
                 width: 170,
+                compare: (a, b) => '${a['scope']} ${a['institute_name'] ?? ''}'.compareTo('${b['scope']} ${b['institute_name'] ?? ''}'),
                 cellBuilder: (b) => Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
@@ -963,12 +1014,14 @@ class _PlatformDataBackupsScreenState
               CommonGridColumn(
                 label: 'Type / Size',
                 width: 130,
+                compare: (a, b) => _num(a['size_mb']).compareTo(_num(b['size_mb'])),
                 cellBuilder: (b) =>
                     Text('${b['backup_type']} • ${b['size_mb']} MB'),
               ),
               CommonGridColumn(
                 label: 'SHA-256 Digest',
                 width: 145,
+                compare: (a, b) => '${a['checksum_sha256'] ?? ''}'.compareTo('${b['checksum_sha256'] ?? ''}'),
                 cellBuilder: (b) {
                   final sha = '${b['checksum_sha256'] ?? ''}';
                   final shortSha = sha.length > 12 ? '${sha.substring(0, 12)}...' : (sha.isEmpty ? 'N/A' : sha);
@@ -992,11 +1045,13 @@ class _PlatformDataBackupsScreenState
               CommonGridColumn(
                 label: 'Status',
                 width: 120,
+                compare: (a, b) => '${a['status']}'.compareTo('${b['status']}'),
                 cellBuilder: (b) => PlatformStatusBadge('${b['status']}'),
               ),
               CommonGridColumn(
                 label: 'Retention / Drill',
                 width: 145,
+                compare: (a, b) => _num(a['retention_days_left']).compareTo(_num(b['retention_days_left'])),
                 cellBuilder: (b) {
                   final rto = b['rto_drill_seconds'];
                   final daysLeft = b['retention_days_left'] ?? '-';
@@ -1392,10 +1447,24 @@ class _PlatformDataBackupsScreenState
             title: 'PostgreSQL Tenant Isolation Audit Matrix',
             items: filtered,
             onRefresh: _runIntegrityScan,
+            searchMatcher: (t) => '${t['table_name']} ${t['status']} ${t['rls_enabled'] == true ? 'rls protected' : 'unprotected'}',
+            filters: [
+              CommonGridFilter<Map<String, dynamic>>(
+                label: 'RLS Shield',
+                options: const ['protected', 'warning'],
+                filterFn: (t, opt) => (t['rls_enabled'] == true ? 'protected' : 'warning') == opt,
+              ),
+              CommonGridFilter<Map<String, dynamic>>(
+                label: 'Probe Status',
+                options: const ['pass', 'attention'],
+                filterFn: (t, opt) => opt == 'pass' ? t['status'] == 'pass' : t['status'] != 'pass',
+              ),
+            ],
             columns: [
               CommonGridColumn(
                 label: 'Tenant Table',
                 width: 240,
+                compare: (a, b) => '${a['table_name']}'.compareTo('${b['table_name']}'),
                 cellBuilder: (t) => Text(
                   '${t['table_name']}',
                   style: GoogleFonts.jetBrainsMono(
@@ -1407,11 +1476,13 @@ class _PlatformDataBackupsScreenState
               CommonGridColumn(
                 label: 'Live Rows',
                 width: 100,
+                compare: (a, b) => _num(a['live_rows']).compareTo(_num(b['live_rows'])),
                 cellBuilder: (t) => Text('${t['live_rows'] ?? 0}'),
               ),
               CommonGridColumn(
                 label: 'RLS Shield',
                 width: 125,
+                compare: (a, b) => '${a['rls_enabled'] == true}'.compareTo('${b['rls_enabled'] == true}'),
                 cellBuilder: (t) {
                   final rls = t['rls_enabled'] == true;
                   return PlatformStatusBadge(rls ? 'healthy' : 'warning');
@@ -1420,11 +1491,13 @@ class _PlatformDataBackupsScreenState
               CommonGridColumn(
                 label: 'Policies',
                 width: 90,
+                compare: (a, b) => _num(a['policy_count']).compareTo(_num(b['policy_count'])),
                 cellBuilder: (t) => Text('${t['policy_count'] ?? 0}'),
               ),
               CommonGridColumn(
                 label: 'Null / Orphan Rows',
                 width: 150,
+                compare: (a, b) => (_num(a['null_institute_id_count']) + _num(a['orphaned_institute_id_count'])).compareTo(_num(b['null_institute_id_count']) + _num(b['orphaned_institute_id_count'])),
                 cellBuilder: (t) => Text(
                   '${t['null_institute_id_count'] ?? 0} / ${t['orphaned_institute_id_count'] ?? 0}',
                 ),
@@ -1432,6 +1505,7 @@ class _PlatformDataBackupsScreenState
               CommonGridColumn(
                 label: 'Probe Status',
                 width: 125,
+                compare: (a, b) => '${a['status'] ?? 'pass'}'.compareTo('${b['status'] ?? 'pass'}'),
                 cellBuilder: (t) {
                   final st = '${t['status'] ?? 'pass'}';
                   return PlatformStatusBadge(st == 'pass' ? 'verified' : st);

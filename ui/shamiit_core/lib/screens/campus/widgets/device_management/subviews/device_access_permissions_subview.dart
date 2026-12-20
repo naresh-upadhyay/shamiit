@@ -1,4 +1,4 @@
-import 'package:shamiit_core/widgets/dropdowns/dropdowns.dart';
+﻿import 'package:shamiit_core/widgets/dropdowns/dropdowns.dart';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
@@ -6,7 +6,6 @@ import 'package:http/http.dart' as http;
 import 'package:shamiit_core/config/app_config.dart';
 import '../../../models/device_management_models.dart';
 import '../../../services/device_management_api_service.dart';
-import '../../../../../services/api_service.dart';
 
 /// Complete Enterprise-Grade Access & Permissions Subview matching the canonical design.
 ///
@@ -2814,7 +2813,7 @@ class _DeviceAccessPermissionsSubviewState
                     const SizedBox(width: 8),
                     Flexible(
                       child: Text(
-                        'Selected Role – ${role.roleName}',
+                        'Selected Role â€“ ${role.roleName}',
                         style: const TextStyle(
                             fontWeight: FontWeight.bold, fontSize: 13.5),
                         overflow: TextOverflow.ellipsis,
@@ -2903,7 +2902,7 @@ class _DeviceAccessPermissionsSubviewState
                           ),
                           const SizedBox(height: 2),
                           Text(
-                              'Priority: ${role.priority} • ${role.roleCategory}',
+                              'Priority: ${role.priority} â€¢ ${role.roleCategory}',
                               style: const TextStyle(
                                   fontSize: 11, color: Color(0xFF64748B))),
                         ],
@@ -2964,7 +2963,7 @@ class _DeviceAccessPermissionsSubviewState
 
           // 5 Accordions
           _buildAccordionItem(
-            title: 'Permission Matrix (Role × Feature)',
+            title: 'Permission Matrix (Role Ã— Feature)',
             icon: Icons.grid_view_rounded,
             isExpanded: _accPermissionMatrixExpanded,
             onToggle: () => setState(() =>
@@ -2994,10 +2993,10 @@ class _DeviceAccessPermissionsSubviewState
             content: const Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('• POL_LOCATION_BOUND: Enforced on Block A',
+                Text('â€¢ POL_LOCATION_BOUND: Enforced on Block A',
                     style: TextStyle(fontSize: 11.5)),
                 SizedBox(height: 4),
-                Text('• POL_WORKING_HOURS: Allowed 24x7',
+                Text('â€¢ POL_WORKING_HOURS: Allowed 24x7',
                     style: TextStyle(fontSize: 11.5)),
               ],
             ),
@@ -3403,7 +3402,7 @@ class _DeviceAccessPermissionsSubviewState
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                      'Dynamic Permission Matrix – Role: ${_selectedRole?.roleName ?? "Facility Manager"}',
+                      'Dynamic Permission Matrix â€“ Role: ${_selectedRole?.roleName ?? "Facility Manager"}',
                       style: const TextStyle(
                           fontWeight: FontWeight.bold, fontSize: 16)),
                   const SizedBox(height: 4),
@@ -3703,7 +3702,7 @@ class _DeviceAccessPermissionsSubviewState
                                 fontWeight: FontWeight.bold, fontSize: 13)),
                         const SizedBox(height: 2),
                         Text(
-                            'Scope: ${d.locationScope} • Delegated by: ${d.delegatorName}',
+                            'Scope: ${d.locationScope} â€¢ Delegated by: ${d.delegatorName}',
                             style: const TextStyle(
                                 fontSize: 11.5, color: Color(0xFF64748B))),
                         const SizedBox(height: 2),
@@ -3806,7 +3805,7 @@ class _DeviceAccessPermissionsSubviewState
                         ),
                         const SizedBox(height: 4),
                         Text(
-                            'Role: ${req.requestedRole} • Scope: ${req.requestedScope} • Duration: ${req.duration}',
+                            'Role: ${req.requestedRole} â€¢ Scope: ${req.requestedScope} â€¢ Duration: ${req.duration}',
                             style: const TextStyle(
                                 fontSize: 11.5, color: Color(0xFF64748B))),
                         const SizedBox(height: 4),
@@ -3915,12 +3914,12 @@ class _DeviceAccessPermissionsSubviewState
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('${log.action} – ${log.target}',
+                        Text('${log.action} â€“ ${log.target}',
                             style: const TextStyle(
                                 fontWeight: FontWeight.bold, fontSize: 12.5)),
                         const SizedBox(height: 2),
                         Text(
-                            'Actor: ${log.actorName} (${log.roleName}) • IP: ${log.ipAddress} • Correlation: ${log.correlationId}',
+                            'Actor: ${log.actorName} (${log.roleName}) â€¢ IP: ${log.ipAddress} â€¢ Correlation: ${log.correlationId}',
                             style: const TextStyle(
                                 fontSize: 11, color: Color(0xFF64748B))),
                       ],

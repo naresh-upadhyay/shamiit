@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'package:shamiit_core/widgets/platform_widgets.dart';
 import 'package:shamiit_core/widgets/dropdowns/dropdowns.dart';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
@@ -165,11 +166,7 @@ class _TrainingDetailDrawerState extends State<TrainingDetailDrawer>
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text('Error updating status: $e'),
-              backgroundColor: Colors.red),
-        );
+        showPlatformToast(context, 'Error updating status: $e', isError: true);
       }
     }
   }
@@ -209,11 +206,7 @@ class _TrainingDetailDrawerState extends State<TrainingDetailDrawer>
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text('Error issuing certificate: $e'),
-              backgroundColor: Colors.red),
-        );
+        showPlatformToast(context, 'Error issuing certificate: $e', isError: true);
       }
     }
   }
@@ -280,12 +273,7 @@ class _TrainingDetailDrawerState extends State<TrainingDetailDrawer>
 
     if (eligible.isEmpty) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-              content:
-                  Text('No new eligible participants found for certificates.'),
-              backgroundColor: Colors.orange),
-        );
+        showPlatformToast(context, 'No new eligible participants found for certificates.');
       }
       return;
     }
@@ -719,12 +707,7 @@ class _TrainingDetailDrawerState extends State<TrainingDetailDrawer>
                     : () async {
                         final title = titleCtrl.text.trim();
                         if (title.isEmpty) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                                content:
-                                    Text('Please provide a material title.'),
-                                backgroundColor: Colors.orange),
-                          );
+                          showPlatformToast(context, 'Please provide a material title.');
                           return;
                         }
 

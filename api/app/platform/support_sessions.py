@@ -42,6 +42,7 @@ async def list_support_sessions(
     institute_id: Optional[str] = Query(None),
     status: Optional[str] = Query(None),
     mine_only: bool = Query(False),
+    search: Optional[str] = Query(None),
     sort_by: str = Query("created_at"),
     sort_dir: Optional[str] = Query(None),
     sort_order: str = Query("DESC"),
@@ -51,9 +52,9 @@ async def list_support_sessions(
         enforce_platform_institute_scope(actor, institute_id)
     sd = "ASC" if (sort_dir or sort_order or "DESC").upper() == "ASC" else "DESC"
     data = await call_sp(
-        "fn_platform_list_support_sessions",
-        "%s::UUID, %s, %s::UUID, %s, %s",
-        (institute_id, status, actor["id"] if mine_only else None, sort_by or "created_at", sd),
+        "fn_platform_list_support_sessions_v2",
+        "%s::UUID, %s, %s::UUID, %s, %s, %s",
+        (institute_id, status, actor["id"] if mine_only else None, search, sort_by or "created_at", sd),
     )
     return {"success": True, "data": data or {"sessions": [], "permission_definitions": []}}
 

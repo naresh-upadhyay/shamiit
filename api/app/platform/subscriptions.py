@@ -5,6 +5,7 @@ Platform Subscription Plans, Entitlements, Invoices & Verified Webhook Billing
 
 from __future__ import annotations
 
+from app.utils.csv_safety import SafeCsvDictWriter, SafeCsvWriter
 import asyncio
 import csv
 import hashlib
@@ -139,13 +140,14 @@ async def list_subscriptions_and_plans(
     search: Optional[str] = Query(None),
     status: Optional[str] = Query(None),
     plan_code: Optional[str] = Query(None),
+    cycle: Optional[str] = Query(None),
     sort_by: str = Query("current_period_end"),
     sort_dir: Optional[str] = Query(None),
     sort_order: str = Query("ASC"),
     _: dict = Depends(require_platform_permission("platform.subscriptions.read")),
 ):
     sd = "DESC" if (sort_dir or sort_order or "ASC").upper() == "DESC" else "ASC"
-    data = await call_sp("fn_platform_list_subscriptions", "%s, %s, %s, %s, %s", (search, status, plan_code, sort_by or "current_period_end", sd))
+    data = await call_sp("fn_platform_list_subscriptions_v2", "%s, %s, %s, %s, %s, %s", (search, status, plan_code, cycle, sort_by or "current_period_end", sd))
     return {"success": True, "data": data or {"subscriptions": [], "plans": [], "features_catalog": []}}
 
 
@@ -475,7 +477,7 @@ async def export_billing_csv(
     data = await call_sp("fn_platform_list_billing", "%s::UUID, %s", (institute_id, None)) or {}
     await record_platform_audit(actor, "BILLING_EXPORT_CSV", "subscription_invoices", institute_id, request=request)
     buf = io.StringIO()
-    w = csv.writer(buf)
+    w = SafeCsvWriter(buf)
     w.writerow(["Invoice #", "Institute", "Cycle", "Subtotal INR", "Tax INR", "Discount INR", "Total INR", "Status", "Due Date", "Paid At"])
     for inv in data.get("invoices") or []:
         w.writerow([

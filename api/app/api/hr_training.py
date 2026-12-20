@@ -15,6 +15,7 @@ Provides full end-to-end capabilities:
 12. Comprehensive Audit Logging & Multi-Tenant Institute Isolation
 """
 
+from app.utils.csv_safety import SafeCsvDictWriter, SafeCsvWriter
 import os
 import io
 import csv
@@ -2197,7 +2198,7 @@ async def export_training_report_csv(
     check_training_permission(user, "training.view")
 
     output = io.StringIO()
-    writer = csv.writer(output)
+    writer = SafeCsvWriter(output)
 
     if report_type == "programs":
         writer.writerow([

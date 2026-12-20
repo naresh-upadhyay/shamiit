@@ -1,4 +1,5 @@
 import 'package:shamiit_core/theme/responsive_dialog_padding.dart';
+import 'package:shamiit_core/widgets/platform_widgets.dart';
 import 'package:shamiit_core/widgets/pagination/app_pagination_bar.dart';
 import 'dart:async';
 import 'package:fl_chart/fl_chart.dart';
@@ -295,11 +296,7 @@ class _RecruitmentScreenState extends State<RecruitmentScreen> {
             _jobs[idx]['is_public'] = originalIsPublic;
           }
         });
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text('Failed to update visibility: $e'),
-              backgroundColor: Colors.red),
-        );
+        showPlatformToast(context, 'Failed to update visibility: $e', isError: true);
       }
     }
   }
@@ -2449,20 +2446,12 @@ class _RecruitmentScreenState extends State<RecruitmentScreen> {
         await launchUrl(uri, mode: LaunchMode.externalApplication);
       } else {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-                content: Text('Could not open meeting link: $urlStr'),
-                backgroundColor: Colors.red),
-          );
+          showPlatformToast(context, 'Could not open meeting link: $urlStr', isError: true);
         }
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text('Error opening link: $e'),
-              backgroundColor: Colors.red),
-        );
+        showPlatformToast(context, 'Error opening link: $e', isError: true);
       }
     }
   }
@@ -2475,11 +2464,7 @@ class _RecruitmentScreenState extends State<RecruitmentScreen> {
     final candName = itw['candidate_name']?.toString() ?? 'Candidate';
 
     if (interviewId.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-            content: Text('Interview record has no ID.'),
-            backgroundColor: Colors.red),
-      );
+      showPlatformToast(context, 'Interview record has no ID.', isError: true);
       return;
     }
 
@@ -2594,9 +2579,6 @@ class _RecruitmentScreenState extends State<RecruitmentScreen> {
       _interviewPage = 1;
     }
     final startIndex = (_interviewPage - 1) * _interviewPageSize;
-    final endIndex = (startIndex + _interviewPageSize) > filteredList.length
-        ? filteredList.length
-        : (startIndex + _interviewPageSize);
     final pagedList =
         filteredList.skip(startIndex).take(_interviewPageSize).toList();
 

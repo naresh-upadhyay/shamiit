@@ -6,7 +6,6 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 import '../../../../config/app_config.dart';
 import '../models/whiteboard_models.dart';
@@ -46,7 +45,6 @@ class WhiteboardImageCache {
 
   static Future<ui.Image?> _fetchImage(String contentUrl) async {
     try {
-      final prefs = await SharedPreferences.getInstance();
       final token = await ApiService.getEffectiveToken();
       final fullUrl = contentUrl.startsWith('http')
           ? contentUrl

@@ -5,6 +5,7 @@ All database operations execute strictly via PostgreSQL Stored Procedures (Migra
 """
 from __future__ import annotations
 
+from app.utils.csv_safety import SafeCsvDictWriter, SafeCsvWriter
 import csv
 import io
 import json
@@ -950,7 +951,7 @@ async def export_xp_report(
     if fmt == "csv":
         buf = io.StringIO()
         headers = list(rows[0].keys()) if rows else ["name", "group_name", "total_xp", "available_xp", "level"]
-        writer = csv.DictWriter(buf, fieldnames=headers)
+        writer = SafeCsvDictWriter(buf, fieldnames=headers)
         writer.writeheader()
         for r in rows:
             writer.writerow({k: r.get(k, "") for k in headers})

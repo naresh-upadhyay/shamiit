@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'package:shamiit_core/widgets/platform_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:shamiit_core/services/api_service.dart';
 import 'package:shamiit_core/theme/responsive_dialog_padding.dart';
@@ -30,9 +31,7 @@ class _TrainingReportsDialogState extends State<TrainingReportsDialog> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error exporting report: $e'), backgroundColor: Colors.red),
-        );
+        showPlatformToast(context, 'Error exporting report: $e', isError: true);
       }
     } finally {
       if (mounted) setState(() => _downloadingType = null);

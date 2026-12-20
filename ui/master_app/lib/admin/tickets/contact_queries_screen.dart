@@ -273,10 +273,7 @@ class _ContactQueriesScreenState extends ConsumerState<ContactQueriesScreen> {
 
   void _snack(String msg, Color color) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(msg),
-        backgroundColor: color,
-        behavior: SnackBarBehavior.floating));
+    showPlatformToast(context, msg);
   }
 
   Future<void> _updateSelectedMeta(
@@ -806,8 +803,6 @@ class _ContactQueriesScreenState extends ConsumerState<ContactQueriesScreen> {
               ],
               const SizedBox(height: 12),
               _buildEnquiryDataTable(),
-              const SizedBox(height: 12),
-              _buildPaginationBar(),
             ],
           ),
         ),
@@ -1215,18 +1210,6 @@ class _ContactQueriesScreenState extends ConsumerState<ContactQueriesScreen> {
   }
 
   Widget _buildEnquiryDataTable() {
-    if (_loadingInbox && _rows.isEmpty) {
-      return const Padding(
-          padding: EdgeInsets.all(36),
-          child: Center(child: CircularProgressIndicator()));
-    }
-    if (_rows.isEmpty) {
-      return const Padding(
-        padding: EdgeInsets.all(36),
-        child: Center(child: Text('No enquiries match your current filters.')),
-      );
-    }
-
     final visibleKeys = <String>[
       'full_name',
       'subject',
@@ -1249,198 +1232,26 @@ class _ContactQueriesScreenState extends ConsumerState<ContactQueriesScreen> {
       _fetchInbox();
     }
 
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: DataTable(
-        showCheckboxColumn: true,
-        sortColumnIndex: activeSortIdx >= 0 ? activeSortIdx : null,
-        sortAscending: _sortOrder.toLowerCase() == 'asc',
-        onSelectAll: (val) {
-          setState(() {
-            if (val == true) {
-              _selectedIds.addAll(_rows.map((r) => r.id));
-            } else {
-              _selectedIds.removeAll(_rows.map((r) => r.id));
-            }
-          });
-        },
-        columnSpacing: 18,
-        columns: [
-          DataColumn(
-            label: const Text('Sender'),
-            onSort: (_, asc) => applyColSort('full_name', asc),
-          ),
-          DataColumn(
-            label: const Text('Subject'),
-            onSort: (_, asc) => applyColSort('subject', asc),
-          ),
-          if (_showColDept)
-            DataColumn(
-              label: const Text('Department'),
-              onSort: (_, asc) => applyColSort('department', asc),
-            ),
-          DataColumn(
-            label: const Text('Received'),
-            onSort: (_, asc) => applyColSort('created_at', asc),
-          ),
-          DataColumn(
-            label: const Text('Assigned To'),
-            onSort: (_, asc) => applyColSort('assigned_to', asc),
-          ),
-          DataColumn(
-            label: const Text('Priority'),
-            onSort: (_, asc) => applyColSort('priority', asc),
-          ),
-          DataColumn(
-            label: const Text('Status'),
-            onSort: (_, asc) => applyColSort('status', asc),
-          ),
-          if (_showColSla)
-            DataColumn(
-              label: const Text('SLA'),
-              onSort: (_, asc) => applyColSort('sla_status', asc),
-            ),
-          if (_showColChannel)
-            DataColumn(
-              label: const Text('Channel'),
-              onSort: (_, asc) => applyColSort('source_channel', asc),
-            ),
-          const DataColumn(label: Text('Actions')),
-        ],
-        rows: _rows.map((r) {
-          final isCurrent = _selectedItem?.id == r.id;
-          final checked = _selectedIds.contains(r.id);
-          final createdDisplay = DateFormatter.formatShortDateTime(r.createdAt, fallback: r.createdAt);
-          final initials = r.fullName.trim().isNotEmpty
-              ? r.fullName
-                  .trim()
-                  .split(' ')
-                  .take(2)
-                  .map((w) => w.isNotEmpty ? w[0].toUpperCase() : '')
-                  .join()
-              : 'U';
-
-          return DataRow(
-            selected: checked,
-            color: WidgetStateProperty.resolveWith<Color?>((states) {
-              if (isCurrent) {
-                return Theme.of(context)
-                    .colorScheme
-                    .primary
-                    .withValues(alpha: 0.08);
-              }
-              return null;
-            }),
-            onSelectChanged: (val) {
-              setState(() {
-                if (val == true) {
-                  _selectedIds.add(r.id);
-                } else {
-                  _selectedIds.remove(r.id);
-                }
-              });
-            },
-            cells: [
-              DataCell(
-                InkWell(
-                  onTap: () => _selectQuery(r.id),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      CircleAvatar(
-                          radius: 15,
-                          backgroundColor: Theme.of(context)
-                              .colorScheme
-                              .primary
-                              .withValues(alpha: 0.16),
-                          child: Text(initials,
-                              style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.bold,
-                                  color:
-                                      Theme.of(context).colorScheme.primary))),
-                      const SizedBox(width: 8),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Text(r.fullName,
-                              style: const TextStyle(
-                                  fontWeight: FontWeight.w600, fontSize: 12.5)),
-                          Text('${r.referenceNumber} • ${r.email}',
-                              style: const TextStyle(
-                                  fontSize: 11, color: Colors.grey)),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              DataCell(
-                InkWell(
-                  onTap: () => _selectQuery(r.id),
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 180),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Text(r.subject,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                                fontWeight: FontWeight.w600, fontSize: 12.5)),
-                        Text(r.categoryLabel,
-                            style: const TextStyle(
-                                fontSize: 10.5, color: Colors.grey)),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              if (_showColDept)
-                DataCell(Text(r.departmentLabel,
-                    style: const TextStyle(fontSize: 12))),
-              DataCell(Text(createdDisplay,
-                  style: const TextStyle(fontSize: 11.5))),
-              DataCell(Text(r.assigneeDisplay ?? 'Unassigned',
-                  style: TextStyle(
-                      fontSize: 12,
-                      color: r.assigneeDisplay == null ? Colors.grey : null))),
-              DataCell(_pill(r.priority, _priorityColor(r.priority))),
-              DataCell(_pill(r.status, _statusColor(r.status))),
-              if (_showColSla)
-                DataCell(_pill(r.slaStatus, _slaColor(r.slaStatus))),
-              if (_showColChannel)
-                DataCell(Text(r.sourceChannel,
-                    style: const TextStyle(fontSize: 11.5))),
-              DataCell(Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  IconButton(
-                      tooltip: 'Open Thread',
-                      icon: const Icon(Icons.visibility_outlined, size: 18),
-                      onPressed: () => _selectQuery(r.id)),
-                ],
-              )),
-            ],
-          );
-        }).toList(),
-      ),
-    );
-  }
-
-  Widget _buildPaginationBar() {
-    return AppPaginationBar(
-      currentPage: _page,
-      totalItems: _totalRows,
-      pageSize: _pageSize,
-      currentItemCount: _rows.length,
-      pageSizes: const [10, 25, 50],
-      itemLabel: 'messages',
-      showContainer: false,
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-      onPageChanged: (page) {
-        setState(() => _page = page);
+    return CommonGrid<ContactQueryItem>(
+      title: 'Enquiry Inbox',
+      items: _rows,
+      loading: _loadingInbox,
+      enableSelection: true,
+      disableVerticalScroll: true,
+      searchHint: 'Search enquiries...',
+      itemKey: (r) => r.id,
+      totalItemsOverride: _totalRows,
+      currentPageOverride: _page - 1,
+      pageSizeOverride: _pageSize,
+      initialSortColumnIndex: activeSortIdx >= 0 ? activeSortIdx : null,
+      initialSortAscending: _sortOrder.toLowerCase() == 'asc',
+      onSortChanged: (_, sortKey, asc) {
+        if (sortKey != null && sortKey.isNotEmpty) {
+          applyColSort(sortKey, asc);
+        }
+      },
+      onPageChanged: (p0) {
+        setState(() => _page = p0 + 1);
         _fetchInbox();
       },
       onPageSizeChanged: (val) {
@@ -1450,6 +1261,156 @@ class _ContactQueriesScreenState extends ConsumerState<ContactQueriesScreen> {
         });
         _fetchInbox();
       },
+      onSelectionChanged: (sel) {
+        setState(() {
+          _selectedIds
+            ..clear()
+            ..addAll(sel.map((e) => e.id));
+        });
+      },
+      onRowTap: (r) => _selectQuery(r.id),
+      columns: [
+        CommonGridColumn<ContactQueryItem>(
+          label: 'Sender',
+          width: 220,
+          sortKey: 'full_name',
+          cellBuilder: (r) {
+            final initials = r.fullName.trim().isNotEmpty
+                ? r.fullName
+                    .trim()
+                    .split(' ')
+                    .take(2)
+                    .map((w) => w.isNotEmpty ? w[0].toUpperCase() : '')
+                    .join()
+                : 'U';
+            return Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                CircleAvatar(
+                    radius: 15,
+                    backgroundColor: Theme.of(context)
+                        .colorScheme
+                        .primary
+                        .withValues(alpha: 0.16),
+                    child: Text(initials,
+                        style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                            color: Theme.of(context).colorScheme.primary))),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(r.fullName,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              fontWeight: FontWeight.w600, fontSize: 12.5)),
+                      Text('${r.referenceNumber} • ${r.email}',
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              fontSize: 11, color: Colors.grey)),
+                    ],
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+        CommonGridColumn<ContactQueryItem>(
+          label: 'Subject',
+          width: 200,
+          sortKey: 'subject',
+          cellBuilder: (r) => Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text(r.subject,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontWeight: FontWeight.w600, fontSize: 12.5)),
+              Text(r.categoryLabel,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 10.5, color: Colors.grey)),
+            ],
+          ),
+        ),
+        if (_showColDept)
+          CommonGridColumn<ContactQueryItem>(
+            label: 'Department',
+            width: 130,
+            sortKey: 'department',
+            cellBuilder: (r) => Text(r.departmentLabel,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12)),
+          ),
+        CommonGridColumn<ContactQueryItem>(
+          label: 'Received',
+          width: 140,
+          sortKey: 'created_at',
+          cellBuilder: (r) => Text(
+            DateFormatter.formatShortDateTime(r.createdAt, fallback: r.createdAt),
+            style: const TextStyle(fontSize: 11.5),
+          ),
+        ),
+        CommonGridColumn<ContactQueryItem>(
+          label: 'Assigned To',
+          width: 130,
+          sortKey: 'assigned_to',
+          cellBuilder: (r) => Text(
+            r.assigneeDisplay ?? 'Unassigned',
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+                fontSize: 12,
+                color: r.assigneeDisplay == null ? Colors.grey : null),
+          ),
+        ),
+        CommonGridColumn<ContactQueryItem>(
+          label: 'Priority',
+          width: 100,
+          sortKey: 'priority',
+          cellBuilder: (r) => _pill(r.priority, _priorityColor(r.priority)),
+        ),
+        CommonGridColumn<ContactQueryItem>(
+          label: 'Status',
+          width: 110,
+          sortKey: 'status',
+          cellBuilder: (r) => _pill(r.status, _statusColor(r.status)),
+        ),
+        if (_showColSla)
+          CommonGridColumn<ContactQueryItem>(
+            label: 'SLA',
+            width: 100,
+            sortKey: 'sla_status',
+            cellBuilder: (r) => _pill(r.slaStatus, _slaColor(r.slaStatus)),
+          ),
+        if (_showColChannel)
+          CommonGridColumn<ContactQueryItem>(
+            label: 'Channel',
+            width: 105,
+            sortKey: 'source_channel',
+            cellBuilder: (r) =>
+                Text(r.sourceChannel, style: const TextStyle(fontSize: 11.5)),
+          ),
+        CommonGridColumn<ContactQueryItem>(
+          label: 'Actions',
+          width: 72,
+          cellBuilder: (r) => IconButton(
+            tooltip: 'Open Thread',
+            icon: const Icon(Icons.visibility_outlined, size: 18),
+            onPressed: () => _selectQuery(r.id),
+          ),
+        ),
+      ],
+      mobileCardBuilder: (context, r) => ListTile(
+        onTap: () => _selectQuery(r.id),
+        title: Text(r.fullName,
+            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+        subtitle: Text('${r.subject} • ${r.referenceNumber}',
+            maxLines: 2, overflow: TextOverflow.ellipsis),
+        trailing: _pill(r.status, _statusColor(r.status)),
+      ),
     );
   }
 

@@ -1,7 +1,7 @@
 import 'package:shamiit_core/widgets/dropdowns/dropdowns.dart';
-import 'package:shamiit_core/widgets/pagination/app_pagination_bar.dart';
+import 'package:shamiit_core/widgets/platform_widgets.dart';
+import 'package:shamiit_core/widgets/common_grid.dart';
 import 'dart:async';
-import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -93,7 +93,6 @@ class _HRPoliciesScreenState extends State<HRPoliciesScreen> {
   // Table Data & Pagination
   List<dynamic> _items = [];
   int _currentPage = 1;
-  int _totalPages = 1;
   int _totalRecords = 0;
   int _pageSize = 10;
 
@@ -260,8 +259,6 @@ class _HRPoliciesScreenState extends State<HRPoliciesScreen> {
         setState(() {
           _items = List.from(data);
           _totalRecords = meta['total'] ?? data.length;
-          _totalPages = meta['total_pages'] ??
-              ((_totalRecords / _pageSize).ceil()).clamp(1, 9999);
           if (_activeWorkspaceTab == 2 && _totalRecords > 0) {
             _metrics['total_templates'] = _totalRecords;
           }
@@ -613,11 +610,7 @@ class _HRPoliciesScreenState extends State<HRPoliciesScreen> {
         }
       } catch (e) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-                content: Text('Failed to download archive: $e'),
-                backgroundColor: Colors.red),
-          );
+          showPlatformToast(context, 'Failed to download archive: $e', isError: true);
         }
       }
       return;
@@ -625,11 +618,7 @@ class _HRPoliciesScreenState extends State<HRPoliciesScreen> {
 
     if (action == 'change_category') {
       if (_categories.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-              content: Text('No categories available to assign.'),
-              backgroundColor: Colors.amber),
-        );
+        showPlatformToast(context, 'No categories available to assign.');
         return;
       }
       Map<String, dynamic> selectedCategory = _categories.first;
@@ -722,11 +711,7 @@ class _HRPoliciesScreenState extends State<HRPoliciesScreen> {
         }
       } catch (e) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-                content: Text('Failed to update category: $e'),
-                backgroundColor: Colors.red),
-          );
+          showPlatformToast(context, 'Failed to update category: $e', isError: true);
         }
       }
       return;
@@ -789,11 +774,7 @@ class _HRPoliciesScreenState extends State<HRPoliciesScreen> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text('Bulk action failed: $e'),
-              backgroundColor: Colors.red),
-        );
+        showPlatformToast(context, 'Bulk action failed: $e', isError: true);
       }
     }
   }
@@ -1972,10 +1953,6 @@ class _HRPoliciesScreenState extends State<HRPoliciesScreen> {
                   : _items.isEmpty
                       ? _buildEmptyState(isDark)
                       : _buildDataTable(isDark),
-
-          const SizedBox(height: 16),
-          // Pagination Controls
-          _buildPaginationFooter(isDark),
         ],
       ),
     );
@@ -2237,796 +2214,519 @@ class _HRPoliciesScreenState extends State<HRPoliciesScreen> {
   }
 
   Widget _buildDataTable(bool isDark) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final availableWidth = constraints.maxWidth;
-
-        // Proportional column dimensions
-        const double colCheckbox = 44.0;
-        const double colCategory = 140.0;
-        const double colType = 95.0;
-        const double colVersion = 85.0;
-        const double colLastUpdated = 120.0;
-        const double colStatus = 145.0;
-        const double colActions = 100.0;
-        const double horizontalMargin = 16.0;
-        const double columnSpacing = 16.0;
-
-        // 8 columns have 7 column spacings, plus 2 horizontal margins:
-        const double totalFixedAndGaps = colCheckbox +
-            colCategory +
-            colType +
-            colVersion +
-            colLastUpdated +
-            colStatus +
-            colActions +
-            (horizontalMargin * 2) +
-            (columnSpacing * 7); // = 729 + 32 + 112 = 873.0
-
-        // Document name column dynamically expands to fill all remaining width!
-        final double colName =
-            math.max(280.0, availableWidth - totalFixedAndGaps);
-        final double totalTableWidth =
-            math.max(availableWidth, totalFixedAndGaps + colName);
-
-        return SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: SizedBox(
-            width: totalTableWidth,
-            child: DataTable(
-              showCheckboxColumn: false,
-              headingRowHeight: 44,
-              dataRowMinHeight: 56,
-              dataRowMaxHeight: 64,
-              horizontalMargin: horizontalMargin,
-              columnSpacing: columnSpacing,
-              sortColumnIndex: _sortColumnIndex,
-              sortAscending: _sortAscending,
-              headingRowColor: WidgetStateProperty.all(
-                  isDark ? const Color(0xFF1E293B) : const Color(0xFFF8FAFC)),
-              dataRowColor: WidgetStateProperty.resolveWith<Color?>((states) {
-                if (states.contains(WidgetState.hovered)) {
-                  return isDark
-                      ? const Color(0xFF1E293B).withValues(alpha: 0.6)
-                      : const Color(0xFFF1F5F9).withValues(alpha: 0.8);
+    return CommonGrid<dynamic>(
+      title: 'HR Policies & Documents',
+      items: _items,
+      loading: _isLoadingTable,
+      enableSelection: true,
+      disableVerticalScroll: true,
+      searchHint: 'Search documents...',
+      itemKey: (item) => item['id'].toString(),
+      totalItemsOverride: _totalRecords,
+      currentPageOverride: (_currentPage - 1).clamp(0, 999999),
+      pageSizeOverride: _pageSize,
+      initialSortColumnIndex: _sortColumnIndex != null ? (_sortColumnIndex! - 1).clamp(0, 5) : null,
+      initialSortAscending: _sortAscending,
+      onSortChanged: (idx, _, asc) => _sortGrid(idx + 1, asc),
+      onPageChanged: (p0) {
+        setState(() => _currentPage = p0 + 1);
+        _fetchTableData();
+      },
+      onPageSizeChanged: (val) {
+        setState(() {
+          _pageSize = val;
+          _currentPage = 1;
+        });
+        _fetchTableData();
+      },
+      onSelectionChanged: (sel) {
+        setState(() {
+          _selectedItemIds = sel.map((e) => e['id'].toString()).toSet();
+        });
+      },
+      columns: [
+        CommonGridColumn<dynamic>(
+          label: 'Document / Policy Name',
+          width: 280,
+          sortKey: 'title',
+          cellBuilder: (item) {
+            final id = item['id'] as String;
+            final isPolicy =
+                _activeWorkspaceTab == 0 || item.containsKey('policy_code');
+            final isTemplate = _activeWorkspaceTab == 2 ||
+                item.containsKey('template_code') ||
+                item.containsKey('template_name');
+            final isAck =
+                _activeWorkspaceTab == 4 || item.containsKey('user_id');
+            final title = _getItemTitle(item);
+            final desc = isTemplate
+                ? (item['description'] ?? 'Reusable letter/document template')
+                : isAck
+                    ? (item['policy_description'] ?? item['description'] ?? '')
+                    : (item['description'] ?? item['policy_description'] ?? '');
+            return InkWell(
+              onTap: () {
+                if (isAck) {
+                  showDialog(
+                    context: context,
+                    builder: (_) => PolicyAcknowledgementDialog(
+                      acknowledgement: item,
+                      onAcknowledged: _fetchTableData,
+                      onOpenPolicyDrawer: (polId) => _openPolicyDrawer(polId),
+                    ),
+                  );
+                } else if (isTemplate) {
+                  _openTemplateDrawer(item);
+                } else if (isPolicy) {
+                  _openPolicyDrawer(id);
+                } else {
+                  _openDocumentDrawer(id);
                 }
-                if (states.contains(WidgetState.selected)) {
-                  return Theme.of(context)
-                      .colorScheme
-                      .primary
-                      .withValues(alpha: 0.08);
-                }
-                return null;
-              }),
-              columns: [
-                DataColumn(
-                  label: SizedBox(
-                    width: colCheckbox,
-                    child: Checkbox(
-                      tristate: true,
-                      value: _items.isEmpty
-                          ? false
-                          : (_items.every(
-                                  (i) => _selectedItemIds.contains(i['id']))
-                              ? true
-                              : (_items.any((i) =>
-                                      _selectedItemIds.contains(i['id']))
-                                  ? null
-                                  : false)),
-                      onChanged: (_) {
-                        final allSel = _items.isNotEmpty &&
-                            _items
-                                .every((i) => _selectedItemIds.contains(i['id']));
-                        setState(() {
-                          if (allSel) {
-                            _selectedItemIds
-                                .removeAll(_items.map((i) => i['id'].toString()));
-                          } else {
-                            _selectedItemIds.addAll(
-                                _items.map<String>((i) => i['id'].toString()));
-                          }
-                        });
-                      },
+              },
+              child: Row(
+                children: [
+                  isTemplate
+                      ? Container(
+                          padding: const EdgeInsets.all(6),
+                          decoration: BoxDecoration(
+                            color: Theme.of(context)
+                                .colorScheme
+                                .primary
+                                .withValues(alpha: 0.1),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: Icon(Icons.description_outlined,
+                              size: 18,
+                              color: Theme.of(context).colorScheme.primary),
+                        )
+                      : isAck
+                          ? Container(
+                              padding: const EdgeInsets.all(6),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF10B981)
+                                    .withValues(alpha: 0.1),
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: const Icon(Icons.verified_user_rounded,
+                                  size: 18, color: Color(0xFF10B981)),
+                            )
+                          : _getFileTypeBadge(
+                              item['file_name'], item['document_type']),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontWeight: FontWeight.w600,
+                            fontSize: 13,
+                            color: isDark ? Colors.white : const Color(0xFF0F172A),
+                          ),
+                        ),
+                        if (desc.isNotEmpty) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            desc,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: isDark
+                                  ? const Color(0xFF94A3B8)
+                                  : const Color(0xFF64748B),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                   ),
+                ],
+              ),
+            );
+          },
+        ),
+        CommonGridColumn<dynamic>(
+          label: 'Category',
+          width: 140,
+          sortKey: 'category_name',
+          cellBuilder: (item) =>
+              _buildCategoryBadge(item['category_name'] ?? 'General', isDark),
+        ),
+        CommonGridColumn<dynamic>(
+          label: 'Type',
+          width: 105,
+          sortKey: 'type',
+          cellBuilder: (item) => _buildTypeBadge(_getItemType(item), isDark),
+        ),
+        CommonGridColumn<dynamic>(
+          label: 'Version',
+          width: 90,
+          sortKey: 'version',
+          cellBuilder: (item) {
+            final isTemplate = _activeWorkspaceTab == 2 ||
+                item.containsKey('template_code') ||
+                item.containsKey('template_name');
+            final version = _getItemVersion(item);
+            return Align(
+              alignment: Alignment.centerLeft,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: Theme.of(context)
+                      .colorScheme
+                      .primary
+                      .withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(4),
                 ),
-                DataColumn(
-                  label: SizedBox(
-                    width: colName - 22,
-                    child: const Text('Document / Policy Name',
-                        style: TextStyle(
-                            fontWeight: FontWeight.bold, fontSize: 12),
-                        overflow: TextOverflow.ellipsis),
-                  ),
-                  tooltip: 'Sort by Document / Policy Name',
-                  onSort: (colIdx, asc) => _sortGrid(colIdx, asc),
+                child: Text(
+                  version.toString().startsWith('v') || isTemplate
+                      ? version.toString()
+                      : 'v$version',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      color: Theme.of(context).colorScheme.primary,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 11),
                 ),
-                DataColumn(
-                  label: const SizedBox(
-                    width: colCategory - 20,
-                    child: Text('Category',
-                        style: TextStyle(
-                            fontWeight: FontWeight.bold, fontSize: 12),
-                        overflow: TextOverflow.ellipsis),
-                  ),
-                  tooltip: 'Sort by Category',
-                  onSort: (colIdx, asc) => _sortGrid(colIdx, asc),
-                ),
-                DataColumn(
-                  label: const SizedBox(
-                    width: colType - 20,
-                    child: Text('Type',
-                        style: TextStyle(
-                            fontWeight: FontWeight.bold, fontSize: 12),
-                        overflow: TextOverflow.ellipsis),
-                  ),
-                  tooltip: 'Sort by Type',
-                  onSort: (colIdx, asc) => _sortGrid(colIdx, asc),
-                ),
-                DataColumn(
-                  label: const SizedBox(
-                    width: colVersion - 20,
-                    child: Text('Version',
-                        style: TextStyle(
-                            fontWeight: FontWeight.bold, fontSize: 12),
-                        overflow: TextOverflow.ellipsis),
-                  ),
-                  tooltip: 'Sort by Version',
-                  onSort: (colIdx, asc) => _sortGrid(colIdx, asc),
-                ),
-                DataColumn(
-                  label: const SizedBox(
-                    width: colLastUpdated - 20,
-                    child: Text('Last Updated',
-                        style: TextStyle(
-                            fontWeight: FontWeight.bold, fontSize: 12),
-                        overflow: TextOverflow.ellipsis),
-                  ),
-                  tooltip: 'Sort by Last Updated',
-                  onSort: (colIdx, asc) => _sortGrid(colIdx, asc),
-                ),
-                DataColumn(
-                  label: const SizedBox(
-                    width: colStatus - 20,
-                    child: Text('Size / Status',
-                        style: TextStyle(
-                            fontWeight: FontWeight.bold, fontSize: 12),
-                        overflow: TextOverflow.ellipsis),
-                  ),
-                  tooltip: 'Sort by Size / Status',
-                  onSort: (colIdx, asc) => _sortGrid(colIdx, asc),
-                ),
-                const DataColumn(
-                  label: SizedBox(
-                    width: colActions,
-                    child: Text('Actions',
-                        style: TextStyle(
-                            fontWeight: FontWeight.bold, fontSize: 12),
-                        overflow: TextOverflow.ellipsis),
+              ),
+            );
+          },
+        ),
+        CommonGridColumn<dynamic>(
+          label: 'Last Updated',
+          width: 125,
+          sortKey: 'updated_at',
+          cellBuilder: (item) {
+            final isAck = _activeWorkspaceTab == 4 || item.containsKey('user_id');
+            final updated = isAck
+                ? (item['acknowledged_at'] ?? item['deadline'] ?? item['created_at'])
+                : (item['updated_at'] ?? item['created_at']);
+            return Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.calendar_today_outlined,
+                    size: 12,
+                    color: isDark
+                        ? const Color(0xFF64748B)
+                        : const Color(0xFF94A3B8)),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    updated != null ? DateFormatter.formatDate(updated) : '-',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontSize: 12,
+                        color: isDark
+                            ? const Color(0xFFCBD5E1)
+                            : const Color(0xFF475569),
+                        fontWeight: FontWeight.w500),
                   ),
                 ),
               ],
-              rows: _items.map((item) {
-                final id = item['id'] as String;
-                final isSelected = _selectedItemIds.contains(id);
-                final isPolicy =
-                    _activeWorkspaceTab == 0 || item.containsKey('policy_code');
-                final isTemplate = _activeWorkspaceTab == 2 ||
-                    item.containsKey('template_code') ||
-                    item.containsKey('template_name');
-                final isAck =
-                    _activeWorkspaceTab == 4 || item.containsKey('user_id');
-
-                final title = _getItemTitle(item);
-                final desc = isTemplate
-                    ? (item['description'] ??
-                        'Reusable letter/document template')
-                    : isAck
-                        ? (item['policy_description'] ??
-                            item['description'] ??
-                            '')
-                        : (item['description'] ??
-                            item['policy_description'] ??
-                            '');
-
-                final category = item['category_name'] ?? 'General';
-                final type = _getItemType(item);
-                final version = _getItemVersion(item);
-
-                final updated = isAck
-                    ? (item['acknowledged_at'] ??
-                        item['deadline'] ??
-                        item['created_at'])
-                    : (item['updated_at'] ?? item['created_at']);
-
-                final statusOrSize = _getItemStatusOrSize(item);
-
-                return DataRow(
-                  selected: isSelected,
-                  onSelectChanged: (val) {
-                    setState(() {
-                      if (val == true) {
-                        _selectedItemIds.add(id);
+            );
+          },
+        ),
+        CommonGridColumn<dynamic>(
+          label: 'Size / Status',
+          width: 145,
+          sortKey: 'status',
+          cellBuilder: (item) {
+            final isAck = _activeWorkspaceTab == 4 || item.containsKey('user_id');
+            return _buildStatusOrSizeBadge(_getItemStatusOrSize(item), isDark,
+                isAck: isAck);
+          },
+        ),
+        CommonGridColumn<dynamic>(
+          label: 'Actions',
+          width: 100,
+          cellBuilder: (item) {
+            final id = item['id'] as String;
+            final isPolicy =
+                _activeWorkspaceTab == 0 || item.containsKey('policy_code');
+            final isTemplate = _activeWorkspaceTab == 2 ||
+                item.containsKey('template_code') ||
+                item.containsKey('template_name');
+            final isAck = _activeWorkspaceTab == 4 || item.containsKey('user_id');
+            return Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox(
+                  width: 36,
+                  height: 36,
+                  child: IconButton(
+                    padding: EdgeInsets.zero,
+                    iconSize: 18,
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.visibility_outlined),
+                    tooltip: isTemplate
+                        ? 'View & Preview Template'
+                        : (isAck ? 'View Acknowledgement' : 'View Details'),
+                    onPressed: () {
+                      if (isAck) {
+                        showDialog(
+                          context: context,
+                          builder: (_) => PolicyAcknowledgementDialog(
+                            acknowledgement: item,
+                            onAcknowledged: _fetchTableData,
+                            onOpenPolicyDrawer: (polId) => _openPolicyDrawer(polId),
+                          ),
+                        );
+                      } else if (isTemplate) {
+                        _openTemplateDrawer(item);
+                      } else if (isPolicy) {
+                        _openPolicyDrawer(id);
                       } else {
-                        _selectedItemIds.remove(id);
+                        _openDocumentDrawer(id);
                       }
-                    });
-                  },
-                  cells: [
-                    DataCell(
-                      SizedBox(
-                        width: colCheckbox,
-                        child: Checkbox(
-                          value: isSelected,
-                          onChanged: (val) {
-                            setState(() {
-                              if (val == true) {
-                                _selectedItemIds.add(id);
-                              } else {
-                                _selectedItemIds.remove(id);
-                              }
-                            });
-                          },
-                        ),
-                      ),
-                    ),
-                    DataCell(
-                      SizedBox(
-                        width: colName,
-                        child: InkWell(
-                          onTap: () {
-                            if (isAck) {
-                              showDialog(
-                                context: context,
-                                builder: (_) => PolicyAcknowledgementDialog(
-                                  acknowledgement: item,
-                                  onAcknowledged: _fetchTableData,
-                                  onOpenPolicyDrawer: (polId) =>
-                                      _openPolicyDrawer(polId),
-                                ),
-                              );
-                            } else if (isTemplate) {
-                              _openTemplateDrawer(item);
-                            } else if (isPolicy) {
-                              _openPolicyDrawer(id);
-                            } else {
-                              _openDocumentDrawer(id);
-                            }
-                          },
-                          child: Row(
-                            children: [
-                              isTemplate
-                                  ? Container(
-                                      padding: const EdgeInsets.all(6),
-                                      decoration: BoxDecoration(
-                                        color: Theme.of(context)
-                                            .colorScheme
-                                            .primary
-                                            .withValues(alpha: 0.1),
-                                        borderRadius: BorderRadius.circular(4),
-                                      ),
-                                      child: Icon(Icons.description_outlined,
-                                          size: 18,
-                                          color: Theme.of(context)
-                                              .colorScheme
-                                              .primary),
-                                    )
-                                  : isAck
-                                      ? Container(
-                                          padding: const EdgeInsets.all(6),
-                                          decoration: BoxDecoration(
-                                            color: const Color(0xFF10B981)
-                                                .withValues(alpha: 0.1),
-                                            borderRadius:
-                                                BorderRadius.circular(4),
-                                          ),
-                                          child: const Icon(
-                                              Icons.verified_user_rounded,
-                                              size: 18,
-                                              color: Color(0xFF10B981)),
-                                        )
-                                      : _getFileTypeBadge(item['file_name'],
-                                          item['document_type']),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: [
-                                    Text(
-                                      title,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.w600,
-                                        fontSize: 13,
-                                        color: isDark
-                                            ? Colors.white
-                                            : const Color(0xFF0F172A),
-                                      ),
-                                    ),
-                                    if (desc.isNotEmpty) ...[
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        desc,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontSize: 11,
-                                          color: isDark
-                                              ? const Color(0xFF94A3B8)
-                                              : const Color(0xFF64748B),
-                                        ),
-                                      ),
-                                    ],
-                                  ],
-                                ),
+                    },
+                  ),
+                ),
+                const SizedBox(width: 6),
+                SizedBox(
+                  width: 36,
+                  height: 36,
+                  child: PopupMenuButton<String>(
+                    padding: EdgeInsets.zero,
+                    iconSize: 18,
+                    tooltip: 'More actions',
+                    icon: const Icon(Icons.more_vert_rounded),
+                    onSelected: (action) async {
+                      if (action == 'view_template' ||
+                          (action == 'view' && isTemplate)) {
+                        _openTemplateDrawer(item);
+                      } else if (action == 'edit_template') {
+                        _openTemplateEditor(item);
+                      } else if (action == 'copy_template') {
+                        final content =
+                            item['content_html'] ?? item['template_name'] ?? '';
+                        Clipboard.setData(ClipboardData(text: content));
+                        if (mounted) {
+                          showPlatformToast(
+                              context, 'Template markup copied to clipboard!');
+                        }
+                      } else if (action == 'delete_template') {
+                        final confirmed = await showDialog<bool>(
+                          context: context,
+                          builder: (ctx) => AlertDialog(
+                            insetPadding: const ResponsiveInsetPadding(),
+                            title: const Text('Deactivate Template'),
+                            content: Text(
+                                'Are you sure you want to deactivate "${item['template_name'] ?? 'this template'}"?'),
+                            actions: [
+                              TextButton(
+                                  onPressed: () => Navigator.pop(ctx, false),
+                                  child: const Text('Cancel')),
+                              ElevatedButton(
+                                style: ElevatedButton.styleFrom(
+                                    backgroundColor: Colors.red),
+                                onPressed: () => Navigator.pop(ctx, true),
+                                child: const Text('Deactivate',
+                                    style: TextStyle(color: Colors.white)),
                               ),
                             ],
                           ),
-                        ),
-                      ),
-                    ),
-                    DataCell(
-                      SizedBox(
-                        width: colCategory,
-                        child: Align(
-                          alignment: Alignment.centerLeft,
-                          child: _buildCategoryBadge(category, isDark),
-                        ),
-                      ),
-                    ),
-                    DataCell(
-                      SizedBox(
-                        width: colType,
-                        child: Align(
-                          alignment: Alignment.centerLeft,
-                          child: _buildTypeBadge(type, isDark),
-                        ),
-                      ),
-                    ),
-                    DataCell(
-                      SizedBox(
-                        width: colVersion,
-                        child: Align(
-                          alignment: Alignment.centerLeft,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 6, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .primary
-                                  .withValues(alpha: 0.08),
-                              borderRadius: BorderRadius.circular(4),
+                        );
+                        if (confirmed == true) {
+                          try {
+                            await _api.delete('/hr/templates/$id');
+                            _fetchTableData();
+                            _fetchMetrics();
+                            if (mounted) {
+                              showPlatformToast(context, 'Template deactivated.');
+                            }
+                          } catch (e) {
+                            if (mounted) {
+                              showPlatformToast(context, 'Error: $e', isError: true);
+                            }
+                          }
+                        }
+                      } else if (action == 'view_ack') {
+                        showDialog(
+                          context: context,
+                          builder: (_) => PolicyAcknowledgementDialog(
+                            acknowledgement: item,
+                            onAcknowledged: _fetchTableData,
+                            onOpenPolicyDrawer: (polId) => _openPolicyDrawer(polId),
+                          ),
+                        );
+                      } else if (action == 'view_policy_ack') {
+                        final policyId = item['policy_id']?.toString();
+                        if (policyId != null && policyId.isNotEmpty) {
+                          _openPolicyDrawer(policyId);
+                        } else {
+                          showDialog(
+                            context: context,
+                            builder: (_) => PolicyAcknowledgementDialog(
+                              acknowledgement: item,
+                              onAcknowledged: _fetchTableData,
+                              onOpenPolicyDrawer: (polId) => _openPolicyDrawer(polId),
                             ),
-                            child: Text(
-                              version.toString().startsWith('v') || isTemplate
-                                  ? version.toString()
-                                  : 'v$version',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                  color: Theme.of(context).colorScheme.primary,
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 11),
+                          );
+                        }
+                      } else if (action == 'view') {
+                        if (isAck) {
+                          final policyId = item['policy_id']?.toString();
+                          if (policyId != null && policyId.isNotEmpty) {
+                            _openPolicyDrawer(policyId);
+                          } else {
+                            showDialog(
+                              context: context,
+                              builder: (_) => PolicyAcknowledgementDialog(
+                                acknowledgement: item,
+                                onAcknowledged: _fetchTableData,
+                                onOpenPolicyDrawer: (polId) => _openPolicyDrawer(polId),
+                              ),
+                            );
+                          }
+                        } else if (isTemplate) {
+                          _openTemplateDrawer(item);
+                        } else if (isPolicy) {
+                          _openPolicyDrawer(id);
+                        } else {
+                          _openDocumentDrawer(id);
+                        }
+                      } else if (action == 'archive') {
+                        _selectedItemIds = {id};
+                        _executeBulkAction('archive');
+                      }
+                    },
+                    itemBuilder: (ctx) {
+                      if (isTemplate) {
+                        return [
+                          PopupMenuItem(
+                            value: 'view_template',
+                            child: Row(
+                              children: [
+                                Icon(Icons.remove_red_eye_outlined,
+                                    size: 16,
+                                    color: Theme.of(context).colorScheme.primary),
+                                const SizedBox(width: 8),
+                                const Text('View Details'),
+                              ],
                             ),
                           ),
-                        ),
-                      ),
-                    ),
-                    DataCell(
-                      SizedBox(
-                        width: colLastUpdated,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.calendar_today_outlined,
-                                size: 12,
-                                color: isDark
-                                    ? const Color(0xFF64748B)
-                                    : const Color(0xFF94A3B8)),
-                            const SizedBox(width: 6),
-                            Flexible(
-                              child: Text(
-                                updated != null
-                                    ? DateFormatter.formatDate(updated)
-                                    : '-',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                    fontSize: 12,
-                                    color: isDark
-                                        ? const Color(0xFFCBD5E1)
-                                        : const Color(0xFF475569),
-                                    fontWeight: FontWeight.w500),
-                              ),
+                          const PopupMenuItem(
+                            value: 'edit_template',
+                            child: Row(
+                              children: [
+                                Icon(Icons.edit_note_rounded,
+                                    size: 16, color: Color(0xFF0284C7)),
+                                SizedBox(width: 8),
+                                Text('Edit Template'),
+                              ],
                             ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    DataCell(
-                      SizedBox(
-                        width: colStatus,
-                        child: Align(
-                          alignment: Alignment.centerLeft,
-                          child: _buildStatusOrSizeBadge(statusOrSize, isDark,
-                              isAck: isAck),
-                        ),
-                      ),
-                    ),
-                    DataCell(
-                      SizedBox(
-                        width: colActions,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            SizedBox(
-                              width: 36,
-                              height: 36,
-                              child: IconButton(
-                                padding: EdgeInsets.zero,
-                                iconSize: 18,
-                                visualDensity: VisualDensity.compact,
-                                icon: const Icon(Icons.visibility_outlined),
-                                tooltip: isTemplate
-                                    ? 'View & Preview Template'
-                                    : (isAck
-                                        ? 'View Acknowledgement'
-                                        : 'View Details'),
-                                onPressed: () {
-                                  if (isAck) {
-                                    showDialog(
-                                      context: context,
-                                      builder: (_) =>
-                                          PolicyAcknowledgementDialog(
-                                        acknowledgement: item,
-                                        onAcknowledged: _fetchTableData,
-                                        onOpenPolicyDrawer: (polId) =>
-                                            _openPolicyDrawer(polId),
-                                      ),
-                                    );
-                                  } else if (isTemplate) {
-                                    _openTemplateDrawer(item);
-                                  } else if (isPolicy) {
-                                    _openPolicyDrawer(id);
-                                  } else {
-                                    _openDocumentDrawer(id);
-                                  }
-                                },
-                              ),
+                          ),
+                          const PopupMenuItem(
+                            value: 'copy_template',
+                            child: Row(
+                              children: [
+                                Icon(Icons.copy_rounded, size: 16),
+                                SizedBox(width: 8),
+                                Text('Copy Markup'),
+                              ],
                             ),
-                            const SizedBox(width: 6),
-                            SizedBox(
-                              width: 36,
-                              height: 36,
-                              child: PopupMenuButton<String>(
-                                padding: EdgeInsets.zero,
-                                iconSize: 18,
-                                tooltip: 'More actions',
-                                icon: const Icon(Icons.more_vert_rounded),
-                                onSelected: (action) async {
-                                  if (action == 'view_template' ||
-                                      (action == 'view' && isTemplate)) {
-                                    _openTemplateDrawer(item);
-                                  } else if (action == 'edit_template') {
-                                    _openTemplateEditor(item);
-                                  } else if (action == 'copy_template') {
-                                    final content = item['content_html'] ??
-                                        item['template_name'] ??
-                                        '';
-                                    Clipboard.setData(
-                                        ClipboardData(text: content));
-                                    if (mounted) {
-                                      ScaffoldMessenger.of(context)
-                                          .showSnackBar(
-                                        const SnackBar(
-                                            content: Text(
-                                                'Template markup copied to clipboard!'),
-                                            backgroundColor: Color(0xFF10B981)),
-                                      );
-                                    }
-                                  } else if (action == 'delete_template') {
-                                    final messenger =
-                                        ScaffoldMessenger.of(context);
-                                    final confirmed = await showDialog<bool>(
-                                      context: context,
-                                      builder: (ctx) => AlertDialog(
-                                        insetPadding:
-                                            const ResponsiveInsetPadding(),
-                                        title:
-                                            const Text('Deactivate Template'),
-                                        content: Text(
-                                            'Are you sure you want to deactivate "${item['template_name'] ?? 'this template'}"?'),
-                                        actions: [
-                                          TextButton(
-                                              onPressed: () =>
-                                                  Navigator.pop(ctx, false),
-                                              child: const Text('Cancel')),
-                                          ElevatedButton(
-                                            style: ElevatedButton.styleFrom(
-                                                backgroundColor: Colors.red),
-                                            onPressed: () =>
-                                                Navigator.pop(ctx, true),
-                                            child: const Text('Deactivate',
-                                                style: TextStyle(
-                                                    color: Colors.white)),
-                                          ),
-                                        ],
-                                      ),
-                                    );
-                                    if (confirmed == true) {
-                                      try {
-                                        await _api.delete('/hr/templates/$id');
-                                        _fetchTableData();
-                                        _fetchMetrics();
-                                        messenger.showSnackBar(
-                                          const SnackBar(
-                                              content:
-                                                  Text('Template deactivated.'),
-                                              backgroundColor:
-                                                  Color(0xFF10B981)),
-                                        );
-                                      } catch (e) {
-                                        messenger.showSnackBar(
-                                          SnackBar(
-                                              content: Text('Error: $e'),
-                                              backgroundColor: Colors.red),
-                                        );
-                                      }
-                                    }
-                                  } else if (action == 'view_ack') {
-                                    showDialog(
-                                      context: context,
-                                      builder: (_) =>
-                                          PolicyAcknowledgementDialog(
-                                        acknowledgement: item,
-                                        onAcknowledged: _fetchTableData,
-                                        onOpenPolicyDrawer: (polId) =>
-                                            _openPolicyDrawer(polId),
-                                      ),
-                                    );
-                                  } else if (action == 'view_policy_ack') {
-                                    final policyId =
-                                        item['policy_id']?.toString();
-                                    if (policyId != null &&
-                                        policyId.isNotEmpty) {
-                                      _openPolicyDrawer(policyId);
-                                    } else {
-                                      showDialog(
-                                        context: context,
-                                        builder: (_) =>
-                                            PolicyAcknowledgementDialog(
-                                          acknowledgement: item,
-                                          onAcknowledged: _fetchTableData,
-                                          onOpenPolicyDrawer: (polId) =>
-                                              _openPolicyDrawer(polId),
-                                        ),
-                                      );
-                                    }
-                                  } else if (action == 'view') {
-                                    if (isAck) {
-                                      final policyId =
-                                          item['policy_id']?.toString();
-                                      if (policyId != null &&
-                                          policyId.isNotEmpty) {
-                                        _openPolicyDrawer(policyId);
-                                      } else {
-                                        showDialog(
-                                          context: context,
-                                          builder: (_) =>
-                                              PolicyAcknowledgementDialog(
-                                            acknowledgement: item,
-                                            onAcknowledged: _fetchTableData,
-                                            onOpenPolicyDrawer: (polId) =>
-                                                _openPolicyDrawer(polId),
-                                          ),
-                                        );
-                                      }
-                                    } else if (isTemplate) {
-                                      _openTemplateDrawer(item);
-                                    } else if (isPolicy) {
-                                      _openPolicyDrawer(id);
-                                    } else {
-                                      _openDocumentDrawer(id);
-                                    }
-                                  } else if (action == 'archive') {
-                                    _selectedItemIds = {id};
-                                    _executeBulkAction('archive');
-                                  }
-                                },
-                                itemBuilder: (ctx) {
-                                  if (isTemplate) {
-                                    return [
-                                      PopupMenuItem(
-                                        value: 'view_template',
-                                        child: Row(
-                                          children: [
-                                            Icon(Icons.remove_red_eye_outlined,
-                                                size: 16,
-                                                color: Theme.of(context)
-                                                    .colorScheme
-                                                    .primary),
-                                            const SizedBox(width: 8),
-                                            const Text('View Details'),
-                                          ],
-                                        ),
-                                      ),
-                                      const PopupMenuItem(
-                                        value: 'edit_template',
-                                        child: Row(
-                                          children: [
-                                            Icon(Icons.edit_note_rounded,
-                                                size: 16,
-                                                color: Color(0xFF0284C7)),
-                                            SizedBox(width: 8),
-                                            Text('Edit Template'),
-                                          ],
-                                        ),
-                                      ),
-                                      const PopupMenuItem(
-                                        value: 'copy_template',
-                                        child: Row(
-                                          children: [
-                                            Icon(Icons.copy_rounded, size: 16),
-                                            SizedBox(width: 8),
-                                            Text('Copy Markup'),
-                                          ],
-                                        ),
-                                      ),
-                                      const PopupMenuItem(
-                                        value: 'delete_template',
-                                        child: Row(
-                                          children: [
-                                            Icon(Icons.delete_outline_rounded,
-                                                size: 16, color: Colors.red),
-                                            SizedBox(width: 8),
-                                            Text('Deactivate Template',
-                                                style: TextStyle(
-                                                    color: Colors.red)),
-                                          ],
-                                        ),
-                                      ),
-                                    ];
-                                  } else if (isAck) {
-                                    final isAcknowledged =
-                                        (item['status'] ?? '')
-                                                .toString()
-                                                .toUpperCase() ==
-                                            'ACKNOWLEDGED';
-                                    return [
-                                      PopupMenuItem(
-                                        value: 'view_ack',
-                                        child: Row(
-                                          children: [
-                                            Icon(
-                                              isAcknowledged
-                                                  ? Icons.verified_rounded
-                                                  : Icons.edit_document,
-                                              size: 16,
-                                              color: isAcknowledged
-                                                  ? const Color(0xFF10B981)
-                                                  : Theme.of(context)
-                                                      .colorScheme
-                                                      .primary,
-                                            ),
-                                            const SizedBox(width: 8),
-                                            Text(isAcknowledged
-                                                ? 'View Signed Details'
-                                                : 'Sign & Acknowledge'),
-                                          ],
-                                        ),
-                                      ),
-                                      const PopupMenuItem(
-                                        value: 'view_policy_ack',
-                                        child: Row(
-                                          children: [
-                                            Icon(Icons.policy_outlined,
-                                                size: 16,
-                                                color: Color(0xFF0284C7)),
-                                            SizedBox(width: 8),
-                                            Text('View Policy 360 Details'),
-                                          ],
-                                        ),
-                                      ),
-                                    ];
-                                  } else if (isPolicy) {
-                                    return [
-                                      PopupMenuItem(
-                                        value: 'view',
-                                        child: Row(
-                                          children: [
-                                            Icon(Icons.remove_red_eye_outlined,
-                                                size: 16,
-                                                color: Theme.of(context)
-                                                    .colorScheme
-                                                    .primary),
-                                            const SizedBox(width: 8),
-                                            const Text('View Details'),
-                                          ],
-                                        ),
-                                      ),
-                                      const PopupMenuItem(
-                                        value: 'archive',
-                                        child: Row(
-                                          children: [
-                                            Icon(Icons.archive_outlined,
-                                                size: 16),
-                                            SizedBox(width: 8),
-                                            Text('Archive'),
-                                          ],
-                                        ),
-                                      ),
-                                    ];
-                                  } else {
-                                    return [
-                                      PopupMenuItem(
-                                        value: 'view',
-                                        child: Row(
-                                          children: [
-                                            Icon(Icons.remove_red_eye_outlined,
-                                                size: 16,
-                                                color: Theme.of(context)
-                                                    .colorScheme
-                                                    .primary),
-                                            const SizedBox(width: 8),
-                                            const Text('View Details'),
-                                          ],
-                                        ),
-                                      ),
-                                      const PopupMenuItem(
-                                        value: 'archive',
-                                        child: Row(
-                                          children: [
-                                            Icon(Icons.archive_outlined,
-                                                size: 16),
-                                            SizedBox(width: 8),
-                                            Text('Archive'),
-                                          ],
-                                        ),
-                                      ),
-                                    ];
-                                  }
-                                },
-                              ),
+                          ),
+                          const PopupMenuItem(
+                            value: 'delete_template',
+                            child: Row(
+                              children: [
+                                Icon(Icons.delete_outline_rounded,
+                                    size: 16, color: Colors.red),
+                                SizedBox(width: 8),
+                                Text('Deactivate Template',
+                                    style: TextStyle(color: Colors.red)),
+                              ],
                             ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                );
-              }).toList(),
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _buildPaginationFooter(bool isDark) {
-    return AppPaginationBar(
-      currentPage: _currentPage,
-      totalItems: _totalRecords,
-      pageSize: _pageSize,
-      pageSizes: const [5, 10, 20, 50, 100],
-      itemLabel: 'documents',
-      showContainer: false,
-      padding: EdgeInsets.zero,
-      onPageChanged: (page) {
-        setState(() => _currentPage = page);
-        _fetchTableData();
-      },
-      onPageSizeChanged: (newSize) {
-        if (newSize != _pageSize) {
-          setState(() {
-            _pageSize = newSize;
-            _currentPage = 1;
-          });
-          _fetchTableData();
-        }
-      },
+                          ),
+                        ];
+                      } else if (isAck) {
+                        final isAcknowledged =
+                            (item['status'] ?? '').toString().toUpperCase() ==
+                                'ACKNOWLEDGED';
+                        return [
+                          PopupMenuItem(
+                            value: 'view_ack',
+                            child: Row(
+                              children: [
+                                Icon(
+                                  isAcknowledged
+                                      ? Icons.verified_rounded
+                                      : Icons.edit_document,
+                                  size: 16,
+                                  color: isAcknowledged
+                                      ? const Color(0xFF10B981)
+                                      : Theme.of(context).colorScheme.primary,
+                                ),
+                                const SizedBox(width: 8),
+                                Text(isAcknowledged
+                                    ? 'View Signed Details'
+                                    : 'Sign & Acknowledge'),
+                              ],
+                            ),
+                          ),
+                          const PopupMenuItem(
+                            value: 'view_policy_ack',
+                            child: Row(
+                              children: [
+                                Icon(Icons.policy_outlined,
+                                    size: 16, color: Color(0xFF0284C7)),
+                                SizedBox(width: 8),
+                                Text('View Policy 360 Details'),
+                              ],
+                            ),
+                          ),
+                        ];
+                      } else {
+                        return [
+                          PopupMenuItem(
+                            value: 'view',
+                            child: Row(
+                              children: [
+                                Icon(Icons.remove_red_eye_outlined,
+                                    size: 16,
+                                    color: Theme.of(context).colorScheme.primary),
+                                const SizedBox(width: 8),
+                                const Text('View Details'),
+                              ],
+                            ),
+                          ),
+                          const PopupMenuItem(
+                            value: 'archive',
+                            child: Row(
+                              children: [
+                                Icon(Icons.archive_outlined, size: 16),
+                                SizedBox(width: 8),
+                                Text('Archive'),
+                              ],
+                            ),
+                          ),
+                        ];
+                      }
+                    },
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ],
+      mobileCardBuilder: (ctx, item) => ListTile(
+        title: Text(_getItemTitle(item),
+            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+        subtitle: Text(
+            '${item['category_name'] ?? 'General'} • ${_getItemType(item)}',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis),
+        trailing: Text(_getItemStatusOrSize(item),
+            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600)),
+      ),
     );
   }
 }

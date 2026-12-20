@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'package:shamiit_core/widgets/platform_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:shamiit_core/services/api_service.dart';
@@ -86,9 +87,7 @@ class _AddSessionDialogState extends State<AddSessionDialog> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error adding session: $e'), backgroundColor: Colors.red),
-        );
+        showPlatformToast(context, 'Error adding session: $e', isError: true);
       }
     } finally {
       if (mounted) setState(() => _isSubmitting = false);

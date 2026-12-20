@@ -1,4 +1,5 @@
 import 'package:shamiit_core/widgets/dropdowns/dropdowns.dart';
+import 'package:shamiit_core/widgets/platform_widgets.dart';
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
@@ -291,9 +292,7 @@ class _CreatePolicyDialogState extends State<CreatePolicyDialog> with SingleTick
 
   Future<void> _promptReviewerSelectionAndSubmit() async {
     if (_titleController.text.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter Policy Title first'), backgroundColor: Colors.orange),
-      );
+      showPlatformToast(context, 'Please enter Policy Title first');
       _tabController.animateTo(0);
       return;
     }
@@ -374,9 +373,7 @@ class _CreatePolicyDialogState extends State<CreatePolicyDialog> with SingleTick
             ElevatedButton.icon(
               onPressed: () {
                 if (selectedReviewer == null) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Please select a reviewer to evaluate this policy'), backgroundColor: Colors.orange),
-                  );
+                  showPlatformToast(context, 'Please select a reviewer to evaluate this policy');
                   return;
                 }
                 Navigator.pop(ctx, true);
@@ -407,9 +404,7 @@ class _CreatePolicyDialogState extends State<CreatePolicyDialog> with SingleTick
     // For DRAFT, do not strictly block on secondary tab validations
     if (targetStatus == 'DRAFT') {
       if (_titleController.text.trim().isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Please enter at least a Policy Title to save draft.'), backgroundColor: Colors.orange),
-        );
+        showPlatformToast(context, 'Please enter at least a Policy Title to save draft.');
         _tabController.animateTo(0);
         return;
       }
@@ -420,25 +415,19 @@ class _CreatePolicyDialogState extends State<CreatePolicyDialog> with SingleTick
       }
 
       if (_applicabilityType == 'Selected Users' && _selectedEmployees.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Please search and select at least one employee for Selected Users audience.'), backgroundColor: Colors.orange),
-        );
+        showPlatformToast(context, 'Please search and select at least one employee for Selected Users audience.');
         _tabController.animateTo(0);
         return;
       }
 
       if (_reviewDate.isBefore(_effectiveDate)) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Review date cannot be before effective date'), backgroundColor: Colors.red),
-        );
+        showPlatformToast(context, 'Review date cannot be before effective date', isError: true);
         _tabController.animateTo(2);
         return;
       }
 
       if (_expiryDate != null && _expiryDate!.isBefore(_effectiveDate)) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Expiry date cannot be before effective date'), backgroundColor: Colors.red),
-        );
+        showPlatformToast(context, 'Expiry date cannot be before effective date', isError: true);
         _tabController.animateTo(2);
         return;
       }
@@ -502,24 +491,17 @@ class _CreatePolicyDialogState extends State<CreatePolicyDialog> with SingleTick
         widget.onPolicyCreated();
         if (mounted) {
           Navigator.pop(context);
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(isEdit
+          showPlatformToast(context, isEdit
                   ? 'Policy updated successfully!'
                   : targetStatus == 'DRAFT'
                       ? 'Policy saved as draft'
                       : targetStatus == 'ACTIVE'
                           ? 'Policy published successfully!'
-                          : 'Policy submitted for review'),
-              backgroundColor: Colors.green,
-            ),
-          );
+                          : 'Policy submitted for review');
         }
       } else {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(res['message'] ?? 'Failed to save policy'), backgroundColor: Colors.red),
-          );
+          showPlatformToast(context, res['message'] ?? 'Failed to save policy', isError: true);
         }
       }
     } catch (e) {

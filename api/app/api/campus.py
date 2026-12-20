@@ -11,6 +11,7 @@ Provides high-performance endpoints executing PostgreSQL stored procedures and f
 - Streaming Data Export (CSV)
 - Cross-Module Reusable Room Allocations & Inspections
 """
+from app.utils.csv_safety import SafeCsvDictWriter, SafeCsvWriter
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status, UploadFile, File, Form
 from fastapi.responses import StreamingResponse, FileResponse
 from pydantic import BaseModel, Field
@@ -2894,7 +2895,7 @@ async def export_campus_report(
     b_id = building_id if (building_id and building_id != "all") else None
 
     output = io.StringIO()
-    writer = csv.writer(output)
+    writer = SafeCsvWriter(output)
 
     if report_type == 0:
         # Space & Room Utilization Audit

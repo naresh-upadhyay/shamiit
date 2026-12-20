@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../../../constants/app_fonts.dart';
 import '../providers/leaderboard_xp_provider.dart';
 import '../widgets/xp_theme_and_header.dart';
 

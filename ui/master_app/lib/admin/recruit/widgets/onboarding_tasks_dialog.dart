@@ -113,7 +113,6 @@ class _OnboardingTasksDialogState extends State<OnboardingTasksDialog> {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final totalRecords = (_pagination['total_records'] as num?)?.toInt() ?? 0;
-    final totalPages = (_pagination['total_pages'] as num?)?.toInt() ?? 1;
     final currentPage = (_pagination['page'] as num?)?.toInt() ?? 1;
 
     final screenWidth = MediaQuery.sizeOf(context).width;

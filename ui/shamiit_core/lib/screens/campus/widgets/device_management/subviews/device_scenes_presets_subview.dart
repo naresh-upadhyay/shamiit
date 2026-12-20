@@ -1,4 +1,4 @@
-import 'package:shamiit_core/widgets/dropdowns/dropdowns.dart';
+﻿import 'package:shamiit_core/widgets/dropdowns/dropdowns.dart';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
@@ -6,7 +6,6 @@ import 'package:http/http.dart' as http;
 import 'package:shamiit_core/config/app_config.dart';
 import '../../../models/device_management_models.dart';
 import '../../../services/device_management_api_service.dart';
-import '../../../../../services/api_service.dart';
 
 /// Enterprise Scenes & Presets Subview matching canonical Reference Design (Image 8)
 /// Campus Management -> Device Management & Control -> Scenes & Presets
@@ -2250,7 +2249,7 @@ class _DeviceScenesPresetsSubviewState
                         borderRadius: BorderRadius.circular(12),
                       ),
                       child: Text(
-                        '● ${scene.status == 'active' ? 'Active' : 'Disabled'}',
+                        'â— ${scene.status == 'active' ? 'Active' : 'Disabled'}',
                         style: TextStyle(
                           fontSize: 10,
                           fontWeight: FontWeight.w700,
@@ -2519,7 +2518,7 @@ class _DeviceScenesPresetsSubviewState
                             style: const TextStyle(
                                 fontSize: 11, fontWeight: FontWeight.w600)),
                         subtitle: Text(
-                            '${e.executedByName} • ${e.durationMs}ms',
+                            '${e.executedByName} â€¢ ${e.durationMs}ms',
                             style: const TextStyle(fontSize: 10)),
                       );
                     }).toList(),
@@ -3059,7 +3058,7 @@ class _CreateEditScenePresetDialogState
         const DeviceSceneStep(
           order: 2,
           targetName: 'Air Conditioners (HVAC)',
-          action: 'Cooling 24°C, Auto Fan',
+          action: 'Cooling 24Â°C, Auto Fan',
           icon: 'ac_unit',
           delaySeconds: 2,
         ),
@@ -3208,7 +3207,7 @@ class _CreateEditScenePresetDialogState
       return 'Turn ON (${_stepBrightness.toInt()}% Brightness, ${_stepLightTone.split(' ').first})';
     } else if (target.contains('HVAC') || target.contains('Air')) {
       if (_stepHvacMode == 'Turn OFF') return 'Turn OFF';
-      return '${_stepHvacMode.split(' ').first} ${_stepHvacTemp.toInt()}°C, $_stepHvacFan Fan';
+      return '${_stepHvacMode.split(' ').first} ${_stepHvacTemp.toInt()}Â°C, $_stepHvacFan Fan';
     } else if (target.contains('Projector') || target.contains('Display')) {
       if (_stepActionType == 'Power OFF') return 'Power OFF';
       if (_stepActionType == 'Blank Screen') return 'Blank Screen (Standby)';
@@ -4367,7 +4366,7 @@ class _CreateEditScenePresetDialogState
                       ),
                     ],
                   ),
-                  subtitle: Text('${d.type} • ${d.location}',
+                  subtitle: Text('${d.type} â€¢ ${d.location}',
                       style: TextStyle(
                           fontSize: 11,
                           color: isDark
@@ -4748,7 +4747,7 @@ class _CreateEditScenePresetDialogState
                       ? () => setState(() => _stepHvacTemp -= 1.0)
                       : null,
                 ),
-                Text('${_stepHvacTemp.toInt()}°C',
+                Text('${_stepHvacTemp.toInt()}Â°C',
                     style: TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.bold,
@@ -5108,7 +5107,7 @@ class _SceneExecutionHistoryDialog extends StatelessWidget {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                    '$time • Triggered by $user • Target: $target • Duration: ${duration}ms',
+                    '$time â€¢ Triggered by $user â€¢ Target: $target â€¢ Duration: ${duration}ms',
                     style: TextStyle(
                         fontSize: 11,
                         color: isDark

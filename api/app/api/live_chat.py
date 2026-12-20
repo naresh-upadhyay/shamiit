@@ -9,6 +9,7 @@ Reuses:
 - Shared lookup_keys/lookup_values, profiles, campuses, contact_queries, notifications, audit_logs
 """
 
+from app.utils.csv_safety import SafeCsvDictWriter, SafeCsvWriter
 import asyncio
 import csv
 import hashlib
@@ -1839,7 +1840,7 @@ async def export_lc_conversations(format: str = Query("csv"), tab: str = Query("
         return StreamingResponse(out, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": "attachment; filename=live_chat_conversations.xlsx"})
 
     sio = io.StringIO()
-    writer = csv.writer(sio)
+    writer = SafeCsvWriter(sio)
     writer.writerow([h for _, h in cols])
     for it in items:
         writer.writerow([str(it.get(k) or "") for k, _ in cols])

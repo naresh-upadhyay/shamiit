@@ -1158,6 +1158,83 @@ def test_calendar_delete_and_full_compat_parity_e2e():
         assert client.delete(f"/api/auth/users/{uuid.uuid4()}", headers=hdr).status_code in (200, 403, 404)
 
 
+def test_user_zoom_and_horizontal_scrollbar_preferences_e2e():
+    with TestClient(app) as client:
+        owner = _owner_login(client)
+        hdr = {"Authorization": f"Bearer {owner['token']}"}
+
+        # Default zoom is 1.0 (100%) and horizontal scrollbar is visible (hide=False)
+        me_initial = client.get("/api/auth/me", headers=hdr)
+        assert me_initial.status_code == 200, me_initial.text
+        u_init = me_initial.json()["data"]
+        assert abs(float(u_init.get("preferred_zoom_scale", 1.0)) - 1.0) < 0.01
+        assert u_init.get("preferred_hide_horizontal_scrollbar") is False
+
+        # Update custom zoom (75%) and hide horizontal scrollbar via /api/profile
+        upd = client.put(
+            "/api/profile",
+            headers=hdr,
+            json={
+                "preferred_zoom_scale": 0.75,
+                "preferred_hide_horizontal_scrollbar": True,
+            },
+        )
+        assert upd.status_code == 200, upd.text
+        u_upd = upd.json()["data"]
+        assert abs(float(u_upd["preferred_zoom_scale"]) - 0.75) < 0.01
+        assert u_upd["preferred_hide_horizontal_scrollbar"] is True
+
+        # Verify clamping via compat preferences endpoint (9.0 -> 1.50)
+        pref_upd = client.post(
+            "/api/admin/institutes/my-profile/preferences",
+            headers=hdr,
+            json={
+                "preferredZoomScale": 9.0,
+                "preferredHideHorizontalScrollbar": False,
+            },
+        )
+        assert pref_upd.status_code == 200, pref_upd.text
+        assert abs(float(pref_upd.json()["preferences"]["preferred_zoom_scale"]) - 1.5) < 0.01
+        assert pref_upd.json()["preferences"]["preferred_hide_horizontal_scrollbar"] is False
+
+        # Reset back to defaults cleanly
+        rst = client.put(
+            "/api/profile",
+            headers=hdr,
+            json={"preferred_zoom_scale": 1.0, "preferred_hide_horizontal_scrollbar": False},
+        )
+        assert rst.status_code == 200, rst.text
+        assert abs(float(rst.json()["data"]["preferred_zoom_scale"]) - 1.0) < 0.01
+        assert rst.json()["data"]["preferred_hide_horizontal_scrollbar"] is False
+
+        # Verify Platform Owner portal profile + compat preferences endpoints
+        o_email, o_pw = owner_creds()
+        plog = client.post("/api/platform/auth/login", json={"email": o_email, "password": o_pw})
+        assert plog.status_code == 200, plog.text
+        phdr = {"Authorization": f"Bearer {plog.json()['data']['token']}"}
+
+        p_compat = client.post(
+            "/api/platform/compat/admin-institutes/my-profile/preferences",
+            headers=phdr,
+            json={"preferredZoomScale": 0.85, "preferredHideHorizontalScrollbar": True},
+        )
+        assert p_compat.status_code == 200, p_compat.text
+        prof_data = p_compat.json()["profile"]
+        assert abs(float(prof_data["preferred_zoom_scale"]) - 0.85) < 0.01
+        assert prof_data["preferred_hide_horizontal_scrollbar"] is True
+
+        p_put = client.put(
+            "/api/platform/profile",
+            headers=phdr,
+            json={"preferred_zoom_scale": 1.0, "preferred_hide_horizontal_scrollbar": False},
+        )
+        assert p_put.status_code == 200, p_put.text
+        ident = p_put.json()["data"]
+        assert abs(float(ident["preferred_zoom_scale"]) - 1.0) < 0.01
+        assert ident["preferred_hide_horizontal_scrollbar"] is False
+
+
+
 
 
 

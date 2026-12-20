@@ -8,6 +8,7 @@ autosaving, and version-committed saving for:
   - PDF & Media Documents (.pdf)
 """
 
+from app.utils.csv_safety import SafeCsvDictWriter, SafeCsvWriter
 import os
 import io
 import re
@@ -566,7 +567,7 @@ def save_sheets_to_disk(file_path: str, file_type: str, payload_data: Dict[str, 
         sheets = payload_data.get("sheets") or []
         first_sheet_data = sheets[0].get("data") if sheets else []
         with open(file_path, "w", encoding="utf-8", newline="") as f:
-            writer = csv.writer(f)
+            writer = SafeCsvWriter(f)
             for row in first_sheet_data:
                 writer.writerow(row)
 

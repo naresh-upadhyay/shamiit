@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'package:shamiit_core/widgets/platform_widgets.dart';
 import 'package:shamiit_core/widgets/dropdowns/dropdowns.dart';
 import 'dart:convert';
 import 'dart:typed_data';
@@ -6,7 +7,6 @@ import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shamiit_core/config/app_config.dart';
 import 'package:shamiit_core/services/api_service.dart';
 import 'package:shamiit_core/theme/responsive_dialog_padding.dart';
@@ -144,11 +144,7 @@ class _UploadDocumentDialogState extends State<UploadDocumentDialog> {
         // Validate max 25MB
         if (file.size > 25 * 1024 * 1024) {
           if (!mounted) return;
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-                content: Text('File exceeds 25MB limit'),
-                backgroundColor: Colors.red),
-          );
+          showPlatformToast(context, 'File exceeds 25MB limit', isError: true);
           return;
         }
 
@@ -166,11 +162,7 @@ class _UploadDocumentDialogState extends State<UploadDocumentDialog> {
       }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-            content: Text('Error picking file: $e'),
-            backgroundColor: Colors.red),
-      );
+      showPlatformToast(context, 'Error picking file: $e', isError: true);
     }
   }
 
@@ -223,20 +215,12 @@ class _UploadDocumentDialogState extends State<UploadDocumentDialog> {
     if (!_formKey.currentState!.validate()) return;
 
     if (_fileBytes == null || _fileName == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-            content: Text('Please select a document file to upload'),
-            backgroundColor: Colors.red),
-      );
+      showPlatformToast(context, 'Please select a document file to upload', isError: true);
       return;
     }
 
     if (_expiryDate != null && _expiryDate!.isBefore(_issueDate)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-            content: Text('Expiry date cannot be before issue date'),
-            backgroundColor: Colors.red),
-      );
+      showPlatformToast(context, 'Expiry date cannot be before issue date', isError: true);
       return;
     }
 
@@ -306,11 +290,7 @@ class _UploadDocumentDialogState extends State<UploadDocumentDialog> {
         widget.onDocumentUploaded();
         if (mounted) {
           Navigator.pop(context);
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-                content: Text('Document uploaded successfully!'),
-                backgroundColor: Colors.green),
-          );
+          showPlatformToast(context, 'Document uploaded successfully!');
         }
       } else {
         String errDetail = 'Upload failed (${response.statusCode})';

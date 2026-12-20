@@ -1346,13 +1346,6 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
     int totalFiltered,
     int displayPage,
   ) {
-    final maxPage = (totalFiltered / _pageSize).ceil();
-    final startIndex = (displayPage - 1) * _pageSize;
-    final endIndex = startIndex + _pageSize > totalFiltered
-        ? totalFiltered
-        : startIndex + _pageSize;
-    final isMobile = MediaQuery.of(context).size.width < 800;
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1373,478 +1366,348 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
                     accentColor, totalFiltered)
               else
                 const SizedBox.shrink(),
-              isMobile
-                  ? Column(
-                      children: paginatedUsers.map((user) {
-                        return _buildMobileUserCard(user, isDark, textPrimary,
-                            textSecondary, textMuted, accentColor);
-                      }).toList(),
-                    )
-                  : SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: DataTable(
-                        showCheckboxColumn: false,
-                        horizontalMargin: 16,
-                        columnSpacing: 24,
-                        sortColumnIndex: _sortColumnIndex,
-                        sortAscending: _sortDir == 'ASC',
-                        columns: [
-                          DataColumn(
-                            label: Checkbox(
-                              tristate: true,
-                              value: paginatedUsers.isNotEmpty &&
-                                      paginatedUsers.every((u) =>
-                                          _selectedUserIds.contains(u['id']))
-                                  ? true
-                                  : (paginatedUsers.any((u) =>
-                                          _selectedUserIds.contains(u['id']))
-                                      ? null
-                                      : false),
-                              onChanged: (_) {
-                                final allSel = paginatedUsers.isNotEmpty &&
-                                    paginatedUsers.every((u) =>
-                                        _selectedUserIds.contains(u['id']));
-                                setState(() {
-                                  if (allSel) {
-                                    for (var u in paginatedUsers) {
-                                      _selectedUserIds.remove(u['id']);
-                                    }
-                                  } else {
-                                    for (var u in paginatedUsers) {
-                                      if (u['id'] != null)
-                                        _selectedUserIds.add(u['id']);
-                                    }
-                                  }
-                                });
-                              },
-                            ),
-                          ),
-                          TextColumn('User', textSecondary,
-                              width: 220,
-                              onSort: (colIdx, asc) =>
-                                  _onSortUsers(colIdx, 'full_name', asc)),
-                          TextColumn('Role', textSecondary,
-                              width: 90,
-                              onSort: (colIdx, asc) =>
-                                  _onSortUsers(colIdx, 'role', asc)),
-                          TextColumn('Department', textSecondary,
-                              width: 90,
-                              onSort: (colIdx, asc) =>
-                                  _onSortUsers(colIdx, 'department', asc)),
-                          TextColumn('Reporting Manager', textSecondary,
-                              width: 140,
-                              onSort: (colIdx, asc) =>
-                                  _onSortUsers(colIdx, 'manager_name', asc)),
-                          TextColumn('Status', textSecondary,
-                              width: 85,
-                              onSort: (colIdx, asc) =>
-                                  _onSortUsers(colIdx, 'status', asc)),
-                          TextColumn('Last Login', textSecondary,
-                              width: 90,
-                              onSort: (colIdx, asc) =>
-                                  _onSortUsers(colIdx, 'last_login', asc)),
-                          TextColumn('Created On', textSecondary,
-                              width: 90,
-                              onSort: (colIdx, asc) =>
-                                  _onSortUsers(colIdx, 'created_at', asc)),
-                          TextColumn('Actions', textSecondary, width: 180),
-                        ],
-                        rows: paginatedUsers.map((user) {
-                          final isSelected =
-                              _selectedUserIds.contains(user['id']);
-                          final name = user['full_name'] ?? 'Unknown';
-                          final email = user['email'] ?? '';
-                          final role = user['role'] ?? 'student';
-                          final roleLabel = _roleLabels[role] ?? role;
-                          final roleColor = _getRoleColor(role);
-                          final dept = user['department'] ?? 'N/A';
-
-                          final status = user['status'] ?? 'Active';
-                          Color statusColor = const Color(0xFF10B981);
-                          if (status == 'Inactive')
-                            statusColor = const Color(0xFF64748B);
-                          if (status == 'Locked')
-                            statusColor = const Color(0xFFEF4444);
-
-                          final lastLoginDateStr = user['last_login'] != null
-                              ? DateFormatter.formatDate(user['last_login'])
-                              : '--';
-                          final createdOnDateStr = user['created_at'] != null
-                              ? DateFormatter.formatDate(user['created_at'])
-                              : '--';
-
-                          return DataRow(
-                            selected: isSelected,
-                            cells: [
-                              DataCell(
-                                Checkbox(
-                                  value: isSelected,
-                                  onChanged: (val) {
-                                    setState(() {
-                                      if (val == true) {
-                                        if (user['id'] != null)
-                                          _selectedUserIds.add(user['id']);
-                                      } else {
-                                        _selectedUserIds.remove(user['id']);
-                                      }
-                                    });
-                                  },
-                                ),
-                              ),
-                              DataCell(
-                                SizedBox(
-                                  width: 220,
-                                  child: Row(
-                                    children: [
-                                      CircleAvatar(
-                                        radius: 14,
-                                        backgroundImage: user['avatar_url'] !=
-                                                    null &&
-                                                user['avatar_url'].isNotEmpty
-                                            ? NetworkImage(AppConfig.resolveUrl(user['avatar_url'].toString()))
-                                            : null,
-                                        backgroundColor:
-                                            roleColor.withValues(alpha: 0.1),
-                                        child: user['avatar_url'] == null ||
-                                                user['avatar_url'].isEmpty
-                                            ? Text(
-                                                name.isNotEmpty
-                                                    ? name[0].toUpperCase()
-                                                    : 'U',
-                                                style: GoogleFonts.outfit(
-                                                  fontSize: 12,
-                                                  fontWeight: FontWeight.bold,
-                                                  color: roleColor,
-                                                ),
-                                              )
-                                            : null,
-                                      ),
-                                      const SizedBox(width: 10),
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.center,
-                                          children: [
-                                            Text(
-                                              name,
-                                              style: GoogleFonts.dmSans(
-                                                  color: textPrimary,
-                                                  fontSize: 13,
-                                                  fontWeight: FontWeight.bold),
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                            ),
-                                            if (email.isNotEmpty)
-                                              Text(
-                                                email,
-                                                style: GoogleFonts.dmSans(
-                                                    color: textMuted,
-                                                    fontSize: 11),
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                              ),
-                                          ],
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                              DataCell(
-                                SizedBox(
-                                  width: 90,
-                                  child: Align(
-                                    alignment: Alignment.centerLeft,
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 8, vertical: 2),
-                                      decoration: BoxDecoration(
-                                        color:
-                                            roleColor.withValues(alpha: 0.12),
-                                        borderRadius: BorderRadius.circular(4),
-                                        border: Border.all(
-                                            color: roleColor.withValues(
-                                                alpha: 0.24)),
-                                      ),
-                                      child: Text(
-                                        roleLabel,
-                                        style: GoogleFonts.dmSans(
-                                            color: roleColor,
-                                            fontSize: 10,
-                                            fontWeight: FontWeight.bold),
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              DataCell(
-                                SizedBox(
-                                  width: 90,
-                                  child: Text(
-                                    dept,
-                                    style: GoogleFonts.dmSans(
-                                        color: textSecondary, fontSize: 12),
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                              ),
-                              DataCell(
-                                SizedBox(
-                                  width: 140,
-                                  child: user['manager_name'] != null &&
-                                          user['manager_name']
-                                              .toString()
-                                              .isNotEmpty
-                                      ? InkWell(
-                                          onTap: () =>
-                                              _showAssignManagerDialog([user]),
-                                          borderRadius:
-                                              BorderRadius.circular(6),
-                                          child: Padding(
-                                            padding: const EdgeInsets.symmetric(
-                                                vertical: 4, horizontal: 2),
-                                            child: Row(
-                                              children: [
-                                                CircleAvatar(
-                                                  radius: 10,
-                                                  backgroundImage: user[
-                                                                  'manager_avatar_url'] !=
-                                                              null &&
-                                                          user['manager_avatar_url']
-                                                              .isNotEmpty
-                                                      ? NetworkImage(AppConfig.resolveUrl(user[
-                                                          'manager_avatar_url'].toString()))
-                                                      : null,
-                                                  backgroundColor:
-                                                      const Color(0xFF0EA5E9)
-                                                          .withValues(
-                                                              alpha: 0.15),
-                                                  child: user['manager_avatar_url'] ==
-                                                              null ||
-                                                          user['manager_avatar_url']
-                                                              .isEmpty
-                                                      ? Text(
-                                                          user['manager_name']
-                                                                  [0]
-                                                              .toUpperCase(),
-                                                          style: const TextStyle(
-                                                              fontSize: 9,
-                                                              fontWeight:
-                                                                  FontWeight
-                                                                      .bold,
-                                                              color: Color(
-                                                                  0xFF0EA5E9)),
-                                                        )
-                                                      : null,
-                                                ),
-                                                const SizedBox(width: 6),
-                                                Expanded(
-                                                  child: Column(
-                                                    crossAxisAlignment:
-                                                        CrossAxisAlignment
-                                                            .start,
-                                                    mainAxisAlignment:
-                                                        MainAxisAlignment
-                                                            .center,
-                                                    children: [
-                                                      Text(
-                                                        user['manager_name'] ??
-                                                            '',
-                                                        style:
-                                                            GoogleFonts.dmSans(
-                                                                color:
-                                                                    textPrimary,
-                                                                fontSize: 11,
-                                                                fontWeight:
-                                                                    FontWeight
-                                                                        .bold),
-                                                        maxLines: 1,
-                                                        overflow: TextOverflow
-                                                            .ellipsis,
-                                                      ),
-                                                      if (user[
-                                                              'manager_role'] !=
-                                                          null)
-                                                        Text(
-                                                          _roleLabels[user[
-                                                                  'manager_role']] ??
-                                                              user[
-                                                                  'manager_role'],
-                                                          style: GoogleFonts
-                                                              .dmSans(
-                                                                  color:
-                                                                      textMuted,
-                                                                  fontSize: 9),
-                                                          maxLines: 1,
-                                                          overflow: TextOverflow
-                                                              .ellipsis,
-                                                        ),
-                                                    ],
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                        )
-                                      : InkWell(
-                                          onTap: () =>
-                                              _showAssignManagerDialog([user]),
-                                          borderRadius:
-                                              BorderRadius.circular(4),
-                                          child: Container(
-                                            padding: const EdgeInsets.symmetric(
-                                                horizontal: 8, vertical: 3),
-                                            decoration: BoxDecoration(
-                                              color: isDark
-                                                  ? Colors.white
-                                                      .withValues(alpha: 0.04)
-                                                  : Colors.black
-                                                      .withValues(alpha: 0.03),
-                                              borderRadius:
-                                                  BorderRadius.circular(4),
-                                              border: Border.all(
-                                                  color: borderColor),
-                                            ),
-                                            child: Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                Icon(Icons.add_circle_outline,
-                                                    size: 12,
-                                                    color: accentColor),
-                                                const SizedBox(width: 4),
-                                                Text(
-                                                  'Assign',
-                                                  style: GoogleFonts.dmSans(
-                                                      color: accentColor,
-                                                      fontSize: 10,
-                                                      fontWeight:
-                                                          FontWeight.w600),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                        ),
-                                ),
-                              ),
-                              DataCell(
-                                SizedBox(
-                                  width: 85,
-                                  child: Row(
-                                    children: [
-                                      Container(
-                                        width: 6,
-                                        height: 6,
-                                        decoration: BoxDecoration(
-                                            color: statusColor,
-                                            shape: BoxShape.circle),
-                                      ),
-                                      const SizedBox(width: 6),
-                                      Expanded(
-                                        child: Text(
-                                          status,
-                                          style: GoogleFonts.dmSans(
-                                              color: statusColor,
-                                              fontSize: 12,
-                                              fontWeight: FontWeight.bold),
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                              DataCell(
-                                SizedBox(
-                                  width: 90,
-                                  child: Text(
-                                    lastLoginDateStr,
-                                    style: GoogleFonts.dmSans(
-                                        color: textSecondary, fontSize: 12),
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                              ),
-                              DataCell(
-                                SizedBox(
-                                  width: 90,
-                                  child: Text(
-                                    createdOnDateStr,
-                                    style: GoogleFonts.dmSans(
-                                        color: textSecondary, fontSize: 12),
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                              ),
-                              DataCell(
-                                SizedBox(
-                                  width: 180,
-                                  child: Row(
-                                    children: [
-                                      IconButton(
-                                        icon: const Icon(
-                                            Icons.supervisor_account_outlined,
-                                            size: 16),
-                                        color: const Color(0xFF0EA5E9),
-                                        tooltip: 'Assign Reporting Manager',
-                                        onPressed: () =>
-                                            _showAssignManagerDialog([user]),
-                                      ),
-                                      IconButton(
-                                        icon: const Icon(
-                                            Icons.remove_red_eye_outlined,
-                                            size: 16),
-                                        color: accentColor,
-                                        tooltip: 'View Profile Details',
-                                        onPressed: () =>
-                                            _showUserDetailDialog(user),
-                                      ),
-                                      IconButton(
-                                        icon: const Icon(Icons.edit_outlined,
-                                            size: 16),
-                                        color: textSecondary,
-                                        tooltip: 'Edit User',
-                                        onPressed: () =>
-                                            _showEditUserDialog(user),
-                                      ),
-                                      if (user['is_platform_owner'] != true &&
-                                          user['is_system_root'] != true)
-                                        IconButton(
-                                          icon: const Icon(Icons.delete_outline,
-                                              size: 16),
-                                          color: const Color(0xFFEF4444),
-                                          tooltip: 'Delete User',
-                                          onPressed: () =>
-                                              _showDeleteConfirmationDialog(user),
-                                        ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ],
-                          );
-                        }).toList(),
-                      ),
-                    ),
-              const Divider(height: 1, color: Colors.white10),
-              AppPaginationBar(
-                currentPage: displayPage,
-                totalItems: totalFiltered,
-                pageSize: _pageSize,
-                pageSizes: const [5, 10, 20, 50],
-                itemLabel: 'users',
-                showContainer: false,
-                surfaceColor: cardBg,
-                accentColor: accentColor,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                onPageChanged: (page) => setState(() => _currentPage = page),
+              CommonGrid<Map<String, dynamic>>(
+                title: 'Users Directory',
+                items: paginatedUsers,
+                loading: _loadingUsers,
+                enableSelection: true,
+                disableVerticalScroll: true,
+                searchHint: 'Search users...',
+                itemKey: (u) => (u['id'] ?? u['email'] ?? '').toString(),
+                totalItemsOverride: totalFiltered,
+                currentPageOverride: (displayPage - 1).clamp(0, 999999),
+                pageSizeOverride: _pageSize,
+                initialSortColumnIndex: _sortColumnIndex != null ? (_sortColumnIndex! - 1).clamp(0, 6) : null,
+                initialSortAscending: _sortDir == 'ASC',
+                onSortChanged: (colIdx, sortKey, asc) {
+                  if (sortKey != null && sortKey.isNotEmpty) {
+                    _onSortUsers(colIdx + 1, sortKey, asc);
+                  }
+                },
+                onPageChanged: (p0) => setState(() => _currentPage = p0 + 1),
                 onPageSizeChanged: (val) => setState(() {
                   _pageSize = val;
                   _currentPage = 1;
                 }),
+                onSelectionChanged: (sel) {
+                  setState(() {
+                    _selectedUserIds
+                      ..clear()
+                      ..addAll(sel.map((u) => u['id']).where((id) => id != null).cast<String>());
+                  });
+                },
+                columns: [
+                  CommonGridColumn<Map<String, dynamic>>(
+                    label: 'User',
+                    width: 220,
+                    sortKey: 'full_name',
+                    cellBuilder: (user) {
+                      final name = user['full_name'] ?? 'Unknown';
+                      final email = user['email'] ?? '';
+                      final role = user['role'] ?? 'student';
+                      final roleColor = _getRoleColor(role);
+                      return Row(
+                        children: [
+                          CircleAvatar(
+                            radius: 14,
+                            backgroundImage: user['avatar_url'] != null &&
+                                    user['avatar_url'].isNotEmpty
+                                ? NetworkImage(
+                                    AppConfig.resolveUrl(user['avatar_url'].toString()))
+                                : null,
+                            backgroundColor: roleColor.withValues(alpha: 0.1),
+                            child: user['avatar_url'] == null ||
+                                    user['avatar_url'].isEmpty
+                                ? Text(
+                                    name.isNotEmpty ? name[0].toUpperCase() : 'U',
+                                    style: GoogleFonts.outfit(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.bold,
+                                      color: roleColor,
+                                    ),
+                                  )
+                                : null,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Text(
+                                  name,
+                                  style: GoogleFonts.dmSans(
+                                      color: textPrimary,
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.bold),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                if (email.isNotEmpty)
+                                  Text(
+                                    email,
+                                    style: GoogleFonts.dmSans(
+                                        color: textMuted, fontSize: 11),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                  CommonGridColumn<Map<String, dynamic>>(
+                    label: 'Role',
+                    width: 105,
+                    sortKey: 'role',
+                    cellBuilder: (user) {
+                      final role = user['role'] ?? 'student';
+                      final roleLabel = _roleLabels[role] ?? role;
+                      final roleColor = _getRoleColor(role);
+                      return Align(
+                        alignment: Alignment.centerLeft,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: roleColor.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(4),
+                            border: Border.all(
+                                color: roleColor.withValues(alpha: 0.24)),
+                          ),
+                          child: Text(
+                            roleLabel,
+                            style: GoogleFonts.dmSans(
+                                color: roleColor,
+                                fontSize: 10,
+                                fontWeight: FontWeight.bold),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                  CommonGridColumn<Map<String, dynamic>>(
+                    label: 'Department',
+                    width: 110,
+                    sortKey: 'department',
+                    cellBuilder: (user) => Text(
+                      user['department'] ?? 'N/A',
+                      style: GoogleFonts.dmSans(
+                          color: textSecondary, fontSize: 12),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  CommonGridColumn<Map<String, dynamic>>(
+                    label: 'Reporting Manager',
+                    width: 145,
+                    sortKey: 'manager_name',
+                    cellBuilder: (user) => user['manager_name'] != null &&
+                            user['manager_name'].toString().isNotEmpty
+                        ? InkWell(
+                            onTap: () => _showAssignManagerDialog([user]),
+                            borderRadius: BorderRadius.circular(6),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                  vertical: 4, horizontal: 2),
+                              child: Row(
+                                children: [
+                                  CircleAvatar(
+                                    radius: 10,
+                                    backgroundImage:
+                                        user['manager_avatar_url'] != null &&
+                                                user['manager_avatar_url']
+                                                    .isNotEmpty
+                                            ? NetworkImage(AppConfig.resolveUrl(
+                                                user['manager_avatar_url']
+                                                    .toString()))
+                                            : null,
+                                    backgroundColor: const Color(0xFF0EA5E9)
+                                        .withValues(alpha: 0.15),
+                                    child: user['manager_avatar_url'] == null ||
+                                            user['manager_avatar_url'].isEmpty
+                                        ? Text(
+                                            user['manager_name'][0]
+                                                .toUpperCase(),
+                                            style: const TextStyle(
+                                                fontSize: 9,
+                                                fontWeight: FontWeight.bold,
+                                                color: Color(0xFF0EA5E9)),
+                                          )
+                                        : null,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      children: [
+                                        Text(
+                                          user['manager_name'] ?? '',
+                                          style: GoogleFonts.dmSans(
+                                              color: textPrimary,
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.bold),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                        if (user['manager_role'] != null)
+                                          Text(
+                                            _roleLabels[user['manager_role']] ??
+                                                user['manager_role'],
+                                            style: GoogleFonts.dmSans(
+                                                color: textMuted, fontSize: 9),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          )
+                        : InkWell(
+                            onTap: () => _showAssignManagerDialog([user]),
+                            borderRadius: BorderRadius.circular(4),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: isDark
+                                    ? Colors.white.withValues(alpha: 0.04)
+                                    : Colors.black.withValues(alpha: 0.03),
+                                borderRadius: BorderRadius.circular(4),
+                                border: Border.all(color: borderColor),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.add_circle_outline,
+                                      size: 12, color: accentColor),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    'Assign',
+                                    style: GoogleFonts.dmSans(
+                                        color: accentColor,
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w600),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                  ),
+                  CommonGridColumn<Map<String, dynamic>>(
+                    label: 'Status',
+                    width: 90,
+                    sortKey: 'status',
+                    cellBuilder: (user) {
+                      final status = user['status'] ?? 'Active';
+                      Color statusColor = const Color(0xFF10B981);
+                      if (status == 'Inactive')
+                        statusColor = const Color(0xFF64748B);
+                      if (status == 'Locked')
+                        statusColor = const Color(0xFFEF4444);
+                      return Row(
+                        children: [
+                          Container(
+                            width: 6,
+                            height: 6,
+                            decoration: BoxDecoration(
+                                color: statusColor, shape: BoxShape.circle),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              status,
+                              style: GoogleFonts.dmSans(
+                                  color: statusColor,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                  CommonGridColumn<Map<String, dynamic>>(
+                    label: 'Last Login',
+                    width: 95,
+                    sortKey: 'last_login',
+                    cellBuilder: (user) {
+                      final lastLoginDateStr = user['last_login'] != null
+                          ? DateFormatter.formatDate(user['last_login'])
+                          : '--';
+                      return Text(
+                        lastLoginDateStr,
+                        style: GoogleFonts.dmSans(
+                            color: textSecondary, fontSize: 12),
+                        overflow: TextOverflow.ellipsis,
+                      );
+                    },
+                  ),
+                  CommonGridColumn<Map<String, dynamic>>(
+                    label: 'Created On',
+                    width: 95,
+                    sortKey: 'created_at',
+                    cellBuilder: (user) {
+                      final createdOnDateStr = user['created_at'] != null
+                          ? DateFormatter.formatDate(user['created_at'])
+                          : '--';
+                      return Text(
+                        createdOnDateStr,
+                        style: GoogleFonts.dmSans(
+                            color: textSecondary, fontSize: 12),
+                        overflow: TextOverflow.ellipsis,
+                      );
+                    },
+                  ),
+                  CommonGridColumn<Map<String, dynamic>>(
+                    label: 'Actions',
+                    width: 180,
+                    cellBuilder: (user) => Row(
+                      children: [
+                        IconButton(
+                          icon: const Icon(Icons.supervisor_account_outlined,
+                              size: 16),
+                          color: const Color(0xFF0EA5E9),
+                          tooltip: 'Assign Reporting Manager',
+                          onPressed: () => _showAssignManagerDialog([user]),
+                        ),
+                        IconButton(
+                          icon:
+                              const Icon(Icons.remove_red_eye_outlined, size: 16),
+                          color: accentColor,
+                          tooltip: 'View Profile Details',
+                          onPressed: () => _showUserDetailDialog(user),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.edit_outlined, size: 16),
+                          color: textSecondary,
+                          tooltip: 'Edit User',
+                          onPressed: () => _showEditUserDialog(user),
+                        ),
+                        if (user['is_platform_owner'] != true &&
+                            user['is_system_root'] != true)
+                          IconButton(
+                            icon: const Icon(Icons.delete_outline, size: 16),
+                            color: const Color(0xFFEF4444),
+                            tooltip: 'Delete User',
+                            onPressed: () =>
+                                _showDeleteConfirmationDialog(user),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+                mobileCardBuilder: (ctx, user) => _buildMobileUserCard(
+                    user, isDark, textPrimary, textSecondary, textMuted, accentColor),
               ),
             ],
           ),
@@ -1861,36 +1724,6 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
       _currentPage = 1;
     });
     _fetchUsers();
-  }
-
-  DataColumn TextColumn(
-    String label,
-    Color textSecondary, {
-    double? width,
-    void Function(int, bool)? onSort,
-  }) {
-    return DataColumn(
-      onSort: onSort,
-      label: width != null
-          ? SizedBox(
-              width: width,
-              child: Text(
-                label,
-                style: GoogleFonts.dmSans(
-                    color: textSecondary,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 12),
-                overflow: TextOverflow.ellipsis,
-              ),
-            )
-          : Text(
-              label,
-              style: GoogleFonts.dmSans(
-                  color: textSecondary,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 12),
-            ),
-    );
   }
 
   List<DropdownMenuItem<String?>> _buildClassDropdownItems() {

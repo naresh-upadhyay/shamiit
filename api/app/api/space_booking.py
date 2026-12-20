@@ -11,6 +11,7 @@ Provides high-performance endpoints executing PostgreSQL stored procedures and f
 - Streaming CSV Export
 """
 
+from app.utils.csv_safety import SafeCsvDictWriter, SafeCsvWriter
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
@@ -674,7 +675,7 @@ async def export_space_bookings_csv(
     rows = await exec_sql(sql, (institute_id, status, status, b_id, b_id))
 
     output = io.StringIO()
-    writer = csv.writer(output)
+    writer = SafeCsvWriter(output)
     writer.writerow([
         "Booking Ref", "Title", "Room Name", "Room Type", "Building",
         "Organizer", "Role", "Booking Date", "Start Time", "End Time",

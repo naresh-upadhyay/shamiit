@@ -1,43 +1,45 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:shamiit_core/shamiit_core.dart';
+import 'package:shamiit_core/shamiit_core.dart' show ApiService, MasterAuthState, authProvider, masterAuthProvider;
 import 'package:master_shamiit_com/platform/platform_providers.dart';
-import 'package:master_shamiit_com/platform/platform_shell_screen.dart';
-import 'package:master_shamiit_com/platform/screens/platform_analytics_screen.dart';
-import 'package:master_shamiit_com/platform/screens/platform_compliance_screen.dart';
-import 'package:master_shamiit_com/platform/screens/platform_config_screen.dart';
-import 'package:master_shamiit_com/platform/screens/platform_dashboard_screen.dart';
-import 'package:master_shamiit_com/platform/screens/platform_data_backups_screen.dart';
-import 'package:master_shamiit_com/platform/screens/platform_domains_screen.dart';
-import 'package:master_shamiit_com/platform/screens/platform_institute_detail_screen.dart';
-import 'package:master_shamiit_com/platform/screens/platform_institute_register_screen.dart';
-import 'package:master_shamiit_com/platform/screens/platform_institutes_screen.dart';
-import 'package:master_shamiit_com/platform/screens/platform_login_screen.dart';
-import 'package:master_shamiit_com/platform/screens/platform_subscriptions_screen.dart';
-import 'package:master_shamiit_com/platform/screens/platform_support_sessions_screen.dart';
-import 'package:master_shamiit_com/platform/screens/platform_tickets_screen.dart';
-import 'package:master_shamiit_com/platform/screens/platform_identity_hub_screen.dart';
-import 'package:master_shamiit_com/platform/screens/platform_payment_bridge_screen.dart';
-import 'package:master_shamiit_com/platform/screens/platform_sms_gateway_screen.dart';
-import 'package:master_shamiit_com/platform/screens/platform_website_studio_screen.dart';
-import 'package:master_shamiit_com/admin/tickets/contact_queries_screen.dart';
-import 'package:master_shamiit_com/admin/tickets/live_chat_screen.dart';
-import 'package:master_shamiit_com/admin/recruit/hr_overview_screen.dart';
-import 'package:master_shamiit_com/admin/recruit/recruitment_screen.dart';
-import 'package:master_shamiit_com/admin/recruit/hr_onboarding_screen.dart';
-import 'package:master_shamiit_com/admin/recruit/hr_training_screen.dart';
-import 'package:master_shamiit_com/admin/recruit/hr_policies_screen.dart';
-import 'package:master_shamiit_com/admin/config/system_config_screen.dart';
-import 'package:master_shamiit_com/screens/finance/finance_suite_screen.dart';
+import 'package:master_shamiit_com/widgets/deferred_screen.dart';
+import 'package:master_shamiit_com/platform/deferred_core_screens.dart' deferred as d_core;
+import 'package:master_shamiit_com/platform/platform_shell_screen.dart' deferred as d_shell;
+import 'package:master_shamiit_com/platform/screens/platform_analytics_screen.dart' deferred as d_analytics;
+import 'package:master_shamiit_com/platform/screens/platform_compliance_screen.dart' deferred as d_compliance;
+import 'package:master_shamiit_com/platform/screens/platform_config_screen.dart' deferred as d_config;
+import 'package:master_shamiit_com/platform/screens/platform_dashboard_screen.dart' deferred as d_dash;
+import 'package:master_shamiit_com/platform/screens/platform_data_backups_screen.dart' deferred as d_backups;
+import 'package:master_shamiit_com/platform/screens/platform_domains_screen.dart' deferred as d_domains;
+import 'package:master_shamiit_com/platform/screens/platform_institute_detail_screen.dart' deferred as d_inst_det;
+import 'package:master_shamiit_com/platform/screens/platform_institute_register_screen.dart' deferred as d_inst_reg;
+import 'package:master_shamiit_com/platform/screens/platform_institutes_screen.dart' deferred as d_insts;
+import 'package:master_shamiit_com/platform/screens/platform_login_screen.dart' deferred as d_plat_login;
+import 'package:master_shamiit_com/platform/screens/platform_subscriptions_screen.dart' deferred as d_subs;
+import 'package:master_shamiit_com/platform/screens/platform_support_sessions_screen.dart' deferred as d_supp;
+import 'package:master_shamiit_com/platform/screens/platform_tickets_screen.dart' deferred as d_tkt;
+import 'package:master_shamiit_com/platform/screens/platform_identity_hub_screen.dart' deferred as d_ident;
+import 'package:master_shamiit_com/platform/screens/platform_payment_bridge_screen.dart' deferred as d_pay;
+import 'package:master_shamiit_com/platform/screens/platform_sms_gateway_screen.dart' deferred as d_sms;
+import 'package:master_shamiit_com/platform/screens/platform_website_studio_screen.dart' deferred as d_cms;
+import 'package:master_shamiit_com/admin/tickets/contact_queries_screen.dart' deferred as d_cqueries;
+import 'package:master_shamiit_com/admin/tickets/live_chat_screen.dart' deferred as d_lchat;
+import 'package:master_shamiit_com/admin/recruit/hr_overview_screen.dart' deferred as d_hrov show HROverviewScreen;
+import 'package:master_shamiit_com/admin/recruit/recruitment_screen.dart' deferred as d_recr;
+import 'package:master_shamiit_com/admin/recruit/hr_onboarding_screen.dart' deferred as d_onb;
+import 'package:master_shamiit_com/admin/recruit/hr_training_screen.dart' deferred as d_trn;
+import 'package:master_shamiit_com/admin/recruit/hr_policies_screen.dart' deferred as d_pol;
+import 'package:master_shamiit_com/admin/config/system_config_screen.dart' deferred as d_syscfg;
+import 'package:master_shamiit_com/screens/finance/finance_suite_screen.dart' deferred as d_fin;
 import 'screens/public/company_home_screen.dart';
-import 'screens/public/solutions_industries_portfolio_screens.dart';
-import 'screens/public/products_about_screens.dart';
-import 'screens/public/contact_booking_screens.dart';
-import 'screens/public/careers_project_screens.dart';
-import 'screens/public/shop_cart_screens.dart';
-import 'screens/auth/company_login_screen.dart';
-import 'screens/auth/partner_activation_screen.dart';
+import 'screens/public/solutions_industries_portfolio_screens.dart' deferred as d_pub_sol;
+import 'screens/public/products_about_screens.dart' deferred as d_pub_prod;
+import 'screens/public/contact_booking_screens.dart' deferred as d_pub_cnt;
+import 'screens/public/careers_project_screens.dart' deferred as d_pub_car;
+import 'screens/public/shop_cart_screens.dart' deferred as d_pub_shop;
+import 'screens/auth/company_login_screen.dart' deferred as d_login;
+import 'screens/auth/partner_activation_screen.dart' deferred as d_activate;
 
 final masterRootNavigatorKey = GlobalKey<NavigatorState>(debugLabel: 'masterRoot');
 final platformShellKey = GlobalKey<NavigatorState>(debugLabel: 'platformShell');
@@ -102,6 +104,7 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
         '/meri-gym-global-activation-key',
         '/apna-school-lifetime-license-activation-key-official-product',
         '/shop',
+        '/store',
         '/cart',
         '/checkout',
         '/faq',
@@ -186,225 +189,441 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
     },
     routes: [
       GoRoute(path: '/', builder: (_, __) => const CompanyHomeScreen()),
-      GoRoute(path: '/solutions', builder: (_, __) => const SolutionsScreen(mode: 'solutions')),
-      GoRoute(path: '/service', builder: (_, __) => const SolutionsScreen(mode: 'service')),
+      GoRoute(
+        path: '/solutions',
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_sol.loadLibrary,
+          builder: (_) => d_pub_sol.SolutionsScreen(mode: 'solutions'),
+        ),
+      ),
+      GoRoute(
+        path: '/service',
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_sol.loadLibrary,
+          builder: (_) => d_pub_sol.SolutionsScreen(mode: 'service'),
+        ),
+      ),
       GoRoute(
         path: '/software-development',
-        builder: (_, __) => const SolutionsScreen(
-          initialCategory: 'core-software',
-          pageTitleOverride: 'Software',
-          mode: 'software',
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_sol.loadLibrary,
+          builder: (_) => d_pub_sol.SolutionsScreen(
+            initialCategory: 'core-software',
+            pageTitleOverride: 'Software',
+            mode: 'software',
+          ),
         ),
       ),
       GoRoute(
         path: '/game-development',
-        builder: (_, __) => const SolutionsScreen(
-          initialCategory: 'gaming',
-          pageTitleOverride: 'Game & Interactive',
-          mode: 'gaming',
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_sol.loadLibrary,
+          builder: (_) => d_pub_sol.SolutionsScreen(
+            initialCategory: 'gaming',
+            pageTitleOverride: 'Game & Interactive',
+            mode: 'gaming',
+          ),
         ),
       ),
-      GoRoute(path: '/products', builder: (_, __) => const ProductsScreen()),
+      GoRoute(
+        path: '/products',
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_prod.loadLibrary,
+          builder: (_) => d_pub_prod.ProductsScreen(),
+        ),
+      ),
       GoRoute(
         path: '/product/:slug',
-        builder: (_, state) =>
-            ProductsScreen(productSlug: state.pathParameters['slug']),
+        builder: (_, state) => DeferredScreen(
+          loader: d_pub_prod.loadLibrary,
+          builder: (_) =>
+              d_pub_prod.ProductsScreen(productSlug: state.pathParameters['slug']),
+        ),
       ),
       GoRoute(
         path: '/apna-school',
-        builder: (_, __) => const ProductsScreen(productSlug: 'apna-school'),
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_prod.loadLibrary,
+          builder: (_) => d_pub_prod.ProductsScreen(productSlug: 'apna-school'),
+        ),
       ),
       GoRoute(
         path: '/meri-gym',
-        builder: (_, __) => const ProductsScreen(productSlug: 'meri-gym'),
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_prod.loadLibrary,
+          builder: (_) => d_pub_prod.ProductsScreen(productSlug: 'meri-gym'),
+        ),
       ),
       GoRoute(
         path: '/apni-coaching',
-        builder: (_, __) => const ProductsScreen(productSlug: 'apni-coaching'),
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_prod.loadLibrary,
+          builder: (_) => d_pub_prod.ProductsScreen(productSlug: 'apni-coaching'),
+        ),
       ),
       GoRoute(
         path: '/school-erp',
-        builder: (_, __) => const ProductsScreen(productSlug: 'school-erp'),
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_prod.loadLibrary,
+          builder: (_) => d_pub_prod.ProductsScreen(productSlug: 'school-erp'),
+        ),
       ),
       GoRoute(
         path: '/kisan-mitra',
-        builder: (_, __) => const ProductsScreen(productSlug: 'kisan-mitra'),
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_prod.loadLibrary,
+          builder: (_) => d_pub_prod.ProductsScreen(productSlug: 'kisan-mitra'),
+        ),
       ),
       GoRoute(
         path: '/offcampuscareer',
-        builder: (_, __) =>
-            const ProductsScreen(productSlug: 'offcampuscareer'),
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_prod.loadLibrary,
+          builder: (_) =>
+              d_pub_prod.ProductsScreen(productSlug: 'offcampuscareer'),
+        ),
       ),
       GoRoute(
         path: '/parth-ai',
-        builder: (_, __) => const ProductsScreen(productSlug: 'parth-ai'),
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_prod.loadLibrary,
+          builder: (_) => d_pub_prod.ProductsScreen(productSlug: 'parth-ai'),
+        ),
       ),
       GoRoute(
         path: '/desktop-games',
-        builder: (_, __) => const ProductsScreen(productSlug: 'desktop-games'),
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_prod.loadLibrary,
+          builder: (_) => d_pub_prod.ProductsScreen(productSlug: 'desktop-games'),
+        ),
       ),
       GoRoute(
         path: '/apni-coaching-product-key',
-        builder: (_, __) => const ProductsScreen(productSlug: 'apni-coaching-product-key'),
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_prod.loadLibrary,
+          builder: (_) =>
+              d_pub_prod.ProductsScreen(productSlug: 'apni-coaching-product-key'),
+        ),
       ),
       GoRoute(
         path: '/apni-coaching-product-key-2',
-        builder: (_, __) => const ProductsScreen(productSlug: 'apni-coaching-product-key'),
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_prod.loadLibrary,
+          builder: (_) =>
+              d_pub_prod.ProductsScreen(productSlug: 'apni-coaching-product-key'),
+        ),
       ),
       GoRoute(
         path: '/meri-gym-national-product-key',
-        builder: (_, __) => const ProductsScreen(productSlug: 'meri-gym-india-lifetime-license-key'),
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_prod.loadLibrary,
+          builder: (_) => d_pub_prod.ProductsScreen(
+              productSlug: 'meri-gym-india-lifetime-license-key'),
+        ),
       ),
       GoRoute(
         path: '/meri-gym-global-activation-key',
-        builder: (_, __) => const ProductsScreen(productSlug: 'meri-gym-global-lifetime-product-license-international-edition'),
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_prod.loadLibrary,
+          builder: (_) => d_pub_prod.ProductsScreen(
+              productSlug:
+                  'meri-gym-global-lifetime-product-license-international-edition'),
+        ),
       ),
       GoRoute(
         path: '/apna-school-lifetime-license-activation-key-official-product',
-        builder: (_, __) => const ProductsScreen(productSlug: 'apna-school-lifetime-license'),
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_prod.loadLibrary,
+          builder: (_) =>
+              d_pub_prod.ProductsScreen(productSlug: 'apna-school-lifetime-license'),
+        ),
       ),
       GoRoute(
         path: '/kisan-mitra-moat',
-        builder: (_, __) => const BlogDetailScreen(slug: 'kisan-mitra-moat'),
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_prod.loadLibrary,
+          builder: (_) => d_pub_prod.BlogDetailScreen(slug: 'kisan-mitra-moat'),
+        ),
       ),
-      GoRoute(path: '/shop', builder: (_, __) => const ShopStoreScreen()),
-      GoRoute(path: '/cart', builder: (_, __) => const CartCheckoutScreen()),
-      GoRoute(path: '/checkout', builder: (_, __) => const CartCheckoutScreen()),
-      GoRoute(path: '/faq', builder: (_, __) => const FaqPageScreen()),
-      GoRoute(path: '/industries', builder: (_, __) => const IndustriesScreen()),
-      GoRoute(path: '/portfolio', builder: (_, __) => const PortfolioScreen()),
-      GoRoute(path: '/about', builder: (_, __) => const AboutScreen()),
+      GoRoute(
+        path: '/shop',
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_shop.loadLibrary,
+          builder: (_) => d_pub_shop.ShopStoreScreen(),
+        ),
+      ),
+      GoRoute(
+        path: '/store',
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_shop.loadLibrary,
+          builder: (_) => d_pub_shop.ShopStoreScreen(),
+        ),
+      ),
+      GoRoute(
+        path: '/cart',
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_shop.loadLibrary,
+          builder: (_) => d_pub_shop.CartCheckoutScreen(),
+        ),
+      ),
+      GoRoute(
+        path: '/checkout',
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_shop.loadLibrary,
+          builder: (_) => d_pub_shop.CartCheckoutScreen(),
+        ),
+      ),
+      GoRoute(
+        path: '/faq',
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_prod.loadLibrary,
+          builder: (_) => d_pub_prod.FaqPageScreen(),
+        ),
+      ),
+      GoRoute(
+        path: '/industries',
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_sol.loadLibrary,
+          builder: (_) => d_pub_sol.IndustriesScreen(),
+        ),
+      ),
+      GoRoute(
+        path: '/portfolio',
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_sol.loadLibrary,
+          builder: (_) => d_pub_sol.PortfolioScreen(),
+        ),
+      ),
+      GoRoute(
+        path: '/about',
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_prod.loadLibrary,
+          builder: (_) => d_pub_prod.AboutScreen(),
+        ),
+      ),
       GoRoute(
         path: '/testimonial',
-        builder: (_, __) => const AboutScreen(highlightDifferentiators: true),
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_prod.loadLibrary,
+          builder: (_) => d_pub_prod.AboutScreen(highlightDifferentiators: true),
+        ),
       ),
-      GoRoute(path: '/contact', builder: (_, __) => const ContactScreen()),
+      GoRoute(
+        path: '/contact',
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_cnt.loadLibrary,
+          builder: (_) => d_pub_cnt.ContactScreen(),
+        ),
+      ),
       GoRoute(
         path: '/book-a-meeting',
-        builder: (_, __) => const BookMeetingScreen(),
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_cnt.loadLibrary,
+          builder: (_) => d_pub_cnt.BookMeetingScreen(),
+        ),
       ),
-      GoRoute(path: '/careers', builder: (_, __) => const CareersScreen()),
+      GoRoute(
+        path: '/careers',
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_car.loadLibrary,
+          builder: (_) => d_pub_car.CareersScreen(),
+        ),
+      ),
       GoRoute(
         path: '/start-a-project',
-        builder: (_, __) => const StartProjectScreen(),
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_car.loadLibrary,
+          builder: (_) => d_pub_car.StartProjectScreen(),
+        ),
       ),
       GoRoute(
         path: '/blog',
-        builder: (_, __) => const BlogListScreen(),
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_prod.loadLibrary,
+          builder: (_) => d_pub_prod.BlogListScreen(),
+        ),
       ),
       GoRoute(
         path: '/blog/:slug',
-        builder: (_, state) =>
-            BlogDetailScreen(slug: state.pathParameters['slug'] ?? ''),
+        builder: (_, state) => DeferredScreen(
+          loader: d_pub_prod.loadLibrary,
+          builder: (_) =>
+              d_pub_prod.BlogDetailScreen(slug: state.pathParameters['slug'] ?? ''),
+        ),
       ),
       GoRoute(
         path: '/generative-ai-adoption-in-indian-smes-where-it-pays-back-and-where-it-does-not',
-        builder: (_, __) => const BlogDetailScreen(
-            slug: 'generative-ai-adoption-in-indian-smes-where-it-pays-back-and-where-it-does-not'),
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_prod.loadLibrary,
+          builder: (_) => d_pub_prod.BlogDetailScreen(
+              slug: 'generative-ai-adoption-in-indian-smes-where-it-pays-back-and-where-it-does-not'),
+        ),
       ),
       GoRoute(
         path: '/beyond-graphics-how-ai-is-changing-game-design-testing-and-player-retention',
-        builder: (_, __) => const BlogDetailScreen(
-            slug: 'beyond-graphics-how-ai-is-changing-game-design-testing-and-player-retention'),
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_prod.loadLibrary,
+          builder: (_) => d_pub_prod.BlogDetailScreen(
+              slug: 'beyond-graphics-how-ai-is-changing-game-design-testing-and-player-retention'),
+        ),
       ),
       GoRoute(
         path: '/low-code-no-code-in-2026-faster-apps-without-losing-control',
-        builder: (_, __) => const BlogDetailScreen(
-            slug: 'low-code-no-code-in-2026-faster-apps-without-losing-control'),
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_prod.loadLibrary,
+          builder: (_) => d_pub_prod.BlogDetailScreen(
+              slug: 'low-code-no-code-in-2026-faster-apps-without-losing-control'),
+        ),
       ),
       GoRoute(
         path: '/ai-native-development-why-ai-as-an-add-on-is-already-obsolete',
-        builder: (_, __) => const BlogDetailScreen(
-            slug: 'ai-native-development-why-ai-as-an-add-on-is-already-obsolete'),
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_prod.loadLibrary,
+          builder: (_) => d_pub_prod.BlogDetailScreen(
+              slug: 'ai-native-development-why-ai-as-an-add-on-is-already-obsolete'),
+        ),
       ),
       GoRoute(
         path: '/agentic-ai-how-autonomous-ai-agents-are-rewriting-the-software-development-lifecycle',
-        builder: (_, __) => const BlogDetailScreen(
-            slug: 'agentic-ai-how-autonomous-ai-agents-are-rewriting-the-software-development-lifecycle'),
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_prod.loadLibrary,
+          builder: (_) => d_pub_prod.BlogDetailScreen(
+              slug: 'agentic-ai-how-autonomous-ai-agents-are-rewriting-the-software-development-lifecycle'),
+        ),
       ),
       GoRoute(
         path: '/top-15-benefits-of-school-erp-software-in-2026',
-        builder: (_, __) => const BlogDetailScreen(
-            slug: 'top-15-benefits-of-school-erp-software-in-2026'),
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_prod.loadLibrary,
+          builder: (_) => d_pub_prod.BlogDetailScreen(
+              slug: 'top-15-benefits-of-school-erp-software-in-2026'),
+        ),
       ),
       GoRoute(
         path: '/shamiit-at-lead-with-cloud-advancing-digital-transformation-together',
-        builder: (_, __) => const BlogDetailScreen(
-            slug: 'shamiit-at-lead-with-cloud-advancing-digital-transformation-together'),
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_prod.loadLibrary,
+          builder: (_) => d_pub_prod.BlogDetailScreen(
+              slug: 'shamiit-at-lead-with-cloud-advancing-digital-transformation-together'),
+        ),
       ),
       GoRoute(
         path: '/why-schools-need-erp-in-2026',
-        builder: (_, __) =>
-            const BlogDetailScreen(slug: 'why-schools-need-erp-in-2026'),
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_prod.loadLibrary,
+          builder: (_) =>
+              d_pub_prod.BlogDetailScreen(slug: 'why-schools-need-erp-in-2026'),
+        ),
       ),
       GoRoute(
         path: '/the-ultimate-smart-erp-solution-for-schools-colleges-institutes-edushamiit',
-        builder: (_, __) => const BlogDetailScreen(
-            slug: 'the-ultimate-smart-erp-solution-for-schools-colleges-institutes-edushamiit'),
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_prod.loadLibrary,
+          builder: (_) => d_pub_prod.BlogDetailScreen(
+              slug: 'the-ultimate-smart-erp-solution-for-schools-colleges-institutes-edushamiit'),
+        ),
       ),
       GoRoute(
         path: '/10-leadership-qualities-that-define-vinay-prem-upadhyay-the-execution-driven-ceo-of-shamiit',
-        builder: (_, __) => const BlogDetailScreen(
-            slug: '10-leadership-qualities-that-define-vinay-prem-upadhyay-the-execution-driven-ceo-of-shamiit'),
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_prod.loadLibrary,
+          builder: (_) => d_pub_prod.BlogDetailScreen(
+              slug: '10-leadership-qualities-that-define-vinay-prem-upadhyay-the-execution-driven-ceo-of-shamiit'),
+        ),
       ),
       GoRoute(
         path: '/shamiit-leadership-team-founders-of-shami-innovation-and-technologies-llp',
-        builder: (_, __) => const BlogDetailScreen(
-            slug: 'shamiit-leadership-team-founders-of-shami-innovation-and-technologies-llp'),
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_prod.loadLibrary,
+          builder: (_) => d_pub_prod.BlogDetailScreen(
+              slug: 'shamiit-leadership-team-founders-of-shami-innovation-and-technologies-llp'),
+        ),
       ),
       GoRoute(
         path: '/shamiit-story-how-shami-innovation-and-technologies-llp-built-a-self-funded-business-ecosystem-from-scratch',
-        builder: (_, __) => const BlogDetailScreen(
-            slug: 'shamiit-story-how-shami-innovation-and-technologies-llp-built-a-self-funded-business-ecosystem-from-scratch'),
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_prod.loadLibrary,
+          builder: (_) => d_pub_prod.BlogDetailScreen(
+              slug: 'shamiit-story-how-shami-innovation-and-technologies-llp-built-a-self-funded-business-ecosystem-from-scratch'),
+        ),
       ),
       GoRoute(
         path: '/privacy-policy',
-        builder: (_, __) =>
-            const PublicInfoPageScreen(pageKey: 'privacy-policy'),
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_prod.loadLibrary,
+          builder: (_) => d_pub_prod.PublicInfoPageScreen(pageKey: 'privacy-policy'),
+        ),
       ),
       GoRoute(
         path: '/app-privacy-policy',
-        builder: (_, __) =>
-            const PublicInfoPageScreen(pageKey: 'app-privacy-policy'),
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_prod.loadLibrary,
+          builder: (_) => d_pub_prod.PublicInfoPageScreen(pageKey: 'app-privacy-policy'),
+        ),
       ),
       GoRoute(
         path: '/terms-of-service',
-        builder: (_, __) =>
-            const PublicInfoPageScreen(pageKey: 'terms-of-service'),
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_prod.loadLibrary,
+          builder: (_) => d_pub_prod.PublicInfoPageScreen(pageKey: 'terms-of-service'),
+        ),
       ),
       GoRoute(
         path: '/refund-policy',
-        builder: (_, __) =>
-            const PublicInfoPageScreen(pageKey: 'refund-policy'),
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_prod.loadLibrary,
+          builder: (_) => d_pub_prod.PublicInfoPageScreen(pageKey: 'refund-policy'),
+        ),
       ),
       GoRoute(
         path: '/disclaimer',
-        builder: (_, __) => const PublicInfoPageScreen(pageKey: 'disclaimer'),
+        builder: (_, __) => DeferredScreen(
+          loader: d_pub_prod.loadLibrary,
+          builder: (_) => d_pub_prod.PublicInfoPageScreen(pageKey: 'disclaimer'),
+        ),
       ),
-      GoRoute(path: '/login', builder: (_, __) => const CompanyLoginScreen()),
-      GoRoute(path: '/platform/login', builder: (_, __) => const PlatformLoginScreen()),
+      GoRoute(
+        path: '/login',
+        builder: (_, __) => DeferredScreen(
+          loader: d_login.loadLibrary,
+          builder: (_) => d_login.CompanyLoginScreen(),
+        ),
+      ),
+      GoRoute(
+        path: '/platform/login',
+        builder: (_, __) => DeferredScreen(
+          loader: d_plat_login.loadLibrary,
+          builder: (_) => d_plat_login.PlatformLoginScreen(),
+        ),
+      ),
       GoRoute(
         path: '/meet/:meetingRef',
         builder: (context, state) {
           final meetingRef = state.pathParameters['meetingRef'] ?? '';
           final token = state.uri.queryParameters['token'];
           final start = state.uri.queryParameters['start'] == '1';
-          return MeetingRoomScreen(
-            meetingRef: meetingRef,
-            launchToken: token,
-            startIfHost: start,
+          return DeferredScreen(
+            loader: d_core.loadLibrary,
+            builder: (_) => d_core.MeetingRoomScreen(
+              meetingRef: meetingRef,
+              launchToken: token,
+              startIfHost: start,
+            ),
           );
         },
       ),
       GoRoute(
         path: '/forgot-password',
-        builder: (_, __) => const SharedForgotPasswordScreen(
-          isAdmin: true,
-          systemName: 'SHAMIIT Cloud',
-          systemTagline: 'Master Control Plane • Company Owner Portal',
-          authApiPrefix: '/auth',
-          loginRoute: '/login',
-          resetPasswordRoute: '/reset-password',
+        builder: (_, __) => DeferredScreen(
+          loader: d_core.loadLibrary,
+          builder: (_) => d_core.SharedForgotPasswordScreen(
+            isAdmin: true,
+            systemName: 'SHAMIIT Cloud',
+            systemTagline: 'Master Control Plane • Company Owner Portal',
+            authApiPrefix: '/auth',
+            loginRoute: '/login',
+            resetPasswordRoute: '/reset-password',
+          ),
         ),
       ),
       GoRoute(
@@ -413,39 +632,42 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           final args = state.extra as Map<String, dynamic>?;
           final email = args?['email'] as String? ?? '';
           final isLogin = args?['isLogin'] as bool? ?? false;
-          return Consumer(
-            builder: (context, ref, _) => SharedOtpVerificationScreen(
-              email: email,
-              isLogin: isLogin,
-              isAdmin: true,
-              systemName: 'SHAMIIT Cloud',
-              systemTagline: 'Master Control Plane • Company Owner Portal',
-              authApiPrefix: '/auth',
-              loginRoute: '/login',
-              resetPasswordRoute: '/reset-password',
-              onVerifyLoginOtp: (mail, otp) async {
-                final ok = await ref
-                    .read(masterAuthProvider.notifier)
-                    .loginWithOtp(mail, otp);
-                final mState = ref.read(masterAuthProvider);
-                if (ok) {
-                  if (mState.token != null && mState.user != null) {
-                    await ref
-                        .read(platformAuthProvider.notifier)
-                        .syncFromMasterLogin(mState.token!, mState.user!);
+          return DeferredScreen(
+            loader: d_core.loadLibrary,
+            builder: (_) => Consumer(
+              builder: (context, ref, _) => d_core.SharedOtpVerificationScreen(
+                email: email,
+                isLogin: isLogin,
+                isAdmin: true,
+                systemName: 'SHAMIIT Cloud',
+                systemTagline: 'Master Control Plane • Company Owner Portal',
+                authApiPrefix: '/auth',
+                loginRoute: '/login',
+                resetPasswordRoute: '/reset-password',
+                onVerifyLoginOtp: (mail, otp) async {
+                  final ok = await ref
+                      .read(masterAuthProvider.notifier)
+                      .loginWithOtp(mail, otp);
+                  final mState = ref.read(masterAuthProvider);
+                  if (ok) {
+                    if (mState.token != null && mState.user != null) {
+                      await ref
+                          .read(platformAuthProvider.notifier)
+                          .syncFromMasterLogin(mState.token!, mState.user!);
+                    }
+                    await ref.read(authProvider.notifier).initialize();
+                    return d_core.OtpLoginResult(
+                      success: true,
+                      redirectRoute: '/platform/dashboard',
+                    );
                   }
-                  await ref.read(authProvider.notifier).initialize();
-                  return const OtpLoginResult(
-                    success: true,
-                    redirectRoute: '/platform/dashboard',
+                  return d_core.OtpLoginResult(
+                    success: false,
+                    mfaRequired: mState.mfaRequired,
+                    error: mState.error,
                   );
-                }
-                return OtpLoginResult(
-                  success: false,
-                  mfaRequired: mState.mfaRequired,
-                  error: mState.error,
-                );
-              },
+                },
+              ),
             ),
           );
         },
@@ -456,35 +678,44 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           final args = state.extra as Map<String, dynamic>?;
           final email = args?['email'] as String? ?? '';
           final otp = args?['otp'] as String?;
-          return SharedResetPasswordScreen(
-            email: email,
-            otp: otp,
-            isAdmin: true,
-            systemName: 'SHAMIIT Cloud',
-            systemTagline: 'Master Control Plane • Company Owner Portal',
-            authApiPrefix: '/auth',
-            loginRoute: '/login',
-            resetSuccessRoute: '/password-reset-success',
-            enforceStrongPassword: true,
+          return DeferredScreen(
+            loader: d_core.loadLibrary,
+            builder: (_) => d_core.SharedResetPasswordScreen(
+              email: email,
+              otp: otp,
+              isAdmin: true,
+              systemName: 'SHAMIIT Cloud',
+              systemTagline: 'Master Control Plane • Company Owner Portal',
+              authApiPrefix: '/auth',
+              loginRoute: '/login',
+              resetSuccessRoute: '/password-reset-success',
+              enforceStrongPassword: true,
+            ),
           );
         },
       ),
       GoRoute(
         path: '/password-reset-success',
-        builder: (_, __) => const SharedPasswordResetSuccessScreen(
-          isAdmin: true,
-          loginRoute: '/login',
+        builder: (_, __) => DeferredScreen(
+          loader: d_core.loadLibrary,
+          builder: (_) => d_core.SharedPasswordResetSuccessScreen(
+            isAdmin: true,
+            loginRoute: '/login',
+          ),
         ),
       ),
       GoRoute(
         path: '/platform/forgot-password',
-        builder: (_, __) => const SharedForgotPasswordScreen(
-          isAdmin: true,
-          systemName: 'SHAMIIT Cloud',
-          systemTagline: 'Platform Operations Control Plane',
-          authApiPrefix: '/platform/auth',
-          loginRoute: '/platform/login',
-          resetPasswordRoute: '/platform/reset-password',
+        builder: (_, __) => DeferredScreen(
+          loader: d_core.loadLibrary,
+          builder: (_) => d_core.SharedForgotPasswordScreen(
+            isAdmin: true,
+            systemName: 'SHAMIIT Cloud',
+            systemTagline: 'Platform Operations Control Plane',
+            authApiPrefix: '/platform/auth',
+            loginRoute: '/platform/login',
+            resetPasswordRoute: '/platform/reset-password',
+          ),
         ),
       ),
       GoRoute(
@@ -493,33 +724,36 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           final args = state.extra as Map<String, dynamic>?;
           final email = args?['email'] as String? ?? '';
           final isLogin = args?['isLogin'] as bool? ?? false;
-          return Consumer(
-            builder: (context, ref, _) => SharedOtpVerificationScreen(
-              email: email,
-              isLogin: isLogin,
-              isAdmin: true,
-              systemName: 'SHAMIIT Cloud',
-              systemTagline: 'Platform Operations Control Plane',
-              authApiPrefix: '/platform/auth',
-              loginRoute: '/platform/login',
-              resetPasswordRoute: '/platform/reset-password',
-              onVerifyLoginOtp: (mail, otp) async {
-                final ok = await ref
-                    .read(platformAuthProvider.notifier)
-                    .loginWithOtp(mail, otp);
-                final pState = ref.read(platformAuthProvider);
-                if (ok) {
-                  return const OtpLoginResult(
-                    success: true,
-                    redirectRoute: '/platform/dashboard',
+          return DeferredScreen(
+            loader: d_core.loadLibrary,
+            builder: (_) => Consumer(
+              builder: (context, ref, _) => d_core.SharedOtpVerificationScreen(
+                email: email,
+                isLogin: isLogin,
+                isAdmin: true,
+                systemName: 'SHAMIIT Cloud',
+                systemTagline: 'Platform Operations Control Plane',
+                authApiPrefix: '/platform/auth',
+                loginRoute: '/platform/login',
+                resetPasswordRoute: '/platform/reset-password',
+                onVerifyLoginOtp: (mail, otp) async {
+                  final ok = await ref
+                      .read(platformAuthProvider.notifier)
+                      .loginWithOtp(mail, otp);
+                  final pState = ref.read(platformAuthProvider);
+                  if (ok) {
+                    return d_core.OtpLoginResult(
+                      success: true,
+                      redirectRoute: '/platform/dashboard',
+                    );
+                  }
+                  return d_core.OtpLoginResult(
+                    success: false,
+                    mfaRequired: pState.mfaRequired,
+                    error: pState.error,
                   );
-                }
-                return OtpLoginResult(
-                  success: false,
-                  mfaRequired: pState.mfaRequired,
-                  error: pState.error,
-                );
-              },
+                },
+              ),
             ),
           );
         },
@@ -530,68 +764,112 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           final args = state.extra as Map<String, dynamic>?;
           final email = args?['email'] as String? ?? '';
           final otp = args?['otp'] as String?;
-          return SharedResetPasswordScreen(
-            email: email,
-            otp: otp,
-            isAdmin: true,
-            systemName: 'SHAMIIT Cloud',
-            systemTagline: 'Platform Operations Control Plane',
-            authApiPrefix: '/platform/auth',
-            loginRoute: '/platform/login',
-            resetSuccessRoute: '/platform/password-reset-success',
-            enforceStrongPassword: true,
+          return DeferredScreen(
+            loader: d_core.loadLibrary,
+            builder: (_) => d_core.SharedResetPasswordScreen(
+              email: email,
+              otp: otp,
+              isAdmin: true,
+              systemName: 'SHAMIIT Cloud',
+              systemTagline: 'Platform Operations Control Plane',
+              authApiPrefix: '/platform/auth',
+              loginRoute: '/platform/login',
+              resetSuccessRoute: '/platform/password-reset-success',
+              enforceStrongPassword: true,
+            ),
           );
         },
       ),
       GoRoute(
         path: '/platform/password-reset-success',
-        builder: (_, __) => const SharedPasswordResetSuccessScreen(
-          isAdmin: true,
-          loginRoute: '/platform/login',
+        builder: (_, __) => DeferredScreen(
+          loader: d_core.loadLibrary,
+          builder: (_) => d_core.SharedPasswordResetSuccessScreen(
+            isAdmin: true,
+            loginRoute: '/platform/login',
+          ),
         ),
       ),
       GoRoute(
         path: '/activate-partner',
-        builder: (_, state) => PartnerActivationScreen(
-          initialToken: state.uri.queryParameters['token'],
+        builder: (_, state) => DeferredScreen(
+          loader: d_activate.loadLibrary,
+          builder: (_) => d_activate.PartnerActivationScreen(
+            initialToken: state.uri.queryParameters['token'],
+          ),
         ),
       ),
       ShellRoute(
         navigatorKey: platformShellKey,
-        builder: (_, __, child) => PlatformShellScreen(child: child),
+        builder: (_, __, child) => DeferredScreen(
+          loader: d_shell.loadLibrary,
+          builder: (_) => d_shell.PlatformShellScreen(child: child),
+        ),
         routes: [
           GoRoute(path: '/platform', redirect: (_, __) => '/platform/dashboard'),
           GoRoute(
             path: '/platform/dashboard',
-            pageBuilder: (_, __) => const NoTransitionPage(child: PlatformDashboardScreen()),
+            pageBuilder: (_, __) => NoTransitionPage(
+              child: DeferredScreen(
+                loader: d_dash.loadLibrary,
+                builder: (_) => d_dash.PlatformDashboardScreen(),
+              ),
+            ),
           ),
           GoRoute(
             path: '/platform/institutes',
-            pageBuilder: (_, __) => const NoTransitionPage(child: PlatformInstitutesScreen()),
+            pageBuilder: (_, __) => NoTransitionPage(
+              child: DeferredScreen(
+                loader: d_insts.loadLibrary,
+                builder: (_) => d_insts.PlatformInstitutesScreen(),
+              ),
+            ),
           ),
           GoRoute(
             path: '/platform/institutes/register',
-            pageBuilder: (_, __) => const NoTransitionPage(child: PlatformInstituteRegisterScreen()),
+            pageBuilder: (_, __) => NoTransitionPage(
+              child: DeferredScreen(
+                loader: d_inst_reg.loadLibrary,
+                builder: (_) => d_inst_reg.PlatformInstituteRegisterScreen(),
+              ),
+            ),
           ),
           GoRoute(
             path: '/platform/institutes/:instituteId',
-            pageBuilder: (_, state) => NoTransitionPage(
-              key: ValueKey('plat_sch_${state.pathParameters['instituteId']}'),
-              child: PlatformInstituteDetailScreen(instituteId: state.pathParameters['instituteId']!),
-            ),
+            pageBuilder: (_, state) {
+              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
+              return NoTransitionPage(
+                key: ValueKey('plat_sch_${state.pathParameters['instituteId']}'),
+                child: DeferredScreen(
+                  loader: d_inst_det.loadLibrary,
+                  builder: (_) => d_inst_det.PlatformInstituteDetailScreen(
+                    instituteId: state.pathParameters['instituteId']!,
+                    initialTab: tab,
+                  ),
+                ),
+              );
+            },
           ),
           GoRoute(
             path: '/platform/institutes/:instituteId/users',
             pageBuilder: (_, state) => NoTransitionPage(
               key: ValueKey('plat_sch_usr_${state.pathParameters['instituteId']}'),
-              child: PlatformInstituteDetailScreen(
-                instituteId: state.pathParameters['instituteId']!,
+              child: DeferredScreen(
+                loader: d_inst_det.loadLibrary,
+                builder: (_) => d_inst_det.PlatformInstituteDetailScreen(
+                  instituteId: state.pathParameters['instituteId']!,
+                ),
               ),
             ),
           ),
           GoRoute(
             path: '/platform/users',
-            pageBuilder: (_, __) => const NoTransitionPage(child: AdminUsersScreen()),
+            pageBuilder: (_, __) => NoTransitionPage(
+              child: DeferredScreen(
+                loader: d_core.loadLibrary,
+                builder: (_) => d_core.AdminUsersScreen(),
+              ),
+            ),
           ),
           GoRoute(
             path: '/platform/roles',
@@ -599,7 +877,10 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
               final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
               return NoTransitionPage(
                 key: ValueKey('plat_roles_$tab'),
-                child: AdminRolesScreen(initialTab: tab),
+                child: DeferredScreen(
+                  loader: d_core.loadLibrary,
+                  builder: (_) => d_core.AdminRolesScreen(initialTab: tab),
+                ),
               );
             },
           ),
@@ -607,9 +888,13 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
             path: '/platform/subscriptions',
             pageBuilder: (_, state) => NoTransitionPage(
               key: ValueKey('plat_sub_${state.uri.queryParameters['institute_id'] ?? ''}'),
-              child: PlatformSubscriptionsScreen(
-                initialTab: 1,
-                initialInstituteId: state.uri.queryParameters['institute_id'],
+              child: DeferredScreen(
+                loader: d_subs.loadLibrary,
+                builder: (_) => d_subs.PlatformSubscriptionsScreen(
+                  initialTab: 1,
+                  initialInstituteId: state.uri.queryParameters['institute_id'],
+                  initialPlanCode: state.uri.queryParameters['plan'],
+                ),
               ),
             ),
           ),
@@ -617,21 +902,32 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
             path: '/platform/subscriptions/plans',
             pageBuilder: (_, state) => NoTransitionPage(
               key: ValueKey('plat_plans_${state.uri.queryParameters['institute_id'] ?? ''}'),
-              child: PlatformSubscriptionsScreen(
-                initialTab: 0,
-                initialInstituteId: state.uri.queryParameters['institute_id'],
+              child: DeferredScreen(
+                loader: d_subs.loadLibrary,
+                builder: (_) => d_subs.PlatformSubscriptionsScreen(
+                  initialTab: 0,
+                  initialInstituteId: state.uri.queryParameters['institute_id'],
+                  initialPlansView: state.uri.queryParameters['view'],
+                ),
               ),
             ),
           ),
           GoRoute(
             path: '/platform/billing',
-            pageBuilder: (_, state) => NoTransitionPage(
-              key: ValueKey('plat_bill_${state.uri.queryParameters['institute_id'] ?? ''}'),
-              child: PlatformSubscriptionsScreen(
-                initialTab: 2,
-                initialInstituteId: state.uri.queryParameters['institute_id'],
-              ),
-            ),
+            pageBuilder: (_, state) {
+              final subtab = int.tryParse(state.uri.queryParameters['subtab'] ?? '');
+              return NoTransitionPage(
+                key: ValueKey('plat_bill_${state.uri.queryParameters['institute_id'] ?? ''}'),
+                child: DeferredScreen(
+                  loader: d_subs.loadLibrary,
+                  builder: (_) => d_subs.PlatformSubscriptionsScreen(
+                    initialTab: 2,
+                    initialInstituteId: state.uri.queryParameters['institute_id'],
+                    initialBillingSubView: subtab,
+                  ),
+                ),
+              );
+            },
           ),
           GoRoute(
             path: '/platform/analytics',
@@ -639,7 +935,10 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
               final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
               return NoTransitionPage(
                 key: ValueKey('plat_analytics_$tab'),
-                child: PlatformAnalyticsScreen(initialTab: tab),
+                child: DeferredScreen(
+                  loader: d_analytics.loadLibrary,
+                  builder: (_) => d_analytics.PlatformAnalyticsScreen(initialTab: tab),
+                ),
               );
             },
           ),
@@ -649,8 +948,11 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
             path: '/platform/support-sessions',
             pageBuilder: (_, state) => NoTransitionPage(
               key: ValueKey('plat_ss_${state.uri.queryParameters['institute_id'] ?? ''}'),
-              child: PlatformSupportSessionsScreen(
-                preselectedInstituteId: state.uri.queryParameters['institute_id'],
+              child: DeferredScreen(
+                loader: d_supp.loadLibrary,
+                builder: (_) => d_supp.PlatformSupportSessionsScreen(
+                  preselectedInstituteId: state.uri.queryParameters['institute_id'],
+                ),
               ),
             ),
           ),
@@ -658,86 +960,187 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
             path: '/platform/support-sessions/:id',
             pageBuilder: (_, state) => NoTransitionPage(
               key: ValueKey('plat_ss_det_${state.pathParameters['id']}'),
-              child: PlatformSupportSessionsScreen(detailSessionId: state.pathParameters['id']!),
+              child: DeferredScreen(
+                loader: d_supp.loadLibrary,
+                builder: (_) => d_supp.PlatformSupportSessionsScreen(
+                    detailSessionId: state.pathParameters['id']!),
+              ),
             ),
           ),
           GoRoute(
             path: '/platform/audit-logs',
-            pageBuilder: (_, __) => const NoTransitionPage(child: AuditLogScreen()),
+            pageBuilder: (_, __) => NoTransitionPage(
+              child: DeferredScreen(
+                loader: d_core.loadLibrary,
+                builder: (_) => d_core.AuditLogScreen(),
+              ),
+            ),
           ),
           GoRoute(
             path: '/platform/config',
-            pageBuilder: (_, __) => const NoTransitionPage(child: PlatformConfigScreen()),
+            pageBuilder: (_, state) {
+              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
+              return NoTransitionPage(
+                child: DeferredScreen(
+                  loader: d_config.loadLibrary,
+                  builder: (_) => d_config.PlatformConfigScreen(initialTab: tab),
+                ),
+              );
+            },
           ),
           GoRoute(
             path: '/platform/website',
             pageBuilder: (_, state) {
               final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
               return NoTransitionPage(
-                key: ValueKey('plat_website_$tab'),
-                child: PlatformWebsiteStudioScreen(initialTab: tab),
+                key: const ValueKey('plat_website_studio'),
+                child: DeferredScreen(
+                  loader: d_cms.loadLibrary,
+                  builder: (_) => d_cms.PlatformWebsiteStudioScreen(initialTab: tab),
+                ),
               );
             },
           ),
           GoRoute(
             path: '/platform/system-config',
-            pageBuilder: (_, __) => const NoTransitionPage(child: AdminSystemConfigScreen()),
+            pageBuilder: (_, state) {
+              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
+              return NoTransitionPage(
+                child: DeferredScreen(
+                  loader: d_syscfg.loadLibrary,
+                  builder: (_) => d_syscfg.AdminSystemConfigScreen(initialTab: tab),
+                ),
+              );
+            },
           ),
           GoRoute(
             path: '/platform/domains',
             pageBuilder: (_, state) => NoTransitionPage(
               key: ValueKey('plat_dom_${state.uri.queryParameters['institute_id'] ?? 'all'}'),
-              child: PlatformDomainsScreen(preselectedInstituteId: state.uri.queryParameters['institute_id']),
+              child: DeferredScreen(
+                loader: d_domains.loadLibrary,
+                builder: (_) => d_domains.PlatformDomainsScreen(
+                    preselectedInstituteId: state.uri.queryParameters['institute_id']),
+              ),
             ),
           ),
           GoRoute(
             path: '/platform/data-management',
-            pageBuilder: (_, __) => const NoTransitionPage(child: PlatformDataBackupsScreen(initialTab: 0)),
+            pageBuilder: (_, __) => NoTransitionPage(
+              child: DeferredScreen(
+                loader: d_backups.loadLibrary,
+                builder: (_) => d_backups.PlatformDataBackupsScreen(initialTab: 0),
+              ),
+            ),
           ),
           GoRoute(
             path: '/platform/backups',
-            pageBuilder: (_, __) => const NoTransitionPage(child: PlatformDataBackupsScreen(initialTab: 1)),
+            pageBuilder: (_, __) => NoTransitionPage(
+              child: DeferredScreen(
+                loader: d_backups.loadLibrary,
+                builder: (_) => d_backups.PlatformDataBackupsScreen(initialTab: 1),
+              ),
+            ),
           ),
           GoRoute(
             path: '/platform/data-management/deletions',
-            pageBuilder: (_, __) => const NoTransitionPage(child: PlatformDataBackupsScreen(initialTab: 2)),
+            pageBuilder: (_, __) => NoTransitionPage(
+              child: DeferredScreen(
+                loader: d_backups.loadLibrary,
+                builder: (_) => d_backups.PlatformDataBackupsScreen(initialTab: 2),
+              ),
+            ),
           ),
           GoRoute(
             path: '/platform/data-management/integrity',
-            pageBuilder: (_, __) => const NoTransitionPage(child: PlatformDataBackupsScreen(initialTab: 3)),
+            pageBuilder: (_, __) => NoTransitionPage(
+              child: DeferredScreen(
+                loader: d_backups.loadLibrary,
+                builder: (_) => d_backups.PlatformDataBackupsScreen(initialTab: 3),
+              ),
+            ),
           ),
           GoRoute(
             path: '/platform/tickets',
-            pageBuilder: (_, __) => const NoTransitionPage(child: PlatformTicketsScreen()),
+            pageBuilder: (_, __) => NoTransitionPage(
+              child: DeferredScreen(
+                loader: d_tkt.loadLibrary,
+                builder: (_) => d_tkt.PlatformTicketsScreen(),
+              ),
+            ),
           ),
           GoRoute(path: '/platform/support', redirect: (_, __) => '/platform/tickets'),
           GoRoute(
             path: '/platform/contact-queries',
-            pageBuilder: (_, __) => const NoTransitionPage(child: ContactQueriesScreen()),
+            pageBuilder: (_, state) {
+              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
+              return NoTransitionPage(
+                child: DeferredScreen(
+                  loader: d_cqueries.loadLibrary,
+                  builder: (_) => d_cqueries.ContactQueriesScreen(initialTab: tab),
+                ),
+              );
+            },
           ),
           GoRoute(
             path: '/platform/live-chat',
-            pageBuilder: (_, __) => const NoTransitionPage(child: LiveChatSupportScreen()),
+            pageBuilder: (_, state) {
+              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
+              return NoTransitionPage(
+                child: DeferredScreen(
+                  loader: d_lchat.loadLibrary,
+                  builder: (_) => d_lchat.LiveChatSupportScreen(
+                    initialTab: tab,
+                    initialConversationId: state.uri.queryParameters['conv_id'],
+                  ),
+                ),
+              );
+            },
           ),
           GoRoute(
             path: '/platform/hr/overview',
-            pageBuilder: (_, __) => const NoTransitionPage(child: HROverviewScreen()),
+            pageBuilder: (_, __) => NoTransitionPage(
+              child: DeferredScreen(
+                loader: d_hrov.loadLibrary,
+                builder: (_) => d_hrov.HROverviewScreen(),
+              ),
+            ),
           ),
           GoRoute(
             path: '/platform/hr/recruitment',
-            pageBuilder: (_, __) => const NoTransitionPage(child: RecruitmentScreen()),
+            pageBuilder: (_, __) => NoTransitionPage(
+              child: DeferredScreen(
+                loader: d_recr.loadLibrary,
+                builder: (_) => d_recr.RecruitmentScreen(),
+              ),
+            ),
           ),
           GoRoute(
             path: '/platform/hr/onboarding',
-            pageBuilder: (_, __) => const NoTransitionPage(child: HROnboardingScreen()),
+            pageBuilder: (_, __) => NoTransitionPage(
+              child: DeferredScreen(
+                loader: d_onb.loadLibrary,
+                builder: (_) => d_onb.HROnboardingScreen(),
+              ),
+            ),
           ),
           GoRoute(
             path: '/platform/hr/training',
-            pageBuilder: (_, __) => const NoTransitionPage(child: HRTrainingScreen()),
+            pageBuilder: (_, __) => NoTransitionPage(
+              child: DeferredScreen(
+                loader: d_trn.loadLibrary,
+                builder: (_) => d_trn.HRTrainingScreen(),
+              ),
+            ),
           ),
           GoRoute(
             path: '/platform/hr/policies',
-            pageBuilder: (_, __) => const NoTransitionPage(child: HRPoliciesScreen()),
+            pageBuilder: (_, __) => NoTransitionPage(
+              child: DeferredScreen(
+                loader: d_pol.loadLibrary,
+                builder: (_) => d_pol.HRPoliciesScreen(),
+              ),
+            ),
           ),
           GoRoute(
             path: '/platform/hr/attendance',
@@ -745,13 +1148,21 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
               final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '1') ?? 1;
               return NoTransitionPage(
                 key: ValueKey('plat_att_$tab'),
-                child: AttendanceManagementScreen(initialTab: tab),
+                child: DeferredScreen(
+                  loader: d_core.loadLibrary,
+                  builder: (_) => d_core.AttendanceManagementScreen(initialTab: tab),
+                ),
               );
             },
           ),
           GoRoute(
             path: '/platform/hr/payroll',
-            pageBuilder: (_, __) => const NoTransitionPage(child: StaffSalaryManagementScreen()),
+            pageBuilder: (_, __) => NoTransitionPage(
+              child: DeferredScreen(
+                loader: d_core.loadLibrary,
+                builder: (_) => d_core.StaffSalaryManagementScreen(),
+              ),
+            ),
           ),
           GoRoute(path: '/platform/salary', redirect: (_, __) => '/platform/hr/payroll'),
           GoRoute(
@@ -764,9 +1175,12 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
                   '00000000-0000-0000-0000-000000000001';
               return NoTransitionPage(
                 key: ValueKey('plat_fin_$tab'),
-                child: FinanceSuiteScreen(
-                  initialTab: tab,
-                  instituteId: activeOrgId,
+                child: DeferredScreen(
+                  loader: d_fin.loadLibrary,
+                  builder: (_) => d_fin.FinanceSuiteScreen(
+                    initialTab: tab,
+                    instituteId: activeOrgId,
+                  ),
                 ),
               );
             },
@@ -777,7 +1191,10 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
               final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
               return NoTransitionPage(
                 key: ValueKey('plat_off_$tab'),
-                child: CampusManagementScreen(initialTab: tab),
+                child: DeferredScreen(
+                  loader: d_core.loadLibrary,
+                  builder: (_) => d_core.CampusManagementScreen(initialTab: tab),
+                ),
               );
             },
           ),
@@ -788,19 +1205,25 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
               final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
               return NoTransitionPage(
                 key: ValueKey('plat_meet_$tab'),
-                child: LiveClassManagementScreen(initialTabIndex: tab),
+                child: DeferredScreen(
+                  loader: d_core.loadLibrary,
+                  builder: (_) => d_core.LiveClassManagementScreen(initialTabIndex: tab),
+                ),
               );
             },
           ),
           GoRoute(path: '/platform/live-classes', redirect: (_, __) => '/platform/meetings'),
           GoRoute(
             path: '/platform/lms',
-            pageBuilder: (_, __) => const NoTransitionPage(
-              child: LmsHomeScreen(
-                courseRoutePrefix: '/platform/lms/course',
-                studioRoute: '/platform/lms/studio',
-                xpRoute: '/platform/leaderboard',
-                isStaffOverride: true,
+            pageBuilder: (_, __) => NoTransitionPage(
+              child: DeferredScreen(
+                loader: d_core.loadLibrary,
+                builder: (_) => d_core.LmsHomeScreen(
+                  courseRoutePrefix: '/platform/lms/course',
+                  studioRoute: '/platform/lms/studio',
+                  xpRoute: '/platform/leaderboard',
+                  isStaffOverride: true,
+                ),
               ),
             ),
           ),
@@ -810,10 +1233,13 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
               final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
               return NoTransitionPage(
                 key: ValueKey('plat_lms_studio_$tab'),
-                child: LmsTeacherStudioScreen(
-                  courseRoutePrefix: '/platform/lms/course',
-                  discoverRoute: '/platform/lms',
-                  initialMainTab: tab,
+                child: DeferredScreen(
+                  loader: d_core.loadLibrary,
+                  builder: (_) => d_core.LmsTeacherStudioScreen(
+                    courseRoutePrefix: '/platform/lms/course',
+                    discoverRoute: '/platform/lms',
+                    initialMainTab: tab,
+                  ),
                 ),
               );
             },
@@ -822,9 +1248,12 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
             path: '/platform/lms/course/:courseId',
             pageBuilder: (_, state) => NoTransitionPage(
               key: ValueKey('plat_lms_c_${state.pathParameters['courseId']}'),
-              child: LmsCourseDetailScreen(
-                courseId: state.pathParameters['courseId'] ?? '',
-                initialTopicId: state.uri.queryParameters['topic_id'],
+              child: DeferredScreen(
+                loader: d_core.loadLibrary,
+                builder: (_) => d_core.LmsCourseDetailScreen(
+                  courseId: state.pathParameters['courseId'] ?? '',
+                  initialTopicId: state.uri.queryParameters['topic_id'],
+                ),
               ),
             ),
           ),
@@ -834,46 +1263,109 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
               final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
               return NoTransitionPage(
                 key: ValueKey('plat_mod_$tab'),
-                child: ModuleToggleScreen(initialTab: tab),
+                child: DeferredScreen(
+                  loader: d_core.loadLibrary,
+                  builder: (_) => d_core.ModuleToggleScreen(initialTab: tab),
+                ),
               );
             },
           ),
           GoRoute(path: '/platform/compliance', redirect: (_, __) => '/platform/compliance/documents'),
           GoRoute(
             path: '/platform/compliance/documents',
-            pageBuilder: (_, __) => const NoTransitionPage(child: PlatformComplianceScreen(initialTab: 0)),
+            pageBuilder: (_, __) => NoTransitionPage(
+              child: DeferredScreen(
+                loader: d_compliance.loadLibrary,
+                builder: (_) => d_compliance.PlatformComplianceScreen(initialTab: 0),
+              ),
+            ),
           ),
           GoRoute(
             path: '/platform/compliance/agreements',
-            pageBuilder: (_, __) => const NoTransitionPage(child: PlatformComplianceScreen(initialTab: 1)),
+            pageBuilder: (_, state) => NoTransitionPage(
+              child: DeferredScreen(
+                loader: d_compliance.loadLibrary,
+                builder: (_) => d_compliance.PlatformComplianceScreen(
+                  initialTab: 1,
+                  initialSubTab: int.tryParse(state.uri.queryParameters['subtab'] ?? ''),
+                ),
+              ),
+            ),
           ),
           GoRoute(
             path: '/platform/compliance/data-requests',
-            pageBuilder: (_, __) => const NoTransitionPage(child: PlatformComplianceScreen(initialTab: 2)),
+            pageBuilder: (_, state) => NoTransitionPage(
+              child: DeferredScreen(
+                loader: d_compliance.loadLibrary,
+                builder: (_) => d_compliance.PlatformComplianceScreen(
+                  initialTab: 2,
+                  initialSubTab: int.tryParse(state.uri.queryParameters['subtab'] ?? ''),
+                ),
+              ),
+            ),
           ),
           GoRoute(
             path: '/platform/compliance/retention',
-            pageBuilder: (_, __) => const NoTransitionPage(child: PlatformComplianceScreen(initialTab: 3)),
+            pageBuilder: (_, state) => NoTransitionPage(
+              child: DeferredScreen(
+                loader: d_compliance.loadLibrary,
+                builder: (_) => d_compliance.PlatformComplianceScreen(
+                  initialTab: 3,
+                  initialSubTab: int.tryParse(state.uri.queryParameters['subtab'] ?? ''),
+                ),
+              ),
+            ),
           ),
           GoRoute(
             path: '/platform/compliance/governance',
-            pageBuilder: (_, __) => const NoTransitionPage(child: PlatformComplianceScreen(initialTab: 4)),
+            pageBuilder: (_, state) => NoTransitionPage(
+              child: DeferredScreen(
+                loader: d_compliance.loadLibrary,
+                builder: (_) => d_compliance.PlatformComplianceScreen(
+                  initialTab: 4,
+                  initialSubTab: int.tryParse(state.uri.queryParameters['subtab'] ?? ''),
+                ),
+              ),
+            ),
           ),
           GoRoute(
             path: '/platform/notifications',
-            pageBuilder: (_, __) => const NoTransitionPage(child: AlertsNotificationsScreen()),
+            pageBuilder: (_, __) => NoTransitionPage(
+              child: DeferredScreen(
+                loader: d_core.loadLibrary,
+                builder: (_) => d_core.AlertsNotificationsScreen(),
+              ),
+            ),
           ),
           GoRoute(
             path: '/platform/infra',
-            pageBuilder: (_, __) => const NoTransitionPage(child: AdminInfraMonitorScreen()),
+            pageBuilder: (_, state) {
+              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
+              return NoTransitionPage(
+                child: DeferredScreen(
+                  loader: d_core.loadLibrary,
+                  builder: (_) => d_core.AdminInfraMonitorScreen(initialTab: tab),
+                ),
+              );
+            },
           ),
           GoRoute(
             path: '/platform/apis',
-            pageBuilder: (_, __) => const NoTransitionPage(child: ApisScreen()),
+            pageBuilder: (_, __) => NoTransitionPage(
+              child: DeferredScreen(
+                loader: d_core.loadLibrary,
+                builder: (_) => d_core.ApisScreen(),
+              ),
+            ),
           ),
           GoRoute(
             path: '/platform/lookups',
-            pageBuilder: (_, __) => const NoTransitionPage(child: LookupManagementScreen()),
+            pageBuilder: (_, __) => NoTransitionPage(
+              child: DeferredScreen(
+                loader: d_core.loadLibrary,
+                builder: (_) => d_core.LookupManagementScreen(),
+              ),
+            ),
           ),
           GoRoute(
             path: '/platform/work',
@@ -881,75 +1373,197 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
               final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
               return NoTransitionPage(
                 key: ValueKey('plat_work_$tab'),
-                child: WorkManagementScreen(initialTabIndex: tab),
-              );
-            },
-          ),
-          GoRoute(path: '/platform/work/board', pageBuilder: (_, __) => const NoTransitionPage(child: WorkManagementScreen(initialTabIndex: 0))),
-          GoRoute(path: '/platform/work/list', pageBuilder: (_, __) => const NoTransitionPage(child: WorkManagementScreen(initialTabIndex: 1))),
-          GoRoute(path: '/platform/work/backlog', pageBuilder: (_, __) => const NoTransitionPage(child: WorkManagementScreen(initialTabIndex: 2))),
-          GoRoute(path: '/platform/work/sprints', pageBuilder: (_, __) => const NoTransitionPage(child: WorkManagementScreen(initialTabIndex: 3))),
-          GoRoute(path: '/platform/work/team', pageBuilder: (_, __) => const NoTransitionPage(child: WorkManagementScreen(initialTabIndex: 4))),
-          GoRoute(
-            path: '/platform/leaderboard',
-            pageBuilder: (_, state) {
-              final tab = parseXpTabIndex(state.uri.queryParameters['tab']);
-              final pUser = ref.read(platformAuthProvider).user ?? ref.read(masterAuthProvider).user;
-              return NoTransitionPage(
-                key: ValueKey('plat_xp_$tab'),
-                child: LeaderboardXpScreen(
-                  initialTabIndex: tab,
-                  routeBasePath: '/platform/leaderboard',
-                  currentUserId: pUser?['id']?.toString(),
-                  currentUserRole: pUser?['role']?.toString() ?? 'company_owner',
+                child: DeferredScreen(
+                  loader: d_core.loadLibrary,
+                  builder: (_) => d_core.WorkManagementScreen(initialTabIndex: tab),
                 ),
               );
             },
           ),
-          GoRoute(path: '/platform/documents', pageBuilder: (_, __) => const NoTransitionPage(child: DocumentsScreen())),
-          GoRoute(path: '/platform/vault', pageBuilder: (_, __) => const NoTransitionPage(child: VaultSecretsScreen())),
-          GoRoute(path: '/platform/identity', pageBuilder: (context, state) => const NoTransitionPage(child: PlatformIdentityHubScreen())),
+          GoRoute(
+            path: '/platform/work/board',
+            pageBuilder: (_, __) => NoTransitionPage(
+              child: DeferredScreen(
+                loader: d_core.loadLibrary,
+                builder: (_) => d_core.WorkManagementScreen(initialTabIndex: 0),
+              ),
+            ),
+          ),
+          GoRoute(
+            path: '/platform/work/list',
+            pageBuilder: (_, __) => NoTransitionPage(
+              child: DeferredScreen(
+                loader: d_core.loadLibrary,
+                builder: (_) => d_core.WorkManagementScreen(initialTabIndex: 1),
+              ),
+            ),
+          ),
+          GoRoute(
+            path: '/platform/work/backlog',
+            pageBuilder: (_, __) => NoTransitionPage(
+              child: DeferredScreen(
+                loader: d_core.loadLibrary,
+                builder: (_) => d_core.WorkManagementScreen(initialTabIndex: 2),
+              ),
+            ),
+          ),
+          GoRoute(
+            path: '/platform/work/sprints',
+            pageBuilder: (_, __) => NoTransitionPage(
+              child: DeferredScreen(
+                loader: d_core.loadLibrary,
+                builder: (_) => d_core.WorkManagementScreen(initialTabIndex: 3),
+              ),
+            ),
+          ),
+          GoRoute(
+            path: '/platform/work/team',
+            pageBuilder: (_, __) => NoTransitionPage(
+              child: DeferredScreen(
+                loader: d_core.loadLibrary,
+                builder: (_) => d_core.WorkManagementScreen(initialTabIndex: 4),
+              ),
+            ),
+          ),
+          GoRoute(
+            path: '/platform/leaderboard',
+            pageBuilder: (_, state) {
+              final tab = d_core.parseXpTabIndex(state.uri.queryParameters['tab']);
+              final pUser = ref.read(platformAuthProvider).user ?? ref.read(masterAuthProvider).user;
+              return NoTransitionPage(
+                key: ValueKey('plat_xp_$tab'),
+                child: DeferredScreen(
+                  loader: d_core.loadLibrary,
+                  builder: (_) => d_core.LeaderboardXpScreen(
+                    initialTabIndex: tab,
+                    routeBasePath: '/platform/leaderboard',
+                    currentUserId: pUser?['id']?.toString(),
+                    currentUserRole: pUser?['role']?.toString() ?? 'company_owner',
+                  ),
+                ),
+              );
+            },
+          ),
+          GoRoute(
+            path: '/platform/documents',
+            pageBuilder: (_, __) => NoTransitionPage(
+              child: DeferredScreen(
+                loader: d_core.loadLibrary,
+                builder: (_) => d_core.DocumentsScreen(),
+              ),
+            ),
+          ),
+          GoRoute(
+            path: '/platform/vault',
+            pageBuilder: (_, __) => NoTransitionPage(
+              child: DeferredScreen(
+                loader: d_core.loadLibrary,
+                builder: (_) => d_core.VaultSecretsScreen(),
+              ),
+            ),
+          ),
+          GoRoute(
+            path: '/platform/identity',
+            pageBuilder: (context, state) {
+              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
+              return NoTransitionPage(
+                child: DeferredScreen(
+                  loader: d_ident.loadLibrary,
+                  builder: (_) => d_ident.PlatformIdentityHubScreen(initialTab: tab),
+                ),
+              );
+            },
+          ),
           GoRoute(
             path: '/platform/payment-bridge',
-            pageBuilder: (context, state) => NoTransitionPage(
-              child: PlatformPaymentBridgeScreen(preselectedOrgId: state.uri.queryParameters['org_id']),
-            ),
+            pageBuilder: (context, state) {
+              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
+              return NoTransitionPage(
+                child: DeferredScreen(
+                  loader: d_pay.loadLibrary,
+                  builder: (_) => d_pay.PlatformPaymentBridgeScreen(
+                    preselectedOrgId: state.uri.queryParameters['org_id'],
+                    initialTab: tab,
+                  ),
+                ),
+              );
+            },
           ),
           GoRoute(
             path: '/platform/sms-gateway',
-            pageBuilder: (context, state) => NoTransitionPage(
-              child: PlatformSmsGatewayScreen(preselectedOrgId: state.uri.queryParameters['org_id']),
+            pageBuilder: (context, state) {
+              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
+              return NoTransitionPage(
+                child: DeferredScreen(
+                  loader: d_sms.loadLibrary,
+                  builder: (_) => d_sms.PlatformSmsGatewayScreen(
+                    preselectedOrgId: state.uri.queryParameters['org_id'],
+                    initialTab: tab,
+                  ),
+                ),
+              );
+            },
+          ),
+          GoRoute(
+            path: '/platform/calendar',
+            pageBuilder: (_, __) => NoTransitionPage(
+              child: DeferredScreen(
+                loader: d_core.loadLibrary,
+                builder: (_) => d_core.UniversalCalendarScreen(),
+              ),
             ),
           ),
-          GoRoute(path: '/platform/calendar', pageBuilder: (_, __) => const NoTransitionPage(child: UniversalCalendarScreen())),
-          GoRoute(path: '/platform/announcements', pageBuilder: (_, __) => const NoTransitionPage(child: AnnouncementsScreen())),
+          GoRoute(
+            path: '/platform/announcements',
+            pageBuilder: (_, __) => NoTransitionPage(
+              child: DeferredScreen(
+                loader: d_core.loadLibrary,
+                builder: (_) => d_core.AnnouncementsScreen(),
+              ),
+            ),
+          ),
           GoRoute(
             path: '/platform/messages',
             pageBuilder: (_, state) => NoTransitionPage(
-              child: MessagingScreen(
-                initialChatId: state.uri.queryParameters['chat_id'],
-                role: 'platform_owner',
+              child: DeferredScreen(
+                loader: d_core.loadLibrary,
+                builder: (_) => d_core.MessagingScreen(
+                  initialChatId: state.uri.queryParameters['chat_id'],
+                  role: 'platform_owner',
+                ),
               ),
             ),
           ),
           GoRoute(
             path: '/platform/ai-chat',
-            pageBuilder: (_, __) => const NoTransitionPage(child: AiChatScreen(launchedFrom: 'platform')),
+            pageBuilder: (_, __) => NoTransitionPage(
+              child: DeferredScreen(
+                loader: d_core.loadLibrary,
+                builder: (_) => d_core.AiChatScreen(launchedFrom: 'platform'),
+              ),
+            ),
           ),
           GoRoute(path: '/platform/security', redirect: (_, __) => '/platform/profile'),
           GoRoute(
             path: '/platform/profile',
-            pageBuilder: (_, __) => NoTransitionPage(
-              child: Consumer(
-                builder: (context, ref, _) => MyProfileScreen(
-                  onSignOut: () async {
-                    await ref.read(platformAuthProvider.notifier).logout();
-                    await ref.read(masterAuthProvider.notifier).logout();
-                    if (context.mounted) context.go('/login');
-                  },
+            pageBuilder: (_, state) {
+              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
+              return NoTransitionPage(
+                child: DeferredScreen(
+                  loader: d_core.loadLibrary,
+                  builder: (_) => Consumer(
+                    builder: (context, ref, _) => d_core.MyProfileScreen(
+                      initialTab: tab,
+                      onSignOut: () async {
+                        await ref.read(platformAuthProvider.notifier).logout();
+                        await ref.read(masterAuthProvider.notifier).logout();
+                        if (context.mounted) context.go('/login');
+                      },
+                    ),
+                  ),
                 ),
-              ),
-            ),
+              );
+            },
           ),
         ],
       ),

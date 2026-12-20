@@ -151,6 +151,18 @@ class _AdminInfraMonitorScreenState extends State<AdminInfraMonitorScreen>
   }
 
   @override
+  void didUpdateWidget(covariant AdminInfraMonitorScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialTab != widget.initialTab) {
+      final target = widget.initialTab.clamp(0, 3);
+      if (_activeTab != target) {
+        setState(() => _activeTab = target);
+        _tabController.animateTo(target);
+      }
+    }
+  }
+
+  @override
   void dispose() {
     _refreshTimer?.cancel();
     _tabController.dispose();

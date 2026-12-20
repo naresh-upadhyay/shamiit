@@ -1,4 +1,5 @@
 import 'package:shamiit_core/widgets/dropdowns/dropdowns.dart';
+import 'package:shamiit_core/widgets/platform_widgets.dart';
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
@@ -213,11 +214,7 @@ class _RequestAcknowledgementDialogState
 
   Future<void> _submit() async {
     if (_selectedPolicyId == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-            content: Text('Please select a policy'),
-            backgroundColor: Colors.red),
-      );
+      showPlatformToast(context, 'Please select a policy', isError: true);
       return;
     }
 
@@ -227,13 +224,7 @@ class _RequestAcknowledgementDialogState
             _audienceType == 'Individual';
 
     if (isSpecificEmployee && _selectedEmployees.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-              'Please search and select at least one employee to assign sign-off.'),
-          backgroundColor: Colors.red,
-        ),
-      );
+      showPlatformToast(context, 'Please search and select at least one employee to assign sign-off.', isError: true);
       return;
     }
 
@@ -262,13 +253,8 @@ class _RequestAcknowledgementDialogState
         widget.onRequested();
         if (mounted) {
           Navigator.pop(context);
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(res['message'] ??
-                  'Acknowledgement requests dispatched successfully!'),
-              backgroundColor: Colors.green,
-            ),
-          );
+          showPlatformToast(context, res['message'] ??
+                  'Acknowledgement requests dispatched successfully!');
         }
       }
     } catch (e) {

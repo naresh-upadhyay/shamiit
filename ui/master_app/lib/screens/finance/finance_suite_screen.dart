@@ -378,12 +378,7 @@ class _FinanceTabState extends ConsumerState<FinanceSuiteScreen>
       }),
     ];
     downloadFile(lines.join('\n'), 'financial_pnl_$_academicYear.csv');
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('P&L statement exported to CSV'),
-        backgroundColor: _green,
-      ),
-    );
+    showPlatformToast(context, 'P&L statement exported to CSV');
   }
 
   void _exportLedgerCsv() {
@@ -403,12 +398,7 @@ class _FinanceTabState extends ConsumerState<FinanceSuiteScreen>
           ].join(',')),
     ];
     downloadFile(lines.join('\n'), 'general_ledger_$_academicYear.csv');
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('General Ledger page exported to CSV'),
-        backgroundColor: _green,
-      ),
-    );
+    showPlatformToast(context, 'General Ledger page exported to CSV');
   }
 
   Future<void> _pickDateRange() async {
@@ -4173,14 +4163,9 @@ class _FinanceTabState extends ConsumerState<FinanceSuiteScreen>
                           if (!ctx.mounted) return;
                           Navigator.pop(ctx);
                           _loadAllData();
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(isEdit
+                          showPlatformToast(context, isEdit
                                   ? 'Voucher updated cleanly'
-                                  : 'Financial entry posted'),
-                              backgroundColor: _green,
-                            ),
-                          );
+                                  : 'Financial entry posted');
                         } catch (e) {
                           setDs(() {
                             saving = false;
@@ -4208,12 +4193,7 @@ class _FinanceTabState extends ConsumerState<FinanceSuiteScreen>
       await ApiService().delete('/finance/vouchers/$id');
       _loadAllData();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Voucher deleted'),
-          backgroundColor: _green,
-        ),
-      );
+      showPlatformToast(context, 'Voucher deleted');
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(

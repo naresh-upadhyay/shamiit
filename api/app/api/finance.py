@@ -5,6 +5,7 @@ cross-module general ledger, receivables aging, payroll & vendor breakdowns,
 manual income/expense vouchers, and department budget allocations.
 All DB operations delegate to multi-tenant PostgreSQL stored procedures.
 """
+from app.utils.csv_safety import SafeCsvDictWriter, SafeCsvWriter
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from typing import Optional, Any
@@ -177,7 +178,7 @@ async def export_unified_ledger_csv(
         ) or {}
         rows = data.get("rows") or []
         buf = io.StringIO()
-        writer = csv.writer(buf)
+        writer = SafeCsvWriter(buf)
         writer.writerow([
             "Ref No", "Date", "Direction", "Source Module", "Category",
             "Party / Vendor", "Description", "Amount (INR)", "Payment Method", "Status"
@@ -228,7 +229,7 @@ async def export_pnl_csv(
         kpis = data.get("kpis") or {}
         total_rev = float(kpis.get("total_revenue") or 0)
         buf = io.StringIO()
-        writer = csv.writer(buf)
+        writer = SafeCsvWriter(buf)
         writer.writerow(["Section", "Line Item", "Amount (INR)", "% of Revenue", "Academic Year"])
         for row in pnl:
             amt = float(row.get("amount") or 0)

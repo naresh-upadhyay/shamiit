@@ -15,11 +15,15 @@ class PlatformSubscriptionsScreen extends ConsumerStatefulWidget {
   final int initialTab;
   final String? initialInstituteId;
   final String? initialPlanCode;
+  final String? initialPlansView;
+  final int? initialBillingSubView;
   const PlatformSubscriptionsScreen({
     super.key,
     this.initialTab = 1,
     this.initialInstituteId,
     this.initialPlanCode,
+    this.initialPlansView,
+    this.initialBillingSubView,
   });
 
   @override
@@ -49,6 +53,9 @@ class _PlatformSubscriptionsScreenState
   int _billingSubView = 0; // 0: Invoices, 1: Payments & Webhooks
   String? _instituteFilterId;
   String? _planFilterCode;
+  String _subSearch = '';
+  String _subStatusFilter = 'All';
+  String _subCycleFilter = 'All';
   String _subSortBy = 'current_period_end';
   String _subSortDir = 'ASC';
   String _invSortBy = 'created_at';
@@ -62,6 +69,12 @@ class _PlatformSubscriptionsScreenState
     _tabCtrl = TabController(length: 3, vsync: this, initialIndex: widget.initialTab.clamp(0, 2));
     _instituteFilterId = widget.initialInstituteId;
     _planFilterCode = widget.initialPlanCode;
+    if (widget.initialPlansView != null && const {'grid', 'cards', 'matrix'}.contains(widget.initialPlansView)) {
+      _plansViewMode = widget.initialPlansView!;
+    }
+    if (widget.initialBillingSubView != null) {
+      _billingSubView = widget.initialBillingSubView!.clamp(0, 1);
+    }
     _load();
   }
 
@@ -72,10 +85,18 @@ class _PlatformSubscriptionsScreenState
       _tabCtrl.animateTo(widget.initialTab.clamp(0, 2));
     }
     if (oldWidget.initialInstituteId != widget.initialInstituteId ||
-        oldWidget.initialPlanCode != widget.initialPlanCode) {
+        oldWidget.initialPlanCode != widget.initialPlanCode ||
+        oldWidget.initialPlansView != widget.initialPlansView ||
+        oldWidget.initialBillingSubView != widget.initialBillingSubView) {
       setState(() {
         _instituteFilterId = widget.initialInstituteId;
         _planFilterCode = widget.initialPlanCode;
+        if (widget.initialPlansView != null && const {'grid', 'cards', 'matrix'}.contains(widget.initialPlansView)) {
+          _plansViewMode = widget.initialPlansView!;
+        }
+        if (widget.initialBillingSubView != null) {
+          _billingSubView = widget.initialBillingSubView!.clamp(0, 1);
+        }
       });
     }
   }
@@ -102,6 +123,10 @@ class _PlatformSubscriptionsScreenState
       final subRes = await ApiService().get(
         '/platform/subscriptions',
         query: {
+          if (_subSearch.trim().isNotEmpty) 'search': _subSearch.trim(),
+          if (_subStatusFilter != 'All') 'status': _subStatusFilter,
+          if ((_planFilterCode ?? '').trim().isNotEmpty) 'plan_code': _planFilterCode!.trim(),
+          if (_subCycleFilter != 'All') 'cycle': _subCycleFilter,
           'sort_by': _subSortBy,
           'sort_dir': _subSortDir,
         },
@@ -953,6 +978,7 @@ class _PlatformSubscriptionsScreenState
                     CommonGridColumn(
                       label: 'Monthly / Yearly',
                       width: 175,
+                      compare: (a, b) => ((a['price_per_month'] as num?) ?? 0).compareTo((b['price_per_month'] as num?) ?? 0),
                       cellBuilder: (p) => Text(
                         '${formatInr(p['price_per_month'] as num?)} / ${formatInr(p['price_per_year'] as num?)}',
                         style: const TextStyle(fontWeight: FontWeight.w600),
@@ -961,16 +987,19 @@ class _PlatformSubscriptionsScreenState
                     CommonGridColumn(
                       label: 'Max Institutes / Seats',
                       width: 165,
+                      compare: (a, b) => ((a['max_institutes'] as num?) ?? 0).compareTo((b['max_institutes'] as num?) ?? 0),
                       cellBuilder: (p) => Text('${p['max_institutes'] ?? 25} institutes • ${p['max_students'] ?? 15000} seats'),
                     ),
                     CommonGridColumn(
                       label: 'Partners',
                       width: 90,
+                      compare: (a, b) => ((a['institutes_count'] as num?) ?? 0).compareTo((b['institutes_count'] as num?) ?? 0),
                       cellBuilder: (p) => Text('${p['institutes_count'] ?? 0}'),
                     ),
                     CommonGridColumn(
                       label: 'Status',
                       width: 110,
+                      compare: (a, b) => '${a['is_active'] != false ? 'active' : 'suspended'}'.compareTo('${b['is_active'] != false ? 'active' : 'suspended'}'),
                       cellBuilder: (p) => PlatformStatusBadge(p['is_active'] != false ? 'active' : 'suspended'),
                     ),
                     CommonGridColumn(
@@ -1197,12 +1226,45 @@ class _PlatformSubscriptionsScreenState
     final statusOpts = lookups.optionsFor('INSTITUTE_STATUS').map((e) => e.code).toList();
     final cycleOpts = lookups.optionsFor('BILLING_CYCLE').map((e) => e.code).toList();
 
+    final planCodes = [
+      'All',
+      ..._plans
+          .map((p) => '${p['code'] ?? ''}'.trim())
+          .where((c) => c.isNotEmpty)
+          .toSet(),
+    ];
+    final statusChoices = [
+      'All',
+      ...(statusOpts.isNotEmpty
+          ? statusOpts
+          : const ['active', 'trial', 'grace_period', 'suspended', 'expired']),
+    ];
+    final cycleChoices = [
+      'All',
+      ...(cycleOpts.isNotEmpty ? cycleOpts : const ['monthly', 'yearly', 'trial']),
+    ];
+
     return CommonGrid<Map<String, dynamic>>(
       title: 'Partner Subscriptions & License Health (${filteredSubs.length})',
       items: filteredSubs,
       itemKey: (s) => '${s['institute_id'] ?? s['id']}',
+      loading: _loading,
       enableSelection: true,
       onRefresh: _load,
+      searchHint: 'Search partner, code, plan, or owner...',
+      onSearchChanged: (q) {
+        setState(() => _subSearch = q);
+        _load();
+      },
+      onResetFilters: () {
+        setState(() {
+          _subSearch = '';
+          _subStatusFilter = 'All';
+          _subCycleFilter = 'All';
+          _planFilterCode = null;
+        });
+        _load();
+      },
       onSortChanged: (colIdx, sortKey, asc) {
         if (sortKey != null) {
           setState(() {
@@ -1213,21 +1275,51 @@ class _PlatformSubscriptionsScreenState
         }
       },
       onRowTap: (s) => context.go('/platform/institutes/${s['institute_id']}'),
-      searchMatcher: (s) => '${s['institute_name']} ${s['institute_code']} ${s['plan_name']} ${s['status']} ${s['owner_email']}',
-      filters: [
-        CommonGridFilter<Map<String, dynamic>>(
-          label: 'Status',
-          options: statusOpts.isNotEmpty
-              ? statusOpts
-              : const ['active', 'trial', 'grace_period', 'suspended', 'expired'],
-          filterFn: (s, opt) => '${s['status']}'.toLowerCase() == opt.toLowerCase(),
+      extraCommandFilters: [
+        SizedBox(
+          width: 150,
+          child: AppSearchableDropdown<String>(
+            value: statusChoices.contains(_subStatusFilter) ? _subStatusFilter : 'All',
+            label: 'Status',
+            items: statusChoices,
+            itemLabel: (v) => v == 'All' ? 'All Statuses' : v.replaceAll('_', ' ').toUpperCase(),
+            onChanged: (v) {
+              if (v != null) {
+                setState(() => _subStatusFilter = v);
+                _load();
+              }
+            },
+          ),
         ),
-        CommonGridFilter<Map<String, dynamic>>(
-          label: 'Cycle',
-          options: cycleOpts.isNotEmpty
-              ? cycleOpts
-              : const ['monthly', 'yearly', 'trial'],
-          filterFn: (s, opt) => '${s['billing_cycle']}'.toLowerCase() == opt.toLowerCase(),
+        SizedBox(
+          width: 150,
+          child: AppSearchableDropdown<String>(
+            value: (_planFilterCode != null && planCodes.contains(_planFilterCode)) ? _planFilterCode! : 'All',
+            label: 'Plan',
+            items: planCodes,
+            itemLabel: (v) => v == 'All' ? 'All Plans' : v.toUpperCase(),
+            onChanged: (v) {
+              if (v != null) {
+                setState(() => _planFilterCode = v == 'All' ? null : v);
+                _load();
+              }
+            },
+          ),
+        ),
+        SizedBox(
+          width: 140,
+          child: AppSearchableDropdown<String>(
+            value: cycleChoices.contains(_subCycleFilter) ? _subCycleFilter : 'All',
+            label: 'Cycle',
+            items: cycleChoices,
+            itemLabel: (v) => v == 'All' ? 'All Cycles' : v.toUpperCase(),
+            onChanged: (v) {
+              if (v != null) {
+                setState(() => _subCycleFilter = v);
+                _load();
+              }
+            },
+          ),
         ),
       ],
       bulkActions: (bCtx, selected) => [
@@ -1523,6 +1615,23 @@ class _PlatformSubscriptionsScreenState
                   },
                   onRowTap: (p) => context.go('/platform/institutes/${p['institute_id']}'),
                   searchMatcher: (p) => '${p['institute_name']} ${p['gateway']} ${p['gateway_payment_id']} ${p['idempotency_key']}',
+                  filters: [
+                    CommonGridFilter<Map<String, dynamic>>(
+                      label: 'Status',
+                      options: const ['captured', 'authorized', 'failed', 'refunded', 'pending'],
+                      filterFn: (p, opt) => '${p['status']}'.toLowerCase() == opt.toLowerCase(),
+                    ),
+                    CommonGridFilter<Map<String, dynamic>>(
+                      label: 'Gateway',
+                      options: const ['razorpay', 'bank_transfer', 'upi', 'manual'],
+                      filterFn: (p, opt) => '${p['gateway']}'.toLowerCase() == opt.toLowerCase(),
+                    ),
+                    CommonGridFilter<Map<String, dynamic>>(
+                      label: 'Webhook',
+                      options: const ['verified', 'manual'],
+                      filterFn: (p, opt) => (p['webhook_verified'] == true ? 'verified' : 'manual') == opt,
+                    ),
+                  ],
                   columns: [
                     CommonGridColumn(label: 'Institute', sortKey: 'institute_name', width: 215, cellBuilder: (p) => Text('${p['institute_name']}', style: TextStyle(fontWeight: FontWeight.w700, color: primary))),
                     CommonGridColumn(label: 'Amount', sortKey: 'amount', width: 120, cellBuilder: (p) => Text(formatInr(p['amount'] as num?), style: const TextStyle(fontWeight: FontWeight.w700))),

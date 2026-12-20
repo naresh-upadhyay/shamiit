@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:shamiit_core/widgets/platform_widgets.dart';
 import 'package:flutter/services.dart';
 import 'package:shamiit_core/services/api_service.dart';
 import 'package:shamiit_core/utils/date_formatter.dart';
@@ -121,11 +122,7 @@ class _TemplateDetailDrawerState extends State<TemplateDetailDrawer>
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text('Error updating template: $e'),
-              backgroundColor: Colors.red),
-        );
+        showPlatformToast(context, 'Error updating template: $e', isError: true);
       }
     } finally {
       if (mounted) setState(() => _isUpgrading = false);

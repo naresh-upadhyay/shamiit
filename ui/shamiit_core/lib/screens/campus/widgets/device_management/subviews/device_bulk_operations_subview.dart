@@ -1,4 +1,4 @@
-import 'package:shamiit_core/widgets/dropdowns/dropdowns.dart';
+﻿import 'package:shamiit_core/widgets/dropdowns/dropdowns.dart';
 // ignore_for_file: deprecated_member_use
 import 'dart:convert';
 import 'dart:math' as math;
@@ -7,7 +7,6 @@ import 'package:http/http.dart' as http;
 import 'package:shamiit_core/config/app_config.dart';
 import '../../../models/device_management_models.dart';
 import '../../../services/device_management_api_service.dart';
-import '../../../../../services/api_service.dart';
 
 /// Enterprise Bulk Operations Subview matching canonical Reference Design (Image 8)
 /// Campus Management -> Device Management & Control -> Bulk Operations
@@ -587,7 +586,7 @@ class _DeviceBulkOperationsSubviewState
         targetScope: '12 devices (Classroom A1)',
         status: 'Success',
         initiatedBy: 'Admin',
-        result: '✓ 12/12 completed',
+        result: 'âœ“ 12/12 completed',
         totalDevices: 12,
         successfulDevices: 12,
         createdAt: '12 Jan 2025, 02:30 PM',
@@ -600,7 +599,7 @@ class _DeviceBulkOperationsSubviewState
         targetScope: '48 devices (Academic Block)',
         status: 'Success',
         initiatedBy: 'Admin',
-        result: '✓ 48/48 completed',
+        result: 'âœ“ 48/48 completed',
         totalDevices: 48,
         successfulDevices: 48,
         createdAt: '12 Jan 2025, 11:20 AM',
@@ -613,7 +612,7 @@ class _DeviceBulkOperationsSubviewState
         targetScope: '18 devices (CCTV)',
         status: 'In Progress',
         initiatedBy: 'Admin',
-        result: '↻ 6/18 completed',
+        result: 'â†» 6/18 completed',
         totalDevices: 18,
         successfulDevices: 6,
         createdAt: '11 Jan 2025, 06:45 PM',
@@ -626,7 +625,7 @@ class _DeviceBulkOperationsSubviewState
         targetScope: '24 devices',
         status: 'Success',
         initiatedBy: 'Admin',
-        result: '✓ 24/24 completed',
+        result: 'âœ“ 24/24 completed',
         totalDevices: 24,
         successfulDevices: 24,
         createdAt: '11 Jan 2025, 09:30 AM',
@@ -644,7 +643,7 @@ class _DeviceBulkOperationsSubviewState
       ),
       const BulkOperationTemplateItem(
         id: 'tmpl-2',
-        templateName: 'Set AC to 24°C (Academic Block)',
+        templateName: 'Set AC to 24Â°C (Academic Block)',
         operationType: 'control',
         targetType: 'locations',
         icon: 'tune',
@@ -718,7 +717,7 @@ class _DeviceBulkOperationsSubviewState
     ];
     _profilesList = [
       {'id': 'p-1', 'name': 'Classroom Lighting (Block A)'},
-      {'id': 'p-2', 'name': 'Eco Air Conditioning (24°C)'},
+      {'id': 'p-2', 'name': 'Eco Air Conditioning (24Â°C)'},
       {'id': 'p-3', 'name': 'Night Energy Shutdown'},
       {'id': 'p-4', 'name': 'Examination Silence Profile'},
     ];
@@ -895,7 +894,7 @@ class _DeviceBulkOperationsSubviewState
       case 'Control':
       default:
         if (_controlSubAction == 'Set Value') {
-          return 'Set Value (Temp: ${_setValueTemperature.toInt()}°C, Brightness: ${_setValueBrightness.toInt()}%)';
+          return 'Set Value (Temp: ${_setValueTemperature.toInt()}Â°C, Brightness: ${_setValueBrightness.toInt()}%)';
         }
         return '$_controlSubAction (${_controlSubAction == "Turn ON" ? "Power On" : "Power Off"})';
     }
@@ -991,7 +990,7 @@ class _DeviceBulkOperationsSubviewState
           targetScope: '$_selectedTargetTab ($count devices)',
           status: 'Success',
           initiatedBy: 'Admin',
-          result: '✓ $count/$count completed',
+          result: 'âœ“ $count/$count completed',
           totalDevices: count,
           successfulDevices: count,
           createdAt: 'Just now',
@@ -3040,7 +3039,7 @@ class _DeviceBulkOperationsSubviewState
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'Configure Operation – $_selectedOperation',
+                      'Configure Operation â€“ $_selectedOperation',
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w700,
@@ -3331,17 +3330,17 @@ class _DeviceBulkOperationsSubviewState
       case 'Schedule':
         return 'Runs at scheduled time';
       case 'Firmware Update':
-        return '~ 2–5 minutes';
+        return '~ 2â€“5 minutes';
       case 'Configuration':
-        return '~ 10–20 seconds';
+        return '~ 10â€“20 seconds';
       case 'Assign to Group':
       case 'Apply Profile':
-        return '~ 5–10 seconds';
+        return '~ 5â€“10 seconds';
       case 'Run Scene':
-        return '~ 3–8 seconds';
+        return '~ 3â€“8 seconds';
       case 'Control':
       default:
-        return '~ 2–5 seconds';
+        return '~ 2â€“5 seconds';
     }
   }
 
@@ -3386,7 +3385,7 @@ class _DeviceBulkOperationsSubviewState
                           style: TextStyle(
                               fontSize: 11, fontWeight: FontWeight.w500)),
                     ),
-                    Text('${_setValueTemperature.toInt()}°C',
+                    Text('${_setValueTemperature.toInt()}Â°C',
                         style: const TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.bold,
@@ -3694,7 +3693,7 @@ class _DeviceBulkOperationsSubviewState
           items: const [
             'Turn OFF all devices',
             'Turn ON default lighting & AC',
-            'Set Eco Temperature (24°C)',
+            'Set Eco Temperature (24Â°C)',
             'Apply Night Energy Shutdown Profile',
             'Run Morning Campus Startup Scene',
           ],
@@ -4117,7 +4116,7 @@ class _DeviceBulkOperationsSubviewState
               const SizedBox(width: 8),
               InkWell(
                 onTap: _showOperationHistoryDialog,
-                child: const Text('View All →',
+                child: const Text('View All â†’',
                     style: TextStyle(
                         fontSize: 11,
                         color: Color(0xFF2563EB),
@@ -4318,7 +4317,7 @@ class _DeviceBulkOperationsSubviewState
               const SizedBox(width: 8),
               InkWell(
                 onTap: _showCreateBulkOperationDialog,
-                child: const Text('View All →',
+                child: const Text('View All â†’',
                     style: TextStyle(
                         fontSize: 11,
                         color: Color(0xFF2563EB),
@@ -4876,7 +4875,7 @@ class _BulkOperationHistoryDialogState
                           title: Row(
                             children: [
                               Expanded(
-                                child: Text('${op.operationCode} – ${op.name}',
+                                child: Text('${op.operationCode} â€“ ${op.name}',
                                     style: const TextStyle(
                                         fontWeight: FontWeight.bold,
                                         fontSize: 13),
@@ -4910,7 +4909,7 @@ class _BulkOperationHistoryDialogState
                             ],
                           ),
                           subtitle: Text(
-                              'Scope: ${op.targetScope} • ${op.totalDevices} targets • Initiated by ${op.initiatedBy} • ${op.createdAt ?? "Recent"}',
+                              'Scope: ${op.targetScope} â€¢ ${op.totalDevices} targets â€¢ Initiated by ${op.initiatedBy} â€¢ ${op.createdAt ?? "Recent"}',
                               style: const TextStyle(fontSize: 11),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis),
@@ -5081,7 +5080,7 @@ class _BulkOperationDetailsDialogState
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  '${widget.operationCode} • ${widget.operationName}',
+                                  '${widget.operationCode} â€¢ ${widget.operationName}',
                                   style: const TextStyle(
                                       fontSize: 16,
                                       fontWeight: FontWeight.bold),
@@ -5089,7 +5088,7 @@ class _BulkOperationDetailsDialogState
                                 ),
                                 const SizedBox(height: 2),
                                 Text(
-                                  'Type: ${op['operation_type'] ?? 'Unknown'} • Initiated: ${op['created_at'] ?? 'N/A'}',
+                                  'Type: ${op['operation_type'] ?? 'Unknown'} â€¢ Initiated: ${op['created_at'] ?? 'N/A'}',
                                   style: const TextStyle(
                                       fontSize: 11, color: Color(0xFF64748B)),
                                 ),

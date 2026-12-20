@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 import '../../../../config/app_config.dart';
 import '../../../../services/api_service.dart';
@@ -29,7 +28,6 @@ class WhiteboardWsService {
     await _closeChannelOnly();
 
     try {
-      final prefs = await SharedPreferences.getInstance();
       final token = await ApiService.getEffectiveToken();
       if (token == null || token.isEmpty) {
         _isConnected = false;

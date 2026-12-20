@@ -457,7 +457,6 @@ class _StageDetailsDialogState extends State<StageDetailsDialog> {
     final totalRecords = _isLoading && recordsInPagination == 0
         ? widget.candidateCount
         : recordsInPagination;
-    final totalPages = _pagination['total_pages'] as int? ?? 1;
     final currentPage = _pagination['page'] as int? ?? 1;
     final badgeText = widget.jobTitle != null
         ? (_selectedStage.toLowerCase() == 'all'

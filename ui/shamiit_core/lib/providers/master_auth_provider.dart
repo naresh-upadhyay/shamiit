@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../config/master_config.dart';
 import '../services/master_api_service.dart';
+import 'user_appearance_provider.dart';
 
 class MasterAuthState {
   final bool isLoading;
@@ -41,7 +42,8 @@ class MasterAuthState {
 }
 
 class MasterAuthNotifier extends StateNotifier<MasterAuthState> {
-  MasterAuthNotifier() : super(const MasterAuthState());
+  final Ref? _ref;
+  MasterAuthNotifier([this._ref]) : super(const MasterAuthState());
   bool _isLoggingOut = false;
 
   Future<void> restore() async {
@@ -61,6 +63,7 @@ class MasterAuthNotifier extends StateNotifier<MasterAuthState> {
         permissions: perms,
         isCompanyOwner: u['is_company_owner'] == true,
       );
+      await _ref?.read(userAppearanceProvider.notifier).syncFromProfile(u);
     } catch (_) {
       await prefs.remove(MasterConfig.tokenKey);
       await prefs.remove(MasterConfig.userKey);
@@ -168,6 +171,7 @@ class MasterAuthNotifier extends StateNotifier<MasterAuthState> {
       permissions: perms,
       isCompanyOwner: data['is_company_owner'] == true,
     );
+    await _ref?.read(userAppearanceProvider.notifier).syncFromProfile(user);
   }
 
   void updateUserLocal(Map<String, dynamic> patch) {
@@ -180,6 +184,7 @@ class MasterAuthNotifier extends StateNotifier<MasterAuthState> {
       permissions: state.permissions,
       isCompanyOwner: state.isCompanyOwner,
     );
+    _ref?.read(userAppearanceProvider.notifier).syncFromProfile(next);
   }
 
   Future<void> logout({bool notifyServer = true}) async {
@@ -197,6 +202,7 @@ class MasterAuthNotifier extends StateNotifier<MasterAuthState> {
       }
       await prefs.remove(MasterConfig.tokenKey);
       await prefs.remove(MasterConfig.userKey);
+      await _ref?.read(userAppearanceProvider.notifier).resetSessionPreferences();
       state = const MasterAuthState();
     } finally {
       _isLoggingOut = false;
@@ -206,7 +212,7 @@ class MasterAuthNotifier extends StateNotifier<MasterAuthState> {
 
 final masterAuthProvider =
     StateNotifierProvider<MasterAuthNotifier, MasterAuthState>(
-  (_) => MasterAuthNotifier(),
+  (ref) => MasterAuthNotifier(ref),
 );
 
 class MasterAppearanceState {

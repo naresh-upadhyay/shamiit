@@ -1,11 +1,10 @@
-import 'package:shamiit_core/widgets/dropdowns/dropdowns.dart';
+﻿import 'package:shamiit_core/widgets/dropdowns/dropdowns.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:shamiit_core/config/app_config.dart';
 import '../../../models/device_management_models.dart';
 import '../../../services/device_management_api_service.dart';
-import '../../../../../services/api_service.dart';
 
 /// Enterprise Schedules Subview matching canonical Reference Design (Image 9)
 /// Campus Management -> Device Management & Control -> Schedules
@@ -2333,7 +2332,7 @@ class _DeviceSchedulesSubviewState extends State<DeviceSchedulesSubview> {
               InkWell(
                 onTap: _showFullTimelineDialog,
                 child: Text(
-                  'View Full Schedule →',
+                  'View Full Schedule â†’',
                   style: TextStyle(
                     fontSize: 11.5,
                     fontWeight: FontWeight.w700,
@@ -2813,211 +2812,6 @@ class _DeviceSchedulesSubviewState extends State<DeviceSchedulesSubview> {
     }
   }
 
-  List<DeviceScheduleItem> _getCanonicalFallbackSchedules() {
-    return const [
-      DeviceScheduleItem(
-        id: 'sch-001',
-        scheduleCode: 'SCH-001',
-        name: 'Classroom Lights - Auto ON/OFF',
-        description:
-            'Automated schedule to turn ON classroom lights before morning assembly and turn OFF after classes end.',
-        targetType: 'group',
-        targetName: 'Classroom Lights (A)',
-        targetCount: 96,
-        operationType: 'turn_on_off',
-        operationValue: 'Turn ON / Turn OFF',
-        recurrenceType: 'daily',
-        recurrenceLabel: 'Daily (Every day)',
-        timeWindowLabel: '07:00 AM - 06:00 PM',
-        validityLabel: '01 Jan 2025 - No End Date',
-        nextRunAt: 'Tomorrow, 07:00 AM',
-        lastRunAt: 'Today, 06:00 PM',
-        status: 'active',
-        isActive: true,
-      ),
-      DeviceScheduleItem(
-        id: 'sch-002',
-        scheduleCode: 'SCH-002',
-        name: 'AC - Academic Block (Weekdays)',
-        description:
-            'Optimized cooling schedule for all academic classrooms during class hours.',
-        targetType: 'location',
-        targetName: 'Corporate HQ Wing (A)',
-        targetCount: 48,
-        operationType: 'set_value',
-        operationValue: 'Set Temp: 24°C',
-        recurrenceType: 'weekdays',
-        recurrenceLabel: 'Mon - Fri',
-        timeWindowLabel: '08:00 AM - 05:00 PM',
-        validityLabel: '01 Jan 2025 - 31 Dec 2025',
-        nextRunAt: 'Tomorrow, 08:00 AM',
-        lastRunAt: 'Today, 05:00 PM',
-        status: 'active',
-        isActive: true,
-      ),
-      DeviceScheduleItem(
-        id: 'sch-003',
-        scheduleCode: 'SCH-003',
-        name: 'Projector - Auditorium (Event Days)',
-        description:
-            'Pre-powers auditorium laser projector and prepares input feed.',
-        targetType: 'device',
-        targetName: 'Projector (AUD-01)',
-        targetCount: 1,
-        operationType: 'turn_on',
-        operationValue: 'Turn ON (HDMI 1)',
-        recurrenceType: 'custom',
-        recurrenceLabel: 'Specific Dates',
-        timeWindowLabel: '15, 18, 22 Jan 2025, 09:00 AM',
-        validityLabel: '15 Jan 2025 - 22 Jan 2025',
-        nextRunAt: '15 Jan 2025, 09:00 AM',
-        lastRunAt: '08 Jan 2025, 09:00 AM',
-        status: 'active',
-        isActive: true,
-      ),
-      DeviceScheduleItem(
-        id: 'sch-004',
-        scheduleCode: 'SCH-004',
-        name: 'Ceiling Fans - Library (Daily)',
-        description:
-            'Regulates air circulation in study zones throughout reading hours.',
-        targetType: 'group',
-        targetName: 'Library Fans',
-        targetCount: 52,
-        operationType: 'set_speed',
-        operationValue: 'Set Speed: Medium',
-        recurrenceType: 'daily',
-        recurrenceLabel: 'Daily',
-        timeWindowLabel: '08:00 AM - 08:00 PM',
-        validityLabel: '01 Jan 2025 - No End Date',
-        nextRunAt: 'Tomorrow, 08:00 AM',
-        lastRunAt: 'Today, 08:00 PM',
-        status: 'active',
-        isActive: true,
-      ),
-      DeviceScheduleItem(
-        id: 'sch-005',
-        scheduleCode: 'SCH-005',
-        name: 'Access Doors - Main Block (Secure Hours)',
-        description:
-            'Enforces night lockdown on exterior and server room magnetic locks.',
-        targetType: 'location',
-        targetName: 'Main Block',
-        targetCount: 18,
-        operationType: 'lock',
-        operationValue: 'Lock Doors',
-        recurrenceType: 'daily',
-        recurrenceLabel: 'Daily',
-        timeWindowLabel: '07:00 PM - 06:00 AM',
-        validityLabel: '01 Jan 2025 - No End Date',
-        nextRunAt: 'Today, 07:00 PM',
-        lastRunAt: 'Today, 06:00 AM',
-        status: 'active',
-        isActive: true,
-      ),
-      DeviceScheduleItem(
-        id: 'sch-006',
-        scheduleCode: 'SCH-006',
-        name: 'Corridor Lights - Night Mode',
-        description:
-            'Dims hallway illumination to energy saving mode between dusk and dawn.',
-        targetType: 'group',
-        targetName: 'Corridor Lights',
-        targetCount: 64,
-        operationType: 'brightness',
-        operationValue: 'Set Brightness: 30%',
-        recurrenceType: 'daily',
-        recurrenceLabel: 'Daily',
-        timeWindowLabel: '06:00 PM - 06:00 AM',
-        validityLabel: '01 Jan 2025 - No End Date',
-        nextRunAt: 'Today, 06:00 PM',
-        lastRunAt: 'Today, 06:00 AM',
-        status: 'active',
-        isActive: true,
-      ),
-      DeviceScheduleItem(
-        id: 'sch-007',
-        scheduleCode: 'SCH-007',
-        name: 'Morning Bell - Institute Start',
-        description:
-            'Chimes high institute PA bell system promptly at commencement hour.',
-        targetType: 'device',
-        targetName: 'PA System (Main)',
-        targetCount: 12,
-        operationType: 'play_audio',
-        operationValue: 'Play Audio: Institute Bell',
-        recurrenceType: 'daily',
-        recurrenceLabel: 'Daily',
-        timeWindowLabel: '08:00 AM',
-        validityLabel: '01 Jan 2025 - No End Date',
-        nextRunAt: 'Tomorrow, 08:00 AM',
-        lastRunAt: 'Today, 08:00 AM',
-        status: 'active',
-        isActive: true,
-      ),
-      DeviceScheduleItem(
-        id: 'sch-008',
-        scheduleCode: 'SCH-008',
-        name: 'AC - Labs (Weekend)',
-        description:
-            'Turns off laboratory air conditioning units on non-instructional days.',
-        targetType: 'location',
-        targetName: 'Laboratories Block',
-        targetCount: 24,
-        operationType: 'turn_off',
-        operationValue: 'Turn OFF',
-        recurrenceType: 'weekends',
-        recurrenceLabel: 'Sat - Sun',
-        timeWindowLabel: 'All Day',
-        validityLabel: '01 Jan 2025 - 31 Dec 2025',
-        nextRunAt: 'Saturday, 00:00 AM',
-        lastRunAt: 'Sunday, 11:59 PM',
-        status: 'paused',
-        isActive: false,
-      ),
-      DeviceScheduleItem(
-        id: 'sch-009',
-        scheduleCode: 'SCH-009',
-        name: 'Displays - Reception (Working Hours)',
-        description:
-            'Powers on welcoming video displays during visitor operational window.',
-        targetType: 'group',
-        targetName: 'Reception Displays',
-        targetCount: 6,
-        operationType: 'turn_on_off',
-        operationValue: 'Turn ON / Turn OFF',
-        recurrenceType: 'weekdays',
-        recurrenceLabel: 'Mon - Fri',
-        timeWindowLabel: '08:30 AM - 05:30 PM',
-        validityLabel: '01 Jan 2025 - No End Date',
-        nextRunAt: 'Tomorrow, 08:30 AM',
-        lastRunAt: 'Today, 05:30 PM',
-        status: 'active',
-        isActive: true,
-      ),
-      DeviceScheduleItem(
-        id: 'sch-010',
-        scheduleCode: 'SCH-010',
-        name: 'Energy Saving - Non-Academic Hours',
-        description:
-            'Engages campus-wide low power preset profile across all 4 classroom wings.',
-        targetType: 'multiple',
-        targetName: '4 Locations (Blocks A, B, C, D)',
-        targetCount: 180,
-        operationType: 'apply_scene',
-        operationValue: 'Apply Scene: Energy Saver',
-        recurrenceType: 'daily',
-        recurrenceLabel: 'Daily',
-        timeWindowLabel: '06:30 PM - 06:30 AM',
-        validityLabel: '01 Jan 2025 - No End Date',
-        nextRunAt: 'Today, 06:30 PM',
-        lastRunAt: 'Today, 06:30 AM',
-        status: 'active',
-        isActive: true,
-      ),
-    ];
-  }
-
   List<DeviceScheduleTimelineEvent> _getFallbackTimeline(
       DeviceScheduleItem sched) {
     return const [];
@@ -3489,7 +3283,7 @@ class _CreateEditScheduleDialogState extends State<_CreateEditScheduleDialog> {
   String _computeOperationSummary() {
     switch (_operationType) {
       case 'climate_control':
-        return 'Set Temp: ${_temperature.toInt()}°C ($_hvacMode, Fan: $_hvacFanSpeed)';
+        return 'Set Temp: ${_temperature.toInt()}Â°C ($_hvacMode, Fan: $_hvacFanSpeed)';
       case 'lighting_control':
         return 'Brightness: ${_brightness.toInt()}% ($_lightTone)';
       case 'fan_control':
@@ -4186,7 +3980,7 @@ class _CreateEditScheduleDialogState extends State<_CreateEditScheduleDialog> {
                                       Row(
                                         children: [
                                           Text(
-                                            '${dev.type}  •  ${dev.location}',
+                                            '${dev.type}  â€¢  ${dev.location}',
                                             style: TextStyle(
                                                 fontSize: 10,
                                                 color: isDark
@@ -4347,7 +4141,7 @@ class _CreateEditScheduleDialogState extends State<_CreateEditScheduleDialog> {
                           ),
                           const SizedBox(width: 8),
                           Text(
-                            '${_temperature.toInt()}°C',
+                            '${_temperature.toInt()}Â°C',
                             style: TextStyle(
                                 fontSize: 15,
                                 fontWeight: FontWeight.bold,
@@ -4380,7 +4174,7 @@ class _CreateEditScheduleDialogState extends State<_CreateEditScheduleDialog> {
                       DropdownMenuItem(
                           value: 'Heating (Heat)', child: Text('Heating')),
                       DropdownMenuItem(
-                          value: 'Eco Saver (24°C)', child: Text('Eco Saver')),
+                          value: 'Eco Saver (24Â°C)', child: Text('Eco Saver')),
                       DropdownMenuItem(
                           value: 'Auto Climate', child: Text('Auto Climate')),
                     ],
@@ -5103,7 +4897,7 @@ class _ScheduleHistoryDialogState extends State<_ScheduleHistoryDialog> {
                                             ),
                                           ),
                                           Text(
-                                            'Run Code: ${l.executionCode} • ${l.triggerTimeLabel}',
+                                            'Run Code: ${l.executionCode} â€¢ ${l.triggerTimeLabel}',
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
                                             style: TextStyle(

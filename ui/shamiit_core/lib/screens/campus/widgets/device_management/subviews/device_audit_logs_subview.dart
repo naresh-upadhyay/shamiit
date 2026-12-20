@@ -1,4 +1,4 @@
-import 'package:shamiit_core/widgets/dropdowns/dropdowns.dart';
+﻿import 'package:shamiit_core/widgets/dropdowns/dropdowns.dart';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -10,7 +10,6 @@ import 'package:shamiit_core/utils/download_helper.dart';
 import 'package:shamiit_core/utils/date_formatter.dart';
 import '../../../services/device_management_api_service.dart';
 import '../../common/campus_pagination_bar.dart';
-import '../../../../../services/api_service.dart';
 
 // ============================================================================
 // AUDIT LOG DATA MODELS
@@ -523,7 +522,7 @@ class _DeviceAuditLogsSubviewState extends State<DeviceAuditLogsSubview> {
         targetType: 'device',
         target: 'AC Unit (A1-101)',
         location: 'Academic Block (A) > Room 101',
-        details: 'Mode: Cool, Temp: 24°C',
+        details: 'Mode: Cool, Temp: 24Â°C',
         result: 'Success',
         source: 'Web',
         ipAddress: '192.168.1.100',
@@ -587,7 +586,7 @@ class _DeviceAuditLogsSubviewState extends State<DeviceAuditLogsSubview> {
         targetType: 'gateway',
         target: 'Gateway (GW-A01)',
         location: 'Main Block',
-        details: 'Heartbeat: 30s → 15s',
+        details: 'Heartbeat: 30s â†’ 15s',
         result: 'Success',
         source: 'Web',
         ipAddress: '192.168.1.112',
@@ -741,7 +740,7 @@ class _DeviceAuditLogsSubviewState extends State<DeviceAuditLogsSubview> {
         targetType: 'gateway',
         target: 'Gateway (GW-A02)',
         location: 'Corporate HQ Wing (A)',
-        details: 'v2.3.1 → v2.4.0',
+        details: 'v2.3.1 â†’ v2.4.0',
         result: 'Success',
         source: 'Web',
         ipAddress: '192.168.1.100',
@@ -2224,7 +2223,7 @@ class _DeviceAuditLogsSubviewState extends State<DeviceAuditLogsSubview> {
                 const SizedBox(width: 8),
                 Flexible(
                   child: Text(
-                    'Audit Log Entries (Showing 1 – ${_auditLogs.length} of ${NumberFormat("#,###").format(_totalCount)})',
+                    'Audit Log Entries (Showing 1 â€“ ${_auditLogs.length} of ${NumberFormat("#,###").format(_totalCount)})',
                     style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w700,

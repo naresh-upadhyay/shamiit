@@ -443,9 +443,7 @@ class _AdminSystemConfigScreenState
     } catch (e) {
       if (mounted) {
         setState(() => _isSaving = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Upload failed: $e')),
-        );
+        showPlatformToast(context, 'Upload failed: $e');
       }
     }
   }
@@ -701,9 +699,7 @@ class _AdminSystemConfigScreenState
     } catch (e) {
       if (mounted) {
         setState(() => _isLoading = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to load system config: $e')),
-        );
+        showPlatformToast(context, 'Failed to load system config: $e');
       }
     }
   }
@@ -856,9 +852,7 @@ class _AdminSystemConfigScreenState
     } catch (e) {
       if (mounted) {
         setState(() => _isSaving = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to save configuration: $e')),
-        );
+        showPlatformToast(context, 'Failed to save configuration: $e');
       }
     }
   }
@@ -2701,9 +2695,7 @@ class _AdminSystemConfigScreenState
       if (mounted) {
         setState(() => _verifyingSim = false);
         if (!silent) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('SIM check failed: $e')),
-          );
+          showPlatformToast(context, 'SIM check failed: $e');
         }
       }
     }
@@ -2783,9 +2775,7 @@ class _AdminSystemConfigScreenState
   Future<void> _sendTestGatewaySms() async {
     final sender = _smsSenderNumberController.text.trim();
     if (sender.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Enter a sender mobile number first.')),
-      );
+      showPlatformToast(context, 'Enter a sender mobile number first.');
       return;
     }
     final recCtrl = TextEditingController(text: '9548450539');

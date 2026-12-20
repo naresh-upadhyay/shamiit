@@ -78,17 +78,23 @@ async def list_all_domains(
     partner_id: Optional[str] = Query(None),
     search: Optional[str] = Query(None),
     status: Optional[str] = Query(None),
+    portal_type: Optional[str] = Query(None),
+    tls_status: Optional[str] = Query(None),
+    sort_by: str = Query("default"),
+    sort_dir: str = Query("DESC"),
+    limit: int = Query(50, ge=1, le=500),
+    offset: int = Query(0, ge=0),
     actor: dict = Depends(require_platform_permission("platform.domains.read")),
 ):
-    """List Partner custom domains along with dynamically detected DNS instructions."""
+    """List Partner custom domains with DB filtering, multi-column sorting, and pagination."""
     hosting_info = get_dynamic_hosting_info(request)
     target_id = partner_id or institute_id
     res = await call_sp(
-        "fn_platform_domains_list",
-        "%s::UUID, %s, %s",
-        (target_id or None, search or None, status or None),
+        "fn_platform_domains_list_v2",
+        "%s::UUID, %s, %s, %s, %s, %s, %s, %s::INT, %s::INT",
+        (target_id or None, search or None, status or None, portal_type or None, tls_status or None, sort_by, sort_dir, limit, offset),
     )
-    data = res or {"domains": [], "institutes": [], "partners": [], "stats": {}}
+    data = res or {"domains": [], "total": 0, "institutes": [], "partners": [], "stats": {}}
     domains = [_enrich_domain_item(d, hosting_info) for d in (data.get("domains") or [])]
     return {
         "success": True,
@@ -98,6 +104,7 @@ async def list_all_domains(
             "institutes": data.get("institutes") or [],
             "partners": data.get("partners") or data.get("institutes") or [],
             "domains": domains,
+            "total": data.get("total", len(domains)),
         },
     }
 

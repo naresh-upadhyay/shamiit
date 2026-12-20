@@ -10,6 +10,7 @@ import json
 import secrets
 import struct
 import time
+import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional, Set
 
@@ -18,7 +19,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError, jwt
 
 from app.config import settings
-from app.services.db_pool import exec_one, exec_sql
+from app.services.db_pool import call_sp, exec_one, exec_sql
 
 _bearer = HTTPBearer(auto_error=False)
 
@@ -107,15 +108,96 @@ async def get_current_user(
 
     user_id = claims.get("sub")
     sess_id = claims.get("sid")
-    if not user_id or not sess_id:
+    token_jti = claims.get("jti")
+    if not user_id or (not sess_id and not token_jti):
         raise HTTPException(status_code=401, detail="Invalid session claims")
+
+    if not sess_id and token_jti:
+        resolved_uid = str(claims.get("auth_user_id") or user_id)
+        try:
+            uuid.UUID(resolved_uid)
+        except Exception:
+            raise HTTPException(status_code=401, detail="Invalid session claims")
+        sess_check = await call_sp(
+            "fn_platform_verify_session_active",
+            "%s::UUID, %s",
+            (resolved_uid, str(token_jti)),
+        )
+        if not isinstance(sess_check, dict) or not sess_check.get("active"):
+            reason = (sess_check or {}).get("reason", "Session expired or revoked")
+            raise HTTPException(status_code=401, detail=reason)
+
+        identity = await call_sp("fn_platform_resolve_identity", "%s::UUID", (resolved_uid,))
+        if (
+            not isinstance(identity, dict)
+            or not identity.get("is_platform_user")
+            or str(identity.get("status") or "").lower() != "active"
+        ):
+            raise HTTPException(status_code=401, detail="Account inactive or not found")
+
+        plat_email = str(identity.get("email") or claims.get("email") or "").strip().lower()
+        linked_master = await exec_one(
+            """
+            SELECT u.id::text, u.employee_code, u.email, u.full_name, u.phone, u.avatar_url,
+                   u.department, u.designation, u.role_id::text, u.is_company_owner, u.status,
+                   u.mfa_enabled, u.bio, u.timezone, u.language, u.preferred_theme,
+                   u.preferred_primary_color,
+                   COALESCE(u.preferred_zoom_scale, 1.00)::float8 AS preferred_zoom_scale,
+                   COALESCE(u.preferred_hide_horizontal_scrollbar, FALSE) AS preferred_hide_horizontal_scrollbar,
+                   u.city, u.country, u.last_login_at,
+                   r.name AS role_name, r.code AS role_code
+            FROM public.master_users u
+            LEFT JOIN public.master_roles r ON r.id = u.role_id
+            WHERE (u.id = %s::uuid OR u.auth_user_id = %s::uuid OR (%s <> '' AND LOWER(u.email) = %s))
+              AND u.deleted_at IS NULL
+            LIMIT 1;
+            """,
+            (resolved_uid, resolved_uid, plat_email, plat_email),
+        )
+        if linked_master and linked_master.get("status") != "active":
+            raise HTTPException(status_code=401, detail="Account inactive or not found")
+
+        is_owner = bool(identity.get("is_platform_owner")) or bool((linked_master or {}).get("is_company_owner"))
+        perms = await load_user_permissions(
+            (linked_master or {}).get("id") or resolved_uid,
+            (linked_master or {}).get("role_id"),
+            is_owner,
+        )
+        for p in (identity.get("permissions") or []):
+            if p:
+                perms.add(str(p))
+
+        user_payload = dict(linked_master) if linked_master else {
+            "id": resolved_uid,
+            "employee_code": None,
+            "email": plat_email,
+            "full_name": identity.get("full_name") or plat_email,
+            "phone": identity.get("phone"),
+            "avatar_url": None,
+            "department": identity.get("department"),
+            "designation": identity.get("designation"),
+            "role_id": None,
+            "status": "active",
+            "mfa_enabled": bool(identity.get("mfa_enabled")),
+            "role_name": "Platform Owner" if is_owner else "Platform Staff",
+            "role_code": "platform_owner" if is_owner else "platform_staff",
+        }
+        user_payload["is_company_owner"] = is_owner
+        user_payload["is_platform_owner"] = bool(identity.get("is_platform_owner"))
+        user_payload["platform_user_id"] = resolved_uid
+        user_payload["session_id"] = str(token_jti)
+        user_payload["permissions"] = sorted(perms)
+        return user_payload
 
     user = await exec_one(
         """
         SELECT u.id::text, u.employee_code, u.email, u.full_name, u.phone, u.avatar_url,
                u.department, u.designation, u.role_id::text, u.is_company_owner, u.status,
                u.mfa_enabled, u.bio, u.timezone, u.language, u.preferred_theme,
-               u.preferred_primary_color, u.city, u.country, u.last_login_at,
+               u.preferred_primary_color,
+               COALESCE(u.preferred_zoom_scale, 1.00)::float8 AS preferred_zoom_scale,
+               COALESCE(u.preferred_hide_horizontal_scrollbar, FALSE) AS preferred_hide_horizontal_scrollbar,
+               u.city, u.country, u.last_login_at,
                r.name AS role_name, r.code AS role_code
         FROM public.master_users u
         LEFT JOIN public.master_roles r ON r.id = u.role_id

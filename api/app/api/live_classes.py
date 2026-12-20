@@ -3,6 +3,7 @@ EduSHAMIIT – Enterprise Live Class & LiveKit Integration API
 Orchestrates Join & Conduct, Recordings, Attendance Tracking, LiveKit tokens,
 Egress recordings, stored procedure execution, and real-time WebSockets.
 """
+from app.utils.csv_safety import SafeCsvDictWriter, SafeCsvWriter
 import os
 import io
 import logging
@@ -2363,7 +2364,7 @@ async def export_attendance_csv(
     items = rows[0]["data"].get("items", []) if rows and rows[0].get("data") else []
 
     output = io.StringIO()
-    writer = csv.writer(output)
+    writer = SafeCsvWriter(output)
     writer.writerow(["Roll No", "Student Name", "Status", "Join Time", "Leave Time", "Duration", "Participation %", "Remarks"])
     for it in items:
         writer.writerow([

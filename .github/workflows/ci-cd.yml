@@ -127,13 +127,13 @@ jobs:
         working-directory: ui/shamiit_core
         run: |
           flutter pub get
-          flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings
+          flutter analyze --no-pub --no-fatal-infos
 
       - name: Analyze, test & build master_app Web release
         working-directory: ui/master_app
         run: |
           flutter pub get
-          flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings
+          flutter analyze --no-pub --no-fatal-infos
           flutter test --no-pub test/master_app_e2e_test.dart
           flutter build web --release --base-href=/ --no-tree-shake-icons
           test -s build/web/index.html
@@ -185,6 +185,7 @@ jobs:
         id: deploy
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_KNOWN_HOSTS: ${{ secrets.VPS_SSH_KNOWN_HOSTS }}
         run: bash scripts/ci_deploy_backend.sh
 
   cd-backend-deploy-retry:
@@ -218,6 +219,7 @@ jobs:
       - name: Deploy Backend Image & Verify Health (Fallback Runner)
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_KNOWN_HOSTS: ${{ secrets.VPS_SSH_KNOWN_HOSTS }}
           IS_FALLBACK: "1"
         run: bash scripts/ci_deploy_backend.sh
 
@@ -244,21 +246,21 @@ jobs:
       - name: Restore previous backend Docker image & compose config
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_KNOWN_HOSTS: ${{ secrets.VPS_SSH_KNOWN_HOSTS }}
         run: |
           set -e
           mkdir -p ~/.ssh
           VPS_IPV4=$(getent ahostsv4 "$VPS_HOST" 2>/dev/null | awk '{print $1; exit}')
           TARGET_HOST="${VPS_IPV4:-$VPS_HOST}"
-          if [ "$TARGET_HOST" = "187.127.158.6" ]; then
+          if [ -n "${VPS_SSH_KNOWN_HOSTS:-}" ]; then
+            printf "%s\n" "$VPS_SSH_KNOWN_HOSTS" >> ~/.ssh/known_hosts
+          elif [ "$TARGET_HOST" = "187.127.158.6" ]; then
             echo "187.127.158.6 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA9JXaqglmqtpCrsKSePZ53+kqP9shNoramlFVsUd8JL" >> ~/.ssh/known_hosts
           else
-            for attempt in 1 2 3 4 5; do
-              ssh-keyscan -4 -T 10 -t ed25519 -H "$TARGET_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
-              if [ -s ~/.ssh/known_hosts ]; then break; fi
-              sleep 4
-            done
+            echo "::error::Unpinned VPS host $TARGET_HOST — configure VPS_SSH_KNOWN_HOSTS secret."
+            exit 1
           fi
-          test -s ~/.ssh/known_hosts || { echo "ssh-keyscan failed to obtain host key"; exit 1; }
+          test -s ~/.ssh/known_hosts || { echo "Missing pinned SSH host key"; exit 1; }
           MANUAL_RB="${{ github.event_name == 'workflow_dispatch' && (inputs.action == 'rollback-backend' || inputs.action == 'rollback-both') }}"
           ssh -4 -o BatchMode=yes -o ConnectTimeout=30 -o StrictHostKeyChecking=yes -o ServerAliveInterval=15 "root@$TARGET_HOST" "export MANUAL_RB=${MANUAL_RB}; "'
             set -e
@@ -323,6 +325,7 @@ jobs:
         id: deploy_ui
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_KNOWN_HOSTS: ${{ secrets.VPS_SSH_KNOWN_HOSTS }}
         run: bash scripts/ci_deploy_ui.sh
 
   cd-ui-deploy-retry:
@@ -353,6 +356,7 @@ jobs:
       - name: Stream Web Dist & Verify Live UI + Nginx Gateway (Fallback Runner)
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_KNOWN_HOSTS: ${{ secrets.VPS_SSH_KNOWN_HOSTS }}
           IS_FALLBACK: "1"
         run: bash scripts/ci_deploy_ui.sh
 
@@ -379,21 +383,21 @@ jobs:
       - name: Restore previous Web release atomically
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_SSH_KNOWN_HOSTS: ${{ secrets.VPS_SSH_KNOWN_HOSTS }}
         run: |
           set -e
           mkdir -p ~/.ssh
           VPS_IPV4=$(getent ahostsv4 "$VPS_HOST" 2>/dev/null | awk '{print $1; exit}')
           TARGET_HOST="${VPS_IPV4:-$VPS_HOST}"
-          if [ "$TARGET_HOST" = "187.127.158.6" ]; then
+          if [ -n "${VPS_SSH_KNOWN_HOSTS:-}" ]; then
+            printf "%s\n" "$VPS_SSH_KNOWN_HOSTS" >> ~/.ssh/known_hosts
+          elif [ "$TARGET_HOST" = "187.127.158.6" ]; then
             echo "187.127.158.6 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA9JXaqglmqtpCrsKSePZ53+kqP9shNoramlFVsUd8JL" >> ~/.ssh/known_hosts
           else
-            for attempt in 1 2 3 4 5; do
-              ssh-keyscan -4 -T 10 -t ed25519 -H "$TARGET_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
-              if [ -s ~/.ssh/known_hosts ]; then break; fi
-              sleep 4
-            done
+            echo "::error::Unpinned VPS host $TARGET_HOST — configure VPS_SSH_KNOWN_HOSTS secret."
+            exit 1
           fi
-          test -s ~/.ssh/known_hosts || { echo "ssh-keyscan failed to obtain host key"; exit 1; }
+          test -s ~/.ssh/known_hosts || { echo "Missing pinned SSH host key"; exit 1; }
           MANUAL_RB="${{ github.event_name == 'workflow_dispatch' && (inputs.action == 'rollback-ui' || inputs.action == 'rollback-both') }}"
           RB_OK=0
           for attempt in 1 2 3 4; do
@@ -515,7 +519,7 @@ jobs:
               "$ANDROID_KEYSTORE_PASSWORD" "$ANDROID_KEY_PASSWORD" "$ANDROID_KEY_ALIAS" > ui/master_app/android/key.properties
             echo "Configured custom release keystore for SHAMIIT Master."
           else
-            echo "Using Gradle default signing config (ANDROID_KEYSTORE_BASE64 not set)."
+            echo "::warning::ANDROID_KEYSTORE_BASE64 is not configured — APK uses Gradle default signing config (not Play Store release-signed)."
           fi
 
       - name: Build SHAMIIT Master Release APK

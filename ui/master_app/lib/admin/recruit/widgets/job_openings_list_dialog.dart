@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:shamiit_core/widgets/platform_widgets.dart';
 import 'package:flutter/services.dart';
 import 'package:shamiit_core/services/api_service.dart';
 import 'package:shamiit_core/theme/responsive_dialog_padding.dart';
@@ -157,11 +158,7 @@ class _JobOpeningsListDialogState extends State<JobOpeningsListDialog> {
             _jobs[idx]['is_public'] = originalIsPublic;
           }
         });
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text('Failed to update visibility: $e'),
-              backgroundColor: Colors.red),
-        );
+        showPlatformToast(context, 'Failed to update visibility: $e', isError: true);
       }
     }
   }

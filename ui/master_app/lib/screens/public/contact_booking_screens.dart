@@ -56,9 +56,7 @@ class _ContactScreenState extends ConsumerState<ContactScreen> {
   Future<void> _copyText(String label, String value) async {
     await Clipboard.setData(ClipboardData(text: value));
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('$label copied: $value')),
-    );
+    showPlatformToast(context, '$label copied: $value');
   }
 
   Future<void> _submit() async {
@@ -102,17 +100,19 @@ class _ContactScreenState extends ConsumerState<ContactScreen> {
     final data = ref.watch(publicWebsiteProvider);
     final page = data.page('contact');
     final g = data.globalSettings;
+    final f = data.footerSettings;
     final w = MediaQuery.sizeOf(context).width;
     final isWide = w >= 1020;
 
-    final email = '${g['email'] ?? 'info@shamiit.com'}';
-    final phone = '${g['phone'] ?? '+91 120 424 7678'}';
-    final location = '${g['location'] ?? 'Greater Noida, Uttar Pradesh, India'}';
-    final legalName = '${g['legal_name'] ?? 'Shami Innovation and Technologies LLP'}';
+    final email = '${f['email'] ?? g['email'] ?? 'info@shamiit.com'}';
+    final phone = '${f['phone'] ?? g['phone_display'] ?? g['phone'] ?? '+91 95484 50539'}';
+    final location = '${f['location'] ?? g['location_full'] ?? g['location'] ?? 'Greater Noida, Uttar Pradesh, India'}';
+    final legalName = '${f['legal_name'] ?? g['legal_name'] ?? 'Shami Innovation and Technologies LLP'}';
     final llpin = '${g['llpin'] ?? 'ABZ-3395'}';
 
     return ShamiitPublicScaffold(
       activeNav: 'contact',
+      pageKey: 'contact',
       showCtaBanner: true,
       bannerTitle: 'Looking for structured project ',
       bannerHighlight: 'scoping?',
@@ -800,12 +800,14 @@ class _BookMeetingScreenState extends ConsumerState<BookMeetingScreen> {
   @override
   Widget build(BuildContext context) {
     final data = ref.watch(publicWebsiteProvider);
-    final page = data.page('book-a-meeting');
+    final rawBookPage = data.page('book-meeting');
+    final page = rawBookPage.isNotEmpty ? rawBookPage : data.page('book-a-meeting');
     final w = MediaQuery.sizeOf(context).width;
     final isWide = w >= 1060;
 
     return ShamiitPublicScaffold(
       activeNav: 'contact',
+      pageKey: 'book-meeting',
       showCtaBanner: false,
       child: Column(
         children: [
@@ -870,7 +872,7 @@ class _BookMeetingScreenState extends ConsumerState<BookMeetingScreen> {
     const items = [
       (Icons.track_changes_rounded, 'Requirement Discussion', 'Share your goals, workflows and pain points.'),
       (Icons.lightbulb_outline_rounded, 'Expert Consultation', 'Get realistic architectural and product insights.'),
-      (Icons.layers_outlined, 'Solution Planning', 'Evaluate Flutter, FastAPI, AI & cloud options.'),
+      (Icons.layers_outlined, 'Solution Planning', 'Evaluate web, mobile, AI & cloud options.'),
       (Icons.rocket_launch_outlined, 'Project Roadmap', 'Align on realistic phases and execution steps.'),
     ];
     return Column(

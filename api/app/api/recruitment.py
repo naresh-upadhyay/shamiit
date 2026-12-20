@@ -4,6 +4,7 @@ End-to-End Production-Ready REST API handling Job Openings, Candidate Pipeline,
 Stage Progression, Stage Details Workspace, Upcoming Interviews, Multi-Interviewer Feedback,
 Assessments, Offer Generation, Atomic Vacancy-Checked Hiring, and Comprehensive Analytics.
 """
+from app.utils.csv_safety import SafeCsvDictWriter, SafeCsvWriter
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status, UploadFile, File
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
@@ -3270,7 +3271,7 @@ async def export_jobs_csv(
         (institute_id,)
     )
     output = io.StringIO()
-    writer = csv.DictWriter(output, fieldnames=["job_code", "job_title", "department", "employment_type", "vacancies", "filled_vacancies", "publishing_status", "job_posting_date"])
+    writer = SafeCsvDictWriter(output, fieldnames=["job_code", "job_title", "department", "employment_type", "vacancies", "filled_vacancies", "publishing_status", "job_posting_date"])
     writer.writeheader()
     for j in jobs:
         writer.writerow(_serialize_datetime(j))
@@ -3302,7 +3303,7 @@ async def export_candidates_csv(
         (institute_id,)
     )
     output = io.StringIO()
-    writer = csv.DictWriter(output, fieldnames=["candidate_code", "full_name", "email", "phone", "qualification", "experience_years", "source", "current_stage", "job_title"])
+    writer = SafeCsvDictWriter(output, fieldnames=["candidate_code", "full_name", "email", "phone", "qualification", "experience_years", "source", "current_stage", "job_title"])
     writer.writeheader()
     for c in candidates:
         writer.writerow(_serialize_datetime(c))
@@ -3333,7 +3334,7 @@ async def export_recruitment_generic_csv(
         (institute_id,),
     ) if et == "interviews" else []
     output = io.StringIO()
-    writer = csv.writer(output)
+    writer = SafeCsvWriter(output)
     writer.writerow(["ID", "Type", "Status", "Notes", "Created At"])
     for r in rows or []:
         sr = _serialize_datetime(r)

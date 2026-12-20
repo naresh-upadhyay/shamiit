@@ -1,5 +1,6 @@
 import 'package:shamiit_core/widgets/dropdowns/dropdowns.dart';
-import 'package:shamiit_core/widgets/pagination/app_pagination_bar.dart';
+import 'package:shamiit_core/widgets/common_grid.dart';
+import 'package:shamiit_core/widgets/platform_widgets.dart';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:shamiit_core/services/api_service.dart';
@@ -32,7 +33,6 @@ class _HROnboardingScreenState extends State<HROnboardingScreen> {
 
   bool _isLoadingDashboard = true;
   bool _isLoadingRecords = true;
-  String? _errorMessage;
 
   // Dashboard Data
   Map<String, dynamic> _metrics = {
@@ -149,7 +149,6 @@ class _HROnboardingScreenState extends State<HROnboardingScreen> {
     if (!mounted) return;
     setState(() {
       _isLoadingRecords = true;
-      _errorMessage = null;
     });
 
     final query = <String, dynamic>{
@@ -185,17 +184,21 @@ class _HROnboardingScreenState extends State<HROnboardingScreen> {
         });
       } else {
         if (!mounted) return;
-        setState(() {
-          _errorMessage = res['detail'] ?? 'Failed to load records.';
-          _isLoadingRecords = false;
-        });
+        setState(() => _isLoadingRecords = false);
+        showPlatformToast(
+          context,
+          (res['detail'] ?? 'Failed to load records.').toString(),
+          isError: true,
+        );
       }
     } catch (e) {
       if (!mounted) return;
-      setState(() {
-        _errorMessage = e.toString().replaceAll('ApiException: ', '');
-        _isLoadingRecords = false;
-      });
+      setState(() => _isLoadingRecords = false);
+      showPlatformToast(
+        context,
+        e.toString().replaceAll('ApiException: ', ''),
+        isError: true,
+      );
     }
   }
 
@@ -1861,511 +1864,299 @@ class _HROnboardingScreenState extends State<HROnboardingScreen> {
           ),
           const SizedBox(height: 14),
 
-          // Table Content
-          if (_isLoadingRecords && _records.isNotEmpty)
-            const LinearProgressIndicator(
-              minHeight: 2.5,
-              backgroundColor: Colors.transparent,
-            ),
-          _isLoadingRecords && _records.isEmpty
-              ? const Padding(
-                  padding: EdgeInsets.all(40),
-                  child: Center(child: CircularProgressIndicator()),
-                )
-              : _records.isEmpty
-                  ? Container(
-                      padding: const EdgeInsets.all(40),
-                      alignment: Alignment.center,
-                      child: Column(
-                        children: [
-                          const Icon(Icons.inbox_outlined,
-                              size: 40, color: Color(0xFF94A3B8)),
-                          const SizedBox(height: 8),
-                          Text(
-                            _errorMessage ??
-                                'No matching onboarding records found.',
-                            style: TextStyle(
-                              fontSize: 13,
-                              color: _errorMessage != null
-                                  ? const Color(0xFFEF4444)
-                                  : const Color(0xFF64748B),
-                            ),
-                          ),
-                        ],
+          // Table Content (CommonGrid)
+          CommonGrid<dynamic>(
+            title: 'Onboarding Pipeline',
+            items: _records,
+            loading: _isLoadingRecords,
+            disableVerticalScroll: true,
+            searchHint: 'Search candidates...',
+            totalItemsOverride: (_pagination['total_records'] as num?)?.toInt() ?? _records.length,
+            currentPageOverride: (((_pagination['page'] as num?)?.toInt() ?? 1) - 1).clamp(0, 999999),
+            pageSizeOverride: _pageSize,
+            initialSortColumnIndex: _sortColumnIndex,
+            initialSortAscending: _sortAsc,
+            onSortChanged: (idx, sortKey, asc) {
+              if (sortKey == null || sortKey.isEmpty) return;
+              setState(() {
+                _sortColumnIndex = idx;
+                _sortBy = sortKey;
+                _sortAsc = asc;
+              });
+              _fetchRecords(page: 1);
+            },
+            onPageChanged: (p0) => _fetchRecords(page: p0 + 1),
+            onPageSizeChanged: (val) {
+              if (val != _pageSize) {
+                setState(() => _pageSize = val);
+                _fetchRecords(page: 1);
+              }
+            },
+            onRowTap: (r) => _openDetailDrawer(r['id'].toString()),
+            columns: [
+              CommonGridColumn<dynamic>(
+                label: 'Employee ID',
+                width: 105,
+                sortKey: 'onboarding_code',
+                cellBuilder: (r) => Text(
+                  r['onboarding_code'] ?? 'EMP',
+                  style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 12,
+                      color: Theme.of(context).colorScheme.primary),
+                  overflow: TextOverflow.ellipsis,
+                  maxLines: 1,
+                ),
+              ),
+              CommonGridColumn<dynamic>(
+                label: 'Name',
+                width: 185,
+                sortKey: 'candidate_name',
+                cellBuilder: (r) => Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    CircleAvatar(
+                      radius: 14,
+                      backgroundColor: Theme.of(context)
+                          .colorScheme
+                          .primary
+                          .withValues(alpha: 0.15),
+                      child: Text(
+                        r['candidate_name'] != null &&
+                                r['candidate_name'].toString().isNotEmpty
+                            ? r['candidate_name'][0].toUpperCase()
+                            : 'E',
+                        style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                            color: Theme.of(context).colorScheme.primary),
                       ),
-                    )
-                  : SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(minWidth: 1040),
-                        child: DataTable(
-                          columnSpacing: 18,
-                          horizontalMargin: 12,
-                          headingRowHeight: 44,
-                          dataRowMinHeight: 52,
-                          dataRowMaxHeight: 56,
-                          sortColumnIndex: _sortColumnIndex,
-                          sortAscending: _sortAsc,
-                          columns: [
-                            DataColumn(
-                              label: const SizedBox(
-                                  width: 85,
-                                  child: Text('Employee ID',
-                                      style: TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 12))),
-                              onSort: (idx, asc) {
-                                setState(() {
-                                  _sortColumnIndex = idx;
-                                  _sortBy = 'onboarding_code';
-                                  _sortAsc = asc;
-                                });
-                                _fetchRecords(page: 1);
-                              },
-                            ),
-                            DataColumn(
-                              label: const SizedBox(
-                                  width: 150,
-                                  child: Text('Name',
-                                      style: TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 12))),
-                              onSort: (idx, asc) {
-                                setState(() {
-                                  _sortColumnIndex = idx;
-                                  _sortBy = 'candidate_name';
-                                  _sortAsc = asc;
-                                });
-                                _fetchRecords(page: 1);
-                              },
-                            ),
-                            DataColumn(
-                              label: const SizedBox(
-                                  width: 110,
-                                  child: Text('Department',
-                                      style: TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 12))),
-                              onSort: (idx, asc) {
-                                setState(() {
-                                  _sortColumnIndex = idx;
-                                  _sortBy = 'department';
-                                  _sortAsc = asc;
-                                });
-                                _fetchRecords(page: 1);
-                              },
-                            ),
-                            DataColumn(
-                              label: const SizedBox(
-                                  width: 150,
-                                  child: Text('Designation',
-                                      style: TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 12))),
-                              onSort: (idx, asc) {
-                                setState(() {
-                                  _sortColumnIndex = idx;
-                                  _sortBy = 'designation';
-                                  _sortAsc = asc;
-                                });
-                                _fetchRecords(page: 1);
-                              },
-                            ),
-                            DataColumn(
-                              label: const SizedBox(
-                                  width: 150,
-                                  child: Text('Stage',
-                                      style: TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 12))),
-                              onSort: (idx, asc) {
-                                setState(() {
-                                  _sortColumnIndex = idx;
-                                  _sortBy = 'stage';
-                                  _sortAsc = asc;
-                                });
-                                _fetchRecords(page: 1);
-                              },
-                            ),
-                            DataColumn(
-                              label: const SizedBox(
-                                  width: 100,
-                                  child: Text('Joining Date',
-                                      style: TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 12))),
-                              onSort: (idx, asc) {
-                                setState(() {
-                                  _sortColumnIndex = idx;
-                                  _sortBy = 'joining_date';
-                                  _sortAsc = asc;
-                                });
-                                _fetchRecords(page: 1);
-                              },
-                            ),
-                            DataColumn(
-                              label: const SizedBox(
-                                  width: 100,
-                                  child: Text('Status',
-                                      style: TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 12))),
-                              onSort: (idx, asc) {
-                                setState(() {
-                                  _sortColumnIndex = idx;
-                                  _sortBy = 'status';
-                                  _sortAsc = asc;
-                                });
-                                _fetchRecords(page: 1);
-                              },
-                            ),
-                            const DataColumn(
-                                label: SizedBox(
-                                    width: 80,
-                                    child: Text('Actions',
-                                        style: TextStyle(
-                                            fontWeight: FontWeight.bold,
-                                            fontSize: 12)))),
-                          ],
-                          rows: _records.map((r) {
-                            final status = r['status'] ?? 'Pending';
-                            final isCompleted = status == 'Completed';
-                            final isInProgress = status == 'In Progress';
-
-                            Color badgeBg;
-                            Color badgeFg;
-                            if (isCompleted) {
-                              badgeBg = const Color(0xFF10B981)
-                                  .withValues(alpha: 0.1);
-                              badgeFg = const Color(0xFF10B981);
-                            } else if (isInProgress) {
-                              badgeBg = const Color(0xFF3B82F6)
-                                  .withValues(alpha: 0.1);
-                              badgeFg = const Color(0xFF3B82F6);
-                            } else {
-                              badgeBg = const Color(0xFFF59E0B)
-                                  .withValues(alpha: 0.1);
-                              badgeFg = const Color(0xFFF59E0B);
-                            }
-
-                            final stageName = r['stage'] ?? 'Offer Accepted';
-                            final stageColor = _getStageColor(stageName);
-
-                            return DataRow(
-                              cells: [
-                                // Employee ID
-                                DataCell(
-                                  SizedBox(
-                                    width: 85,
-                                    child: Text(
-                                      r['onboarding_code'] ?? 'EMP',
-                                      style: TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 12,
-                                          color: Theme.of(context)
-                                              .colorScheme
-                                              .primary),
-                                      overflow: TextOverflow.ellipsis,
-                                      maxLines: 1,
-                                    ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        r['candidate_name'] ?? 'New Hire',
+                        style: const TextStyle(
+                            fontSize: 12, fontWeight: FontWeight.w600),
+                        overflow: TextOverflow.ellipsis,
+                        maxLines: 1,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              CommonGridColumn<dynamic>(
+                label: 'Department',
+                width: 125,
+                sortKey: 'department',
+                cellBuilder: (r) => Text(
+                  r['department'] ?? 'Academics',
+                  style: const TextStyle(fontSize: 12),
+                  overflow: TextOverflow.ellipsis,
+                  maxLines: 1,
+                ),
+              ),
+              CommonGridColumn<dynamic>(
+                label: 'Designation',
+                width: 155,
+                sortKey: 'designation',
+                cellBuilder: (r) => Text(
+                  r['designation'] ?? 'Teacher',
+                  style: const TextStyle(fontSize: 12),
+                  overflow: TextOverflow.ellipsis,
+                  maxLines: 1,
+                ),
+              ),
+              CommonGridColumn<dynamic>(
+                label: 'Stage',
+                width: 165,
+                sortKey: 'stage',
+                cellBuilder: (r) {
+                  final stageName = r['stage'] ?? 'Offer Accepted';
+                  final stageColor = _getStageColor(stageName);
+                  return Align(
+                    alignment: Alignment.centerLeft,
+                    child: InkWell(
+                      onTap: () => _openStageTransitionDialog(r),
+                      borderRadius: BorderRadius.circular(6),
+                      child: Tooltip(
+                        message: 'Click to advance or change stage',
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: stageColor.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(
+                                color: stageColor.withValues(alpha: 0.4)),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  stageName,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                    color: stageColor,
                                   ),
+                                  overflow: TextOverflow.ellipsis,
+                                  maxLines: 1,
                                 ),
-                                // Name
-                                DataCell(
-                                  SizedBox(
-                                    width: 150,
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        CircleAvatar(
-                                          radius: 14,
-                                          backgroundColor: Theme.of(context)
-                                              .colorScheme
-                                              .primary
-                                              .withValues(alpha: 0.15),
-                                          child: Text(
-                                            r['candidate_name'] != null &&
-                                                    r['candidate_name']
-                                                        .toString()
-                                                        .isNotEmpty
-                                                ? r['candidate_name'][0]
-                                                    .toUpperCase()
-                                                : 'E',
-                                            style: TextStyle(
-                                                fontSize: 11,
-                                                fontWeight: FontWeight.bold,
-                                                color: Theme.of(context)
-                                                    .colorScheme
-                                                    .primary),
-                                          ),
-                                        ),
-                                        const SizedBox(width: 8),
-                                        Expanded(
-                                          child: Text(
-                                            r['candidate_name'] ?? 'New Hire',
-                                            style: const TextStyle(
-                                                fontSize: 12,
-                                                fontWeight: FontWeight.w600),
-                                            overflow: TextOverflow.ellipsis,
-                                            maxLines: 1,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                                // Department
-                                DataCell(
-                                  SizedBox(
-                                    width: 110,
-                                    child: Text(
-                                      r['department'] ?? 'Academics',
-                                      style: const TextStyle(fontSize: 12),
-                                      overflow: TextOverflow.ellipsis,
-                                      maxLines: 1,
-                                    ),
-                                  ),
-                                ),
-                                // Designation
-                                DataCell(
-                                  SizedBox(
-                                    width: 150,
-                                    child: Text(
-                                      r['designation'] ?? 'Teacher',
-                                      style: const TextStyle(fontSize: 12),
-                                      overflow: TextOverflow.ellipsis,
-                                      maxLines: 1,
-                                    ),
-                                  ),
-                                ),
-                                // Stage
-                                DataCell(
-                                  SizedBox(
-                                    width: 150,
-                                    child: Align(
-                                      alignment: Alignment.centerLeft,
-                                      child: InkWell(
-                                        onTap: () =>
-                                            _openStageTransitionDialog(r),
-                                        borderRadius: BorderRadius.circular(6),
-                                        child: Tooltip(
-                                          message:
-                                              'Click to advance or change stage',
-                                          child: Container(
-                                            padding: const EdgeInsets.symmetric(
-                                                horizontal: 8, vertical: 4),
-                                            decoration: BoxDecoration(
-                                              color: stageColor.withValues(
-                                                  alpha: 0.12),
-                                              borderRadius:
-                                                  BorderRadius.circular(6),
-                                              border: Border.all(
-                                                  color: stageColor.withValues(
-                                                      alpha: 0.4)),
-                                            ),
-                                            child: Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                Flexible(
-                                                  child: Text(
-                                                    stageName,
-                                                    style: TextStyle(
-                                                      fontSize: 11,
-                                                      fontWeight:
-                                                          FontWeight.bold,
-                                                      color: stageColor,
-                                                    ),
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
-                                                    maxLines: 1,
-                                                  ),
-                                                ),
-                                                const SizedBox(width: 4),
-                                                Icon(Icons.edit_outlined,
-                                                    size: 12,
-                                                    color: stageColor),
-                                              ],
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                // Joining Date
-                                DataCell(
-                                  SizedBox(
-                                    width: 100,
-                                    child: Text(
-                                      r['joining_date'] != null
-                                          ? DateFormatter.formatDate(
-                                              r['joining_date'],
-                                              fallback: 'N/A')
-                                          : 'N/A',
-                                      style: const TextStyle(fontSize: 12),
-                                      maxLines: 1,
-                                    ),
-                                  ),
-                                ),
-                                // Status
-                                DataCell(
-                                  SizedBox(
-                                    width: 100,
-                                    child: Align(
-                                      alignment: Alignment.centerLeft,
-                                      child: Container(
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 8, vertical: 4),
-                                        decoration: BoxDecoration(
-                                            color: badgeBg,
-                                            borderRadius:
-                                                BorderRadius.circular(6)),
-                                        child: Text(
-                                          status,
-                                          style: TextStyle(
-                                              fontSize: 11,
-                                              fontWeight: FontWeight.bold,
-                                              color: badgeFg),
-                                          maxLines: 1,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                // Actions
-                                DataCell(
-                                  SizedBox(
-                                    width: 80,
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        IconButton(
-                                          icon: const Icon(
-                                              Icons.visibility_outlined,
-                                              size: 18),
-                                          tooltip: 'View 360 Detail',
-                                          padding: EdgeInsets.zero,
-                                          constraints: const BoxConstraints(
-                                              minWidth: 32, minHeight: 32),
-                                          onPressed: () => _openDetailDrawer(
-                                              r['id'].toString()),
-                                        ),
-                                        PopupMenuButton<String>(
-                                          padding: EdgeInsets.zero,
-                                          constraints: const BoxConstraints(minWidth: 168, maxWidth: 280),
-                  style: IconButton.styleFrom(minimumSize: const Size(32, 32), fixedSize: const Size(32, 32), tapTargetSize: MaterialTapTargetSize.shrinkWrap),
-                                          icon: const Icon(
-                                              Icons.more_vert_rounded,
-                                              size: 18),
-                                          onSelected: (action) async {
-                                            if (action == 'stage') {
-                                              _openStageTransitionDialog(r);
-                                            } else if (action == 'complete') {
-                                              await _api.post(
-                                                  '/onboarding/records/${r['id']}/complete',
-                                                  {
-                                                    'override_blockers': true,
-                                                    'override_reason':
-                                                        'Quick completed'
-                                                  });
-                                              _loadAllData();
-                                            } else if (action == 'reminder') {
-                                              _sendReminderWithFeedback(
-                                                r['id'].toString(),
-                                                r['candidate_name']
-                                                        ?.toString() ??
-                                                    'candidate',
-                                                r['candidate_email']
-                                                    ?.toString(),
-                                              );
-                                            }
-                                          },
-                                          itemBuilder: (ctx) => [
-                                            PopupMenuItem(
-                                              value: 'stage',
-                                              child: Row(
-                                                children: [
-                                                  Icon(
-                                                      Icons
-                                                          .published_with_changes_rounded,
-                                                      size: 16,
-                                                      color: Theme.of(context)
-                                                          .colorScheme
-                                                          .primary),
-                                                  const SizedBox(width: 8),
-                                                  const Text(
-                                                      'Advance / Change Stage'),
-                                                ],
-                                              ),
-                                            ),
-                                            const PopupMenuItem(
-                                              value: 'reminder',
-                                              child: Row(
-                                                children: [
-                                                  Icon(
-                                                      Icons
-                                                          .notifications_active_outlined,
-                                                      size: 16,
-                                                      color: Color(0xFFF59E0B)),
-                                                  SizedBox(width: 8),
-                                                  Text('Send Reminder'),
-                                                ],
-                                              ),
-                                            ),
-                                            const PopupMenuItem(
-                                              value: 'complete',
-                                              child: Row(
-                                                children: [
-                                                  Icon(
-                                                      Icons
-                                                          .check_circle_outline,
-                                                      size: 16,
-                                                      color: Color(0xFF10B981)),
-                                                  SizedBox(width: 8),
-                                                  Text('Complete Onboarding'),
-                                                ],
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            );
-                          }).toList(),
+                              ),
+                              const SizedBox(width: 4),
+                              Icon(Icons.edit_outlined,
+                                  size: 12, color: stageColor),
+                            ],
+                          ),
                         ),
                       ),
                     ),
-          const SizedBox(height: 16),
-
-          // Pagination Footer
-          _buildPaginationFooter(isDark),
+                  );
+                },
+              ),
+              CommonGridColumn<dynamic>(
+                label: 'Joining Date',
+                width: 115,
+                sortKey: 'joining_date',
+                cellBuilder: (r) => Text(
+                  r['joining_date'] != null
+                      ? DateFormatter.formatDate(r['joining_date'],
+                          fallback: 'N/A')
+                      : 'N/A',
+                  style: const TextStyle(fontSize: 12),
+                  maxLines: 1,
+                ),
+              ),
+              CommonGridColumn<dynamic>(
+                label: 'Status',
+                width: 110,
+                sortKey: 'status',
+                cellBuilder: (r) {
+                  final status = r['status'] ?? 'Pending';
+                  final isCompleted = status == 'Completed';
+                  final isInProgress = status == 'In Progress';
+                  final badgeBg = isCompleted
+                      ? const Color(0xFF10B981).withValues(alpha: 0.1)
+                      : (isInProgress
+                          ? const Color(0xFF3B82F6).withValues(alpha: 0.1)
+                          : const Color(0xFFF59E0B).withValues(alpha: 0.1));
+                  final badgeFg = isCompleted
+                      ? const Color(0xFF10B981)
+                      : (isInProgress
+                          ? const Color(0xFF3B82F6)
+                          : const Color(0xFFF59E0B));
+                  return Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                        color: badgeBg, borderRadius: BorderRadius.circular(6)),
+                    child: Text(
+                      status,
+                      style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          color: badgeFg),
+                      maxLines: 1,
+                    ),
+                  );
+                },
+              ),
+              CommonGridColumn<dynamic>(
+                label: 'Actions',
+                width: 90,
+                cellBuilder: (r) => Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      icon: const Icon(Icons.visibility_outlined, size: 18),
+                      tooltip: 'View 360 Detail',
+                      padding: EdgeInsets.zero,
+                      constraints:
+                          const BoxConstraints(minWidth: 32, minHeight: 32),
+                      onPressed: () => _openDetailDrawer(r['id'].toString()),
+                    ),
+                    PopupMenuButton<String>(
+                      padding: EdgeInsets.zero,
+                      constraints:
+                          const BoxConstraints(minWidth: 168, maxWidth: 280),
+                      style: IconButton.styleFrom(
+                          minimumSize: const Size(32, 32),
+                          fixedSize: const Size(32, 32),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                      icon: const Icon(Icons.more_vert_rounded, size: 18),
+                      onSelected: (action) async {
+                        if (action == 'stage') {
+                          _openStageTransitionDialog(r);
+                        } else if (action == 'complete') {
+                          await _api.post(
+                              '/onboarding/records/${r['id']}/complete', {
+                            'override_blockers': true,
+                            'override_reason': 'Quick completed'
+                          });
+                          _loadAllData();
+                        } else if (action == 'reminder') {
+                          _sendReminderWithFeedback(
+                            r['id'].toString(),
+                            r['candidate_name']?.toString() ?? 'candidate',
+                            r['candidate_email']?.toString(),
+                          );
+                        }
+                      },
+                      itemBuilder: (ctx) => [
+                        PopupMenuItem(
+                          value: 'stage',
+                          child: Row(
+                            children: [
+                              Icon(Icons.published_with_changes_rounded,
+                                  size: 16,
+                                  color: Theme.of(context).colorScheme.primary),
+                              const SizedBox(width: 8),
+                              const Text('Advance / Change Stage'),
+                            ],
+                          ),
+                        ),
+                        const PopupMenuItem(
+                          value: 'reminder',
+                          child: Row(
+                            children: [
+                              Icon(Icons.notifications_active_outlined,
+                                  size: 16, color: Color(0xFFF59E0B)),
+                              SizedBox(width: 8),
+                              Text('Send Reminder'),
+                            ],
+                          ),
+                        ),
+                        const PopupMenuItem(
+                          value: 'complete',
+                          child: Row(
+                            children: [
+                              Icon(Icons.check_circle_outline,
+                                  size: 16, color: Color(0xFF10B981)),
+                              SizedBox(width: 8),
+                              Text('Complete Onboarding'),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            mobileCardBuilder: (ctx, r) => ListTile(
+              onTap: () => _openDetailDrawer(r['id'].toString()),
+              title: Text('${r['candidate_name'] ?? 'New Hire'} (${r['onboarding_code'] ?? 'EMP'})',
+                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+              subtitle: Text('${r['department'] ?? ''} • ${r['stage'] ?? ''}',
+                  maxLines: 2, overflow: TextOverflow.ellipsis),
+              trailing: Text('${r['status'] ?? 'Pending'}',
+                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 11.5)),
+            ),
+          ),
         ],
       ),
-    );
-  }
-
-  Widget _buildPaginationFooter(bool isDark) {
-    final currentPage = (_pagination['page'] as num?)?.toInt() ?? 1;
-    final totalRecords = (_pagination['total_records'] as num?)?.toInt() ?? 0;
-
-    return AppPaginationBar(
-      currentPage: currentPage,
-      totalItems: totalRecords,
-      pageSize: _pageSize,
-      pageSizes: const [10, 25, 50, 100],
-      itemLabel: 'new joiners',
-      showContainer: false,
-      padding: EdgeInsets.zero,
-      onPageChanged: (page) => _fetchRecords(page: page),
-      onPageSizeChanged: (val) {
-        if (val != _pageSize) {
-          setState(() => _pageSize = val);
-          _fetchRecords(page: 1);
-        }
-      },
     );
   }
 

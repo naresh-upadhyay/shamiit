@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shamiit_core/shamiit_core.dart';
+import 'global_search_palette.dart';
 import 'platform_providers.dart';
 
 
@@ -52,6 +53,7 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
   final TextEditingController _searchCtrl = TextEditingController();
   final FocusNode _searchFocus = FocusNode();
   bool _collapsed = false;
+  bool _globalSearchOpen = false;
   String _search = '';
   final Set<String> _expandedGroups = {};
   final Set<String> _manuallyCollapsedGroups = {};
@@ -399,14 +401,18 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
       icon: Icons.web_rounded,
       section: 'INFRASTRUCTURE & GOVERNANCE',
       permission: 'platform.configuration.read',
-      keywords: 'website cms pages seo redirects products bookings enquiries careers jobs',
+      keywords: 'website cms pages footer header store seo redirects products bookings enquiries careers jobs',
       children: [
-        _PlatformSubNavItem(label: 'All 10 Pages & SEO', route: '/platform/website?tab=0'),
-        _PlatformSubNavItem(label: 'Products Catalog', route: '/platform/website?tab=1'),
-        _PlatformSubNavItem(label: 'Meeting Bookings', route: '/platform/website?tab=3'),
-        _PlatformSubNavItem(label: 'Project Enquiries', route: '/platform/website?tab=4'),
-        _PlatformSubNavItem(label: 'Careers Control', route: '/platform/website?tab=5'),
-        _PlatformSubNavItem(label: '301 Redirects', route: '/platform/website?tab=6'),
+        _PlatformSubNavItem(label: 'Header & Footer', route: '/platform/website?tab=0'),
+        _PlatformSubNavItem(label: 'Pages & Sections', route: '/platform/website?tab=1'),
+        _PlatformSubNavItem(label: 'Products & External', route: '/platform/website?tab=2'),
+        _PlatformSubNavItem(label: 'Store SKUs & Orders', route: '/platform/website?tab=3'),
+        _PlatformSubNavItem(label: 'Services & Sectors', route: '/platform/website?tab=4'),
+        _PlatformSubNavItem(label: 'Blogs, Legal & FAQs', route: '/platform/website?tab=5'),
+        _PlatformSubNavItem(label: 'Meeting Bookings', route: '/platform/website?tab=6'),
+        _PlatformSubNavItem(label: 'Project Enquiries', route: '/platform/website?tab=7'),
+        _PlatformSubNavItem(label: 'Careers Control', route: '/platform/website?tab=8'),
+        _PlatformSubNavItem(label: '301 Redirects', route: '/platform/website?tab=9'),
       ],
     ),
     _PlatformNavItem(
@@ -677,6 +683,40 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
     context.go(route);
   }
 
+  void _navigateFromGlobalSearch(String route) {
+    final parsed = Uri.tryParse(route);
+    if (parsed != null && parsed.queryParameters['tab'] != null) {
+      final tIdx = int.tryParse(parsed.queryParameters['tab']!) ?? 0;
+      syncAdminTabUrl(parsed.path, tIdx);
+    }
+    for (final it in _items) {
+      if (it.route == route ||
+          (parsed != null && it.route.split('?').first == parsed.path) ||
+          it.children.any((c) => c.route == route)) {
+        _manuallyCollapsedGroups.remove(it.label);
+        if (it.children.isNotEmpty) _expandedGroups.add(it.label);
+        break;
+      }
+    }
+    if (mounted) {
+      context.go(route);
+    }
+  }
+
+  Future<void> _openGlobalSearch() async {
+    if (_globalSearchOpen || !mounted) return;
+    _globalSearchOpen = true;
+    try {
+      await showGlobalSearchPalette(
+        context: context,
+        authState: ref.read(platformAuthProvider),
+        onNavigate: _navigateFromGlobalSearch,
+      );
+    } finally {
+      _globalSearchOpen = false;
+    }
+  }
+
   String _currentPageLabel(String fullUri, String location) {
     for (final it in _items) {
       for (final child in it.children) {
@@ -702,7 +742,6 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
     final isDesktop = Responsive.isDesktop(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final primary = Theme.of(context).colorScheme.primary;
-    final accentEnd = Color.lerp(primary, const Color(0xFF06B6D4), 0.35) ?? primary;
     final uri = GoRouterState.of(context).uri;
     final location = uri.path;
     final fullUri = uri.toString();
@@ -887,8 +926,8 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
                           onChanged: (v) => setState(() => _search = v),
                           style: GoogleFonts.dmSans(fontSize: 12.5),
                           decoration: InputDecoration(
-                            hintText: 'Search modules... (Ctrl+K)',
-                            prefixIcon: const Icon(Icons.search_rounded, size: 16),
+                            hintText: 'Filter sidebar menus...',
+                            prefixIcon: const Icon(Icons.filter_list_rounded, size: 16),
                             suffixIcon: _search.isNotEmpty
                                 ? IconButton(
                                     tooltip: 'Clear search',
@@ -1368,6 +1407,8 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
       final title = _currentPageLabel(fullUri, location);
       final initials = pAuth.fullName.trim().isNotEmpty ? pAuth.fullName.trim()[0].toUpperCase() : 'P';
       final double topPad = isDesktop ? 0.0 : MediaQuery.paddingOf(context).top;
+      final screenW = MediaQuery.sizeOf(context).width;
+      final compactSearch = !isDesktop && screenW < 680;
       return Container(
         height: 62 + topPad,
         width: double.infinity,
@@ -1388,39 +1429,101 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
               ),
               const SizedBox(width: 4),
             ],
-            Expanded(
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: primary.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: primary.withValues(alpha: 0.25)),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.shield_outlined, size: 14, color: primary),
-                      const SizedBox(width: 6),
-                      Flexible(
-                        child: Text(
-                          title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: GoogleFonts.outfit(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w700,
-                            color: isDark ? Colors.white : const Color(0xFF0F172A),
+            if (compactSearch)
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: primary.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: primary.withValues(alpha: 0.25)),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.shield_outlined, size: 14, color: primary),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.outfit(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                              color: isDark ? Colors.white : const Color(0xFF0F172A),
+                            ),
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
+                  ),
+                ),
+              )
+            else
+              Flexible(
+                flex: 0,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: isDesktop ? 280 : 200,
+                  ),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: primary.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: primary.withValues(alpha: 0.25)),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.shield_outlined, size: 14, color: primary),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.outfit(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                              color: isDark ? Colors.white : const Color(0xFF0F172A),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
-            ),
-            const SizedBox(width: 12),
+            SizedBox(width: isDesktop ? 18 : 8),
+            if (compactSearch) ...[
+              Semantics(
+                button: true,
+                label: 'Global Search across portal modules and records (Ctrl+K)',
+                child: TopHeaderGlobalSearchTrigger(
+                  compact: true,
+                  onTap: _openGlobalSearch,
+                ),
+              ),
+              const SizedBox(width: 6),
+            ] else ...[
+              Expanded(
+                child: Align(
+                  alignment: isDesktop ? Alignment.center : Alignment.centerLeft,
+                  child: Semantics(
+                    button: true,
+                    label: 'Global Search across portal modules and records (Ctrl+K)',
+                    child: TopHeaderGlobalSearchTrigger(
+                      onTap: _openGlobalSearch,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+            ],
             if (isDesktop) ...[
               IconButton(
                 tooltip: 'AI Intelligence Assistant',
@@ -1503,18 +1606,8 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
         const SingleActivator(LogicalKeyboardKey.keyB, control: true): () {
           if (isDesktop) setState(() => _collapsed = !_collapsed);
         },
-        const SingleActivator(LogicalKeyboardKey.keyK, control: true): () {
-          if (isDesktop) {
-            if (_collapsed) {
-              setState(() => _collapsed = false);
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                if (mounted) _searchFocus.requestFocus();
-              });
-            } else {
-              _searchFocus.requestFocus();
-            }
-          }
-        },
+        const SingleActivator(LogicalKeyboardKey.keyK, control: true): _openGlobalSearch,
+        const SingleActivator(LogicalKeyboardKey.keyK, meta: true): _openGlobalSearch,
       },
       child: Scaffold(
         key: _scaffoldKey,

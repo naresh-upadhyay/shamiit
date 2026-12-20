@@ -4,6 +4,7 @@ Platform Dashboard & Analytics Endpoints (Real DB Aggregates & CSV Export)
 
 from __future__ import annotations
 
+from app.utils.csv_safety import SafeCsvDictWriter, SafeCsvWriter
 import csv
 import io
 from typing import Optional
@@ -51,7 +52,7 @@ async def export_platform_analytics_csv(
 ):
     data = await call_sp("fn_platform_get_analytics", "%s::INT", (days,)) or {}
     buf = io.StringIO()
-    writer = csv.writer(buf)
+    writer = SafeCsvWriter(buf)
     writer.writerow(["Section", "Label", "Metric 1", "Metric 2", "Metric 3", "Metric 4"])
     for m in data.get("monthly_trends") or []:
         writer.writerow(["Monthly Trend", m.get("month"), f"Partners={m.get('total_institutes')}", f"NewPartners={m.get('new_institutes')}", f"ManagedInstitutes={m.get('teachers')}", f"Students={m.get('students')}", f"Revenue={m.get('revenue')}"])

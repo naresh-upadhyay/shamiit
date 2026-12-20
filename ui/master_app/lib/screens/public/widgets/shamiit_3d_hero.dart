@@ -6,6 +6,7 @@ import 'shamiit_design_tokens.dart';
 /// perspective tilt stage, ambient orbital painter, and frosted capability strip.
 class Shamiit3DHeroSection extends StatefulWidget {
   final Map<String, dynamic> stats;
+  final Map<String, dynamic>? homePage;
   final VoidCallback onDiscussProject;
   final VoidCallback onExploreProducts;
   final VoidCallback onCompanyLogin;
@@ -13,6 +14,7 @@ class Shamiit3DHeroSection extends StatefulWidget {
   const Shamiit3DHeroSection({
     super.key,
     required this.stats,
+    this.homePage,
     required this.onDiscussProject,
     required this.onExploreProducts,
     required this.onCompanyLogin,
@@ -153,6 +155,12 @@ class _Shamiit3DHeroSectionState extends State<Shamiit3DHeroSection>
   }
 
   Widget _buildCopyColumn(bool isWide, bool isCompact) {
+    final hp = widget.homePage;
+    String pStr(String k, String fallback) {
+      final v = '${hp?[k] ?? ''}'.trim();
+      return v.isNotEmpty ? v : fallback;
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -172,7 +180,7 @@ class _Shamiit3DHeroSectionState extends State<Shamiit3DHeroSection>
             const SizedBox(width: 9),
             Flexible(
               child: Text(
-                'SOFTWARE  •  AI  •  DIGITAL INNOVATION',
+                pStr('eyebrow', 'SOFTWARE  •  AI  •  DIGITAL INNOVATION'),
                 style: ShamiitPalette.sans(
                   fontSize: isCompact ? 10.5 : 11.5,
                   fontWeight: FontWeight.w700,
@@ -184,33 +192,45 @@ class _Shamiit3DHeroSectionState extends State<Shamiit3DHeroSection>
           ],
         ),
         const SizedBox(height: 18),
-        Text(
-          'We engineer',
-          style: ShamiitPalette.serif(
-            fontSize: isWide ? 62 : (isCompact ? 38 : 48),
-            fontWeight: FontWeight.w700,
-            color: Colors.white,
-            height: 1.03,
-            letterSpacing: -1.4,
-          ),
-        ),
-        GradientText(
-          'what’s next.',
-          gradient: ShamiitPalette.textLightGradient,
-          style: ShamiitPalette.serif(
-            fontSize: isWide ? 64 : (isCompact ? 39 : 49),
-            fontWeight: FontWeight.w600,
-            fontStyle: FontStyle.italic,
-            color: Colors.white,
-            height: 1.08,
-            letterSpacing: -1.2,
+        Semantics(
+          header: true,
+          label: '${pStr('hero_title', 'We engineer')} ${pStr('hero_highlight', 'what’s next.')}',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                pStr('hero_title', 'We engineer'),
+                style: ShamiitPalette.serif(
+                  fontSize: isWide ? 62 : (isCompact ? 38 : 48),
+                  fontWeight: FontWeight.w700,
+                  color: Colors.white,
+                  height: 1.03,
+                  letterSpacing: -1.4,
+                ),
+              ),
+              GradientText(
+                pStr('hero_highlight', 'what’s next.'),
+                gradient: ShamiitPalette.textLightGradient,
+                style: ShamiitPalette.serif(
+                  fontSize: isWide ? 64 : (isCompact ? 39 : 49),
+                  fontWeight: FontWeight.w600,
+                  fontStyle: FontStyle.italic,
+                  color: Colors.white,
+                  height: 1.08,
+                  letterSpacing: -1.2,
+                ),
+              ),
+            ],
           ),
         ),
         const SizedBox(height: 20),
         ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 520),
           child: Text(
-            'We build intelligent software, AI-powered workflows and digital products that solve real problems, create impact and drive long-term growth.',
+            pStr(
+              'hero_subtitle',
+              'We build intelligent software, AI-powered workflows and digital products that solve real problems, create impact and drive long-term growth.',
+            ),
             style: ShamiitPalette.sans(
               fontSize: isWide ? 16 : 14.5,
               color: const Color(0xFFD6DEEC),
@@ -224,7 +244,7 @@ class _Shamiit3DHeroSectionState extends State<Shamiit3DHeroSection>
           runSpacing: 12,
           children: [
             ShamiitGradientButton(
-              label: 'Discuss your project',
+              label: pStr('primary_cta_label', 'Discuss your project'),
               gradient: const LinearGradient(
                 colors: [Color(0xFF7C3AED), Color(0xFF853BFF)],
               ),
@@ -243,7 +263,7 @@ class _Shamiit3DHeroSectionState extends State<Shamiit3DHeroSection>
                 ),
                 icon: const Icon(Icons.play_arrow_rounded, size: 18),
                 label: Text(
-                  'Explore our products',
+                  pStr('secondary_cta_label', 'Explore our products'),
                   style: ShamiitPalette.sans(fontSize: 14, fontWeight: FontWeight.w600, color: Colors.white),
                 ),
               ),
@@ -309,23 +329,27 @@ class _Shamiit3DHeroSectionState extends State<Shamiit3DHeroSection>
               ),
             // Seamless feathered 3D ecosystem cube visual
             Positioned.fill(
-              child: ShaderMask(
-                shaderCallback: (rect) => const RadialGradient(
-                  center: Alignment.center,
-                  radius: 0.72,
-                  colors: [Colors.white, Colors.white, Colors.transparent],
-                  stops: [0.0, 0.68, 1.0],
-                ).createShader(rect),
-                blendMode: BlendMode.dstIn,
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(22),
-                  child: Image.asset(
-                    'assets/images/hero_ecosystem_3d.jpg',
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) => Container(
-                      color: ShamiitPalette.navyCard,
-                      alignment: Alignment.center,
-                      child: const Icon(Icons.view_in_ar_rounded, size: 72, color: ShamiitPalette.cyan),
+              child: Semantics(
+                image: true,
+                label: 'SHAMIIT 3D Technology Ecosystem Cube and Digital Architecture',
+                child: ShaderMask(
+                  shaderCallback: (rect) => const RadialGradient(
+                    center: Alignment.center,
+                    radius: 0.72,
+                    colors: [Colors.white, Colors.white, Colors.transparent],
+                    stops: [0.0, 0.68, 1.0],
+                  ).createShader(rect),
+                  blendMode: BlendMode.dstIn,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(22),
+                    child: Image.asset(
+                      'assets/images/hero_ecosystem_3d.jpg',
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => Container(
+                        color: ShamiitPalette.navyCard,
+                        alignment: Alignment.center,
+                        child: const Icon(Icons.view_in_ar_rounded, size: 72, color: ShamiitPalette.cyan),
+                      ),
                     ),
                   ),
                 ),

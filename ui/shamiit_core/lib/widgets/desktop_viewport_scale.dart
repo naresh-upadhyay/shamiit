@@ -1,9 +1,9 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-/// Scales the entire application viewport on wide desktop web screens so
-/// 100% browser zoom renders with crisp 75%-zoom information density while
-/// keeping mobile/tablet viewports (`< minDesktopWidth`) at 1.0x.
+/// Scales the entire application viewport on wide desktop web screens according
+/// to the user's configured zoom preference (default `1.0` = 100% browser
+/// zoom) while keeping mobile/tablet viewports (`< minDesktopWidth`) at 1.0x.
 class DesktopViewportScale extends StatelessWidget {
   final Widget child;
   final double scale;
@@ -12,13 +12,13 @@ class DesktopViewportScale extends StatelessWidget {
   const DesktopViewportScale({
     super.key,
     required this.child,
-    this.scale = 0.75,
+    this.scale = 1.0,
     this.minDesktopWidth = 900.0,
   });
 
   @override
   Widget build(BuildContext context) {
-    if (!kIsWeb || scale <= 0 || scale >= 1.0) {
+    if (!kIsWeb || scale <= 0 || (scale - 1.0).abs() < 0.001) {
       return child;
     }
 

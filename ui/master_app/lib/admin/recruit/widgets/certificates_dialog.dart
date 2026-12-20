@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'package:shamiit_core/widgets/platform_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -112,16 +113,12 @@ class _CertificatesDialogState extends State<CertificatesDialog> {
         _fetchCertificates();
         widget.onCertificateChanged?.call();
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Certificate revoked successfully.')),
-          );
+          showPlatformToast(context, 'Certificate revoked successfully.');
         }
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red),
-        );
+        showPlatformToast(context, 'Error: $e', isError: true);
       }
     }
   }

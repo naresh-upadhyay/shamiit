@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'package:shamiit_core/widgets/platform_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:http/http.dart' as http;
@@ -202,11 +203,7 @@ class _DocumentDetailDrawerState extends State<DocumentDetailDrawer>
               filename: pickedFile!.name));
         } else {
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                  content: Text('Please select a replacement file first'),
-                  backgroundColor: Colors.orange),
-            );
+            showPlatformToast(context, 'Please select a replacement file first');
           }
           return;
         }
@@ -218,18 +215,12 @@ class _DocumentDetailDrawerState extends State<DocumentDetailDrawer>
           widget.onDocumentUpdated();
           await _fetchDocument();
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                  content: Text('Document version updated!'),
-                  backgroundColor: Colors.green),
-            );
+            showPlatformToast(context, 'Document version updated!');
           }
         }
       } catch (e) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red),
-          );
+          showPlatformToast(context, 'Error: $e', isError: true);
         }
       }
     }
@@ -266,16 +257,12 @@ class _DocumentDetailDrawerState extends State<DocumentDetailDrawer>
           widget.onDocumentUpdated();
           if (mounted) {
             Navigator.pop(context);
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('Document archived successfully')),
-            );
+            showPlatformToast(context, 'Document archived successfully');
           }
         }
       } catch (e) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Failed: $e'), backgroundColor: Colors.red),
-          );
+          showPlatformToast(context, 'Failed: $e', isError: true);
         }
       }
     }

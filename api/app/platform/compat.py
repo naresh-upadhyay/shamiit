@@ -12,6 +12,7 @@ exclusively PostgreSQL `fn_platform_*` stored procedures.
 
 from __future__ import annotations
 
+from app.utils.csv_safety import SafeCsvDictWriter, SafeCsvWriter
 import json
 import os
 import re
@@ -2095,28 +2096,21 @@ async def compat_users_list(
     role: Optional[str] = Query(None),
     status: Optional[str] = Query(None),
     department: Optional[str] = Query(None),
+    sort_by: Optional[str] = Query("created_at"),
+    sort_dir: Optional[str] = Query("DESC"),
     limit: int = Query(200, ge=1, le=2000),
     offset: int = Query(0, ge=0),
     _: dict = Depends(require_platform_permission("platform.users.read")),
 ):
     eff_q = (q or search or "").strip() or None
-    raw_items = await call_sp("fn_platform_compat_users_list", "%s, %s, %s, %s, %s::INT, %s::INT", (eff_q, role, status, department, limit, offset)) or []
-    from app.services.db_pool import exec_sql
-
-    flags = await exec_sql(
-        "SELECT id::text AS id, COALESCE(is_platform_owner, FALSE) AS is_platform_owner, deleted_at FROM public.platform_users;"
-    ) or []
-    owner_map = {str(r["id"]): bool(r.get("is_platform_owner")) for r in flags}
-    deleted_ids = {str(r["id"]) for r in flags if r.get("deleted_at") is not None}
-    items = []
-    for u in raw_items:
-        uid = str(u.get("id") or "")
-        if uid in deleted_ids:
-            continue
-        item = dict(u)
-        item["is_platform_owner"] = owner_map.get(uid, bool(item.get("is_platform_owner")))
-        items.append(item)
-    return {"success": True, "data": items, "total": len(items)}
+    payload = await call_sp(
+        "fn_platform_compat_users_list_v2",
+        "%s, %s, %s, %s, %s, %s, %s::INT, %s::INT",
+        (eff_q, role, status, department, sort_by or "created_at", sort_dir or "DESC", limit, offset),
+    ) or {}
+    items = list(payload.get("items") or []) if isinstance(payload, dict) else []
+    total = int(payload.get("total") or len(items)) if isinstance(payload, dict) else len(items)
+    return {"success": True, "data": items, "total": total}
 
 
 @router.get("/auth/users/export")
@@ -2132,7 +2126,7 @@ async def compat_users_export(
 
     items = await call_sp("fn_platform_compat_users_list", "%s, %s, %s, %s, %s::INT, %s::INT", (q, role, status, department, 2000, 0)) or []
     buf = io.StringIO()
-    writer = csv.writer(buf)
+    writer = SafeCsvWriter(buf)
     writer.writerow(["ID", "Full Name", "Email", "Role", "Department", "Status", "Created At"])
     for u in items:
         writer.writerow([u.get("id", ""), u.get("full_name", ""), u.get("email", ""), u.get("role", ""), u.get("department", ""), u.get("status", ""), u.get("created_at", "")])
@@ -2640,7 +2634,7 @@ async def compat_audit_export(
 
     res = await call_sp("fn_platform_compat_audit_list", "%s, %s, %s, %s, %s::DATE, %s::DATE, %s, %s, %s::INT, %s::INT", (search, event_type, module, status, None, None, "created_at", "desc", 1, 500)) or {}
     buf = io.StringIO()
-    writer = csv.writer(buf)
+    writer = SafeCsvWriter(buf)
     writer.writerow(["Timestamp", "User", "Email", "Action", "Resource", "Status", "IP"])
     for r in res.get("logs") or []:
         writer.writerow([r.get("created_at", ""), r.get("user_name", ""), r.get("user_email", ""), r.get("action", ""), r.get("resource", ""), r.get("status", ""), r.get("ip_address", "")])

@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'package:shamiit_core/widgets/platform_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:shamiit_core/theme/responsive_dialog_padding.dart';
 
@@ -683,10 +684,7 @@ class _StageProgressionDialogState extends State<StageProgressionDialog> {
 
   Future<void> _handleSubmit() async {
     if (_selectedStage == widget.currentStage) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-            content: Text('Please choose a different target stage.')),
-      );
+      showPlatformToast(context, 'Please choose a different target stage.');
       return;
     }
 

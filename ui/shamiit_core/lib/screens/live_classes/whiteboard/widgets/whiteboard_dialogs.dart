@@ -5,7 +5,6 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../../config/app_config.dart';
 import '../models/whiteboard_models.dart';
@@ -2494,7 +2493,6 @@ class _WhiteboardExportDialogState
                           );
                   setState(() => _isExporting = false);
                   if (res != null && context.mounted) {
-                    final prefs = await SharedPreferences.getInstance();
                     final token = (await ApiService.getEffectiveToken()) ?? '';
                     final dlPath = res['download_url']?.toString() ?? '';
                     if (dlPath.isNotEmpty) {

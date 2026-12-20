@@ -1,4 +1,5 @@
 import 'package:shamiit_core/widgets/dropdowns/dropdowns.dart';
+import 'package:shamiit_core/widgets/platform_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:shamiit_core/services/api_service.dart';
 import 'package:shamiit_core/theme/responsive_dialog_padding.dart';
@@ -165,8 +166,7 @@ class _OnboardingDetailDrawerState extends State<OnboardingDetailDrawer>
                 backgroundColor: const Color(0xFFEF4444)),
             onPressed: () {
               if (reasonCtrl.text.trim().length < 3) {
-                ScaffoldMessenger.of(ctx).showSnackBar(const SnackBar(
-                    content: Text('Please provide a valid reason.')));
+                showPlatformToast(ctx, 'Please provide a valid reason.');
                 return;
               }
               Navigator.of(ctx).pop(true);
@@ -286,8 +286,7 @@ class _OnboardingDetailDrawerState extends State<OnboardingDetailDrawer>
             ElevatedButton(
               onPressed: () {
                 if (reasonCtrl.text.trim().isEmpty) {
-                  ScaffoldMessenger.of(ctx).showSnackBar(
-                      const SnackBar(content: Text('Reason is required.')));
+                  showPlatformToast(ctx, 'Reason is required.');
                   return;
                 }
                 Navigator.of(ctx).pop(true);
@@ -573,11 +572,7 @@ class _OnboardingDetailDrawerState extends State<OnboardingDetailDrawer>
                   backgroundColor: Theme.of(context).colorScheme.primary),
               onPressed: () {
                 if (overrideReasonCtrl.text.trim().length < 5) {
-                  ScaffoldMessenger.of(ctx).showSnackBar(
-                    const SnackBar(
-                        content: Text(
-                            'Please provide an override reason (min 5 chars).')),
-                  );
+                  showPlatformToast(ctx, 'Please provide an override reason (min 5 chars).');
                   return;
                 }
                 Navigator.of(ctx).pop(true);

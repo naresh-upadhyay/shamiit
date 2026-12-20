@@ -44,16 +44,15 @@ if [ "$TCP_OK" != "1" ]; then
   exit 0
 fi
 
-if [ "$TARGET_HOST" = "187.127.158.6" ]; then
+if [ -n "${VPS_SSH_KNOWN_HOSTS:-}" ]; then
+  printf "%s\n" "$VPS_SSH_KNOWN_HOSTS" >> ~/.ssh/known_hosts
+elif [ "$TARGET_HOST" = "187.127.158.6" ]; then
   echo "187.127.158.6 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA9JXaqglmqtpCrsKSePZ53+kqP9shNoramlFVsUd8JL" >> ~/.ssh/known_hosts
 else
-  for attempt in 1 2 3; do
-    ssh-keyscan -4 -T 5 -t ed25519 -H "$TARGET_HOST" >> ~/.ssh/known_hosts 2>/tmp/keyscan.err || true
-    if [ -s ~/.ssh/known_hosts ]; then break; fi
-    sleep 3
-  done
+  echo "::error::Unpinned VPS host $TARGET_HOST — configure VPS_SSH_KNOWN_HOSTS secret."
+  exit 1
 fi
-test -s ~/.ssh/known_hosts || { cat /tmp/keyscan.err 2>/dev/null || true; echo "ssh-keyscan failed to obtain host key"; exit 1; }
+test -s ~/.ssh/known_hosts || { echo "Missing pinned SSH host key"; exit 1; }
 
 CM_SOCK="/tmp/cm-2a-$$"
 SSH_OPTS="-4 -o BatchMode=yes -o ConnectTimeout=25 -o StrictHostKeyChecking=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=6 -o ControlMaster=auto -o ControlPersist=300 -o ControlPath=${CM_SOCK}"
@@ -104,6 +103,8 @@ for attempt in 1 2 3; do
     if [ ! -f .env ]; then
       echo ">>> Bootstrapping production .env with unique secrets & signed Supabase JWT keys..."
       python3 scripts/bootstrap_env.py
+    else
+      python3 scripts/bootstrap_env.py --ensure-missing
     fi
   '; then
     break
@@ -125,7 +126,7 @@ run_ssh_retry "Starting/updating backend & Supabase services without building on
   ssh $SSH_OPTS "root@$TARGET_HOST" 'bash /root/shamiit-master/scripts/vps_cd_backend.sh'
 
 run_ssh_retry "Running live Master E2E pytest suite inside deployed VPS container" \
-  ssh $SSH_OPTS "root@$TARGET_HOST" 'docker exec -e TESTING=1 -e PYTHONPATH=/app shamiit-master-api python -m pytest tests/test_master_security_unit.py tests/test_website_cms.py tests/test_partner_activation_flow.py tests/test_master_e2e.py -v && rm -f /root/shamiit-master/.backend_deploy_active'
+  ssh $SSH_OPTS "root@$TARGET_HOST" 'docker exec -e TESTING=1 -e PYTHONPATH=/app shamiit-master-api python -m pytest tests/test_master_security_unit.py tests/test_website_cms.py tests/test_partner_activation_flow.py tests/test_central_identity_payment_sms_hub.py tests/test_master_e2e.py tests/test_all_master_endpoints_exhaustive.py -v && rm -f /root/shamiit-master/.backend_deploy_active'
 
 if [ -n "${GITHUB_OUTPUT:-}" ]; then
   echo "deployed=true" >> "$GITHUB_OUTPUT"

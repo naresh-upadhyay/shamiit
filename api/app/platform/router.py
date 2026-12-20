@@ -16,6 +16,7 @@ from app.platform import (
     modules_admin,
     operations,
     institutes,
+    search,
     subscriptions,
     support_sessions,
     users_roles,
@@ -26,6 +27,7 @@ router = APIRouter()
 router.include_router(auth.router)
 router.include_router(lookups.router)
 router.include_router(dashboard.router)
+router.include_router(search.router)
 router.include_router(domains.router)
 router.include_router(institutes.router)
 router.include_router(users_roles.router)

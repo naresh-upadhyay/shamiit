@@ -3,6 +3,7 @@ Shared Bulk Spreadsheet & Tabular Data Engine for EduSHAMIIT ERP.
 Provides unified CSV & Excel (.xlsx) template generation, data export,
 and resilient parsing/validation across all enterprise modules.
 """
+from app.utils.csv_safety import SafeCsvDictWriter, SafeCsvWriter
 import csv
 import io
 import re
@@ -58,7 +59,7 @@ def build_csv_bytes(
 ) -> bytes:
     """Build UTF-8 CSV bytes with formula-injection protection."""
     buf = io.StringIO()
-    writer = csv.writer(buf, lineterminator="\n")
+    writer = SafeCsvWriter(buf, lineterminator="\n")
     writer.writerow(list(headers))
     for row in rows:
         writer.writerow([sanitize_spreadsheet_cell(c) for c in row])

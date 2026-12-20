@@ -1,19 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:intl/intl.dart';
 import 'package:shamiit_core/shamiit_core.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'public_website_provider.dart';
+import '../../utils/currency_formatter.dart';
 import 'widgets/shamiit_design_tokens.dart';
 import 'widgets/shamiit_public_scaffold.dart';
 
-String _formatInr(double amount) {
-  return NumberFormat.currency(
-    locale: 'en_IN',
-    symbol: '₹',
-    decimalDigits: 0,
-  ).format(amount.round());
+String _formatInr(double amount, {String currencyCode = 'INR'}) {
+  return CurrencyFormatter.format(amount.round(), currencyCode: currencyCode);
 }
 
 Widget _shopProductThumb(String? imageUrl, String productKey) {
@@ -50,11 +47,31 @@ class ShopStoreScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final data = ref.watch(publicWebsiteProvider);
     final cart = ref.watch(cartProvider);
+    final page = data.page('shop');
     final w = MediaQuery.sizeOf(context).width;
     final isWide = w >= 1020;
 
+    final heroTitle = '${page['hero_title'] ?? ''}'.trim().isNotEmpty
+        ? '${page['hero_title']}'
+        : 'Official Software';
+    final heroHighlight = '${page['hero_highlight'] ?? ''}'.trim().isNotEmpty
+        ? '${page['hero_highlight']}'
+        : 'License Store';
+    final heroSub = '${page['hero_subtitle'] ?? ''}'.trim().isNotEmpty
+        ? '${page['hero_subtitle']}'
+        : 'One-time lifetime product license keys for Apna School, Apni Coaching, and Meri Gym (India & Global Editions). Zero recurring monthly fees.';
+
+    final catalogTitle = data.sectionText(
+        'shop', 'catalog_title', 'Commercial Software Licenses');
+    final catalogSub = data.sectionText(
+        'shop',
+        'catalog_subtitle',
+        'Authentic product activation keys synchronized from our official SHAMIIT store catalog.');
+    final nonStorePlatforms = data.dedicatedPlatformProducts;
+
     return ShamiitPublicScaffold(
-      activeNav: 'products',
+      activeNav: 'store',
+      pageKey: 'shop',
       bannerTitle: 'Need Multi-Branch ERP or ',
       bannerHighlight: 'Custom Software?',
       bannerSub:
@@ -66,17 +83,15 @@ class ShopStoreScreen extends ConsumerWidget {
           ShamiitInnerHero(
             breadcrumbs: const [
               ('Home', '/'),
-              ('Products', '/products'),
               ('Software Store', '/shop'),
             ],
-            title: 'Official Software',
-            highlight: 'License Store',
-            subtitle:
-                'One-time lifetime product license keys for Apna School, Apni Coaching, and Meri Gym (India & Global Editions). Zero recurring monthly fees.',
+            title: heroTitle,
+            highlight: heroHighlight,
+            subtitle: heroSub,
             heroImageAsset: 'assets/images/hero_products_3d.jpg',
             primaryLabel: cart.totalCount > 0
                 ? 'View Cart (${cart.totalCount})'
-                : 'Explore All Products',
+                : '${page['secondary_cta_label'] ?? 'Explore All Products'}',
             onPrimary: () =>
                 context.go(cart.totalCount > 0 ? '/cart' : '/products'),
             secondaryLabel: 'Licensing Support',
@@ -106,7 +121,7 @@ class ShopStoreScreen extends ConsumerWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                'Commercial Software Licenses',
+                                catalogTitle,
                                 style: ShamiitPalette.serif(
                                   fontSize: isWide ? 34 : 26,
                                   color: ShamiitPalette.ink,
@@ -114,7 +129,7 @@ class ShopStoreScreen extends ConsumerWidget {
                               ),
                               const SizedBox(height: 6),
                               Text(
-                                'Authentic product activation keys synchronized from our official SHAMIIT store catalog.',
+                                catalogSub,
                                 style: ShamiitPalette.sans(
                                   fontSize: 14,
                                   color: ShamiitPalette.inkMuted,
@@ -358,6 +373,81 @@ class ShopStoreScreen extends ConsumerWidget {
                           );
                         },
                       ),
+                    if (nonStorePlatforms.isNotEmpty) ...[
+                      const SizedBox(height: 44),
+                      Container(
+                        padding: EdgeInsets.all(isWide ? 24 : 18),
+                        decoration: BoxDecoration(
+                          color: ShamiitPalette.softBg,
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(color: ShamiitPalette.borderLight),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              data.sectionText('shop', 'non_store_note_title',
+                                  'Looking for Dedicated Platforms or External Portals?'),
+                              style: ShamiitPalette.sans(
+                                  fontSize: 16.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: ShamiitPalette.ink),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              data.sectionText('shop', 'non_store_note_subtitle',
+                                  'These platforms operate outside the self-serve software license Store.'),
+                              style: ShamiitPalette.sans(
+                                  fontSize: 13.2,
+                                  color: ShamiitPalette.inkMuted),
+                            ),
+                            const SizedBox(height: 14),
+                            Wrap(
+                              spacing: 10,
+                              runSpacing: 10,
+                              children: nonStorePlatforms.map((p) {
+                                final ext = '${p['external_url'] ?? ''}'.trim();
+                                final name = '${p['name'] ?? ''}';
+                                return ActionChip(
+                                  backgroundColor: Colors.white,
+                                  avatar: Icon(
+                                    ext.isNotEmpty
+                                        ? Icons.open_in_new_rounded
+                                        : Icons.layers_outlined,
+                                    size: 16,
+                                    color: ShamiitPalette.violet,
+                                  ),
+                                  label: Text(
+                                    ext.isNotEmpty
+                                        ? '$name (${ext.replaceFirst(RegExp(r'^https?://'), '')})'
+                                        : name,
+                                    style: ShamiitPalette.sans(
+                                        fontSize: 12.8,
+                                        fontWeight: FontWeight.w700,
+                                        color: ShamiitPalette.ink),
+                                  ),
+                                  onPressed: () async {
+                                    if (ext.isNotEmpty) {
+                                      final u = Uri.tryParse(ext);
+                                      if (u != null) {
+                                        await launchUrl(u,
+                                            mode: LaunchMode.externalApplication);
+                                        return;
+                                      }
+                                    }
+                                    var r = '${p['href'] ?? '/products'}'.trim();
+                                    if (r.length > 1 && r.endsWith('/')) {
+                                      r = r.substring(0, r.length - 1);
+                                    }
+                                    if (context.mounted) context.go(r);
+                                  },
+                                );
+                              }).toList(),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -449,7 +539,8 @@ class _CartCheckoutScreenState extends ConsumerState<CartCheckoutScreen> {
     final isWide = w >= 1020;
 
     return ShamiitPublicScaffold(
-      activeNav: 'products',
+      activeNav: 'store',
+      pageKey: 'shop',
       bannerTitle: 'Need Volume Licensing or ',
       bannerHighlight: 'Assisted Payment?',
       bannerSub:
@@ -584,7 +675,7 @@ class _CartCheckoutScreenState extends ConsumerState<CartCheckoutScreen> {
           ),
           const SizedBox(height: 14),
           Text(
-            '${order['message'] ?? 'Your order has been logged cleanly in PostgreSQL.'}',
+            '${order['message'] ?? 'Your order has been logged cleanly.'}',
             style: ShamiitPalette.sans(
                 fontSize: 15, color: ShamiitPalette.ink, height: 1.55),
           ),

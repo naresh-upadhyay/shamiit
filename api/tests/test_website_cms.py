@@ -100,10 +100,74 @@ def test_all_expected_cms_routes_registered():
         "/api/platform/website/blogs",
         "/api/platform/website/legal/{doc_key}",
         "/api/platform/website/shop",
+        "/api/platform/website/shop/{sku}",
         "/api/platform/website/shop-orders/{order_id}",
+        "/api/platform/website/faqs/{faq_key}",
+        "/api/platform/website/industries/{industry_key}",
+        "/api/platform/website/portfolio/{project_key}",
+        "/api/platform/website/testimonials",
+        "/api/platform/website/testimonials/{testimonial_key}",
     }
     missing = required - paths
     assert not missing, f"Missing routes: {sorted(missing)}"
+
+
+def test_product_categorization_and_external_url_validation():
+    store_prod = website_cms.ProductUpsertRequest(
+        product_key="apna-school",
+        name="Apna School",
+        category="School Management",
+        catalog_group="store",
+        is_purchasable=True,
+        href="/apna-school/",
+        short_desc="Complete digital solution for modern schools.",
+    )
+    assert store_prod.is_purchasable is True
+    assert store_prod.catalog_group == "store"
+
+    ext_prod = website_cms.ProductUpsertRequest(
+        product_key="offcampuscareer",
+        name="Offcampuscareer",
+        category="Career & Placement",
+        catalog_group="dedicated_platform",
+        is_purchasable=False,
+        href="/offcampuscareer/",
+        external_url="https://offcampuscareer.com",
+        external_label="Visit offcampuscareer.com",
+        short_desc="Dedicated job and internship portal operated at offcampuscareer.com.",
+    )
+    assert ext_prod.is_purchasable is False
+    assert ext_prod.external_url == "https://offcampuscareer.com"
+
+    with pytest.raises(ValidationError):
+        website_cms.ProductUpsertRequest(
+            product_key="bad-prod",
+            name="Bad",
+            category="Cat",
+            catalog_group="invalid_group",
+            href="/x",
+            short_desc="Valid description length",
+        )
+
+
+def test_testimonial_upsert_validation():
+    t = website_cms.TestimonialUpsertRequest(
+        testimonial_key="verify-partner",
+        author_name="Rohan Mehta",
+        author_role="Director, Alpine Public School",
+        quote="EduSHAMIIT streamlined our multi-branch fee and academic workflows cleanly.",
+    )
+    assert t.is_active is True
+
+
+def test_markdown_to_semantic_html_renderer():
+    md = "## 1. Scope\n\nPolicy for **SHAMIIT** `ABZ-3395`.\n\n- **Privacy:** Protected\n- Second item\n\n> **Note:** Retention policy.\n"
+    out = website_cms._md_to_semantic_html(md)
+    assert "<h2>1. Scope</h2>" in out
+    assert "<strong>SHAMIIT</strong>" in out
+    assert "<code>ABZ-3395</code>" in out
+    assert "<ul><li><strong>Privacy:</strong> Protected</li><li>Second item</li></ul>" in out
+    assert "<blockquote><p><strong>Note:</strong> Retention policy.</p></blockquote>" in out
 
 
 def test_shop_order_validation():
@@ -121,3 +185,53 @@ def test_shop_order_validation():
             customer_phone="123",
             items=[],
         )
+
+
+def test_seo_crawler_render_handles_dict_address_and_legal_route(monkeypatch):
+    import asyncio
+
+    async def fake_exec_one(sql, params=None):
+        return None
+
+    async def fake_exec_sql(sql, params=None):
+        if "website_settings" in sql:
+            return [{
+                "setting_key": "seo_company",
+                "value_json": {
+                    "organization_name": "SHAMIIT",
+                    "legal_name": "Shami Innovation and Technologies LLP",
+                    "llpin": "ABZ-3395",
+                    "address": {
+                        "streetAddress": "Plot No. 37 Dayanatpur Jewar",
+                        "addressLocality": "Greater Noida",
+                        "addressRegion": "Uttar Pradesh",
+                        "postalCode": "203135",
+                        "addressCountry": "IN",
+                    },
+                },
+            }]
+        if "website_legal_docs" in sql:
+            return [{
+                "doc_key": "app-privacy-policy",
+                "slug": "app-privacy-policy",
+                "badge": "MOBILE APP POLICY",
+                "title": "Mobile Application Privacy Policy",
+                "subtitle": "Google Play & mobile utility privacy framework.",
+                "effective_date": "2026",
+                "content_md": "## 1. Scope\n\nApplies to SHAMIIT mobile applications.",
+                "seo_title": "Mobile Application Privacy Policy — SHAMIIT",
+                "seo_description": "Official privacy policy for SHAMIIT mobile applications.",
+                "updated_at": None,
+            }]
+        return []
+
+    monkeypatch.setattr(website_cms, "exec_one", fake_exec_one)
+    monkeypatch.setattr(website_cms, "exec_sql", fake_exec_sql)
+
+    resp = asyncio.run(website_cms.seo_crawler_render("/app-privacy-policy/"))
+    body = resp.body.decode("utf-8")
+    assert resp.status_code == 200
+    assert "<h1>Mobile Application Privacy Policy</h1>" in body
+    assert "<h2>1. Scope</h2>" in body
+    assert "Greater Noida" in body
+    assert "ABZ-3395" in body

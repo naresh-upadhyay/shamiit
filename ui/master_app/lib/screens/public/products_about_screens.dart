@@ -2,19 +2,19 @@ import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:intl/intl.dart';
 import 'package:shamiit_core/shamiit_core.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'public_website_provider.dart';
+import '../../utils/currency_formatter.dart';
 import 'widgets/shamiit_design_tokens.dart';
 import 'widgets/shamiit_product_art.dart';
 import 'widgets/shamiit_public_scaffold.dart';
 
-String _formatPriceInr(num amount) => NumberFormat.currency(
-      locale: 'en_IN',
-      symbol: '₹',
-      decimalDigits: 0,
-    ).format(amount.round());
+part 'blog_faq_legal_part.dart';
+
+String _formatPriceInr(num amount, {String currencyCode = 'INR'}) =>
+    CurrencyFormatter.format(amount.round(), currencyCode: currencyCode);
 
 Color _productTint(String key) {
   final k = key.toLowerCase();
@@ -136,10 +136,9 @@ class ProductsScreen extends ConsumerWidget {
 
     final focused = _findFocusedProduct(data);
     final focusedShopSlug = productSlug?.toLowerCase().replaceAll('/', '');
-    final flagship =
-        data.products.where((p) => '${p['tier'] ?? 'flagship'}' == 'flagship').toList();
-    final pipeline =
-        data.products.where((p) => '${p['tier'] ?? ''}' == 'pipeline').toList();
+    final storeProducts = data.purchasableProducts;
+    final platformProducts = data.dedicatedPlatformProducts;
+    final pipeline = data.pipelineProducts;
 
     final title = focused != null ? '${focused['name'] ?? ''}' : '${page['hero_title'] ?? 'Our'}';
     final highlight = focused != null
@@ -149,8 +148,198 @@ class ProductsScreen extends ConsumerWidget {
         ? '${focused['full_desc'] ?? focused['short_desc'] ?? ''}'
         : '${page['hero_subtitle'] ?? 'Purpose-built digital products that solve real-world problems across education, fitness, agriculture, careers and more.'}';
 
+    Widget buildProductCardGrid(List<Map<String, dynamic>> list, {required bool isStore}) {
+      return LayoutBuilder(
+        builder: (context, constraints) {
+          final cols = constraints.maxWidth >= 1060
+              ? 3
+              : (constraints.maxWidth >= 660 ? 2 : 1);
+          const gap = 18.0;
+          final cw = (constraints.maxWidth - gap * (cols - 1)) / cols;
+          return Wrap(
+            spacing: gap,
+            runSpacing: gap,
+            children: list.map((p) {
+              final key = '${p['product_key'] ?? ''}';
+              final accent = _productAccent(key);
+              final status = '${p['status'] ?? 'Live'}';
+              final route = _slugRoute('${p['href'] ?? ''}', key);
+              final extUrl = '${p['external_url'] ?? ''}'.trim();
+              final extLabel = '${p['external_label'] ?? ''}'.trim();
+              return SizedBox(
+                width: cw,
+                child: ShamiitRouteLink(
+                  route: route,
+                  onTapOverride: () => context.go(route),
+                  child: Container(
+                    padding: const EdgeInsets.all(20),
+                    decoration: BoxDecoration(
+                      color: _productTint(key),
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(color: accent.withValues(alpha: 0.16)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              width: 40,
+                              height: 40,
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(11),
+                              ),
+                              child: Icon(_productIcon(key), color: accent, size: 22),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '${p['name'] ?? ''}',
+                                    style: ShamiitPalette.sans(
+                                        fontSize: 16.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: ShamiitPalette.ink),
+                                  ),
+                                  Text(
+                                    '${p['category'] ?? ''}',
+                                    style: ShamiitPalette.sans(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: accent),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 9, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(99),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Container(
+                                    width: 7,
+                                    height: 7,
+                                    decoration: BoxDecoration(
+                                      color: isStore
+                                          ? const Color(0xFF16A34A)
+                                          : (extUrl.isNotEmpty
+                                              ? const Color(0xFFD97706)
+                                              : ShamiitPalette.violet),
+                                      shape: BoxShape.circle,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 5),
+                                  Text(
+                                    isStore ? '$status • Store' : status,
+                                    style: ShamiitPalette.sans(
+                                        fontSize: 10.8,
+                                        fontWeight: FontWeight.w700,
+                                        color: ShamiitPalette.ink),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          '${p['short_desc'] ?? ''}',
+                          style: ShamiitPalette.sans(
+                              fontSize: 13.2,
+                              color: ShamiitPalette.inkMuted,
+                              height: 1.5),
+                        ),
+                        const SizedBox(height: 14),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(12),
+                          child: Container(
+                            height: 116,
+                            width: double.infinity,
+                            color: Colors.white,
+                            child: _productArt(key),
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  isStore
+                                      ? 'Explore & Buy License'
+                                      : 'Explore Platform',
+                                  style: ShamiitPalette.sans(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                      color: ShamiitPalette.violet),
+                                ),
+                                const SizedBox(width: 4),
+                                const Icon(Icons.arrow_forward_rounded,
+                                    size: 14, color: ShamiitPalette.violet),
+                              ],
+                            ),
+                            if (extUrl.isNotEmpty)
+                              InkWell(
+                                onTap: () {
+                                  final u = Uri.tryParse(extUrl);
+                                  if (u != null) {
+                                    launchUrl(u, mode: LaunchMode.externalApplication);
+                                  }
+                                },
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 10, vertical: 5),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white,
+                                    borderRadius: BorderRadius.circular(99),
+                                    border: Border.all(
+                                        color: accent.withValues(alpha: 0.35)),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        extLabel.isNotEmpty
+                                            ? extLabel
+                                            : extUrl.replaceFirst(RegExp(r'^https?://'), ''),
+                                        style: ShamiitPalette.sans(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w800,
+                                            color: accent),
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Icon(Icons.open_in_new_rounded,
+                                          size: 12, color: accent),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            }).toList(),
+          );
+        },
+      );
+    }
+
     return ShamiitPublicScaffold(
       activeNav: 'products',
+      pageKey: 'products',
       bannerTitle: 'Want a custom product or ',
       bannerHighlight: 'industry solution?',
       bannerSub:
@@ -169,8 +358,8 @@ class ProductsScreen extends ConsumerWidget {
             heroImageAsset: 'assets/images/hero_products_3d.jpg',
             primaryLabel: focused != null ? 'Request Product Demo' : '${page['primary_cta_label'] ?? 'Explore All Products'}',
             onPrimary: () => context.go(focused != null ? '/book-a-meeting' : '/portfolio'),
-            secondaryLabel: focused != null ? 'All SHAMIIT Products' : '${page['secondary_cta_label'] ?? 'Start a Project'}',
-            onSecondary: () => context.go(focused != null ? '/products' : '/start-a-project'),
+            secondaryLabel: focused != null ? 'All SHAMIIT Products' : '${page['secondary_cta_label'] ?? 'Open Software Store'}',
+            onSecondary: () => context.go(focused != null ? '/products' : '/shop'),
             stripItems: const [
               (Icons.rocket_launch_outlined, 'Domain-Focused Products', 'Built for real, everyday operations.'),
               (Icons.layers_rounded, 'Scalable & Reliable', 'Cloud & multi-tenant foundations.'),
@@ -186,7 +375,7 @@ class ProductsScreen extends ConsumerWidget {
               highlightedSkuSlug: focusedShopSlug,
             ),
 
-          // Flagship Product Suite
+          // Categorized Product Ecosystem
           Container(
             width: double.infinity,
             color: Colors.white,
@@ -197,198 +386,100 @@ class ProductsScreen extends ConsumerWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Wrap(
-                      alignment: WrapAlignment.spaceBetween,
-                      spacing: 20,
-                      runSpacing: 10,
-                      children: [
-                        Text(
-                          focused != null ? 'Explore More SHAMIIT Products' : 'Our Product Suite',
-                          style: ShamiitPalette.serif(
-                              fontSize: isWide ? 36 : 26, color: ShamiitPalette.ink),
-                        ),
-                        Text(
-                          'A growing ecosystem of industry-focused platforms, designed and built by SHAMIIT.',
-                          style: ShamiitPalette.sans(
-                              fontSize: 14, color: ShamiitPalette.inkMuted),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 28),
                     if (!data.loaded && data.products.isEmpty)
                       const Padding(
                         padding: EdgeInsets.all(32),
                         child: Center(child: CircularProgressIndicator()),
                       )
-                    else
-                      LayoutBuilder(
-                        builder: (context, constraints) {
-                          final cols = constraints.maxWidth >= 1060
-                              ? 3
-                              : (constraints.maxWidth >= 660 ? 2 : 1);
-                          const gap = 18.0;
-                          final cw = (constraints.maxWidth - gap * (cols - 1)) / cols;
-                          return Wrap(
-                            spacing: gap,
-                            runSpacing: gap,
-                            children: flagship.map((p) {
-                              final key = '${p['product_key'] ?? ''}';
-                              final accent = _productAccent(key);
-                              final status = '${p['status'] ?? 'Live'}';
-                              final route = _slugRoute('${p['href'] ?? ''}', key);
-                              return SizedBox(
-                                width: cw,
-                                child: ShamiitRouteLink(
-                                  route: route,
-                                  onTapOverride: () => context.go(route),
-                                  child: Container(
-                                    padding: const EdgeInsets.all(20),
-                                    decoration: BoxDecoration(
-                                      color: _productTint(key),
-                                      borderRadius: BorderRadius.circular(18),
-                                      border: Border.all(
-                                          color: accent.withValues(alpha: 0.16)),
+                    else ...[
+                      if (storeProducts.isNotEmpty) ...[
+                        Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.end,
+                          spacing: 20,
+                          runSpacing: 12,
+                          children: [
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  focused != null
+                                      ? 'Commercial Software in Our Store'
+                                      : data.sectionText('products', 'store_title',
+                                          'Commercial Software in Our Store'),
+                                  style: ShamiitPalette.serif(
+                                      fontSize: isWide ? 34 : 25,
+                                      color: ShamiitPalette.ink),
+                                ),
+                                const SizedBox(height: 5),
+                                ConstrainedBox(
+                                  constraints: const BoxConstraints(maxWidth: 680),
+                                  child: Text(
+                                    data.sectionText(
+                                      'products',
+                                      'store_subtitle',
+                                      'Self-serve software products with official lifetime activation licenses available for direct purchase in our Store.',
                                     ),
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Row(
-                                          children: [
-                                            Container(
-                                              width: 40,
-                                              height: 40,
-                                              decoration: BoxDecoration(
-                                                color: Colors.white,
-                                                borderRadius:
-                                                    BorderRadius.circular(11),
-                                              ),
-                                              child: Icon(_productIcon(key),
-                                                  color: accent, size: 22),
-                                            ),
-                                            const SizedBox(width: 10),
-                                            Expanded(
-                                              child: Column(
-                                                crossAxisAlignment:
-                                                    CrossAxisAlignment.start,
-                                                children: [
-                                                  Text(
-                                                    '${p['name'] ?? ''}',
-                                                    style: ShamiitPalette.sans(
-                                                        fontSize: 16.5,
-                                                        fontWeight:
-                                                            FontWeight.w800,
-                                                        color:
-                                                            ShamiitPalette.ink),
-                                                  ),
-                                                  Text(
-                                                    '${p['category'] ?? ''}',
-                                                    style: ShamiitPalette.sans(
-                                                        fontSize: 11.5,
-                                                        fontWeight:
-                                                            FontWeight.w700,
-                                                        color: accent),
-                                                  ),
-                                                ],
-                                              ),
-                                            ),
-                                            Container(
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                      horizontal: 9,
-                                                      vertical: 4),
-                                              decoration: BoxDecoration(
-                                                color: Colors.white,
-                                                borderRadius:
-                                                    BorderRadius.circular(99),
-                                              ),
-                                              child: Row(
-                                                mainAxisSize: MainAxisSize.min,
-                                                children: [
-                                                  Container(
-                                                    width: 7,
-                                                    height: 7,
-                                                    decoration:
-                                                        const BoxDecoration(
-                                                      color: Color(0xFF16A34A),
-                                                      shape: BoxShape.circle,
-                                                    ),
-                                                  ),
-                                                  const SizedBox(width: 5),
-                                                  Text(
-                                                    status,
-                                                    style: ShamiitPalette.sans(
-                                                        fontSize: 11,
-                                                        fontWeight:
-                                                            FontWeight.w700,
-                                                        color: const Color(
-                                                            0xFF15803D)),
-                                                  ),
-                                                ],
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                        const SizedBox(height: 12),
-                                        Text(
-                                          '${p['short_desc'] ?? ''}',
-                                          style: ShamiitPalette.sans(
-                                              fontSize: 13.2,
-                                              color: ShamiitPalette.inkMuted,
-                                              height: 1.5),
-                                        ),
-                                        const SizedBox(height: 14),
-                                        ClipRRect(
-                                          borderRadius:
-                                              BorderRadius.circular(12),
-                                          child: Container(
-                                            height: 116,
-                                            width: double.infinity,
-                                            color: Colors.white,
-                                            child: _productArt(key),
-                                          ),
-                                        ),
-                                        const SizedBox(height: 14),
-                                        Row(
-                                          children: [
-                                            Text(
-                                              'Explore Product',
-                                              style: ShamiitPalette.sans(
-                                                  fontSize: 13,
-                                                  fontWeight: FontWeight.w700,
-                                                  color: ShamiitPalette.violet),
-                                            ),
-                                            const SizedBox(width: 4),
-                                            const Icon(
-                                                Icons.arrow_forward_rounded,
-                                                size: 14,
-                                                color: ShamiitPalette.violet),
-                                          ],
-                                        ),
-                                      ],
-                                    ),
+                                    style: ShamiitPalette.sans(
+                                        fontSize: 14,
+                                        color: ShamiitPalette.inkMuted),
                                   ),
                                 ),
-                              );
-                            }).toList(),
-                          );
-                        },
-                      ),
+                              ],
+                            ),
+                            FilledButton.icon(
+                              onPressed: () => context.go('/shop'),
+                              icon: const Icon(Icons.storefront_outlined, size: 17),
+                              label: const Text('Open Software Store'),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 24),
+                        buildProductCardGrid(storeProducts, isStore: true),
+                        const SizedBox(height: 48),
+                      ],
+                      if (platformProducts.isNotEmpty) ...[
+                        Text(
+                          data.sectionText('products', 'platforms_title',
+                              'Dedicated Platforms & External Portals'),
+                          style: ShamiitPalette.serif(
+                              fontSize: isWide ? 32 : 24,
+                              color: ShamiitPalette.ink),
+                        ),
+                        const SizedBox(height: 5),
+                        Text(
+                          data.sectionText(
+                            'products',
+                            'platforms_subtitle',
+                            'Enterprise institutional platforms and independent portals such as offcampuscareer.com — operated separately from the license store.',
+                          ),
+                          style: ShamiitPalette.sans(
+                              fontSize: 14, color: ShamiitPalette.inkMuted),
+                        ),
+                        const SizedBox(height: 24),
+                        buildProductCardGrid(platformProducts, isStore: false),
+                      ],
+                    ],
 
                     if (pipeline.isNotEmpty) ...[
-                      const SizedBox(height: 44),
+                      const SizedBox(height: 48),
                       Wrap(
                         spacing: 14,
                         runSpacing: 6,
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           Text(
-                            'Innovation Pipeline',
+                            data.sectionText('products', 'pipeline_title', 'Innovation Pipeline'),
                             style: ShamiitPalette.serif(
                                 fontSize: isWide ? 28 : 22,
                                 color: ShamiitPalette.ink),
                           ),
                           Text(
-                            'Next-generation products and research initiatives from SHAMIIT (not yet commercially released).',
+                            data.sectionText(
+                              'products',
+                              'pipeline_subtitle',
+                              'Next-generation products and research initiatives from SHAMIIT (not yet commercially released).',
+                            ),
                             style: ShamiitPalette.sans(
                                 fontSize: 13.5, color: ShamiitPalette.inkMuted),
                           ),
@@ -634,6 +725,19 @@ class _FocusedProductDetail extends ConsumerWidget {
                 label: 'Become EduSHAMIIT Partner',
                 route: '/activate-partner',
                 onPressed: () => context.go('/activate-partner'),
+              ),
+            if ('${product['external_url'] ?? ''}'.trim().isNotEmpty)
+              ShamiitGradientButton(
+                label: '${product['external_label'] ?? ''}'.trim().isNotEmpty
+                    ? '${product['external_label']} ↗'
+                    : 'Visit Official Website ↗',
+                icon: Icons.open_in_new_rounded,
+                onPressed: () {
+                  final u = Uri.tryParse('${product['external_url']}'.trim());
+                  if (u != null) {
+                    launchUrl(u, mode: LaunchMode.externalApplication);
+                  }
+                },
               ),
           ],
         ),
@@ -994,7 +1098,8 @@ class AboutScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final data = ref.watch(publicWebsiteProvider);
-    final page = data.page('about');
+    final page = highlightDifferentiators ? data.page('testimonial') : data.page('about');
+    final activePageKey = highlightDifferentiators ? 'testimonial' : 'about';
     final w = MediaQuery.sizeOf(context).width;
     final isWide = w >= 1020;
 
@@ -1056,7 +1161,8 @@ class AboutScreen extends ConsumerWidget {
     ];
 
     return ShamiitPublicScaffold(
-      activeNav: 'about',
+      activeNav: highlightDifferentiators ? 'about' : 'about',
+      pageKey: activePageKey,
       bannerTitle: 'Let’s build what’s next ',
       bannerHighlight: 'together.',
       bannerSub:
@@ -1066,11 +1172,13 @@ class AboutScreen extends ConsumerWidget {
       child: Column(
         children: [
           ShamiitInnerHero(
-            breadcrumbs: const [('Home', '/'), ('About Us', '/about')],
-            title: '${page['hero_title'] ?? 'About'}',
-            highlight: '${page['hero_highlight'] ?? 'SHAMIIT'}',
+            breadcrumbs: highlightDifferentiators
+                ? const [('Home', '/'), ('About Us', '/about'), ('Testimonials', '/testimonial')]
+                : const [('Home', '/'), ('About Us', '/about')],
+            title: '${page['hero_title'] ?? (highlightDifferentiators ? 'Trusted by Clients &' : 'About')}',
+            highlight: '${page['hero_highlight'] ?? (highlightDifferentiators ? 'Institutional Partners' : 'SHAMIIT')}',
             subtitle:
-                '${page['hero_subtitle'] ?? 'A technology company engineering intelligent software, scalable platforms and impactful digital products.'}',
+                '${page['hero_subtitle'] ?? (highlightDifferentiators ? 'Real feedback from schools, coaching directors, fitness studio owners, founders, and enterprise leaders.' : 'A technology company engineering intelligent software, scalable platforms and impactful digital products.')}',
             primaryLabel: '${page['primary_cta_label'] ?? 'Get to Know Us'}',
             onPrimary: () {
               final ctx = storyKey.currentContext;
@@ -1523,637 +1631,3 @@ class AboutScreen extends ConsumerWidget {
 // 3. DB-POWERED BLOGS, FAQ & OFFICIAL LEGAL PAGES
 // ---------------------------------------------------------------------------
 
-class BlogListScreen extends ConsumerStatefulWidget {
-  const BlogListScreen({super.key});
-
-  @override
-  ConsumerState<BlogListScreen> createState() => _BlogListScreenState();
-}
-
-class _BlogListScreenState extends ConsumerState<BlogListScreen> {
-  String _cat = 'All';
-  String _search = '';
-
-  @override
-  Widget build(BuildContext context) {
-    final data = ref.watch(publicWebsiteProvider);
-    final w = MediaQuery.sizeOf(context).width;
-    final isWide = w >= 1020;
-
-    final categories = <String>{'All'};
-    for (final b in data.blogs) {
-      categories.add('${b['category'] ?? 'Engineering'}');
-    }
-
-    final filtered = data.blogs.where((b) {
-      if (_cat != 'All' && '${b['category'] ?? ''}' != _cat) return false;
-      if (_search.trim().isEmpty) return true;
-      final q = _search.toLowerCase();
-      return '${b['title'] ?? ''}'.toLowerCase().contains(q) ||
-          '${b['excerpt'] ?? ''}'.toLowerCase().contains(q) ||
-          '${b['category'] ?? ''}'.toLowerCase().contains(q);
-    }).toList();
-
-    return ShamiitPublicScaffold(
-      activeNav: 'insights',
-      bannerTitle: 'Exploring AI, ERP or ',
-      bannerHighlight: 'Cloud Modernization?',
-      bannerSub:
-          'Collaborate directly with SHAMIIT architects on custom software, RAG agents, or institutional ERP deployments.',
-      bannerButtonLabel: 'Start a Project',
-      bannerButtonRoute: '/start-a-project',
-      child: Column(
-        children: [
-          ShamiitInnerHero(
-            breadcrumbs: const [('Home', '/'), ('Insights & Blogs', '/blog')],
-            title: 'Engineering',
-            highlight: 'Insights & Research',
-            subtitle:
-                'Technical papers, MSME architecture blueprints, AI ROI analyses, and product engineering stories from Shami Innovation and Technologies LLP.',
-            primaryLabel: 'Explore Software Store',
-            onPrimary: () => context.go('/shop'),
-            secondaryLabel: 'All Products',
-            onSecondary: () => context.go('/products'),
-            heroImageAsset: 'assets/images/hero_solutions_3d.jpg',
-            stripItems: const [
-              (Icons.auto_awesome_rounded, 'AI & Agentic SDLC', 'Applied research on SME ROI & AgriTech.'),
-              (Icons.school_outlined, 'EdTech & ERP Guides', 'Operational strategies for schools & institutes.'),
-              (Icons.dns_outlined, 'Open-Source Backbones', 'Practical cloud stacks built under budget.'),
-              (Icons.verified_user_outlined, 'Founder & Company Story', 'Inside Shami Innovation & Technologies LLP.'),
-            ],
-          ),
-          Container(
-            width: double.infinity,
-            color: Colors.white,
-            padding: EdgeInsets.symmetric(horizontal: isWide ? 40 : 18, vertical: 54),
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 1320),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Wrap(
-                      spacing: 12,
-                      runSpacing: 12,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        SizedBox(
-                          width: isWide ? 320 : double.infinity,
-                          child: TextField(
-                            onChanged: (v) => setState(() => _search = v),
-                            decoration: InputDecoration(
-                              hintText: 'Search articles & research...',
-                              prefixIcon: const Icon(Icons.search_rounded, size: 18),
-                              filled: true,
-                              fillColor: ShamiitPalette.softBg,
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(12),
-                                borderSide: const BorderSide(
-                                    color: ShamiitPalette.borderLight),
-                              ),
-                            ),
-                          ),
-                        ),
-                        ...categories.map((c) {
-                          final act = _cat == c;
-                          return ChoiceChip(
-                            label: Text(c),
-                            selected: act,
-                            selectedColor: ShamiitPalette.violet,
-                            backgroundColor: ShamiitPalette.softBg,
-                            labelStyle: ShamiitPalette.sans(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w600,
-                                color: act ? Colors.white : ShamiitPalette.ink),
-                            onSelected: (_) => setState(() => _cat = c),
-                          );
-                        }),
-                      ],
-                    ),
-                    const SizedBox(height: 28),
-                    if (!data.loaded && data.blogs.isEmpty)
-                      const Padding(
-                        padding: EdgeInsets.all(40),
-                        child: Center(child: CircularProgressIndicator()),
-                      )
-                    else
-                      LayoutBuilder(
-                        builder: (context, constraints) {
-                          final cols = constraints.maxWidth >= 1040
-                              ? 3
-                              : (constraints.maxWidth >= 640 ? 2 : 1);
-                          const gap = 18.0;
-                          final cw = (constraints.maxWidth - gap * (cols - 1)) / cols;
-                          return Wrap(
-                            spacing: gap,
-                            runSpacing: gap,
-                            children: filtered.map((b) {
-                              final slug = '${b['slug'] ?? ''}';
-                              final route = '/blog/$slug';
-                              return SizedBox(
-                                width: cw,
-                                child: ShamiitRouteLink(
-                                  route: route,
-                                  onTapOverride: () => context.go(route),
-                                  child: Container(
-                                    padding: const EdgeInsets.all(22),
-                                    decoration: BoxDecoration(
-                                      color: ShamiitPalette.softBg,
-                                      borderRadius: BorderRadius.circular(18),
-                                      border: Border.all(
-                                          color: ShamiitPalette.borderLight),
-                                    ),
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Row(
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.spaceBetween,
-                                          children: [
-                                            Container(
-                                              padding: const EdgeInsets.symmetric(
-                                                  horizontal: 10, vertical: 4),
-                                              decoration: BoxDecoration(
-                                                color: Colors.white,
-                                                borderRadius:
-                                                    BorderRadius.circular(99),
-                                              ),
-                                              child: Text(
-                                                '${b['category'] ?? 'Insights'}',
-                                                style: ShamiitPalette.sans(
-                                                    fontSize: 11,
-                                                    fontWeight: FontWeight.w700,
-                                                    color: ShamiitPalette.violet),
-                                              ),
-                                            ),
-                                            Text(
-                                              '${b['read_time'] ?? '6 min read'}',
-                                              style: ShamiitPalette.sans(
-                                                  fontSize: 11.5,
-                                                  color:
-                                                      ShamiitPalette.inkMuted),
-                                            ),
-                                          ],
-                                        ),
-                                        const SizedBox(height: 14),
-                                        Text(
-                                          '${b['title'] ?? ''}',
-                                          style: ShamiitPalette.sans(
-                                              fontSize: 16.5,
-                                              fontWeight: FontWeight.w800,
-                                              color: ShamiitPalette.ink,
-                                              height: 1.35),
-                                        ),
-                                        const SizedBox(height: 10),
-                                        Text(
-                                          '${b['excerpt'] ?? ''}',
-                                          maxLines: 3,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: ShamiitPalette.sans(
-                                              fontSize: 13.2,
-                                              color: ShamiitPalette.inkMuted,
-                                              height: 1.55),
-                                        ),
-                                        const SizedBox(height: 16),
-                                        Row(
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.spaceBetween,
-                                          children: [
-                                            Text(
-                                              'By ${b['author_name'] ?? 'SHAMIIT'}',
-                                              style: ShamiitPalette.sans(
-                                                  fontSize: 12,
-                                                  fontWeight: FontWeight.w600,
-                                                  color:
-                                                      ShamiitPalette.inkMuted),
-                                            ),
-                                            Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                Text('Read Article',
-                                                    style: ShamiitPalette.sans(
-                                                        fontSize: 12.8,
-                                                        fontWeight:
-                                                            FontWeight.w700,
-                                                        color: ShamiitPalette
-                                                            .violet)),
-                                                const SizedBox(width: 4),
-                                                const Icon(
-                                                    Icons.arrow_forward_rounded,
-                                                    size: 14,
-                                                    color:
-                                                        ShamiitPalette.violet),
-                                              ],
-                                            ),
-                                          ],
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              );
-                            }).toList(),
-                          );
-                        },
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class BlogDetailScreen extends ConsumerWidget {
-  final String slug;
-  const BlogDetailScreen({super.key, required this.slug});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final data = ref.watch(publicWebsiteProvider);
-    final w = MediaQuery.sizeOf(context).width;
-    final isWide = w >= 980;
-    final post = data.blogBySlug(slug);
-
-    if (!data.loaded && post == null) {
-      return const ShamiitPublicScaffold(
-        activeNav: 'insights',
-        child: Padding(
-          padding: EdgeInsets.all(80),
-          child: Center(child: CircularProgressIndicator()),
-        ),
-      );
-    }
-
-    if (post == null) {
-      return const BlogListScreen();
-    }
-
-    final tags = (post['tags'] as List<dynamic>? ?? []).map((e) => '$e').toList();
-
-    return ShamiitPublicScaffold(
-      activeNav: 'insights',
-      child: Column(
-        children: [
-          ShamiitInnerHero(
-            breadcrumbs: [
-              ('Home', '/'),
-              ('Insights & Blogs', '/blog'),
-              ('${post['category'] ?? 'Article'}', '/blog'),
-            ],
-            title: '${post['title'] ?? 'SHAMIIT Article'}',
-            highlight: '',
-            subtitle: '${post['excerpt'] ?? ''}',
-            primaryLabel: 'Start a Project',
-            onPrimary: () => context.go('/start-a-project'),
-            secondaryLabel: 'All Articles',
-            onSecondary: () => context.go('/blog'),
-            heroImageAsset: 'assets/images/hero_solutions_3d.jpg',
-            stripItems: [
-              (Icons.person_outline_rounded, '${post['author_name'] ?? 'SHAMIIT Engineering'}', 'Author'),
-              (Icons.calendar_today_outlined, '${post['published_label'] ?? '2026'}', 'Published'),
-              (Icons.schedule_rounded, '${post['read_time'] ?? '6 min read'}', 'Reading Time'),
-              (Icons.category_outlined, '${post['category'] ?? 'Engineering'}', 'Topic'),
-            ],
-          ),
-          Container(
-            width: double.infinity,
-            color: Colors.white,
-            padding: EdgeInsets.symmetric(horizontal: isWide ? 40 : 18, vertical: 54),
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 940),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (tags.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 20),
-                        child: Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: tags
-                              .map((t) => Chip(
-                                    label: Text(t),
-                                    backgroundColor: ShamiitPalette.softBg,
-                                  ))
-                              .toList(),
-                        ),
-                      ),
-                    Container(
-                      width: double.infinity,
-                      padding: EdgeInsets.all(isWide ? 34 : 20),
-                      decoration: BoxDecoration(
-                        color: ShamiitPalette.softBg,
-                        borderRadius: BorderRadius.circular(22),
-                        border: Border.all(color: ShamiitPalette.borderLight),
-                      ),
-                      child: MarkdownBody(
-                        data: '${post['content_md'] ?? post['excerpt'] ?? ''}',
-                        selectable: false,
-                        styleSheet: MarkdownStyleSheet(
-                          h2: ShamiitPalette.serif(
-                              fontSize: 25, color: ShamiitPalette.ink),
-                          h3: ShamiitPalette.sans(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w800,
-                              color: ShamiitPalette.ink),
-                          p: ShamiitPalette.sans(
-                              fontSize: 15,
-                              color: ShamiitPalette.ink,
-                              height: 1.72),
-                          listBullet: ShamiitPalette.sans(
-                              fontSize: 15,
-                              color: ShamiitPalette.violet,
-                              fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 28),
-                    ShamiitRouteLink(
-                      route: '/blog',
-                      onTapOverride: () => context.go('/blog'),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 18, vertical: 11),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(11),
-                          border: Border.all(color: ShamiitPalette.borderLight),
-                        ),
-                        child: const Text('<- Back to All Insights & Blogs'),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class FaqPageScreen extends ConsumerWidget {
-  const FaqPageScreen({super.key});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final data = ref.watch(publicWebsiteProvider);
-    final w = MediaQuery.sizeOf(context).width;
-    final isWide = w >= 980;
-
-    return ShamiitPublicScaffold(
-      activeNav: 'faq',
-      child: Column(
-        children: [
-          ShamiitInnerHero(
-            breadcrumbs: const [('Home', '/'), ('FAQ', '/faq')],
-            title: 'Frequently Asked',
-            highlight: 'Questions',
-            subtitle:
-                'Answers on custom software source-code ownership, EduSHAMIIT ERP vs Apna School, 30-day trials, lifetime software licenses, AI solutions, and billing.',
-            primaryLabel: 'Start a Project',
-            onPrimary: () => context.go('/start-a-project'),
-            secondaryLabel: 'Software Store',
-            onSecondary: () => context.go('/shop'),
-            stripItems: const [
-              (Icons.verified_user_outlined, 'LLPIN: ABZ-3395', 'Shami Innovation and Technologies LLP'),
-              (Icons.code_rounded, 'Full IP Ownership', 'Clean code & transparent pricing.'),
-              (Icons.vpn_key_outlined, 'Lifetime Licenses', 'One-time keys for SMEs & Schools.'),
-              (Icons.support_agent_rounded, 'Direct Engineering Desk', '+91 95484 50539'),
-            ],
-          ),
-          Container(
-            width: double.infinity,
-            color: Colors.white,
-            padding: EdgeInsets.symmetric(horizontal: isWide ? 40 : 18, vertical: 54),
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 960),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: data.faqs.map((f) {
-                    return Container(
-                      margin: const EdgeInsets.only(bottom: 14),
-                      decoration: BoxDecoration(
-                        color: ShamiitPalette.softBg,
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: ShamiitPalette.borderLight),
-                      ),
-                      child: ExpansionTile(
-                        shape: const Border(),
-                        collapsedShape: const Border(),
-                        title: Text(
-                          '${f['question'] ?? ''}',
-                          style: ShamiitPalette.sans(
-                              fontSize: 15.5,
-                              fontWeight: FontWeight.w700,
-                              color: ShamiitPalette.ink),
-                        ),
-                        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 18),
-                        children: [
-                          Align(
-                            alignment: Alignment.centerLeft,
-                            child: Text(
-                              '${f['answer'] ?? ''}',
-                              style: ShamiitPalette.sans(
-                                  fontSize: 14,
-                                  color: ShamiitPalette.inkMuted,
-                                  height: 1.6),
-                            ),
-                          ),
-                        ],
-                      ),
-                    );
-                  }).toList(),
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class PublicInfoPageScreen extends ConsumerWidget {
-  final String pageKey;
-
-  const PublicInfoPageScreen({super.key, required this.pageKey});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final data = ref.watch(publicWebsiteProvider);
-    final w = MediaQuery.sizeOf(context).width;
-    final isWide = w >= 980;
-    final dbDoc = data.legalByKey(pageKey);
-    final fallbackSpec = _resolveFallback(pageKey);
-
-    final title = '${dbDoc?['title'] ?? fallbackSpec.title}';
-    final highlight = dbDoc != null ? '' : fallbackSpec.highlight;
-    final subtitle = '${dbDoc?['subtitle'] ?? fallbackSpec.subtitle}';
-    final rawMd = '${dbDoc?['content_md'] ?? ''}';
-
-    return ShamiitPublicScaffold(
-      activeNav: pageKey == 'blog' ? 'insights' : 'about',
-      showCtaBanner: true,
-      child: Column(
-        children: [
-          ShamiitInnerHero(
-            breadcrumbs: [('Home', '/'), (title, '/$pageKey')],
-            title: title,
-            highlight: highlight,
-            subtitle: subtitle,
-            primaryLabel: 'Contact Us',
-            onPrimary: () => context.go('/contact'),
-            secondaryLabel: 'Software Store',
-            onSecondary: () => context.go('/shop'),
-            stripItems: [
-              (Icons.verified_user_outlined, 'Shami Innovation and Technologies LLP', 'LLPIN: ABZ-3395 • MCA Registered'),
-              (Icons.gavel_rounded, '${dbDoc?['badge'] ?? 'OFFICIAL GOVERNANCE'}', 'Effective ${dbDoc?['effective_date'] ?? '2026'}'),
-            ],
-          ),
-          Container(
-            width: double.infinity,
-            color: Colors.white,
-            padding: EdgeInsets.symmetric(horizontal: isWide ? 40 : 18, vertical: 52),
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 960),
-                child: rawMd.trim().isNotEmpty
-                    ? Container(
-                        width: double.infinity,
-                        padding: EdgeInsets.all(isWide ? 32 : 20),
-                        decoration: BoxDecoration(
-                          color: ShamiitPalette.softBg,
-                          borderRadius: BorderRadius.circular(20),
-                          border: Border.all(color: ShamiitPalette.borderLight),
-                        ),
-                        child: Text(
-                          rawMd,
-                          style: ShamiitPalette.sans(
-                              fontSize: 14.5,
-                              color: ShamiitPalette.ink,
-                              height: 1.72),
-                        ),
-                      )
-                    : Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: fallbackSpec.sections
-                            .map((s) => Padding(
-                                  padding: const EdgeInsets.only(bottom: 24),
-                                  child: Container(
-                                    width: double.infinity,
-                                    padding: const EdgeInsets.all(22),
-                                    decoration: BoxDecoration(
-                                      color: ShamiitPalette.softBg,
-                                      borderRadius: BorderRadius.circular(16),
-                                      border: Border.all(
-                                          color: ShamiitPalette.borderLight),
-                                    ),
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(s.$1,
-                                            style: ShamiitPalette.sans(
-                                                fontSize: 17,
-                                                fontWeight: FontWeight.w800,
-                                                color: ShamiitPalette.ink)),
-                                        const SizedBox(height: 8),
-                                        Text(s.$2,
-                                            style: ShamiitPalette.sans(
-                                                fontSize: 14.2,
-                                                color: ShamiitPalette.inkMuted,
-                                                height: 1.65)),
-                                      ],
-                                    ),
-                                  ),
-                                ))
-                            .toList(),
-                      ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  _InfoSpec _resolveFallback(String key) {
-    switch (key) {
-      case 'terms-of-service':
-        return const _InfoSpec(
-          title: 'Terms of',
-          highlight: 'Service',
-          subtitle:
-              'Terms governing access to Shami Innovation and Technologies LLP (SHAMIIT) public digital properties and enterprise software agreements.',
-          sections: [
-            (
-              '1. Company Identity & Acceptance',
-              'This website is operated by Shami Innovation and Technologies LLP (LLPIN: ABZ-3395), registered in Greater Noida, Uttar Pradesh, India.'
-            ),
-          ],
-        );
-      case 'refund-policy':
-        return const _InfoSpec(
-          title: 'Refund &',
-          highlight: 'Cancellation Policy',
-          subtitle:
-              'Transparent milestone and SaaS subscription refund principles for SHAMIIT clients and B2B partners.',
-          sections: [
-            (
-              'SaaS & Partner Licensing Subscriptions',
-              'Billing inquiries can be raised at info@shamiit.com with your invoice or order reference.'
-            ),
-          ],
-        );
-      case 'disclaimer':
-        return const _InfoSpec(
-          title: 'Legal',
-          highlight: 'Disclaimer',
-          subtitle:
-              'Important disclosures regarding experimental R&D initiatives and product availability.',
-          sections: [
-            (
-              'Contact Legal & Compliance',
-              'Shami Innovation and Technologies LLP (LLPIN: ABZ-3395) — info@shamiit.com.'
-            ),
-          ],
-        );
-      default:
-        return const _InfoSpec(
-          title: 'Privacy',
-          highlight: 'Policy',
-          subtitle:
-              'How Shami Innovation and Technologies LLP collects, processes and protects personal and enquiry data across SHAMIIT web & mobile apps.',
-          sections: [
-            (
-              'Data Privacy & Security (DPDP Act 2023)',
-              'To request correction or deletion of enquiry or candidate records, email info@shamiit.com referencing your submission details.'
-            ),
-          ],
-        );
-    }
-  }
-}
-
-class _InfoSpec {
-  final String title;
-  final String highlight;
-  final String subtitle;
-  final List<(String, String)> sections;
-
-  const _InfoSpec({
-    required this.title,
-    required this.highlight,
-    required this.subtitle,
-    required this.sections,
-  });
-}

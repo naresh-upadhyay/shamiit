@@ -44,7 +44,7 @@ from app.services.central_identity_service import (
     list_identity_memberships,
     resolve_domain_org,
 )
-from app.services.db_pool import exec_one, exec_sql
+from app.services.db_pool import call_sp, exec_one, exec_sql
 from app.services.domain_service import (
     extract_request_hostname,
     is_local_or_ip_host,
@@ -865,20 +865,7 @@ async def central_logout(request: Request):
 # ============================================================================
 @router.get("/api/identity/admin/overview")
 async def admin_identity_overview(user: dict = Depends(require_permission("master.identity.manage"))):
-    stats = await exec_one(
-        """
-        SELECT
-            (SELECT COUNT(*) FROM public.central_organizations WHERE deleted_at IS NULL) AS total_orgs,
-            (SELECT COUNT(*) FROM public.central_organizations WHERE deleted_at IS NULL AND org_type = 'PARTNER') AS partner_orgs,
-            (SELECT COUNT(*) FROM public.central_organizations WHERE deleted_at IS NULL AND org_type IN ('INSTITUTE', 'SUB_ORGANIZATION', 'EXTERNAL_CLIENT')) AS institute_and_client_orgs,
-            (SELECT COUNT(*) FROM public.central_organization_domains WHERE is_active = TRUE) AS active_domains,
-            (SELECT COUNT(*) FROM public.central_identities WHERE deleted_at IS NULL AND status = 'active') AS active_identities,
-            (SELECT COUNT(*) FROM public.central_sessions WHERE is_revoked = FALSE AND expires_at > NOW()) AS active_sso_sessions,
-            (SELECT COUNT(*) FROM public.central_service_clients WHERE is_active = TRUE) AS active_clients,
-            (SELECT COUNT(*) FROM public.central_webhook_outbox WHERE status = 'DELIVERED') AS delivered_webhooks,
-            (SELECT COUNT(*) FROM public.central_webhook_outbox WHERE status IN ('PENDING', 'RETRYING', 'DEAD_LETTER')) AS pending_or_failed_webhooks;
-        """
-    )
+    stats = await call_sp("fn_identity_admin_overview")
     return {"success": True, "data": stats or {}}
 
 
@@ -887,51 +874,32 @@ async def admin_list_central_orgs(
     org_type: Optional[str] = None,
     app_code: Optional[str] = None,
     status: Optional[str] = None,
+    has_domain: Optional[str] = None,
     search: Optional[str] = None,
     parent_org_id: Optional[str] = None,
-    limit: int = Query(100, ge=1, le=500),
+    sort_by: str = Query("default"),
+    sort_dir: str = Query("ASC"),
+    limit: int = Query(25, ge=1, le=500),
     offset: int = Query(0, ge=0),
     user: dict = Depends(require_permission("master.identity.manage")),
 ):
-    where = ["o.deleted_at IS NULL"]
-    params: list = []
-    if org_type and org_type.upper() != "ALL":
-        where.append("o.org_type = %s")
-        params.append(org_type.upper())
-    if app_code and app_code.lower() != "all":
-        where.append("o.app_code = %s")
-        params.append(app_code.lower())
-    if status and status.lower() != "all":
-        where.append("LOWER(o.status) = %s")
-        params.append(status.lower())
-    if parent_org_id:
-        where.append("o.parent_org_id = %s::uuid")
-        params.append(parent_org_id)
-    if search and search.strip():
-        q = f"%{search.strip()}%"
-        where.append("(o.name ILIKE %s OR o.code ILIKE %s OR o.primary_domain ILIKE %s OR o.owner_email ILIKE %s)")
-        params.extend([q, q, q, q])
-    wsql = " AND ".join(where)
-    rows = await exec_sql(
-        f"""
-        SELECT o.id::text, o.parent_org_id::text, p.name AS parent_org_name, o.root_partner_id::text,
-               o.org_type, o.app_code, o.name, o.code, o.status, o.primary_domain,
-               o.owner_email, o.owner_name, o.webhook_url, o.product_api_base_url,
-               o.allow_shared_sms_relay, o.created_at, o.updated_at,
-               (SELECT COUNT(*) FROM public.central_organization_domains d WHERE d.org_id = o.id AND d.is_active = TRUE) AS domain_count,
-               (SELECT COUNT(*) FROM public.central_identity_memberships m WHERE m.org_id = o.id AND LOWER(m.status) = 'active') AS member_count,
-               (SELECT COUNT(*) FROM public.payment_bridge_devices pb WHERE COALESCE(pb.org_id, pb.institute_id) = o.id) AS payment_terminal_count,
-               (SELECT COUNT(*) FROM public.sms_gateway_devices sg WHERE COALESCE(sg.org_id, sg.institute_id) = o.id) AS sms_gateway_count
-        FROM public.central_organizations o
-        LEFT JOIN public.central_organizations p ON p.id = o.parent_org_id
-        WHERE {wsql}
-        ORDER BY CASE o.org_type WHEN 'COMPANY_HQ' THEN 0 WHEN 'PARTNER' THEN 1 WHEN 'INSTITUTE' THEN 2 ELSE 3 END, o.name ASC
-        LIMIT %s OFFSET %s;
-        """,
-        tuple(params + [limit, offset]),
+    data = await call_sp(
+        "fn_identity_admin_list_orgs",
+        "%s, %s, %s, %s, %s::uuid, %s, %s, %s, %s::int, %s::int",
+        (
+            org_type,
+            app_code,
+            status,
+            has_domain,
+            parent_org_id or None,
+            search,
+            sort_by,
+            sort_dir,
+            limit,
+            offset,
+        ),
     )
-    cnt = await exec_one(f"SELECT COUNT(*) AS c FROM public.central_organizations o WHERE {wsql};", tuple(params))
-    return {"success": True, "data": {"items": rows, "total": (cnt or {}).get("c", 0)}}
+    return {"success": True, "data": data or {"items": [], "total": 0}}
 
 
 @router.post("/api/identity/admin/organizations")
@@ -1013,52 +981,33 @@ async def admin_update_central_org(
 @router.get("/api/identity/admin/users")
 async def admin_list_central_users(
     org_id: Optional[str] = None,
+    status: Optional[str] = None,
+    mfa_filter: Optional[str] = None,
+    session_filter: Optional[str] = None,
     search: Optional[str] = None,
-    limit: int = Query(100, ge=1, le=500),
+    sort_by: str = Query("last_login_at"),
+    sort_dir: str = Query("DESC"),
+    limit: int = Query(25, ge=1, le=500),
     offset: int = Query(0, ge=0),
     user: dict = Depends(require_permission("master.identity.manage")),
 ):
-    where = ["ci.deleted_at IS NULL"]
-    params: list = []
-    if org_id and org_id.lower() != "all":
-        where.append("EXISTS (SELECT 1 FROM public.central_identity_memberships m2 WHERE m2.identity_id = ci.id AND m2.org_id = %s::uuid)")
-        params.append(org_id)
-    if search and search.strip():
-        q = f"%{search.strip()}%"
-        where.append("(ci.email ILIKE %s OR ci.full_name ILIKE %s OR ci.phone ILIKE %s)")
-        params.extend([q, q, q])
-    wsql = " AND ".join(where)
-    rows = await exec_sql(
-        f"""
-        SELECT ci.id::text, ci.email, ci.full_name, ci.phone, ci.mfa_enabled, ci.source_stack,
-               ci.status, ci.last_login_at, ci.created_at,
-               (
-                   SELECT COALESCE(jsonb_agg(jsonb_build_object(
-                       'org_id', o.id::text,
-                       'org_name', o.name,
-                       'org_type', o.org_type,
-                       'org_domain', o.primary_domain,
-                       'role_code', m.role_code,
-                       'portal_scope', m.portal_scope,
-                       'app_code', m.app_code
-                   )), '[]'::jsonb)
-                   FROM public.central_identity_memberships m
-                   JOIN public.central_organizations o ON o.id = m.org_id
-                   WHERE m.identity_id = ci.id AND o.deleted_at IS NULL
-               ) AS memberships,
-               (
-                   SELECT COUNT(*) FROM public.central_sessions s
-                   WHERE s.identity_id = ci.id AND s.is_revoked = FALSE AND s.expires_at > NOW()
-               ) AS active_sessions
-        FROM public.central_identities ci
-        WHERE {wsql}
-        ORDER BY ci.last_login_at DESC NULLS LAST, ci.created_at DESC
-        LIMIT %s OFFSET %s;
-        """,
-        tuple(params + [limit, offset]),
+    clean_org = None if (not org_id or org_id.lower() == "all") else org_id
+    data = await call_sp(
+        "fn_identity_admin_list_users",
+        "%s::uuid, %s, %s, %s, %s, %s, %s, %s::int, %s::int",
+        (
+            clean_org,
+            status,
+            mfa_filter,
+            session_filter,
+            search,
+            sort_by,
+            sort_dir,
+            limit,
+            offset,
+        ),
     )
-    cnt = await exec_one(f"SELECT COUNT(*) AS c FROM public.central_identities ci WHERE {wsql};", tuple(params))
-    return {"success": True, "data": {"items": rows, "total": (cnt or {}).get("c", 0)}}
+    return {"success": True, "data": data or {"items": [], "total": 0}}
 
 
 @router.post("/api/identity/admin/users/{identity_id}/revoke-sessions")
@@ -1085,42 +1034,52 @@ async def admin_revoke_user_sessions(
 
 
 @router.get("/api/identity/admin/service-clients")
-async def admin_service_clients(user: dict = Depends(require_permission("master.identity.manage"))):
-    rows = await exec_sql(
-        "SELECT id::text, client_code, name, app_type, base_url, webhook_url, is_active, allowed_scopes, created_at FROM public.central_service_clients ORDER BY app_type, name;"
-    )
-    return {"success": True, "data": rows}
+async def admin_service_clients(
+    app_type: Optional[str] = None,
+    is_active: Optional[str] = None,
+    search: Optional[str] = None,
+    sort_by: str = Query("name"),
+    sort_dir: str = Query("ASC"),
+    limit: int = Query(50, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    user: dict = Depends(require_permission("master.identity.manage")),
+):
+    data = await call_sp(
+        "fn_identity_admin_list_service_clients",
+        "%s, %s, %s, %s, %s, %s::int, %s::int",
+        (app_type, is_active, search, sort_by, sort_dir, limit, offset),
+    ) or {"items": [], "total": 0}
+    return {
+        "success": True,
+        "data": data.get("items") or [],
+        "total": data.get("total", 0),
+    }
 
 
 @router.get("/api/identity/admin/webhook-outbox")
 async def admin_list_webhook_outbox(
+    org_id: Optional[str] = None,
     status: Optional[str] = None,
     event_type: Optional[str] = None,
-    limit: int = Query(100, ge=1, le=500),
+    target_service: Optional[str] = None,
+    search: Optional[str] = None,
+    sort_by: str = Query("created_at"),
+    sort_dir: str = Query("DESC"),
+    limit: int = Query(50, ge=1, le=500),
+    offset: int = Query(0, ge=0),
     user: dict = Depends(require_permission("master.identity.manage")),
 ):
-    where = ["1=1"]
-    params: list = []
-    if status and status.upper() != "ALL":
-        where.append("w.status = %s")
-        params.append(status.upper())
-    if event_type and event_type.lower() != "all":
-        where.append("w.event_type ILIKE %s")
-        params.append(f"%{event_type.strip()}%")
-    rows = await exec_sql(
-        f"""
-        SELECT w.id::text, w.org_id::text, o.name AS org_name, w.target_service, w.event_type,
-               w.target_url, w.status, w.attempts, w.max_attempts, w.last_http_status,
-               w.last_error, w.next_retry_at, w.delivered_at, w.created_at
-        FROM public.central_webhook_outbox w
-        LEFT JOIN public.central_organizations o ON o.id = w.org_id
-        WHERE {' AND '.join(where)}
-        ORDER BY w.created_at DESC
-        LIMIT %s;
-        """,
-        tuple(params + [limit]),
-    )
-    return {"success": True, "data": rows}
+    clean_org = None if (not org_id or org_id.lower() == "all") else org_id
+    data = await call_sp(
+        "fn_identity_admin_list_webhook_outbox",
+        "%s::uuid, %s, %s, %s, %s, %s, %s, %s, %s::int, %s::int",
+        (clean_org, status, event_type, target_service, None, search, sort_by, sort_dir, limit, offset),
+    ) or {"items": [], "total": 0}
+    return {
+        "success": True,
+        "data": data.get("items") or [],
+        "total": data.get("total", 0),
+    }
 
 
 @router.post("/api/identity/admin/webhook-outbox/{delivery_id}/replay")

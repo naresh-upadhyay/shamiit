@@ -109,6 +109,7 @@ class _CareersScreenState extends ConsumerState<CareersScreen> {
 
     return ShamiitPublicScaffold(
       activeNav: 'careers',
+      pageKey: 'careers',
       showCtaBanner: false,
       child: Column(
         children: [
@@ -229,7 +230,7 @@ class _CareersScreenState extends ConsumerState<CareersScreen> {
                                       controller: _searchCtrl,
                                       onChanged: (_) => setState(() {}),
                                       decoration: InputDecoration(
-                                        hintText: 'Search jobs (Flutter, AI...)',
+                                        hintText: 'Search jobs (Engineering, AI...)',
                                         prefixIcon: const Icon(
                                             Icons.search_rounded,
                                             size: 18),
@@ -1093,6 +1094,7 @@ class _StartProjectScreenState extends ConsumerState<StartProjectScreen> {
 
     return ShamiitPublicScaffold(
       activeNav: 'start-project',
+      pageKey: 'start-project',
       showCtaBanner: false,
       child: Column(
         children: [

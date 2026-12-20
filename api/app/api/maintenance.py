@@ -13,6 +13,7 @@ Provides high-performance endpoints executing PostgreSQL stored procedures and f
 - Streaming CSV Export
 """
 
+from app.utils.csv_safety import SafeCsvDictWriter, SafeCsvWriter
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
@@ -1080,7 +1081,7 @@ async def export_maintenance_csv(
     rows = await exec_sql(sql, (institute_id,))
 
     output = io.StringIO()
-    writer = csv.writer(output)
+    writer = SafeCsvWriter(output)
     writer.writerow([
         "Request ID", "Title / Issue", "Type", "Priority", "Status",
         "Location", "Reported By", "Reported On", "Assigned To",

@@ -11,7 +11,8 @@ import 'platform_compliance_dialogs.dart';
 
 class PlatformComplianceScreen extends ConsumerStatefulWidget {
   final int initialTab;
-  const PlatformComplianceScreen({super.key, this.initialTab = 0});
+  final int? initialSubTab;
+  const PlatformComplianceScreen({super.key, this.initialTab = 0, this.initialSubTab});
 
   @override
   ConsumerState<PlatformComplianceScreen> createState() =>
@@ -55,22 +56,47 @@ class _PlatformComplianceScreenState
     '/platform/compliance/governance',
   ];
 
+  void _applySubTabSelection(int tab, int? sub) {
+    if (sub == null) return;
+    switch (tab) {
+      case 1:
+        _acceptanceView = sub.clamp(0, 1);
+        break;
+      case 2:
+        _dpdpView = sub.clamp(0, 1);
+        break;
+      case 3:
+        _retentionView = sub.clamp(0, 2);
+        break;
+      case 4:
+        _govView = sub.clamp(0, 1);
+        break;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    final safeTab = widget.initialTab.clamp(0, _tabRoutes.length - 1);
     _tabCtrl = TabController(
       length: _tabRoutes.length,
       vsync: this,
-      initialIndex: widget.initialTab.clamp(0, _tabRoutes.length - 1),
+      initialIndex: safeTab,
     );
+    _applySubTabSelection(safeTab, widget.initialSubTab);
     _load();
   }
 
   @override
   void didUpdateWidget(PlatformComplianceScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final safeTab = widget.initialTab.clamp(0, _tabRoutes.length - 1);
     if (oldWidget.initialTab != widget.initialTab) {
-      _tabCtrl.animateTo(widget.initialTab.clamp(0, _tabRoutes.length - 1));
+      _tabCtrl.animateTo(safeTab);
+    }
+    if (oldWidget.initialSubTab != widget.initialSubTab ||
+        oldWidget.initialTab != widget.initialTab) {
+      setState(() => _applySubTabSelection(safeTab, widget.initialSubTab));
     }
   }
 
@@ -524,6 +550,16 @@ class _PlatformComplianceScreenState
           options: const ['active', 'draft', 'archived'],
           filterFn: (a, opt) => '${a['status']}'.toLowerCase() == opt,
         ),
+        CommonGridFilter<Map<String, dynamic>>(
+          label: 'Type',
+          options: _agreements
+              .map((a) => '${a['agreement_type'] ?? ''}'.trim())
+              .where((t) => t.isNotEmpty)
+              .toSet()
+              .toList()
+            ..sort(),
+          filterFn: (a, opt) => '${a['agreement_type'] ?? ''}'.trim().toLowerCase() == opt.toLowerCase(),
+        ),
       ],
       columns: [
         CommonGridColumn(
@@ -564,6 +600,7 @@ class _PlatformComplianceScreenState
         CommonGridColumn(
           label: 'Version',
           width: 100,
+          compare: (a, b) => '${(a['current_version'] as Map?)?['version_number'] ?? '1.0.0'}'.compareTo('${(b['current_version'] as Map?)?['version_number'] ?? '1.0.0'}'),
           cellBuilder: (a) {
             final cur = a['current_version'] as Map<String, dynamic>?;
             return _pill('v${cur?['version_number'] ?? '1.0.0'}', primary);
@@ -572,6 +609,7 @@ class _PlatformComplianceScreenState
         CommonGridColumn(
           label: 'Coverage',
           width: 115,
+          compare: (a, b) => ((a['acceptances_count'] as num?) ?? 0).compareTo((b['acceptances_count'] as num?) ?? 0),
           cellBuilder: (a) => Text(
             '${a['acceptances_count'] ?? 0} signed / ${a['pending_institutes_count'] ?? 0} pending',
             style: GoogleFonts.dmSans(fontSize: 12, fontWeight: FontWeight.w600),
@@ -580,6 +618,7 @@ class _PlatformComplianceScreenState
         CommonGridColumn(
           label: 'Status',
           width: 105,
+          compare: (a, b) => '${a['status'] ?? 'active'}'.compareTo('${b['status'] ?? 'active'}'),
           cellBuilder: (a) => PlatformStatusBadge('${a['status'] ?? 'active'}'),
         ),
         CommonGridColumn(
@@ -875,6 +914,7 @@ class _PlatformComplianceScreenState
                     CommonGridColumn(
                       label: 'Compliance Status',
                       width: 135,
+                      compare: (a, b) => '${a['compliance_status']}'.compareTo('${b['compliance_status']}'),
                       cellBuilder: (m) {
                         final s = '${m['compliance_status']}'.toLowerCase();
                         return PlatformStatusBadge(s == 'compliant' ? 'verified' : s);
@@ -883,6 +923,7 @@ class _PlatformComplianceScreenState
                     CommonGridColumn(
                       label: 'Mandatory Signed',
                       width: 145,
+                      compare: (a, b) => ((a['accepted_mandatory_count'] as num?) ?? 0).compareTo((b['accepted_mandatory_count'] as num?) ?? 0),
                       cellBuilder: (m) {
                         final acc = (m['accepted_mandatory_count'] as num?)?.toInt() ?? 0;
                         final tot = (m['total_mandatory_count'] as num?)?.toInt() ?? 1;
@@ -908,6 +949,7 @@ class _PlatformComplianceScreenState
                     CommonGridColumn(
                       label: 'Missing / Outdated Docs',
                       width: 240,
+                      compare: (a, b) => _mapList(a['missing_agreements']).length.compareTo(_mapList(b['missing_agreements']).length),
                       cellBuilder: (m) {
                         final missing = _mapList(m['missing_agreements']);
                         if (missing.isEmpty) {
@@ -969,6 +1011,13 @@ class _PlatformComplianceScreenState
                   items: _acceptances,
                   onRefresh: _load,
                   searchMatcher: (ac) => '${ac['institute_name']} ${ac['agreement_title']} ${ac['accepted_by_name']} ${ac['accepted_by_email']}',
+                  filters: [
+                    CommonGridFilter<Map<String, dynamic>>(
+                      label: 'Version',
+                      options: const ['Current Version', 'Superseded'],
+                      filterFn: (ac, opt) => opt == 'Current Version' ? ac['is_current_version'] == true : ac['is_current_version'] != true,
+                    ),
+                  ],
                   extraCommandActions: [
                     PlatformPageHeader.primaryButton(
                       onPressed: () async {
@@ -981,12 +1030,13 @@ class _PlatformComplianceScreenState
                     ),
                   ],
                   columns: [
-                    CommonGridColumn(label: 'Institute', width: 200, cellBuilder: (ac) => Text('${ac['institute_name']}', style: const TextStyle(fontWeight: FontWeight.w700))),
-                    CommonGridColumn(label: 'Agreement', width: 210, cellBuilder: (ac) => Text('${ac['agreement_title']}')),
-                    CommonGridColumn(label: 'Version', width: 110, cellBuilder: (ac) => _pill('v${ac['version_number']}', ac['is_current_version'] == true ? const Color(0xFF10B981) : const Color(0xFFF59E0B))),
+                    CommonGridColumn(label: 'Institute', width: 200, compare: (a, b) => '${a['institute_name'] ?? ''}'.compareTo('${b['institute_name'] ?? ''}'), cellBuilder: (ac) => Text('${ac['institute_name']}', style: const TextStyle(fontWeight: FontWeight.w700))),
+                    CommonGridColumn(label: 'Agreement', width: 210, compare: (a, b) => '${a['agreement_title'] ?? ''}'.compareTo('${b['agreement_title'] ?? ''}'), cellBuilder: (ac) => Text('${ac['agreement_title']}')),
+                    CommonGridColumn(label: 'Version', width: 110, compare: (a, b) => '${a['version_number'] ?? ''}'.compareTo('${b['version_number'] ?? ''}'), cellBuilder: (ac) => _pill('v${ac['version_number']}', ac['is_current_version'] == true ? const Color(0xFF10B981) : const Color(0xFFF59E0B))),
                     CommonGridColumn(
                       label: 'Authorized Signer',
                       width: 210,
+                      compare: (a, b) => '${a['accepted_by_name'] ?? ''}'.compareTo('${b['accepted_by_name'] ?? ''}'),
                       cellBuilder: (ac) => Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         mainAxisSize: MainAxisSize.min,
@@ -996,8 +1046,8 @@ class _PlatformComplianceScreenState
                         ],
                       ),
                     ),
-                    CommonGridColumn(label: 'IP Address', width: 130, cellBuilder: (ac) => Text('${ac['ip_address'] ?? '-'}')),
-                    CommonGridColumn(label: 'Signed At', width: 130, cellBuilder: (ac) => Text('${ac['accepted_at'] ?? ''}'.split('T').first)),
+                    CommonGridColumn(label: 'IP Address', width: 130, compare: (a, b) => '${a['ip_address'] ?? ''}'.compareTo('${b['ip_address'] ?? ''}'), cellBuilder: (ac) => Text('${ac['ip_address'] ?? '-'}')),
+                    CommonGridColumn(label: 'Signed At', width: 130, compare: (a, b) => '${a['accepted_at'] ?? ''}'.compareTo('${b['accepted_at'] ?? ''}'), cellBuilder: (ac) => Text('${ac['accepted_at'] ?? ''}'.split('T').first)),
                   ],
                   mobileCardBuilder: (ctx, ac) => PlatformSectionCard(
                     title: '${ac['institute_name']} • ${ac['agreement_title']}',
@@ -1073,12 +1123,18 @@ class _PlatformComplianceScreenState
                       options: const ['submitted', 'verifying', 'in_progress', 'completed', 'rejected'],
                       filterFn: (r, opt) => '${r['status']}'.toLowerCase() == opt,
                     ),
+                    CommonGridFilter<Map<String, dynamic>>(
+                      label: 'Guardian Consent',
+                      options: const ['verified', 'pending', 'rejected', 'not_required'],
+                      filterFn: (r, opt) => '${r['guardian_verification_status'] ?? 'not_required'}'.toLowerCase() == opt,
+                    ),
                   ],
                   columns: [
-                    CommonGridColumn(label: 'Code', width: 115, cellBuilder: (r) => Text('${r['request_code']}', style: GoogleFonts.jetBrainsMono(fontWeight: FontWeight.w700, fontSize: 12))),
+                    CommonGridColumn(label: 'Code', width: 115, compare: (a, b) => '${a['request_code']}'.compareTo('${b['request_code']}'), cellBuilder: (r) => Text('${r['request_code']}', style: GoogleFonts.jetBrainsMono(fontWeight: FontWeight.w700, fontSize: 12))),
                     CommonGridColumn(
                       label: 'Data Principal',
                       width: 225,
+                      compare: (a, b) => '${a['subject_email'] ?? ''}'.compareTo('${b['subject_email'] ?? ''}'),
                       cellBuilder: (r) => Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         mainAxisSize: MainAxisSize.min,
@@ -1088,10 +1144,11 @@ class _PlatformComplianceScreenState
                         ],
                       ),
                     ),
-                    CommonGridColumn(label: 'Right Type', width: 135, cellBuilder: (r) => _pill('${r['request_type']}'.toUpperCase(), const Color(0xFF3B82F6))),
+                    CommonGridColumn(label: 'Right Type', width: 135, compare: (a, b) => '${a['request_type']}'.compareTo('${b['request_type']}'), cellBuilder: (r) => _pill('${r['request_type']}'.toUpperCase(), const Color(0xFF3B82F6))),
                     CommonGridColumn(
                       label: 'Guardian Consent (Sec. 9)',
                       width: 170,
+                      compare: (a, b) => '${a['guardian_verification_status'] ?? 'not_required'}'.compareTo('${b['guardian_verification_status'] ?? 'not_required'}'),
                       cellBuilder: (r) {
                         final g = '${r['guardian_verification_status'] ?? 'not_required'}';
                         final col = g == 'verified'
@@ -1107,6 +1164,7 @@ class _PlatformComplianceScreenState
                     CommonGridColumn(
                       label: '30-Day SLA',
                       width: 115,
+                      compare: (a, b) => ((a['days_remaining'] as num?) ?? 999).compareTo((b['days_remaining'] as num?) ?? 999),
                       cellBuilder: (r) {
                         final st = '${r['status']}'.toLowerCase();
                         if (st == 'completed' || st == 'rejected') return _pill('CLOSED', const Color(0xFF10B981));
@@ -1118,7 +1176,7 @@ class _PlatformComplianceScreenState
                         );
                       },
                     ),
-                    CommonGridColumn(label: 'Status', width: 120, cellBuilder: (r) => PlatformStatusBadge('${r['status']}')),
+                    CommonGridColumn(label: 'Status', width: 120, compare: (a, b) => '${a['status']}'.compareTo('${b['status']}'), cellBuilder: (r) => PlatformStatusBadge('${r['status']}')),
                     CommonGridColumn(
                       label: 'Actions',
                       width: 150,
@@ -1166,6 +1224,18 @@ class _PlatformComplianceScreenState
                   items: _deletionRequests,
                   onRefresh: _load,
                   searchMatcher: (d) => '${d['request_code']} ${d['institute_name']} ${d['target_email']} ${d['requester_email']}',
+                  filters: [
+                    CommonGridFilter<Map<String, dynamic>>(
+                      label: 'Status',
+                      options: const ['pending_review', 'approved', 'legal_hold', 'completed', 'rejected'],
+                      filterFn: (d, opt) => '${d['status']}'.toLowerCase() == opt,
+                    ),
+                    CommonGridFilter<Map<String, dynamic>>(
+                      label: 'Legal Hold',
+                      options: const ['Legal Hold', 'Clear'],
+                      filterFn: (d, opt) => opt == 'Legal Hold' ? d['legal_retention_exception'] == true : d['legal_retention_exception'] != true,
+                    ),
+                  ],
                   extraCommandActions: [
                     PlatformPageHeader.secondaryButton(
                       context: context,
@@ -1175,18 +1245,19 @@ class _PlatformComplianceScreenState
                     ),
                   ],
                   columns: [
-                    CommonGridColumn(label: 'Code', width: 120, cellBuilder: (d) => Text('${d['request_code']}', style: GoogleFonts.jetBrainsMono(fontWeight: FontWeight.w700, fontSize: 12))),
-                    CommonGridColumn(label: 'Institute', width: 200, cellBuilder: (d) => Text('${d['institute_name']}')),
-                    CommonGridColumn(label: 'Scope', width: 120, cellBuilder: (d) => _pill('${d['target_scope']}'.toUpperCase(), const Color(0xFF8B5CF6))),
-                    CommonGridColumn(label: 'Target', width: 200, cellBuilder: (d) => Text('${d['target_email'] ?? d['requester_email']}')),
+                    CommonGridColumn(label: 'Code', width: 120, compare: (a, b) => '${a['request_code']}'.compareTo('${b['request_code']}'), cellBuilder: (d) => Text('${d['request_code']}', style: GoogleFonts.jetBrainsMono(fontWeight: FontWeight.w700, fontSize: 12))),
+                    CommonGridColumn(label: 'Institute', width: 200, compare: (a, b) => '${a['institute_name'] ?? ''}'.compareTo('${b['institute_name'] ?? ''}'), cellBuilder: (d) => Text('${d['institute_name']}')),
+                    CommonGridColumn(label: 'Scope', width: 120, compare: (a, b) => '${a['target_scope'] ?? ''}'.compareTo('${b['target_scope'] ?? ''}'), cellBuilder: (d) => _pill('${d['target_scope']}'.toUpperCase(), const Color(0xFF8B5CF6))),
+                    CommonGridColumn(label: 'Target', width: 200, compare: (a, b) => '${a['target_email'] ?? a['requester_email'] ?? ''}'.compareTo('${b['target_email'] ?? b['requester_email'] ?? ''}'), cellBuilder: (d) => Text('${d['target_email'] ?? d['requester_email']}')),
                     CommonGridColumn(
                       label: 'Legal Hold',
                       width: 140,
+                      compare: (a, b) => '${a['legal_retention_exception'] == true}'.compareTo('${b['legal_retention_exception'] == true}'),
                       cellBuilder: (d) => d['legal_retention_exception'] == true
                           ? _pill('LEGAL HOLD', const Color(0xFFF59E0B))
                           : Text('Clear', style: GoogleFonts.dmSans(fontSize: 12, color: const Color(0xFF10B981))),
                     ),
-                    CommonGridColumn(label: 'Status', width: 140, cellBuilder: (d) => PlatformStatusBadge('${d['status']}')),
+                    CommonGridColumn(label: 'Status', width: 140, compare: (a, b) => '${a['status']}'.compareTo('${b['status']}'), cellBuilder: (d) => PlatformStatusBadge('${d['status']}')),
                   ],
                   mobileCardBuilder: (ctx, d) => PlatformSectionCard(
                     title: '${d['request_code']} • ${d['institute_name']}',
@@ -1246,6 +1317,23 @@ class _PlatformComplianceScreenState
                     ),
                   ],
                   searchMatcher: (b) => '${b['incident_code']} ${b['title']} ${b['severity']} ${b['status']} ${b['summary']}',
+                  filters: [
+                    CommonGridFilter<Map<String, dynamic>>(
+                      label: 'Severity',
+                      options: const ['critical', 'high', 'medium', 'low'],
+                      filterFn: (b, opt) => '${b['severity']}'.toLowerCase() == opt,
+                    ),
+                    CommonGridFilter<Map<String, dynamic>>(
+                      label: 'Status',
+                      options: const ['detected', 'contained', 'dpbi_notified', 'closed'],
+                      filterFn: (b, opt) => '${b['status']}'.toLowerCase() == opt,
+                    ),
+                    CommonGridFilter<Map<String, dynamic>>(
+                      label: 'Minor Data',
+                      options: const ['Yes (<18)', 'No'],
+                      filterFn: (b, opt) => opt == 'Yes (<18)' ? b['includes_children_data'] == true : b['includes_children_data'] != true,
+                    ),
+                  ],
                   extraCommandActions: [
                     PlatformPageHeader.primaryButton(
                       onPressed: () async {
@@ -1259,7 +1347,7 @@ class _PlatformComplianceScreenState
                     ),
                   ],
                   columns: [
-                    CommonGridColumn(label: 'Incident', width: 225, cellBuilder: (b) => Column(
+                    CommonGridColumn(label: 'Incident', width: 225, compare: (a, b) => '${a['incident_code']}'.compareTo('${b['incident_code']}'), cellBuilder: (b) => Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
                       children: [
@@ -1267,10 +1355,11 @@ class _PlatformComplianceScreenState
                         Text('${b['affected_institutes_count'] ?? 0} institutes • ${b['affected_records_estimate'] ?? 0} est. records', style: const TextStyle(fontSize: 11, color: Colors.grey)),
                       ],
                     )),
-                    CommonGridColumn(label: 'Severity', width: 105, cellBuilder: (b) => PlatformStatusBadge('${b['severity']}')),
+                    CommonGridColumn(label: 'Severity', width: 105, compare: (a, b) => '${a['severity']}'.compareTo('${b['severity']}'), cellBuilder: (b) => PlatformStatusBadge('${b['severity']}')),
                     CommonGridColumn(
                       label: '72-Hr DPBI SLA',
                       width: 145,
+                      compare: (a, b) => ((a['hours_to_72h_deadline'] as num?) ?? 9999).compareTo((b['hours_to_72h_deadline'] as num?) ?? 9999),
                       cellBuilder: (b) {
                         if (b['dpdp_board_notified_at'] != null) {
                           return _pill('DPBI NOTIFIED', const Color(0xFF10B981));
@@ -1285,11 +1374,12 @@ class _PlatformComplianceScreenState
                     CommonGridColumn(
                       label: 'Minor Data',
                       width: 100,
+                      compare: (a, b) => '${a['includes_children_data'] == true}'.compareTo('${b['includes_children_data'] == true}'),
                       cellBuilder: (b) => b['includes_children_data'] == true
                           ? _pill('YES (<18)', const Color(0xFFEF4444))
                           : const Text('No', style: TextStyle(fontSize: 12)),
                     ),
-                    CommonGridColumn(label: 'Status', width: 125, cellBuilder: (b) => PlatformStatusBadge('${b['status']}')),
+                    CommonGridColumn(label: 'Status', width: 125, compare: (a, b) => '${a['status']}'.compareTo('${b['status']}'), cellBuilder: (b) => PlatformStatusBadge('${b['status']}')),
                     CommonGridColumn(
                       label: 'Actions',
                       width: 140,
@@ -1347,6 +1437,23 @@ class _PlatformComplianceScreenState
                         ),
                       ],
                       searchMatcher: (rp) => '${rp['policy_code']} ${rp['data_category']} ${rp['legal_basis']} ${rp['post_expiry_action']}',
+                      filters: [
+                        CommonGridFilter<Map<String, dynamic>>(
+                          label: 'Action',
+                          options: const ['anonymize', 'delete', 'archive'],
+                          filterFn: (rp, opt) => '${rp['post_expiry_action']}'.toLowerCase() == opt,
+                        ),
+                        CommonGridFilter<Map<String, dynamic>>(
+                          label: 'Status',
+                          options: const ['active', 'suspended'],
+                          filterFn: (rp, opt) => (rp['is_active'] == true ? 'active' : 'suspended') == opt,
+                        ),
+                        CommonGridFilter<Map<String, dynamic>>(
+                          label: 'Minors',
+                          options: const ['Minors', 'Adults Only'],
+                          filterFn: (rp, opt) => opt == 'Minors' ? rp['applies_to_minors'] == true : rp['applies_to_minors'] != true,
+                        ),
+                      ],
                       extraCommandActions: [
                         PlatformPageHeader.primaryButton(
                           onPressed: () async {
@@ -1359,10 +1466,11 @@ class _PlatformComplianceScreenState
                         ),
                       ],
                       columns: [
-                        CommonGridColumn(label: 'Code', width: 170, cellBuilder: (rp) => Text('${rp['policy_code']}', style: GoogleFonts.jetBrainsMono(fontWeight: FontWeight.w700, fontSize: 12))),
+                        CommonGridColumn(label: 'Code', width: 170, compare: (a, b) => '${a['policy_code']}'.compareTo('${b['policy_code']}'), cellBuilder: (rp) => Text('${rp['policy_code']}', style: GoogleFonts.jetBrainsMono(fontWeight: FontWeight.w700, fontSize: 12))),
                         CommonGridColumn(
                           label: 'Category & Legal Basis',
                           width: 260,
+                          compare: (a, b) => '${a['data_category']}'.compareTo('${b['data_category']}'),
                           cellBuilder: (rp) => Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             mainAxisSize: MainAxisSize.min,
@@ -1372,10 +1480,10 @@ class _PlatformComplianceScreenState
                             ],
                           ),
                         ),
-                        CommonGridColumn(label: 'Window', width: 105, cellBuilder: (rp) => Text('${rp['retention_days']} days', style: const TextStyle(fontWeight: FontWeight.w600))),
-                        CommonGridColumn(label: 'Expiry Action', width: 125, cellBuilder: (rp) => _pill('${rp['post_expiry_action']}'.toUpperCase(), const Color(0xFF8B5CF6))),
-                        CommonGridColumn(label: 'Minors', width: 85, cellBuilder: (rp) => rp['applies_to_minors'] == true ? _pill('YES', const Color(0xFFF59E0B)) : const Text('No')),
-                        CommonGridColumn(label: 'Status', width: 95, cellBuilder: (rp) => PlatformStatusBadge(rp['is_active'] == true ? 'active' : 'suspended')),
+                        CommonGridColumn(label: 'Window', width: 105, compare: (a, b) => ((a['retention_days'] as num?) ?? 0).compareTo((b['retention_days'] as num?) ?? 0), cellBuilder: (rp) => Text('${rp['retention_days']} days', style: const TextStyle(fontWeight: FontWeight.w600))),
+                        CommonGridColumn(label: 'Expiry Action', width: 125, compare: (a, b) => '${a['post_expiry_action']}'.compareTo('${b['post_expiry_action']}'), cellBuilder: (rp) => _pill('${rp['post_expiry_action']}'.toUpperCase(), const Color(0xFF8B5CF6))),
+                        CommonGridColumn(label: 'Minors', width: 85, compare: (a, b) => '${a['applies_to_minors'] == true}'.compareTo('${b['applies_to_minors'] == true}'), cellBuilder: (rp) => rp['applies_to_minors'] == true ? _pill('YES', const Color(0xFFF59E0B)) : const Text('No')),
+                        CommonGridColumn(label: 'Status', width: 95, compare: (a, b) => '${a['is_active'] == true}'.compareTo('${b['is_active'] == true}'), cellBuilder: (rp) => PlatformStatusBadge(rp['is_active'] == true ? 'active' : 'suspended')),
                         CommonGridColumn(
                           label: 'Actions',
                           width: 220,
@@ -1430,12 +1538,20 @@ class _PlatformComplianceScreenState
                       title: 'Retention Sweep Execution Audit Log',
                       items: _retentionExecutions,
                       onRefresh: _load,
+                      searchMatcher: (re) => '${re['policy_code']} ${re['execution_summary']}',
+                      filters: [
+                        CommonGridFilter<Map<String, dynamic>>(
+                          label: 'Mode',
+                          options: const ['DRY RUN', 'ENFORCED'],
+                          filterFn: (re, opt) => (re['dry_run'] == true ? 'DRY RUN' : 'ENFORCED') == opt,
+                        ),
+                      ],
                       columns: [
-                        CommonGridColumn(label: 'Policy', width: 180, cellBuilder: (re) => Text('${re['policy_code']}', style: GoogleFonts.jetBrainsMono(fontWeight: FontWeight.w700))),
-                        CommonGridColumn(label: 'Mode', width: 115, cellBuilder: (re) => _pill(re['dry_run'] == true ? 'DRY RUN' : 'ENFORCED', re['dry_run'] == true ? const Color(0xFF3B82F6) : const Color(0xFF10B981))),
-                        CommonGridColumn(label: 'Affected', width: 100, cellBuilder: (re) => Text('${re['affected_records_count'] ?? 0}')),
-                        CommonGridColumn(label: 'Summary', width: 380, cellBuilder: (re) => Text('${re['execution_summary']}')),
-                        CommonGridColumn(label: 'Executed At', width: 160, cellBuilder: (re) => Text('${re['executed_at'] ?? ''}'.split('T').first)),
+                        CommonGridColumn(label: 'Policy', width: 180, compare: (a, b) => '${a['policy_code']}'.compareTo('${b['policy_code']}'), cellBuilder: (re) => Text('${re['policy_code']}', style: GoogleFonts.jetBrainsMono(fontWeight: FontWeight.w700))),
+                        CommonGridColumn(label: 'Mode', width: 115, compare: (a, b) => '${a['dry_run'] == true}'.compareTo('${b['dry_run'] == true}'), cellBuilder: (re) => _pill(re['dry_run'] == true ? 'DRY RUN' : 'ENFORCED', re['dry_run'] == true ? const Color(0xFF3B82F6) : const Color(0xFF10B981))),
+                        CommonGridColumn(label: 'Affected', width: 100, compare: (a, b) => ((a['affected_records_count'] as num?) ?? 0).compareTo((b['affected_records_count'] as num?) ?? 0), cellBuilder: (re) => Text('${re['affected_records_count'] ?? 0}')),
+                        CommonGridColumn(label: 'Summary', width: 380, compare: (a, b) => '${a['execution_summary']}'.compareTo('${b['execution_summary']}'), cellBuilder: (re) => Text('${re['execution_summary']}')),
+                        CommonGridColumn(label: 'Executed At', width: 160, compare: (a, b) => '${a['executed_at'] ?? ''}'.compareTo('${b['executed_at'] ?? ''}'), cellBuilder: (re) => Text('${re['executed_at'] ?? ''}'.split('T').first)),
                       ],
                       mobileCardBuilder: (ctx, re) => PlatformSectionCard(
                         title: '${re['policy_code']}',
@@ -1523,6 +1639,18 @@ class _PlatformComplianceScreenState
                     ),
                   ],
                   searchMatcher: (sp) => '${sp['vendor_name']} ${sp['service_purpose']} ${sp['data_region']} ${sp['certifications']}',
+                  filters: [
+                    CommonGridFilter<Map<String, dynamic>>(
+                      label: 'Risk',
+                      options: const ['low', 'medium', 'high'],
+                      filterFn: (sp, opt) => '${sp['risk_level']}'.toLowerCase() == opt,
+                    ),
+                    CommonGridFilter<Map<String, dynamic>>(
+                      label: 'Status',
+                      options: const ['approved', 'under_review', 'suspended'],
+                      filterFn: (sp, opt) => '${sp['status']}'.toLowerCase() == opt,
+                    ),
+                  ],
                   extraCommandActions: [
                     PlatformPageHeader.primaryButton(
                       onPressed: () async {
@@ -1538,6 +1666,7 @@ class _PlatformComplianceScreenState
                     CommonGridColumn(
                       label: 'Vendor',
                       width: 210,
+                      compare: (a, b) => '${a['vendor_name']}'.compareTo('${b['vendor_name']}'),
                       cellBuilder: (sp) => Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         mainAxisSize: MainAxisSize.min,
@@ -1547,10 +1676,10 @@ class _PlatformComplianceScreenState
                         ],
                       ),
                     ),
-                    CommonGridColumn(label: 'Data Region', width: 165, cellBuilder: (sp) => Text('${sp['data_region']}')),
-                    CommonGridColumn(label: 'Certifications', width: 170, cellBuilder: (sp) => Text('${sp['certifications']}')),
-                    CommonGridColumn(label: 'Risk', width: 100, cellBuilder: (sp) => PlatformStatusBadge('${sp['risk_level']}')),
-                    CommonGridColumn(label: 'Status', width: 110, cellBuilder: (sp) => PlatformStatusBadge('${sp['status']}')),
+                    CommonGridColumn(label: 'Data Region', width: 165, compare: (a, b) => '${a['data_region']}'.compareTo('${b['data_region']}'), cellBuilder: (sp) => Text('${sp['data_region']}')),
+                    CommonGridColumn(label: 'Certifications', width: 170, compare: (a, b) => '${a['certifications']}'.compareTo('${b['certifications']}'), cellBuilder: (sp) => Text('${sp['certifications']}')),
+                    CommonGridColumn(label: 'Risk', width: 100, compare: (a, b) => '${a['risk_level']}'.compareTo('${b['risk_level']}'), cellBuilder: (sp) => PlatformStatusBadge('${sp['risk_level']}')),
+                    CommonGridColumn(label: 'Status', width: 110, compare: (a, b) => '${a['status']}'.compareTo('${b['status']}'), cellBuilder: (sp) => PlatformStatusBadge('${sp['status']}')),
                     CommonGridColumn(
                       label: 'Actions',
                       width: 235,
@@ -1598,6 +1727,23 @@ class _PlatformComplianceScreenState
                   items: _ropaRecords,
                   onRefresh: _load,
                   searchMatcher: (r) => '${r['activity_code']} ${r['activity_name']} ${r['platform_role']} ${r['personal_data_categories']}',
+                  filters: [
+                    CommonGridFilter<Map<String, dynamic>>(
+                      label: 'DPDP Role',
+                      options: _ropaRecords
+                          .map((r) => '${r['platform_role'] ?? ''}'.trim())
+                          .where((v) => v.isNotEmpty)
+                          .toSet()
+                          .toList()
+                        ..sort(),
+                      filterFn: (r, opt) => '${r['platform_role'] ?? ''}'.trim().toLowerCase() == opt.toLowerCase(),
+                    ),
+                    CommonGridFilter<Map<String, dynamic>>(
+                      label: 'Minors Data',
+                      options: const ['Sec. 9 Minors', 'Adults Only'],
+                      filterFn: (r, opt) => opt == 'Sec. 9 Minors' ? r['processes_children_data'] == true : r['processes_children_data'] != true,
+                    ),
+                  ],
                   extraCommandActions: [
                     PlatformPageHeader.primaryButton(
                       onPressed: () async {
@@ -1610,10 +1756,11 @@ class _PlatformComplianceScreenState
                     ),
                   ],
                   columns: [
-                    CommonGridColumn(label: 'Code', width: 105, cellBuilder: (r) => Text('${r['activity_code']}', style: GoogleFonts.jetBrainsMono(fontWeight: FontWeight.w700, fontSize: 12))),
+                    CommonGridColumn(label: 'Code', width: 105, compare: (a, b) => '${a['activity_code']}'.compareTo('${b['activity_code']}'), cellBuilder: (r) => Text('${r['activity_code']}', style: GoogleFonts.jetBrainsMono(fontWeight: FontWeight.w700, fontSize: 12))),
                     CommonGridColumn(
                       label: 'Processing Activity',
                       width: 240,
+                      compare: (a, b) => '${a['activity_name']}'.compareTo('${b['activity_name']}'),
                       cellBuilder: (r) => Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         mainAxisSize: MainAxisSize.min,
@@ -1623,15 +1770,16 @@ class _PlatformComplianceScreenState
                         ],
                       ),
                     ),
-                    CommonGridColumn(label: 'DPDP Role', width: 145, cellBuilder: (r) => _pill('${r['platform_role']}'.replaceAll('_', ' ').toUpperCase(), const Color(0xFF3B82F6))),
+                    CommonGridColumn(label: 'DPDP Role', width: 145, compare: (a, b) => '${a['platform_role']}'.compareTo('${b['platform_role']}'), cellBuilder: (r) => _pill('${r['platform_role']}'.replaceAll('_', ' ').toUpperCase(), const Color(0xFF3B82F6))),
                     CommonGridColumn(
                       label: 'Minor Consent',
                       width: 125,
+                      compare: (a, b) => '${a['processes_children_data'] == true}'.compareTo('${b['processes_children_data'] == true}'),
                       cellBuilder: (r) => r['processes_children_data'] == true
                           ? _pill(r['parental_consent_required'] == true ? 'SEC 9 GUARDED' : 'MINORS DATA', const Color(0xFFF59E0B))
                           : const Text('Adults Only', style: TextStyle(fontSize: 12)),
                     ),
-                    CommonGridColumn(label: 'Residency', width: 165, cellBuilder: (r) => Text('${r['cross_border_transfer'] ?? 'India Only'}')),
+                    CommonGridColumn(label: 'Residency', width: 165, compare: (a, b) => '${a['cross_border_transfer'] ?? 'India Only'}'.compareTo('${b['cross_border_transfer'] ?? 'India Only'}'), cellBuilder: (r) => Text('${r['cross_border_transfer'] ?? 'India Only'}')),
                     CommonGridColumn(
                       label: 'Actions',
                       width: 115,

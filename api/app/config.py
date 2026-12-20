@@ -106,12 +106,16 @@ class Settings(BaseSettings):
         # Production secret hygiene guard (when not running unit tests)
         if os.environ.get("TESTING") != "1" and (self.ENVIRONMENT or "").strip().lower() == "production":
             bad = []
-            if (self.APP_SECRET_KEY or "").strip() in ("", "shamiit-master-secret-key-2026-change-in-prod-32c"):
+            app_sk = (self.APP_SECRET_KEY or "").strip()
+            jwt_sk = (self.JWT_SECRET or "").strip()
+            if app_sk in ("", "shamiit-master-secret-key-2026-change-in-prod-32c") or len(app_sk) < 16:
                 bad.append("APP_SECRET_KEY")
-            if (self.JWT_SECRET or "").strip() in ("", "shamiit-master-jwt-secret-2026"):
+            if jwt_sk in ("", "shamiit-master-jwt-secret-2026") or len(jwt_sk) < 16:
                 bad.append("JWT_SECRET")
             if bad:
-                print(f"[SECURITY WARN] Production started with weak fallback default(s): {', '.join(bad)}", flush=True)
+                raise RuntimeError(
+                    f"FATAL SECURITY CONFIG: Production cannot boot with missing or weak default secret(s): {', '.join(bad)}"
+                )
         # Export resolved keys to os.environ for helpers that inspect os.environ directly
         if self.SUPABASE_SERVICE_ROLE_KEY and not os.environ.get("SUPABASE_SERVICE_ROLE_KEY"):
             os.environ["SUPABASE_SERVICE_ROLE_KEY"] = self.SUPABASE_SERVICE_ROLE_KEY

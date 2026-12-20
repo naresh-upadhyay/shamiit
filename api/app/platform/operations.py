@@ -10,6 +10,7 @@ All database reads & writes go through PostgreSQL stored procedures.
 
 from __future__ import annotations
 
+from app.utils.csv_safety import SafeCsvDictWriter, SafeCsvWriter
 import base64
 import csv
 import io
@@ -505,7 +506,7 @@ async def export_platform_audit_logs(
     )
     items = (data or {}).get("items") or []
     buf = io.StringIO()
-    w = csv.writer(buf)
+    w = SafeCsvWriter(buf)
     w.writerow(["Timestamp", "Actor Email", "Actor Type", "Action", "Resource", "Resource ID", "Institute", "Support Session", "Status", "Correlation ID", "Reason"])
     for r in items:
         w.writerow([
@@ -791,7 +792,7 @@ async def export_data_storage_report(
 ):
     data = await call_sp("fn_platform_get_data_storage_overview") or {}
     buf = io.StringIO()
-    w = csv.writer(buf)
+    w = SafeCsvWriter(buf)
     w.writerow(["SECTION", "IDENTIFIER", "METRIC_1", "METRIC_2", "METRIC_3", "STATUS", "TIMESTAMP_OR_NOTES"])
     for s in data.get("institute_storage") or []:
         w.writerow([
@@ -1500,7 +1501,7 @@ async def export_compliance_pack(
         return {"success": True, "data": data}
 
     buf = io.StringIO()
-    writer = csv.writer(buf)
+    writer = SafeCsvWriter(buf)
     kpis = data.get("kpis") or {}
     writer.writerow(["SHAMIIT Platform Legal, DPDP Act 2023 & Governance Compliance Export"])
     writer.writerow(["Metric", "Value"])

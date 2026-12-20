@@ -13,7 +13,12 @@ import 'platform_institute_detail_dialogs.dart';
 
 class PlatformInstituteDetailScreen extends ConsumerStatefulWidget {
   final String instituteId;
-  const PlatformInstituteDetailScreen({super.key, required this.instituteId});
+  final int initialTab;
+  const PlatformInstituteDetailScreen({
+    super.key,
+    required this.instituteId,
+    this.initialTab = 0,
+  });
 
   @override
   ConsumerState<PlatformInstituteDetailScreen> createState() =>
@@ -73,8 +78,21 @@ class _PlatformInstituteDetailScreenState
   @override
   void initState() {
     super.initState();
-    _tabCtrl = TabController(length: _tabs.length, vsync: this);
+    _tabCtrl = TabController(
+      length: _tabs.length,
+      vsync: this,
+      initialIndex: widget.initialTab.clamp(0, _tabs.length - 1),
+    );
     _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant PlatformInstituteDetailScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.initialTab != widget.initialTab) {
+      final target = widget.initialTab.clamp(0, _tabs.length - 1);
+      if (_tabCtrl.index != target) _tabCtrl.animateTo(target);
+    }
   }
 
   @override

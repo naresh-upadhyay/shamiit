@@ -7,6 +7,7 @@ PostgreSQL Stored Procedures / Functions. Mounted at:
   - /api/v1/announcements/message-queue
 """
 
+from app.utils.csv_safety import SafeCsvDictWriter, SafeCsvWriter
 import asyncio
 import csv
 import io
@@ -726,7 +727,7 @@ async def export_message_queue(
         return {"success": True, "count": len(items), "items": items}
 
     buf = io.StringIO()
-    writer = csv.writer(buf)
+    writer = SafeCsvWriter(buf)
     writer.writerow([
         "Queue ID", "Channel", "Message Type", "Title", "Body", "Recipient", "Type",
         "Contact", "Scheduled At", "Frequency", "Priority", "Status", "Attempts", "Failure Reason"

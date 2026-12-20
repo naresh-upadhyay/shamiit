@@ -28,6 +28,7 @@ class _PlatformSupportSessionsScreenState
   List<Map<String, dynamic>> _permDefs = [];
   List<Map<String, dynamic>> _institutes = [];
   Map<String, dynamic>? _detail;
+  String _search = '';
   String _statusFilter = 'All';
   String _sortBy = 'created_at';
   String _sortDir = 'DESC';
@@ -47,6 +48,7 @@ class _PlatformSupportSessionsScreenState
       final res = await ApiService().get(
         '/platform/support-sessions',
         query: {
+          if (_search.trim().isNotEmpty) 'search': _search.trim(),
           if (_statusFilter != 'All') 'status': _statusFilter,
           'sort_by': _sortBy,
           'sort_dir': _sortDir,
@@ -391,6 +393,18 @@ class _PlatformSupportSessionsScreenState
                   enableSelection: true,
                   loading: _loading,
                   onRefresh: _load,
+                  searchHint: 'Search session code, partner, actor, or reason...',
+                  onSearchChanged: (q) {
+                    setState(() => _search = q);
+                    _load();
+                  },
+                  onResetFilters: () {
+                    setState(() {
+                      _search = '';
+                      _statusFilter = 'All';
+                    });
+                    _load();
+                  },
                   onSortChanged: (colIdx, sortKey, asc) {
                     if (sortKey != null) {
                       setState(() {

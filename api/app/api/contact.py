@@ -12,6 +12,7 @@ Preserves legacy /api/contact/submit, /api/contact/admin/queries, and
   SLA policies, automation rules, saved views, audit logs, reports, and CSV/XLSX/JSON exports
 """
 
+from app.utils.csv_safety import SafeCsvDictWriter, SafeCsvWriter
 import asyncio
 import csv
 import hashlib
@@ -2028,7 +2029,7 @@ async def export_contact_queries(
         )
 
     sio = io.StringIO()
-    writer = csv.writer(sio)
+    writer = SafeCsvWriter(sio)
     writer.writerow([h for _, h in cols])
     for it in items:
         writer.writerow([str(it.get(k) or "") for k, _ in cols])

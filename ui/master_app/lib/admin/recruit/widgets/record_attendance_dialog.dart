@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'package:shamiit_core/widgets/platform_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:shamiit_core/services/api_service.dart';
 import 'package:shamiit_core/theme/responsive_dialog_padding.dart';
@@ -104,9 +105,7 @@ class _RecordAttendanceDialogState extends State<RecordAttendanceDialog> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error saving attendance: $e'), backgroundColor: Colors.red),
-        );
+        showPlatformToast(context, 'Error saving attendance: $e', isError: true);
       }
     } finally {
       if (mounted) setState(() => _isSubmitting = false);

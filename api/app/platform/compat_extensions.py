@@ -8,6 +8,7 @@ called by shared UI screens when `ApiService.isPlatformMode == true`.
 
 from __future__ import annotations
 
+from app.utils.csv_safety import SafeCsvDictWriter, SafeCsvWriter
 import csv
 import io
 import json
@@ -78,7 +79,7 @@ async def _as_admin_user(actor: Dict[str, Any]) -> Dict[str, Any]:
 
 def _csv_response(filename: str, headers: List[str], rows: List[List[Any]]) -> Response:
     buf = io.StringIO()
-    writer = csv.writer(buf)
+    writer = SafeCsvWriter(buf)
     writer.writerow(headers)
     for r in rows:
         writer.writerow(r)

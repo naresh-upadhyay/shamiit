@@ -4,9 +4,10 @@ PostgreSQL Threaded Connection Pool & Stored Procedure Wrapper for SHAMIIT Maste
 from __future__ import annotations
 
 import asyncio
+import os
 import threading
 import zlib
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 import psycopg2
 from psycopg2 import pool as pg_pool
@@ -40,11 +41,15 @@ def _get_pool() -> pg_pool.ThreadedConnectionPool:
         return _pool
     with _pool_lock:
         if _pool is None:
+            maxconn = max(10, int(os.getenv("DB_POOL_MAXCONN", "40")))
+            stmt_ms = max(5000, int(os.getenv("DB_STATEMENT_TIMEOUT_MS", "30000")))
+            lock_ms = max(1000, int(os.getenv("DB_LOCK_TIMEOUT_MS", "5000")))
             _pool = pg_pool.ThreadedConnectionPool(
-                minconn=1,
-                maxconn=20,
+                minconn=2,
+                maxconn=maxconn,
                 dsn=settings.DATABASE_URL,
                 connect_timeout=8,
+                options=f"-c statement_timeout={stmt_ms} -c lock_timeout={lock_ms}",
             )
     return _pool
 
@@ -112,6 +117,40 @@ async def exec_sql(
 
 async def exec_one(sql: str, params: tuple = ()) -> Optional[Dict[str, Any]]:
     return await asyncio.to_thread(exec_one_sync, sql, params)
+
+
+def exec_many_sync(sql: str, params_seq: Sequence[tuple]) -> int:
+    if not params_seq:
+        return 0
+    p, conn = _borrow_conn()
+    broken = False
+    try:
+        with conn.cursor() as cur:
+            cur.executemany(sql, params_seq)
+            conn.commit()
+            return len(params_seq)
+    except (psycopg2.OperationalError, psycopg2.InterfaceError):
+        broken = True
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        raise
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        raise
+    finally:
+        try:
+            p.putconn(conn, close=broken or bool(conn.closed))
+        except Exception:
+            pass
+
+
+async def exec_many(sql: str, params_seq: Sequence[tuple]) -> int:
+    return await asyncio.to_thread(exec_many_sync, sql, params_seq)
 
 
 def _call_sp_sync_impl(fn_name: str, arg_casts: str = "", params: tuple = ()) -> Any:

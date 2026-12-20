@@ -14,6 +14,7 @@ Provides full end-to-end capabilities:
 11. Real CSV Streaming Reports & Bulk Actions
 """
 
+from app.utils.csv_safety import SafeCsvDictWriter, SafeCsvWriter
 import os
 import io
 import csv
@@ -3400,7 +3401,7 @@ async def export_hr_report(
     check_hr_permission(user, "policies.view")
 
     output = io.StringIO()
-    writer = csv.writer(output)
+    writer = SafeCsvWriter(output)
 
     if report_type == "policies":
         writer.writerow(["Policy Code", "Title", "Category", "Version", "Status", "Owner", "Department", "Effective Date", "Review Date", "Expiry Date"])

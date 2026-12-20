@@ -47,16 +47,15 @@ if [ "$TCP_OK" != "1" ]; then
   exit 0
 fi
 
-if [ "$TARGET_HOST" = "187.127.158.6" ]; then
+if [ -n "${VPS_SSH_KNOWN_HOSTS:-}" ]; then
+  printf "%s\n" "$VPS_SSH_KNOWN_HOSTS" >> ~/.ssh/known_hosts
+elif [ "$TARGET_HOST" = "187.127.158.6" ]; then
   echo "187.127.158.6 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA9JXaqglmqtpCrsKSePZ53+kqP9shNoramlFVsUd8JL" >> ~/.ssh/known_hosts
 else
-  for attempt in 1 2 3; do
-    ssh-keyscan -4 -T 5 -t ed25519 -H "$TARGET_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
-    if [ -s ~/.ssh/known_hosts ]; then break; fi
-    sleep 3
-  done
+  echo "::error::Unpinned VPS host $TARGET_HOST — configure VPS_SSH_KNOWN_HOSTS secret."
+  exit 1
 fi
-test -s ~/.ssh/known_hosts || { echo "ssh-keyscan failed to obtain host key"; exit 1; }
+test -s ~/.ssh/known_hosts || { echo "Missing pinned SSH host key"; exit 1; }
 
 CM_SOCK="/tmp/cm-3a-$$"
 SSH_OPTS="-4 -o BatchMode=yes -o ConnectTimeout=25 -o StrictHostKeyChecking=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=6 -o ControlMaster=auto -o ControlPersist=300 -o ControlPath=${CM_SOCK}"

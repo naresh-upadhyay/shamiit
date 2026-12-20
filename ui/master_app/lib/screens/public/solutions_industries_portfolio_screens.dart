@@ -178,7 +178,7 @@ class _SolutionsScreenState extends ConsumerState<SolutionsScreen> {
       slug: 'core-software',
       route: '/software-development',
       title: 'Web & Mobile Applications',
-      desc: 'High-performance cross-platform Flutter apps and SEO-first web systems for real users.',
+      desc: 'High-performance cross-platform mobile apps and SEO-first web systems for real users.',
       icon: 'smartphone',
       theme: 'card-pink',
       accent: '#7C3AED',
@@ -187,7 +187,7 @@ class _SolutionsScreenState extends ConsumerState<SolutionsScreen> {
       slug: 'cloud-devops',
       route: '/service',
       title: 'Cloud & DevOps',
-      desc: 'Reliable, secure and cost-efficient cloud infrastructure, Docker & CI/CD automation.',
+      desc: 'Reliable, secure and cost-efficient cloud infrastructure & CI/CD automation.',
       icon: 'cloud',
       theme: 'card-green',
       accent: '#059669',
@@ -244,12 +244,15 @@ class _SolutionsScreenState extends ConsumerState<SolutionsScreen> {
   @override
   Widget build(BuildContext context) {
     final data = ref.watch(publicWebsiteProvider);
-    final page = data.page('solutions');
+    final activePageKey = widget.mode == 'service' ? 'service' : 'solutions';
+    final page = data.page(activePageKey).isNotEmpty
+        ? data.page(activePageKey)
+        : data.page('solutions');
     final w = MediaQuery.sizeOf(context).width;
     final isWide = w >= 1020;
 
     final heroTitle = switch (widget.mode) {
-      'service' => 'All Engineering',
+      'service' => '${page['hero_title'] ?? 'All Engineering'}',
       'software' => 'Software & App',
       'gaming' => 'Game & Interactive',
       _ => widget.pageTitleOverride.isNotEmpty
@@ -257,7 +260,7 @@ class _SolutionsScreenState extends ConsumerState<SolutionsScreen> {
           : '${page['hero_title'] ?? 'Our'}'.trim(),
     };
     final heroHighlight = switch (widget.mode) {
-      'service' => 'Services',
+      'service' => '${page['hero_highlight'] ?? 'Services'}',
       'software' => 'Engineering Studio',
       'gaming' => 'Development Studio',
       _ => widget.pageTitleOverride.isNotEmpty
@@ -266,11 +269,11 @@ class _SolutionsScreenState extends ConsumerState<SolutionsScreen> {
     };
     final heroSubtitle = switch (widget.mode) {
       'service' =>
-        'Explore SHAMIIT’s full technology services catalog — custom software engineering, AI & RAG systems, enterprise ERPs, cloud DevOps, technical SEO, and startup MVP delivery.',
+        '${page['hero_subtitle'] ?? 'Explore SHAMIIT’s full technology services catalog — custom software engineering, AI & RAG systems, enterprise ERPs, cloud DevOps, technical SEO, and startup MVP delivery.'}',
       'software' =>
-        'Architecting fast corporate websites, Android & Flutter apps, multi-tenant SaaS platforms, and custom CRMs with clean REST APIs and 100% source code & IP handover.',
+        'Architecting fast corporate websites, Android & cross-platform mobile apps, multi-tenant SaaS platforms, and custom CRMs with clean REST APIs and 100% source code & IP handover.',
       'gaming' =>
-        'From casual Google Play mobile games to Windows PC titles built with C# & Unity including Typing Guru, Keyboard Jump, and Keyboard Ninja.',
+        'From casual Google Play mobile games to Windows PC titles including Typing Guru, Keyboard Jump, and Keyboard Ninja.',
       _ =>
         '${page['hero_subtitle'] ?? 'Comprehensive technology solutions to build, transform and scale your business in the digital era.'}',
     };
@@ -309,6 +312,7 @@ class _SolutionsScreenState extends ConsumerState<SolutionsScreen> {
 
     return ShamiitPublicScaffold(
       activeNav: 'solutions',
+      pageKey: activePageKey,
       bannerTitle: 'Need a tailored ',
       bannerHighlight: 'solution?',
       bannerSub:
@@ -334,14 +338,14 @@ class _SolutionsScreenState extends ConsumerState<SolutionsScreen> {
             stripItems: widget.mode == 'software'
                 ? const [
                     (Icons.code_rounded, '100% Source Code & IP', 'Complete repository & schema ownership.'),
-                    (Icons.layers_rounded, 'Multi-Tenant SaaS', 'Flutter, FastAPI & PostgreSQL RLS.'),
+                    (Icons.layers_rounded, 'Multi-Tenant SaaS', 'Role-based isolation & cloud APIs.'),
                     (Icons.api_rounded, 'Open REST Architectures', 'Razorpay, WhatsApp & ERP integrations.'),
                     (Icons.verified_user_outlined, 'MCA Registered LLP', 'LLPIN: ABZ-3395 • Direct Engineering Team'),
                   ]
                 : (widget.mode == 'gaming'
                     ? const [
                         (Icons.sports_esports_rounded, 'Live on Google Play', 'Published Android titles & exam apps.'),
-                        (Icons.desktop_windows_outlined, 'Windows PC Studio', 'Native C# & Unity desktop builds.'),
+                        (Icons.desktop_windows_outlined, 'Windows PC Studio', 'Interactive desktop & PC builds.'),
                         (Icons.auto_awesome_rounded, 'AI Game Testing', 'Automated balancing & retention loops.'),
                         (Icons.keyboard_alt_outlined, 'Typing & Arcade Titles', 'Typing Guru, Keyboard Jump & Ninja.'),
                       ]
@@ -938,6 +942,7 @@ class _IndustriesScreenState extends ConsumerState<IndustriesScreen> {
 
     return ShamiitPublicScaffold(
       activeNav: 'industries',
+      pageKey: 'industries',
       bannerTitle: 'Have an industry-specific ',
       bannerHighlight: 'requirement?',
       bannerSub:
@@ -1319,7 +1324,7 @@ class _PortfolioScreenState extends ConsumerState<PortfolioScreen> {
                 ],
                 if (stack.isNotEmpty) ...[
                   const SizedBox(height: 14),
-                  Text('Technology Stack',
+                  Text('Platform Capabilities',
                       style: ShamiitPalette.sans(
                           fontSize: 13,
                           fontWeight: FontWeight.w700,
@@ -1434,6 +1439,7 @@ class _PortfolioScreenState extends ConsumerState<PortfolioScreen> {
 
     return ShamiitPublicScaffold(
       activeNav: 'portfolio',
+      pageKey: 'portfolio',
       bannerTitle: 'More Projects, ',
       bannerHighlight: 'More Impact',
       bannerSub:
@@ -1462,7 +1468,7 @@ class _PortfolioScreenState extends ConsumerState<PortfolioScreen> {
             heroImageAsset: 'assets/images/hero_portfolio_3d.jpg',
             stripItems: const [
               (Icons.layers_rounded, 'Real-World Solutions', 'Built for actual business needs.'),
-              (Icons.code_rounded, 'Diverse Technologies', 'Flutter, FastAPI, Supabase, AI & Cloud.'),
+              (Icons.code_rounded, 'Full-Stack Capabilities', 'Web, Mobile, AI, Enterprise & Cloud.'),
               (Icons.domain_rounded, 'Multiple Industries', 'Education, Healthcare, AgriTech & Fitness.'),
               (Icons.workspace_premium_outlined, 'Product + Custom Builds', 'Proprietary platforms & bespoke systems.'),
             ],
@@ -1718,9 +1724,9 @@ class _SoftwareStudioSpotlight extends StatelessWidget {
       (Icons.language_rounded, 'Custom Websites & SSR Portals',
           'High-speed semantic web platforms engineered for SEO, Core Web Vitals, and enterprise conversions.'),
       (Icons.smartphone_rounded, 'Android & Cross-Platform Apps',
-          'Flutter & Kotlin mobile engineering with offline sync, push telemetry, and Play Store readiness.'),
+          'Cross-platform mobile engineering with offline sync, push telemetry, and Play Store readiness.'),
       (Icons.cloud_queue_rounded, 'Multi-Tenant SaaS Backbones',
-          'Python FastAPI + PostgreSQL Row-Level Security architectures with custom domain TLS routing.'),
+          'Enterprise multi-tenant cloud architectures with role-based isolation and custom domain TLS routing.'),
       (Icons.hub_rounded, 'Custom CRMs, ERPs & APIs',
           'Connected operations suites linking Razorpay/UPI, WhatsApp webhooks, GST invoices, and role dashboards.'),
     ];
@@ -1831,7 +1837,7 @@ class _GameStudioSpotlight extends StatelessWidget {
           'Full Windows PC typing trainer featuring structured drills, live WPM & accuracy metrics, and zero-lag feedback.',
           '/desktop-games'),
       (Icons.sports_esports_rounded, 'Keyboard Jump & Keyboard Ninja',
-          'Fast-paced reaction arcade desktop experiences built with C# & Unity by SHAMIIT’s interactive studio.',
+          'Fast-paced reaction arcade desktop experiences built by SHAMIIT’s interactive studio.',
           '/desktop-games'),
       (Icons.android_rounded, 'Mobile & Google Play Games',
           'Hyper-casual, educational, and interactive Android game titles tuned for smooth 60 FPS mobile hardware.',
@@ -1866,7 +1872,7 @@ class _GameStudioSpotlight extends StatelessWidget {
               ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 760),
                 child: Text(
-                  'From hyper-casual Android titles live on Google Play to responsive Windows PC desktop games engineered with Unity & C#, SHAMIIT builds high-replayability interactive experiences.',
+                  'From hyper-casual Android titles live on Google Play to responsive Windows PC desktop games, SHAMIIT builds high-replayability interactive experiences.',
                   style: ShamiitPalette.sans(
                       fontSize: 14.5,
                       color: ShamiitPalette.inkMuted,

@@ -4,6 +4,7 @@ Universal Payment Management API for EduSHAMIIT ERP:
 2. Staff Salary & Payroll Management (Non-student staff)
 Multi-Tenant, Dynamic Lookups, Full Ledger, Automated Advance Recovery, and Complete Auditing.
 """
+from app.utils.csv_safety import SafeCsvDictWriter, SafeCsvWriter
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status, BackgroundTasks
 from fastapi.responses import StreamingResponse, HTMLResponse, JSONResponse
 import base64
@@ -2253,7 +2254,7 @@ async def export_student_fees_csv(
     rows = await exec_sql(sql, (academic_year, institute_id))
 
     output = io.StringIO()
-    writer = csv.writer(output)
+    writer = SafeCsvWriter(output)
     writer.writerow(["Student Name", "Roll Number", "Class", "Fee Plan", "Total Billed (INR)", "Paid Amount (INR)", "Balance (INR)", "Status"])
     for r in rows:
         writer.writerow([
@@ -3145,7 +3146,7 @@ async def export_bank_disbursal_file(
     records = result.get("records", [])
 
     output = io.StringIO()
-    writer = csv.writer(output)
+    writer = SafeCsvWriter(output)
     writer.writerow([
         "Beneficiary Name", "Employee ID", "Department", "Bank Name",
         "Account Number", "IFSC Code", "Disbursal Amount (INR)",
@@ -3208,7 +3209,7 @@ async def export_staff_salary_csv(
     rows = await exec_sql(sql, (target_month, institute_id))
 
     output = io.StringIO()
-    writer = csv.writer(output)
+    writer = SafeCsvWriter(output)
     writer.writerow(["Staff Name", "Employee ID", "Department", "Role", "Basic Pay (INR)", "HRA (INR)", "Gross Salary (INR)", "Total Deductions (INR)", "Net Salary (INR)", "Payment Status", "Payment Mode", "Payslip Number"])
     for r in rows:
         writer.writerow([

@@ -12,6 +12,7 @@ Provides unified, high-performance aggregation across all 5 HR Management pillar
 Multi-Tenant Isolation & Role-Based Access Control (RBAC) enforced on every query.
 """
 
+from app.utils.csv_safety import SafeCsvDictWriter, SafeCsvWriter
 import os
 import io
 import csv
@@ -680,7 +681,7 @@ async def export_hr_overview_csv(
     check_overview_permission(user)
 
     output = io.StringIO()
-    writer = csv.writer(output)
+    writer = SafeCsvWriter(output)
 
     # Header section
     writer.writerow(["SHAMIIT ERP - HR MANAGEMENT EXECUTIVE SUMMARY REPORT"])

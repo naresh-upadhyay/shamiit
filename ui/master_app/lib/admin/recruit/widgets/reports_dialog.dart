@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'package:shamiit_core/widgets/platform_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:shamiit_core/services/api_service.dart';
 import 'package:shamiit_core/theme/responsive_dialog_padding.dart';
@@ -87,11 +88,7 @@ class _ReportsDialogState extends State<ReportsDialog> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text('Failed to download report: $e'),
-              backgroundColor: Colors.red),
-        );
+        showPlatformToast(context, 'Failed to download report: $e', isError: true);
       }
     }
   }

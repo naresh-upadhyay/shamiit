@@ -111,6 +111,8 @@ async def resolve_otp_user(scope: str, identifier: str) -> Optional[Dict[str, An
                        u.department, u.designation, u.role_id::text, u.is_company_owner,
                        u.status, u.mfa_enabled, u.mfa_secret, u.mfa_backup_codes,
                        u.bio, u.timezone, u.language, u.preferred_theme, u.preferred_primary_color,
+                       COALESCE(u.preferred_zoom_scale, 1.00)::float8 AS preferred_zoom_scale,
+                       COALESCE(u.preferred_hide_horizontal_scrollbar, FALSE) AS preferred_hide_horizontal_scrollbar,
                        u.auth_user_id::text, r.name AS role_name, r.code AS role_code
                 FROM public.master_users u
                 LEFT JOIN public.master_roles r ON r.id = u.role_id
@@ -125,6 +127,8 @@ async def resolve_otp_user(scope: str, identifier: str) -> Optional[Dict[str, An
                    u.department, u.designation, u.role_id::text, u.is_company_owner,
                    u.status, u.mfa_enabled, u.mfa_secret, u.mfa_backup_codes,
                    u.bio, u.timezone, u.language, u.preferred_theme, u.preferred_primary_color,
+                   COALESCE(u.preferred_zoom_scale, 1.00)::float8 AS preferred_zoom_scale,
+                   COALESCE(u.preferred_hide_horizontal_scrollbar, FALSE) AS preferred_hide_horizontal_scrollbar,
                    u.auth_user_id::text, r.name AS role_name, r.code AS role_code
             FROM public.master_users u
             LEFT JOIN public.master_roles r ON r.id = u.role_id

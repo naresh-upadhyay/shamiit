@@ -851,7 +851,6 @@ class _AdminRolesScreenState extends ConsumerState<AdminRolesScreen> {
   // DYNAMIC TABS BAR (Roles | Role Hierarchy | Assign Permissions | Drafted Permissions)
   // =========================================================================
   Widget _buildTabsRow() {
-    final isMobile = MediaQuery.of(context).size.width < 700;
     return Container(
       margin: const EdgeInsets.fromLTRB(20, 8, 20, 12),
       height: 48,
@@ -2580,7 +2579,6 @@ class _AdminRolesScreenState extends ConsumerState<AdminRolesScreen> {
     final startIndex = (_hierarchyCurrentPage - 1) * _hierarchyPageSize;
     final endIndex =
         (startIndex + _hierarchyPageSize).clamp(0, totalRolesCount);
-    final isMobile = MediaQuery.of(context).size.width < 700;
     final pageRoles = startIndex < totalRolesCount
         ? filteredRoles.sublist(startIndex, endIndex)
         : [];

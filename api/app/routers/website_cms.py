@@ -9,22 +9,26 @@ Powers all 10 multi-page public SHAMIIT screens dynamically from Supabase Postgr
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
 import secrets
-from datetime import date, datetime, time, timedelta
+import time
+from datetime import date, datetime, time as dt_time, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
-from fastapi.responses import HTMLResponse, PlainTextResponse, Response
+from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field, field_validator
 
+from app.cache.redis_client import get_redis
 from app.core.platform_security import record_platform_audit, require_platform_permission
-from app.services.db_pool import exec_one, exec_sql
+from app.middleware.rate_limit import check_rate_limit_key
+from app.services.db_pool import call_sp, exec_one, exec_sql
 
 router = APIRouter()
 
@@ -150,7 +154,11 @@ class ProductUpsertRequest(BaseModel):
     category: str = Field(..., min_length=2, max_length=80)
     status: str = Field("Live")
     tier: str = Field("flagship")
+    catalog_group: str = Field("dedicated_platform")
+    is_purchasable: bool = False
     href: str = Field(..., min_length=1, max_length=255)
+    external_url: Optional[str] = Field(None, max_length=500)
+    external_label: Optional[str] = Field(None, max_length=120)
     short_desc: str = Field(..., min_length=5, max_length=400)
     full_desc: Optional[str] = None
     icon_name: str = Field("box")
@@ -161,6 +169,14 @@ class ProductUpsertRequest(BaseModel):
     is_featured: bool = True
     is_active: bool = True
     sort_order: int = 0
+
+    @field_validator("catalog_group")
+    @classmethod
+    def check_catalog_group(cls, v: str) -> str:
+        clean = (v or "dedicated_platform").strip().lower()
+        if clean not in ("store", "dedicated_platform", "pipeline"):
+            raise ValueError("catalog_group must be store, dedicated_platform, or pipeline")
+        return clean
 
 
 class StatusUpdateRequest(BaseModel):
@@ -227,6 +243,16 @@ class FaqUpsertRequest(BaseModel):
     category: str = Field("general", max_length=60)
     question: str = Field(..., min_length=5, max_length=300)
     answer: str = Field(..., min_length=5, max_length=2000)
+    is_active: bool = True
+    sort_order: int = 0
+
+
+class TestimonialUpsertRequest(BaseModel):
+    testimonial_key: str = Field(..., min_length=2, max_length=80)
+    author_name: str = Field(..., min_length=2, max_length=120)
+    author_role: str = Field(..., min_length=2, max_length=160)
+    quote: str = Field(..., min_length=5, max_length=1500)
+    category: str = Field("Verified Client", max_length=80)
     is_active: bool = True
     sort_order: int = 0
 
@@ -310,77 +336,8 @@ class ShopOrderCreateRequest(BaseModel):
 @router.get("/api/public/website/bootstrap", tags=["Public Website CMS"])
 async def get_public_website_bootstrap():
     """Returns full dynamic website snapshot powering all 10 screens + SSG sync."""
-    settings_rows = await exec_sql("SELECT setting_key, value_json FROM public.website_settings;")
-    settings_map = {r["setting_key"]: r["value_json"] for r in (settings_rows or [])}
-    pages = await exec_sql(
-        "SELECT page_key, slug, nav_label, eyebrow, hero_title, hero_highlight, hero_subtitle, "
-        "primary_cta_label, primary_cta_href, secondary_cta_label, secondary_cta_href, hero_image_url, "
-        "trust_strip, sections_json, seo_title, seo_description, og_image_url, canonical_path, sort_order "
-        "FROM public.website_pages WHERE is_published = TRUE ORDER BY sort_order ASC;"
-    )
-    products = await exec_sql(
-        "SELECT product_key, name, category, status, tier, href, short_desc, full_desc, features, "
-        "related_links, icon_name, icon_color, theme_class, badge_class, image_url, is_featured, sort_order "
-        "FROM public.website_products WHERE is_active = TRUE ORDER BY sort_order ASC;"
-    )
-    services = await exec_sql(
-        "SELECT service_key, category_slug, category_title, category_eyebrow, name, short_desc, "
-        "target_href, icon_name, icon_color, is_featured, sort_order "
-        "FROM public.website_services WHERE is_active = TRUE ORDER BY sort_order ASC;"
-    )
-    industries = await exec_sql(
-        "SELECT industry_key, title, short_desc, challenges, solutions_text, icon_name, theme_class, "
-        "image_url, related_links, sort_order "
-        "FROM public.website_industries WHERE is_active = TRUE ORDER BY sort_order ASC;"
-    )
-    portfolio = await exec_sql(
-        "SELECT project_key, title, category, tags, status, short_desc, outcome_text, tech_stack, "
-        "case_study_url, image_url, is_featured, sort_order "
-        "FROM public.website_portfolio WHERE is_active = TRUE ORDER BY sort_order ASC;"
-    )
-    faqs = await exec_sql(
-        "SELECT faq_key, category, question, answer, sort_order "
-        "FROM public.website_faqs WHERE is_active = TRUE ORDER BY sort_order ASC;"
-    )
-    redirects = await exec_sql(
-        "SELECT source_path, target_path, http_status FROM public.website_redirects WHERE is_active = TRUE;"
-    )
-    blogs = await exec_sql(
-        "SELECT post_key, slug, legacy_path, title, category, author_name, published_label, "
-        "read_time, excerpt, content_md, tags, cover_image_url, seo_title, seo_description, "
-        "is_featured, sort_order "
-        "FROM public.website_blog_posts WHERE is_published = TRUE ORDER BY sort_order ASC;"
-    )
-    legal_docs = await exec_sql(
-        "SELECT doc_key, slug, badge, title, subtitle, effective_date, content_md, seo_title, seo_description, sort_order "
-        "FROM public.website_legal_docs WHERE is_published = TRUE ORDER BY sort_order ASC;"
-    )
-    testimonials = await exec_sql(
-        "SELECT testimonial_key, author_name, author_role, quote, category, sort_order "
-        "FROM public.website_testimonials WHERE is_active = TRUE ORDER BY sort_order ASC;"
-    )
-    shop_items = await exec_sql(
-        "SELECT sku, slug, product_key, title, edition, category, regular_price_inr, sale_price_inr, "
-        "badge_text, short_desc, full_desc, features, license_terms, activation_steps, image_url, sort_order "
-        "FROM public.website_shop_items WHERE is_active = TRUE ORDER BY sort_order ASC;"
-    )
-    return {
-        "success": True,
-        "data": {
-            "settings": settings_map,
-            "pages": _serialize_rows(pages),
-            "products": _serialize_rows(products),
-            "services": _serialize_rows(services),
-            "industries": _serialize_rows(industries),
-            "portfolio": _serialize_rows(portfolio),
-            "faqs": _serialize_rows(faqs),
-            "redirects": _serialize_rows(redirects),
-            "blogs": _serialize_rows(blogs),
-            "legal_docs": _serialize_rows(legal_docs),
-            "testimonials": _serialize_rows(testimonials),
-            "shop_items": _serialize_rows(shop_items),
-        },
-    }
+    payload = await call_sp("fn_cms_public_bootstrap")
+    return {"success": True, "data": payload or {}}
 
 
 @router.get("/api/public/website/page/{page_key}", tags=["Public Website CMS"])
@@ -561,16 +518,109 @@ async def submit_shop_cart_order(body: ShopOrderCreateRequest, request: Request)
 # ============================================================================
 # 2. PUBLIC "START A PROJECT" ENQUIRY + SECURE ATTACHMENT UPLOAD
 # ============================================================================
+def _verify_upload_magic(ext: str, data: bytes) -> bool:
+    """Validate file signatures against declared extension to block disguised uploads."""
+    if not data:
+        return False
+    if ext == ".pdf":
+        return data.startswith(b"%PDF-")
+    if ext == ".png":
+        return data.startswith(b"\x89PNG\r\n\x1a\n")
+    if ext in (".jpg", ".jpeg"):
+        return data.startswith(b"\xff\xd8\xff")
+    if ext == ".webp":
+        return len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"
+    if ext in (".zip", ".docx"):
+        return data.startswith((b"PK\x03\x04", b"PK\x05\x06"))
+    if ext == ".doc":
+        return data.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1") or data.startswith(b"{\\rtf")
+    if ext == ".txt":
+        if b"\x00" in data:
+            return False
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            return False
+        lowered = text.lower()
+        return "<script" not in lowered and "<?php" not in lowered
+    return False
+
+
+async def cleanup_orphaned_project_uploads(max_age_hours: int = 24) -> int:
+    """Delete temp uploaded files older than max_age_hours that are not referenced by any enquiry."""
+    if not PROJECT_UPLOAD_DIR.exists():
+        return 0
+    rows = await exec_sql(
+        """
+        SELECT DISTINCT elem->>'file_id' AS file_id
+        FROM public.website_project_enquiries,
+             jsonb_array_elements(COALESCE(attachments, '[]'::jsonb)) AS elem
+        WHERE elem ? 'file_id';
+        """
+    ) or []
+    referenced = {str(r["file_id"]) for r in rows if r.get("file_id")}
+    cutoff = time.time() - (max_age_hours * 3600)
+    removed = 0
+    for p in PROJECT_UPLOAD_DIR.iterdir():
+        if not p.is_file():
+            continue
+        if p.name in referenced:
+            continue
+        try:
+            if p.stat().st_mtime < cutoff:
+                p.unlink(missing_ok=True)
+                removed += 1
+        except Exception:
+            pass
+    return removed
+
+
+async def _invalidate_seo_ssr_cache() -> None:
+    try:
+        rc = get_redis()
+        if rc is None:
+            return
+        async for key in rc.scan_iter(match="seo_ssr:v1:*"):
+            await rc.delete(key)
+    except Exception:
+        pass
+
+
 @router.post("/api/public/website/project-enquiry/upload", tags=["Public Website CMS"])
-async def upload_project_attachment(file: UploadFile = File(...)):
+async def upload_project_attachment(request: Request, file: UploadFile = File(...)):
+    client_ip = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip() or (
+        request.client.host if request.client else "127.0.0.1"
+    )
+    if os.environ.get("TESTING") != "1":
+        await check_rate_limit_key(
+            f"cms_upload:{client_ip}",
+            limit=10,
+            window=600,
+            detail="Too many file uploads from this IP. Please try again later.",
+        )
+
     orig_name = Path(file.filename or "attachment").name
     ext = Path(orig_name).suffix.lower()
     if ext not in ALLOWED_EXTS:
         raise HTTPException(status_code=400, detail=f"File type {ext or 'unknown'} is not allowed.")
-    data = await file.read()
-    if len(data) > MAX_UPLOAD_BYTES:
-        raise HTTPException(status_code=413, detail="Attachment exceeds 10 MB limit.")
-    safe_id = f"{secrets.token_hex(10)}{ext}"
+
+    # Capped chunked read prevents buffering oversized payloads into memory.
+    chunks: List[bytes] = []
+    total = 0
+    while True:
+        chunk = await file.read(65536)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="Attachment exceeds 10 MB limit.")
+        chunks.append(chunk)
+    data = b"".join(chunks)
+
+    if not _verify_upload_magic(ext, data):
+        raise HTTPException(status_code=400, detail="File content does not match the declared extension.")
+
+    safe_id = f"{secrets.token_hex(12)}{ext}"
     dest = PROJECT_UPLOAD_DIR / safe_id
     dest.write_bytes(data)
     return {
@@ -621,7 +671,7 @@ async def submit_project_enquiry(body: ProjectEnquiryCreate, request: Request):
 # ============================================================================
 # 3. REAL DYNAMIC "BOOK A MEETING" AVAILABILITY & BOOKING ENGINE
 # ============================================================================
-def _parse_slot_time(slot_str: str) -> Optional[time]:
+def _parse_slot_time(slot_str: str) -> Optional[dt_time]:
     for fmt in ("%I:%M %p", "%H:%M"):
         try:
             return datetime.strptime(slot_str.strip(), fmt).time()
@@ -827,8 +877,8 @@ async def admin_website_overview(_: dict = Depends(require_platform_permission("
         "SELECT COUNT(*) FILTER (WHERE is_deleted = false AND is_public = true AND publishing_status = 'Active') AS active_public_jobs, "
         "COUNT(*) FILTER (WHERE is_deleted = false) AS total_jobs FROM public.recruitment_jobs;"
     )
-    blogs = await exec_sql("SELECT post_key, slug, title, category, author_name, published_label, read_time, excerpt, is_featured, is_published, sort_order FROM public.website_blog_posts ORDER BY sort_order ASC;")
-    legal_docs = await exec_sql("SELECT doc_key, slug, badge, title, subtitle, effective_date, is_published, sort_order FROM public.website_legal_docs ORDER BY sort_order ASC;")
+    blogs = await exec_sql("SELECT post_key, slug, legacy_path, title, category, author_name, published_label, read_time, excerpt, content_md, tags, cover_image_url, seo_title, seo_description, is_featured, is_published, sort_order FROM public.website_blog_posts ORDER BY sort_order ASC;")
+    legal_docs = await exec_sql("SELECT doc_key, slug, badge, title, subtitle, effective_date, content_md, seo_title, seo_description, is_published, sort_order FROM public.website_legal_docs ORDER BY sort_order ASC;")
     testimonials = await exec_sql("SELECT * FROM public.website_testimonials ORDER BY sort_order ASC;")
     shop_items = await exec_sql("SELECT * FROM public.website_shop_items ORDER BY sort_order ASC;")
     shop_orders = await exec_sql("SELECT * FROM public.website_cart_orders ORDER BY created_at DESC LIMIT 100;")
@@ -884,6 +934,7 @@ async def admin_update_page(
     )
     if not row:
         raise HTTPException(status_code=404, detail="Page not found.")
+    await _invalidate_seo_ssr_cache()
     await record_platform_audit(actor, "WEBSITE_PAGE_UPDATED", "website_pages", page_key, request=request)
     return {"success": True, "data": _serialize_row(row)}
 
@@ -908,6 +959,7 @@ async def admin_update_setting(
         """,
         (setting_key, json.dumps(body.value_json), body.description, actor["id"]),
     )
+    await _invalidate_seo_ssr_cache()
     await record_platform_audit(actor, "WEBSITE_SETTING_UPDATED", "website_settings", setting_key, request=request)
     return {"success": True, "data": _serialize_row(row)}
 
@@ -918,16 +970,21 @@ async def admin_upsert_product(
     request: Request,
     actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
 ):
+    ext_url = (body.external_url or "").strip() or None
+    ext_lbl = (body.external_label or "").strip() or None
     row = await exec_one(
         """
         INSERT INTO public.website_products (
-            product_key, name, category, status, tier, href, short_desc, full_desc,
+            product_key, name, category, status, tier, catalog_group, is_purchasable,
+            href, external_url, external_label, short_desc, full_desc,
             icon_name, icon_color, theme_class, badge_class, image_url, is_featured, is_active, sort_order, updated_at
         )
-        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,NOW())
+        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,NOW())
         ON CONFLICT (product_key) DO UPDATE SET
             name=EXCLUDED.name, category=EXCLUDED.category, status=EXCLUDED.status, tier=EXCLUDED.tier,
-            href=EXCLUDED.href, short_desc=EXCLUDED.short_desc, full_desc=EXCLUDED.full_desc,
+            catalog_group=EXCLUDED.catalog_group, is_purchasable=EXCLUDED.is_purchasable,
+            href=EXCLUDED.href, external_url=EXCLUDED.external_url, external_label=EXCLUDED.external_label,
+            short_desc=EXCLUDED.short_desc, full_desc=EXCLUDED.full_desc,
             icon_name=EXCLUDED.icon_name, icon_color=EXCLUDED.icon_color, theme_class=EXCLUDED.theme_class,
             badge_class=EXCLUDED.badge_class, image_url=EXCLUDED.image_url, is_featured=EXCLUDED.is_featured,
             is_active=EXCLUDED.is_active, sort_order=EXCLUDED.sort_order, updated_at=NOW()
@@ -935,10 +992,12 @@ async def admin_upsert_product(
         """,
         (
             body.product_key.strip(), body.name.strip(), body.category.strip(), body.status, body.tier,
-            body.href.strip(), body.short_desc.strip(), body.full_desc, body.icon_name, body.icon_color,
+            body.catalog_group, body.is_purchasable, body.href.strip(), ext_url, ext_lbl,
+            body.short_desc.strip(), body.full_desc, body.icon_name, body.icon_color,
             body.theme_class, body.badge_class, body.image_url, body.is_featured, body.is_active, body.sort_order,
         ),
     )
+    await _invalidate_seo_ssr_cache()
     await record_platform_audit(actor, "WEBSITE_PRODUCT_SAVED", "website_products", body.product_key, request=request)
     return {"success": True, "data": _serialize_row(row)}
 
@@ -1005,6 +1064,7 @@ async def admin_upsert_redirect(
         """,
         (body.source_path.strip(), body.target_path.strip(), body.http_status, body.rationale, body.is_active),
     )
+    await _invalidate_seo_ssr_cache()
     return {"success": True, "data": _serialize_row(row)}
 
 
@@ -1015,6 +1075,7 @@ async def admin_delete_product(
     actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
 ):
     await exec_sql("DELETE FROM public.website_products WHERE product_key = %s;", (product_key,), fetch=False)
+    await _invalidate_seo_ssr_cache()
     await record_platform_audit(actor, "WEBSITE_PRODUCT_DELETED", "website_products", product_key, request=request)
     return {"success": True, "deleted": product_key}
 
@@ -1046,6 +1107,7 @@ async def admin_upsert_service(
             body.icon_name, body.icon_color, body.is_featured, body.is_active, body.sort_order,
         ),
     )
+    await _invalidate_seo_ssr_cache()
     await record_platform_audit(actor, "WEBSITE_SERVICE_SAVED", "website_services", body.service_key, request=request)
     return {"success": True, "data": _serialize_row(row)}
 
@@ -1057,6 +1119,7 @@ async def admin_delete_service(
     actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
 ):
     await exec_sql("DELETE FROM public.website_services WHERE service_key = %s;", (service_key,), fetch=False)
+    await _invalidate_seo_ssr_cache()
     await record_platform_audit(actor, "WEBSITE_SERVICE_DELETED", "website_services", service_key, request=request)
     return {"success": True, "deleted": service_key}
 
@@ -1087,6 +1150,7 @@ async def admin_upsert_industry(
             json.dumps(body.related_links or []), body.is_active, body.sort_order,
         ),
     )
+    await _invalidate_seo_ssr_cache()
     await record_platform_audit(actor, "WEBSITE_INDUSTRY_SAVED", "website_industries", body.industry_key, request=request)
     return {"success": True, "data": _serialize_row(row)}
 
@@ -1117,6 +1181,7 @@ async def admin_upsert_portfolio(
             body.case_study_url, body.image_url, body.is_featured, body.is_active, body.sort_order,
         ),
     )
+    await _invalidate_seo_ssr_cache()
     await record_platform_audit(actor, "WEBSITE_PORTFOLIO_SAVED", "website_portfolio", body.project_key, request=request)
     return {"success": True, "data": _serialize_row(row)}
 
@@ -1138,8 +1203,85 @@ async def admin_upsert_faq(
         """,
         (body.faq_key.strip(), body.category.strip(), body.question.strip(), body.answer.strip(), body.is_active, body.sort_order),
     )
+    await _invalidate_seo_ssr_cache()
     await record_platform_audit(actor, "WEBSITE_FAQ_SAVED", "website_faqs", body.faq_key, request=request)
     return {"success": True, "data": _serialize_row(row)}
+
+
+@router.delete("/api/platform/website/faqs/{faq_key}", tags=["Website CMS Admin"])
+async def admin_delete_faq(
+    faq_key: str,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+):
+    await exec_sql("DELETE FROM public.website_faqs WHERE faq_key = %s;", (faq_key,), fetch=False)
+    await _invalidate_seo_ssr_cache()
+    await record_platform_audit(actor, "WEBSITE_FAQ_DELETED", "website_faqs", faq_key, request=request)
+    return {"success": True, "deleted": faq_key}
+
+
+@router.delete("/api/platform/website/industries/{industry_key}", tags=["Website CMS Admin"])
+async def admin_delete_industry(
+    industry_key: str,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+):
+    await exec_sql("DELETE FROM public.website_industries WHERE industry_key = %s;", (industry_key,), fetch=False)
+    await _invalidate_seo_ssr_cache()
+    await record_platform_audit(actor, "WEBSITE_INDUSTRY_DELETED", "website_industries", industry_key, request=request)
+    return {"success": True, "deleted": industry_key}
+
+
+@router.delete("/api/platform/website/portfolio/{project_key}", tags=["Website CMS Admin"])
+async def admin_delete_portfolio(
+    project_key: str,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+):
+    await exec_sql("DELETE FROM public.website_portfolio WHERE project_key = %s;", (project_key,), fetch=False)
+    await _invalidate_seo_ssr_cache()
+    await record_platform_audit(actor, "WEBSITE_PORTFOLIO_DELETED", "website_portfolio", project_key, request=request)
+    return {"success": True, "deleted": project_key}
+
+
+@router.post("/api/platform/website/testimonials", tags=["Website CMS Admin"])
+async def admin_upsert_testimonial(
+    body: TestimonialUpsertRequest,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+):
+    row = await exec_one(
+        """
+        INSERT INTO public.website_testimonials (
+            testimonial_key, author_name, author_role, quote, category, is_active, sort_order, updated_at
+        )
+        VALUES (%s,%s,%s,%s,%s,%s,%s,NOW())
+        ON CONFLICT (testimonial_key) DO UPDATE SET
+            author_name=EXCLUDED.author_name, author_role=EXCLUDED.author_role,
+            quote=EXCLUDED.quote, category=EXCLUDED.category,
+            is_active=EXCLUDED.is_active, sort_order=EXCLUDED.sort_order, updated_at=NOW()
+        RETURNING *;
+        """,
+        (
+            body.testimonial_key.strip(), body.author_name.strip(), body.author_role.strip(),
+            body.quote.strip(), body.category.strip(), body.is_active, body.sort_order,
+        ),
+    )
+    await _invalidate_seo_ssr_cache()
+    await record_platform_audit(actor, "WEBSITE_TESTIMONIAL_SAVED", "website_testimonials", body.testimonial_key, request=request)
+    return {"success": True, "data": _serialize_row(row)}
+
+
+@router.delete("/api/platform/website/testimonials/{testimonial_key}", tags=["Website CMS Admin"])
+async def admin_delete_testimonial(
+    testimonial_key: str,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+):
+    await exec_sql("DELETE FROM public.website_testimonials WHERE testimonial_key = %s;", (testimonial_key,), fetch=False)
+    await _invalidate_seo_ssr_cache()
+    await record_platform_audit(actor, "WEBSITE_TESTIMONIAL_DELETED", "website_testimonials", testimonial_key, request=request)
+    return {"success": True, "deleted": testimonial_key}
 
 
 @router.delete("/api/platform/website/redirects/{redirect_id}", tags=["Website CMS Admin"])
@@ -1149,6 +1291,7 @@ async def admin_delete_redirect(
     actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
 ):
     await exec_sql("DELETE FROM public.website_redirects WHERE id = %s::uuid;", (redirect_id,), fetch=False)
+    await _invalidate_seo_ssr_cache()
     await record_platform_audit(actor, "WEBSITE_REDIRECT_DELETED", "website_redirects", redirect_id, request=request)
     return {"success": True, "deleted": redirect_id}
 
@@ -1186,6 +1329,7 @@ async def admin_upsert_blog(
             body.is_featured, body.is_published, body.sort_order,
         ),
     )
+    await _invalidate_seo_ssr_cache()
     await record_platform_audit(actor, "WEBSITE_BLOG_SAVED", "website_blog_posts", body.post_key, request=request)
     return {"success": True, "data": _serialize_row(row)}
 
@@ -1197,6 +1341,7 @@ async def admin_delete_blog(
     actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
 ):
     await exec_sql("DELETE FROM public.website_blog_posts WHERE post_key = %s;", (post_key,), fetch=False)
+    await _invalidate_seo_ssr_cache()
     await record_platform_audit(actor, "WEBSITE_BLOG_DELETED", "website_blog_posts", post_key, request=request)
     return {"success": True, "deleted": post_key}
 
@@ -1227,6 +1372,7 @@ async def admin_update_legal_doc(
     )
     if not row:
         raise HTTPException(status_code=404, detail="Legal document not found.")
+    await _invalidate_seo_ssr_cache()
     await record_platform_audit(actor, "WEBSITE_LEGAL_UPDATED", "website_legal_docs", doc_key, request=request)
     return {"success": True, "data": _serialize_row(row)}
 
@@ -1263,8 +1409,21 @@ async def admin_upsert_shop_item(
             json.dumps(body.activation_steps or []), body.image_url, body.is_active, body.sort_order,
         ),
     )
+    await _invalidate_seo_ssr_cache()
     await record_platform_audit(actor, "WEBSITE_SHOP_SAVED", "website_shop_items", body.sku, request=request)
     return {"success": True, "data": _serialize_row(row)}
+
+
+@router.delete("/api/platform/website/shop/{sku}", tags=["Website CMS Admin"])
+async def admin_delete_shop_item(
+    sku: str,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+):
+    await exec_sql("DELETE FROM public.website_shop_items WHERE sku = %s;", (sku,), fetch=False)
+    await _invalidate_seo_ssr_cache()
+    await record_platform_audit(actor, "WEBSITE_SHOP_DELETED", "website_shop_items", sku, request=request)
+    return {"success": True, "deleted": sku}
 
 
 @router.put("/api/platform/website/shop-orders/{order_id}", tags=["Website CMS Admin"])
@@ -1313,46 +1472,182 @@ async def public_robots_txt():
     )
 
 
+def _md_to_semantic_html(md_text: str) -> str:
+    """Convert structured CMS Markdown into clean, XSS-safe semantic HTML5 for search crawlers."""
+    import html as htmllib
+
+    if not md_text:
+        return ""
+
+    def fmt_inline(text: str) -> str:
+        parts = re.split(r"(`[^`]+`)", text)
+        out_parts: List[str] = []
+        for idx, part in enumerate(parts):
+            if idx % 2 == 1 and part.startswith("`") and part.endswith("`"):
+                out_parts.append(f"<code>{htmllib.escape(part[1:-1], quote=True)}</code>")
+                continue
+            seg = htmllib.escape(part, quote=True)
+            seg = re.sub(
+                r"\[([^\]]+)\]\(((?:https?://|/|mailto:)[^)\s]+)\)",
+                r'<a href="\2">\1</a>',
+                seg,
+            )
+            seg = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", seg)
+            seg = re.sub(r"(?<!\*)\*([^*]+)\*(?!\*)", r"<em>\1</em>", seg)
+            out_parts.append(seg)
+        return "".join(out_parts)
+
+    blocks: List[str] = []
+    para_lines: List[str] = []
+    quote_lines: List[str] = []
+    list_items: List[str] = []
+    list_tag: Optional[str] = None
+
+    def flush_para() -> None:
+        nonlocal para_lines
+        if para_lines:
+            blocks.append(f"<p>{fmt_inline(' '.join(para_lines))}</p>")
+            para_lines = []
+
+    def flush_quote() -> None:
+        nonlocal quote_lines
+        if quote_lines:
+            blocks.append(f"<blockquote><p>{'<br/>'.join(fmt_inline(q) for q in quote_lines)}</p></blockquote>")
+            quote_lines = []
+
+    def flush_list() -> None:
+        nonlocal list_items, list_tag
+        if list_items and list_tag:
+            items_html = "".join(f"<li>{fmt_inline(it)}</li>" for it in list_items)
+            blocks.append(f"<{list_tag}>{items_html}</{list_tag}>")
+            list_items = []
+            list_tag = None
+
+    for raw_line in md_text.replace("\r\n", "\n").split("\n"):
+        line = raw_line.strip()
+        if not line:
+            flush_para()
+            flush_quote()
+            flush_list()
+            continue
+        if line in ("---", "***", "___"):
+            flush_para()
+            flush_quote()
+            flush_list()
+            blocks.append("<hr/>")
+            continue
+        h_match = re.match(r"^(#{1,4})\s+(.+)$", line)
+        if h_match:
+            flush_para()
+            flush_quote()
+            flush_list()
+            lvl = len(h_match.group(1))
+            blocks.append(f"<h{lvl}>{fmt_inline(h_match.group(2).strip())}</h{lvl}>")
+            continue
+        if line.startswith(">"):
+            flush_para()
+            flush_list()
+            quote_lines.append(line[1:].strip())
+            continue
+        ul_match = re.match(r"^[-*]\s+(.+)$", line)
+        if ul_match:
+            flush_para()
+            flush_quote()
+            if list_tag and list_tag != "ul":
+                flush_list()
+            list_tag = "ul"
+            list_items.append(ul_match.group(1).strip())
+            continue
+        ol_match = re.match(r"^\d+\.\s+(.+)$", line)
+        if ol_match:
+            flush_para()
+            flush_quote()
+            if list_tag and list_tag != "ol":
+                flush_list()
+            list_tag = "ol"
+            list_items.append(ol_match.group(1).strip())
+            continue
+        flush_quote()
+        flush_list()
+        para_lines.append(line)
+
+    flush_para()
+    flush_quote()
+    flush_list()
+    return "\n".join(blocks)
+
+
+def _norm_seo_path(raw: str) -> str:
+    clean_raw = (raw or "/").split("?", 1)[0].split("#", 1)[0].strip()
+    if not clean_raw or clean_raw == "/":
+        return "/"
+    return "/" + clean_raw.strip("/") + "/"
+
+
 @router.get("/api/public/website/sitemap.xml", tags=["SEO"])
 async def public_sitemap_xml():
+    redirects = await exec_sql(
+        "SELECT source_path FROM public.website_redirects WHERE is_active = TRUE;"
+    )
+    redirect_sources = set()
+    for r in (redirects or []):
+        sp = _norm_seo_path(r.get("source_path") or "")
+        if sp != "/":
+            redirect_sources.add(sp)
+
     pages = await exec_sql(
         "SELECT canonical_path, updated_at FROM public.website_pages WHERE is_published = TRUE ORDER BY sort_order ASC;"
     )
     products = await exec_sql(
         "SELECT href, updated_at FROM public.website_products WHERE is_active = TRUE AND LEFT(href, 1) = '/' ORDER BY sort_order ASC;"
     )
+    legal_docs = await exec_sql(
+        "SELECT doc_key, updated_at FROM public.website_legal_docs WHERE is_published = TRUE ORDER BY sort_order ASC;"
+    )
+    blogs = await exec_sql(
+        "SELECT slug, updated_at FROM public.website_blog_posts WHERE is_published = TRUE ORDER BY sort_order ASC;"
+    )
+    shop = await exec_sql(
+        "SELECT slug, updated_at FROM public.website_shop_items WHERE is_active = TRUE ORDER BY sort_order ASC;"
+    )
+
     urls: List[tuple[str, str, str]] = []
     seen = set()
+
+    def _add_url(rel_path: str, lm: str, prio: str) -> None:
+        cp = _norm_seo_path(rel_path)
+        if cp in redirect_sources or cp in seen:
+            return
+        seen.add(cp)
+        urls.append((f"https://shamiit.com{cp}", lm, prio))
+
     for p in (pages or []):
-        cp = p["canonical_path"]
-        if cp not in seen:
-            seen.add(cp)
-            lm = p["updated_at"].date().isoformat() if p.get("updated_at") else "2026-12-19"
-            urls.append((f"https://shamiit.com{cp}", lm, "1.0" if cp == "/" else "0.9"))
+        lm = p["updated_at"].date().isoformat() if p.get("updated_at") else "2026-12-20"
+        cp = _norm_seo_path(p["canonical_path"])
+        _add_url(cp, lm, "1.0" if cp == "/" else "0.9")
+
+    _add_url("/shop/", "2026-12-20", "0.9")
+
     for pr in (products or []):
         href = pr["href"].split("#")[0]
-        if href.startswith("/") and href not in seen:
-            seen.add(href)
-            lm = pr["updated_at"].date().isoformat() if pr.get("updated_at") else "2026-12-19"
-            urls.append((f"https://shamiit.com{href}", lm, "0.8"))
-    for extra in ("/service/", "/software-development/", "/game-development/", "/desktop-games/", "/parth-ai/", "/blog/", "/shop/", "/testimonial/", "/faq/", "/privacy-policy/", "/app-privacy-policy/", "/terms-of-service/", "/refund-policy/", "/disclaimer/"):
-        if extra not in seen:
-            seen.add(extra)
-            urls.append((f"https://shamiit.com{extra}", "2026-12-19", "0.8"))
-    blogs = await exec_sql("SELECT slug, updated_at FROM public.website_blog_posts WHERE is_published = TRUE ORDER BY sort_order ASC;")
+        if href.startswith("/"):
+            lm = pr["updated_at"].date().isoformat() if pr.get("updated_at") else "2026-12-20"
+            _add_url(href, lm, "0.85")
+
+    for ld in (legal_docs or []):
+        lm = ld["updated_at"].date().isoformat() if ld.get("updated_at") else "2026-12-20"
+        _add_url(f"/{ld['doc_key']}/", lm, "0.6")
+
     for b in (blogs or []):
-        bp = f"/blog/{b['slug']}/"
-        if bp not in seen:
-            seen.add(bp)
-            lm = b["updated_at"].date().isoformat() if b.get("updated_at") else "2026-12-19"
-            urls.append((f"https://shamiit.com{bp}", lm, "0.7"))
-    shop = await exec_sql("SELECT slug, updated_at FROM public.website_shop_items WHERE is_active = TRUE ORDER BY sort_order ASC;")
+        lm = b["updated_at"].date().isoformat() if b.get("updated_at") else "2026-12-20"
+        _add_url(f"/blog/{b['slug']}/", lm, "0.75")
+
     for s in (shop or []):
-        sp = f"/product/{s['slug']}/"
-        if sp not in seen:
-            seen.add(sp)
-            lm = s["updated_at"].date().isoformat() if s.get("updated_at") else "2026-12-19"
-            urls.append((f"https://shamiit.com{sp}", lm, "0.8"))
+        lm = s["updated_at"].date().isoformat() if s.get("updated_at") else "2026-12-20"
+        _add_url(f"/product/{s['slug']}/", lm, "0.85")
+
+    for extra in ("/software-development/", "/game-development/", "/desktop-games/", "/parth-ai/"):
+        _add_url(extra, "2026-12-20", "0.8")
 
     body = "\n".join(
         f"  <url>\n    <loc>{u}</loc>\n    <lastmod>{lm}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>{pr}</priority>\n  </url>"
@@ -1364,80 +1659,517 @@ async def public_sitemap_xml():
 
 @router.get("/api/public/website/seo-render", response_class=HTMLResponse, tags=["SEO"])
 async def seo_crawler_render(path: str = Query("/")):
-    """Server-side semantic HTML5 snapshot served to search engine crawlers from live PostgreSQL."""
+    """Route-specific semantic HTML5 + Schema.org JSON-LD SSR snapshot for search & AI crawlers."""
     import html as htmllib
 
-    clean = "/" + path.strip().strip("/") + ("/" if path.strip() != "/" else "")
-    if clean == "//":
-        clean = "/"
-    page = await exec_one(
-        "SELECT * FROM public.website_pages WHERE is_published = TRUE AND (slug = %s OR canonical_path = %s) LIMIT 1;",
-        (clean, clean),
+    def e(v: Any) -> str:
+        return htmllib.escape(str(v) if v is not None else "", quote=True)
+    clean = _norm_seo_path(path)
+    bare = clean.strip("/")
+    ssr_cache_key = f"seo_ssr:v1:{clean}"
+
+    redir = await exec_one(
+        """
+        SELECT target_path, http_status
+        FROM public.website_redirects
+        WHERE is_active = TRUE
+          AND (source_path = %s OR source_path = %s OR TRIM(BOTH '/' FROM source_path) = %s)
+        LIMIT 1;
+        """,
+        (clean, "/" + bare if bare else "/", bare),
     )
-    if not page:
-        page = await exec_one("SELECT * FROM public.website_pages WHERE page_key = 'home' LIMIT 1;") or {}
+    if redir and redir.get("target_path"):
+        tgt = redir["target_path"].strip()
+        if _norm_seo_path(tgt) != clean:
+            return RedirectResponse(url=tgt, status_code=int(redir.get("http_status") or 301))
 
-    products = await exec_sql("SELECT name, category, status, href, short_desc FROM public.website_products WHERE is_active = TRUE ORDER BY sort_order;") or []
-    services = await exec_sql("SELECT name, category_title, short_desc, target_href FROM public.website_services WHERE is_active = TRUE ORDER BY sort_order;") or []
-    industries = await exec_sql("SELECT title, short_desc FROM public.website_industries WHERE is_active = TRUE ORDER BY sort_order;") or []
-    faqs = await exec_sql("SELECT question, answer FROM public.website_faqs WHERE is_active = TRUE ORDER BY sort_order;") or []
-    blogs = await exec_sql("SELECT slug, title, excerpt FROM public.website_blog_posts WHERE is_published = TRUE ORDER BY sort_order LIMIT 20;") or []
-    legal_docs = await exec_sql("SELECT doc_key, title, subtitle FROM public.website_legal_docs WHERE is_published = TRUE ORDER BY sort_order;") or []
-    testimonials = await exec_sql("SELECT author_name, author_role, quote FROM public.website_testimonials WHERE is_active = TRUE ORDER BY sort_order;") or []
-    shop_items = await exec_sql("SELECT slug, title, sale_price_inr, short_desc FROM public.website_shop_items WHERE is_active = TRUE ORDER BY sort_order;") or []
+    if os.environ.get("TESTING") != "1":
+        try:
+            rc = get_redis()
+            if rc is not None:
+                cached_html = await rc.get(ssr_cache_key)
+                if cached_html:
+                    return HTMLResponse(cached_html, headers={"X-SEO-Cache": "HIT"})
+        except Exception:
+            pass
 
-    e = htmllib.escape
-    title = e(page.get("seo_title") or "SHAMIIT | Software Engineering, AI & Digital Products")
-    desc = e(page.get("seo_description") or "Shami Innovation and Technologies LLP (SHAMIIT, LLPIN: ABZ-3395).")
-    canon = f"https://shamiit.com{page.get('canonical_path') or clean}"
-    h1 = e(f"{page.get('hero_title', 'We engineer')} {page.get('hero_highlight', '')}".strip())
-    sub = e(page.get("hero_subtitle") or "")
+    (
+        settings_rows,
+        pages,
+        products,
+        services,
+        industries,
+        portfolio,
+        faqs,
+        blogs,
+        legal_docs,
+        testimonials,
+        shop_items,
+        open_jobs,
+    ) = await asyncio.gather(
+        exec_sql("SELECT setting_key, value_json FROM public.website_settings;"),
+        exec_sql("SELECT * FROM public.website_pages WHERE is_published = TRUE ORDER BY sort_order ASC;"),
+        exec_sql(
+            "SELECT product_key, name, category, status, tier, catalog_group, is_purchasable, href, external_url, short_desc, full_desc, features "
+            "FROM public.website_products WHERE is_active = TRUE ORDER BY sort_order;"
+        ),
+        exec_sql(
+            "SELECT service_key, category_slug, category_title, name, short_desc, target_href "
+            "FROM public.website_services WHERE is_active = TRUE ORDER BY sort_order;"
+        ),
+        exec_sql(
+            "SELECT industry_key, title, short_desc, challenges, solutions_text "
+            "FROM public.website_industries WHERE is_active = TRUE ORDER BY sort_order;"
+        ),
+        exec_sql(
+            "SELECT project_key, title, category, status, short_desc, outcome_text, tech_stack, case_study_url "
+            "FROM public.website_portfolio WHERE is_active = TRUE ORDER BY sort_order;"
+        ),
+        exec_sql("SELECT category, question, answer FROM public.website_faqs WHERE is_active = TRUE ORDER BY sort_order;"),
+        exec_sql(
+            "SELECT post_key, slug, title, category, author_name, published_label, read_time, excerpt, content_md, tags, seo_title, seo_description, updated_at "
+            "FROM public.website_blog_posts WHERE is_published = TRUE ORDER BY sort_order;"
+        ),
+        exec_sql(
+            "SELECT doc_key, slug, badge, title, subtitle, effective_date, content_md, seo_title, seo_description, updated_at "
+            "FROM public.website_legal_docs WHERE is_published = TRUE ORDER BY sort_order;"
+        ),
+        exec_sql("SELECT author_name, author_role, category, quote FROM public.website_testimonials WHERE is_active = TRUE ORDER BY sort_order;"),
+        exec_sql(
+            "SELECT sku, slug, product_key, title, edition, category, regular_price_inr, sale_price_inr, short_desc, full_desc, features, license_terms, activation_steps "
+            "FROM public.website_shop_items WHERE is_active = TRUE ORDER BY sort_order;"
+        ),
+        exec_sql(
+            """
+            SELECT id::text, job_title, slug, department, location, employment_type, work_mode, experience_required, description, job_posting_date, application_deadline
+            FROM public.recruitment_jobs
+            WHERE is_deleted = false AND is_public = true AND publishing_status = 'Active'
+            ORDER BY is_featured DESC, created_at DESC LIMIT 30;
+            """
+        ),
+    )
+    settings_rows = settings_rows or []
+    pages = pages or []
+    products = products or []
+    services = services or []
+    industries = industries or []
+    portfolio = portfolio or []
+    faqs = faqs or []
+    blogs = blogs or []
+    legal_docs = legal_docs or []
+    testimonials = testimonials or []
+    shop_items = shop_items or []
+    open_jobs = open_jobs or []
+    settings_map: Dict[str, Any] = {r["setting_key"]: r["value_json"] for r in settings_rows}
+    seo_company = settings_map.get("seo_company") or {}
+    global_cfg = settings_map.get("global") or {}
+    footer_cfg = settings_map.get("footer") or {}
+    store_cfg = settings_map.get("store_config") or {}
+    currency_code = str(store_cfg.get("currency_code") or "INR").strip().upper()
 
-    org_ld = json.dumps({
-        "@context": "https://schema.org",
+    pages_by_key = {p["page_key"]: p for p in pages}
+    org_name = seo_company.get("organization_name") or "SHAMIIT"
+    legal_name = seo_company.get("legal_name") or "Shami Innovation and Technologies LLP"
+    llpin = seo_company.get("llpin") or "ABZ-3395"
+    company_desc = (
+        seo_company.get("description")
+        or "Shami Innovation and Technologies LLP (SHAMIIT) builds scalable enterprise software, AI automation, multi-tenant cloud platforms, and proprietary digital products."
+    )
+    company_email = seo_company.get("email") or footer_cfg.get("email") or "info@shamiit.com"
+    company_phone = seo_company.get("telephone") or footer_cfg.get("phone") or "+91 95484 50539"
+    raw_addr = seo_company.get("address")
+    if isinstance(raw_addr, dict):
+        addr_ld: Dict[str, Any] = {"@type": "PostalAddress", **{k: v for k, v in raw_addr.items() if v}}
+        company_addr = ", ".join(
+            str(x).strip()
+            for x in (
+                raw_addr.get("streetAddress"),
+                raw_addr.get("addressLocality"),
+                raw_addr.get("addressRegion"),
+                raw_addr.get("postalCode"),
+                raw_addr.get("addressCountry"),
+            )
+            if x
+        ) or "Greater Noida, Uttar Pradesh, India"
+    else:
+        company_addr = str(raw_addr or "Greater Noida, Uttar Pradesh, India").strip()
+        addr_ld = {
+            "@type": "PostalAddress",
+            "streetAddress": company_addr,
+            "addressLocality": "Greater Noida",
+            "addressRegion": "Uttar Pradesh",
+            "addressCountry": "IN",
+        }
+    same_as = seo_company.get("same_as") or [
+        "https://offcampuscareer.com",
+        footer_cfg.get("linkedin_url") or "https://www.linkedin.com/company/shamiit",
+    ]
+    same_as = [str(u).strip() for u in same_as if str(u).strip().startswith("http")]
+    knows_about = seo_company.get("knows_about") or [
+        "Custom Software Development",
+        "Artificial Intelligence & Automation",
+        "Education ERP Systems",
+        "Multi-Tenant SaaS Architecture",
+        "Web, Mobile & Enterprise API Engineering",
+    ]
+
+    org_node: Dict[str, Any] = {
         "@type": "Organization",
-        "name": "SHAMIIT",
-        "legalName": "Shami Innovation and Technologies LLP",
+        "@id": "https://shamiit.com/#organization",
+        "name": org_name,
+        "legalName": legal_name,
+        "url": seo_company.get("url") or "https://shamiit.com/",
+        "logo": seo_company.get("logo_url") or "https://shamiit.com/icons/Icon-512.png",
+        "description": company_desc,
+        "taxID": llpin,
+        "identifier": {"@type": "PropertyValue", "propertyID": "MCA LLPIN", "value": llpin},
+        "email": company_email,
+        "telephone": company_phone,
+        "address": addr_ld,
+        "knowsAbout": knows_about,
+    }
+    if same_as:
+        org_node["sameAs"] = same_as
+
+    website_node: Dict[str, Any] = {
+        "@type": "WebSite",
+        "@id": "https://shamiit.com/#website",
+        "name": f"{org_name} — {legal_name}",
         "url": "https://shamiit.com/",
-        "email": "info@shamiit.com",
-        "telephone": "+91-95484-50539",
-        "address": {"@type": "PostalAddress", "addressLocality": "Greater Noida", "addressRegion": "Uttar Pradesh", "addressCountry": "IN"},
-    })
+        "publisher": {"@id": "https://shamiit.com/#organization"},
+    }
 
-    prod_html = "".join(f'<li><a href="{e(p["href"])}"><strong>{e(p["name"])}</strong> ({e(p["category"])} - {e(p["status"])})</a>: {e(p["short_desc"])}</li>' for p in products)
-    svc_html = "".join(f'<li><a href="{e(s["target_href"])}"><strong>{e(s["name"])}</strong></a>: {e(s["short_desc"])}</li>' for s in services)
-    ind_html = "".join(f'<li><strong>{e(i["title"])}</strong>: {e(i["short_desc"])}</li>' for i in industries)
-    faq_html = "".join(f'<details><summary>{e(f["question"])}</summary><p>{e(f["answer"])}</p></details>' for f in faqs)
-    blog_html = "".join(f'<li><a href="/blog/{e(b["slug"])}/"><strong>{e(b["title"])}</strong></a>: {e(b["excerpt"])}</li>' for b in blogs)
-    shop_html = "".join(f'<li><a href="/product/{e(s["slug"])}/"><strong>{e(s["title"])}</strong></a> — INR {int(float(s["sale_price_inr"]))}: {e(s["short_desc"])}</li>' for s in shop_items)
-    test_html = "".join(f'<blockquote><p>{e(t["quote"])}</p><cite>{e(t["author_name"])} ({e(t["author_role"])})</cite></blockquote>' for t in testimonials)
-    legal_html = "".join(f'<li><a href="/{e(l["doc_key"])}/">{e(l["title"])}</a> — {e(l["subtitle"])}</li>' for l in legal_docs)
+    # Route matching: Legal Doc -> Blog Post -> Shop SKU / Product -> Store -> CMS Page
+    matched_legal = next(
+        (d for d in legal_docs if bare in (d.get("doc_key", "").strip("/"), d.get("slug", "").strip("/"))),
+        None,
+    )
+    matched_blog = None
+    if bare.startswith("blog/"):
+        b_slug = bare[len("blog/"):].strip("/")
+        matched_blog = next(
+            (b for b in blogs if b_slug in (b.get("slug", ""), b.get("post_key", ""))),
+            None,
+        )
 
-    return HTMLResponse(
-        f"""<!DOCTYPE html><html lang="en"><head>
+    matched_sku = None
+    if bare.startswith("product/"):
+        p_slug = bare[len("product/"):].strip("/")
+        matched_sku = next(
+            (s for s in shop_items if p_slug in (s.get("slug", ""), s.get("sku", "").lower())),
+            None,
+        )
+    if not matched_sku:
+        matched_sku = next((s for s in shop_items if s.get("slug", "") == bare), None)
+
+    _top_level_reserved = {
+        "", "products", "solutions", "industries", "portfolio", "about",
+        "careers", "contact", "book-a-meeting", "start-a-project",
+        "service", "blog", "faq", "testimonial", "shop", "store",
+    }
+    matched_product = (
+        None
+        if bare in _top_level_reserved
+        else next(
+            (
+                p
+                for p in products
+                if bare in (
+                    p.get("product_key", "").strip("/"),
+                    "" if "#" in (p.get("href") or "") else (p.get("href") or "").strip("/"),
+                )
+            ),
+            None,
+        )
+    )
+    if matched_sku and not matched_product:
+        matched_product = next(
+            (p for p in products if p.get("product_key") == matched_sku.get("product_key")),
+            None,
+        )
+
+    def _breadcrumb(crumbs: List[tuple[str, str]]) -> Dict[str, Any]:
+        return {
+            "@type": "BreadcrumbList",
+            "itemListElement": [
+                {"@type": "ListItem", "position": idx + 1, "name": name, "item": url}
+                for idx, (name, url) in enumerate(crumbs)
+            ],
+        }
+
+    graph: List[Dict[str, Any]] = [org_node, website_node]
+    canon = f"https://shamiit.com{clean}"
+    title = f"{org_name} | Software Engineering, AI & Digital Products"
+    desc = company_desc
+    h1 = "We engineer what's next."
+    sub = company_desc
+    main_sections_html = ""
+    og_type = "website"
+
+    if matched_legal:
+        canon = f"https://shamiit.com/{matched_legal['doc_key']}/"
+        title = matched_legal.get("seo_title") or f"{matched_legal['title']} — {org_name}"
+        desc = matched_legal.get("seo_description") or matched_legal.get("subtitle") or company_desc
+        h1 = matched_legal["title"]
+        sub = matched_legal.get("subtitle") or ""
+        body_html = _md_to_semantic_html(matched_legal.get("content_md") or "")
+        other_docs = "".join(
+            f'<li><a href="/{e(d["doc_key"])}/">{e(d["title"])}</a> — {e(d.get("subtitle") or "")}</li>'
+            for d in legal_docs
+        )
+        main_sections_html = (
+            f'<article><header><p><strong>{e(matched_legal.get("badge") or "Policy")}</strong> · '
+            f'Effective: {e(matched_legal.get("effective_date") or "2026")}</p></header>'
+            f'<section>{body_html}</section></article>'
+            f'<section><h2>All Governance &amp; Legal Policies</h2><ul>{other_docs}</ul></section>'
+        )
+        graph.append({
+            "@type": "WebPage",
+            "url": canon,
+            "name": h1,
+            "description": desc,
+            "about": {"@id": "https://shamiit.com/#organization"},
+            "publisher": {"@id": "https://shamiit.com/#organization"},
+        })
+        graph.append(_breadcrumb([("Home", "https://shamiit.com/"), (h1, canon)]))
+
+    elif matched_blog:
+        og_type = "article"
+        canon = f"https://shamiit.com/blog/{matched_blog['slug']}/"
+        title = matched_blog.get("seo_title") or f"{matched_blog['title']} — {org_name} Insights"
+        desc = matched_blog.get("seo_description") or matched_blog.get("excerpt") or company_desc
+        h1 = matched_blog["title"]
+        sub = matched_blog.get("excerpt") or ""
+        body_html = _md_to_semantic_html(matched_blog.get("content_md") or "")
+        rel_html = "".join(
+            f'<li><a href="/blog/{e(b["slug"])}/">{e(b["title"])}</a> ({e(b.get("category") or "Insights")})</li>'
+            for b in blogs if b["slug"] != matched_blog["slug"]
+        )
+        main_sections_html = (
+            f'<article><header><p>Category: {e(matched_blog.get("category") or "Insights")} · '
+            f'By {e(matched_blog.get("author_name") or "SHAMIIT Editorial")} · '
+            f'{e(matched_blog.get("published_label") or "")} · {e(matched_blog.get("read_time") or "")}</p></header>'
+            f'<section>{body_html}</section></article>'
+            f'<section><h2>More SHAMIIT Insights</h2><ul>{rel_html}</ul></section>'
+        )
+        graph.append({
+            "@type": "BlogPosting",
+            "headline": h1,
+            "description": desc,
+            "articleSection": matched_blog.get("category") or "Technology",
+            "author": {"@type": "Organization", "name": matched_blog.get("author_name") or legal_name},
+            "publisher": {"@id": "https://shamiit.com/#organization"},
+            "mainEntityOfPage": {"@type": "WebPage", "@id": canon},
+        })
+        graph.append(_breadcrumb([("Home", "https://shamiit.com/"), ("Blog", "https://shamiit.com/blog/"), (h1, canon)]))
+
+    elif matched_sku or matched_product:
+        p_name = (matched_sku.get("title") if matched_sku else None) or (matched_product.get("name") if matched_product else org_name)
+        p_cat = (matched_sku.get("category") if matched_sku else None) or (matched_product.get("category") if matched_product else "Software")
+        p_desc = (matched_sku.get("full_desc") if matched_sku else None) or (matched_product.get("full_desc") if matched_product else "") or (matched_product.get("short_desc") if matched_product else "")
+        p_feats = (matched_sku.get("features") if matched_sku else None) or (matched_product.get("features") if matched_product else []) or []
+        p_ext = (matched_product.get("external_url") if matched_product else None) or ""
+        if matched_sku:
+            canon = f"https://shamiit.com/product/{matched_sku['slug']}/"
+        elif matched_product and (matched_product.get("href") or "").startswith("/"):
+            canon = f"https://shamiit.com{_norm_seo_path(matched_product['href'])}"
+        title = f"{p_name} ({p_cat}) — {org_name}"
+        desc = (matched_sku.get("short_desc") if matched_sku else None) or (matched_product.get("short_desc") if matched_product else company_desc)
+        h1 = p_name
+        sub = desc
+        feat_html = "".join(f"<li>{e(str(f))}</li>" for f in p_feats)
+        ext_html = f'<p>Official Platform Portal: <a href="{e(p_ext)}" rel="noopener">{e(p_ext)}</a></p>' if p_ext else ""
+        matching_skus = [
+            s for s in shop_items
+            if (matched_sku and s["sku"] == matched_sku["sku"])
+            or (matched_product and s.get("product_key") == matched_product.get("product_key"))
+        ]
+        sku_html = "".join(
+            f'<li><a href="/product/{e(s["slug"])}/"><strong>{e(s["title"])}</strong> ({e(s.get("edition") or "")})</a> — {e(currency_code)} {int(float(s["sale_price_inr"]))}: {e(s["short_desc"])}</li>'
+            for s in matching_skus
+        )
+        main_sections_html = (
+            f'<article><p><strong>Category:</strong> {e(p_cat)}</p>'
+            f'<div>{_md_to_semantic_html(p_desc)}</div>'
+            f'{ext_html}'
+            f'{"<section><h2>Key Capabilities</h2><ul>" + feat_html + "</ul></section>" if feat_html else ""}'
+            f'{"<section><h2>Available Editions &amp; Licensing</h2><ul>" + sku_html + "</ul></section>" if sku_html else ""}'
+            f'</article>'
+        )
+        app_ld: Dict[str, Any] = {
+            "@type": "SoftwareApplication",
+            "name": p_name,
+            "applicationCategory": p_cat,
+            "operatingSystem": "Web, Android, Windows",
+            "description": desc,
+            "publisher": {"@id": "https://shamiit.com/#organization"},
+            "url": canon,
+        }
+        if p_ext:
+            app_ld["sameAs"] = p_ext
+        if matching_skus:
+            first_sku = matching_skus[0]
+            app_ld["offers"] = {
+                "@type": "Offer",
+                "price": str(int(float(first_sku["sale_price_inr"]))),
+                "priceCurrency": currency_code,
+                "availability": "https://schema.org/InStock",
+                "url": f"https://shamiit.com/product/{first_sku['slug']}/",
+            }
+        graph.append(app_ld)
+        graph.append(_breadcrumb([("Home", "https://shamiit.com/"), ("Products", "https://shamiit.com/products/"), (p_name, canon)]))
+
+    elif clean in ("/shop/", "/store/"):
+        canon = "https://shamiit.com/shop/"
+        title = store_cfg.get("seo_title") or f"Software License Store — {org_name}"
+        desc = store_cfg.get("seo_description") or "Purchase official software licenses for EduSHAMIIT ERP, Apna School, Apni Coaching, and Meri Gym directly from SHAMIIT."
+        h1 = store_cfg.get("headline") or "SHAMIIT Software License Store"
+        sub = store_cfg.get("subtitle") or desc
+        shop_cards = "".join(
+            f'<article><h2><a href="/product/{e(s["slug"])}/">{e(s["title"])}</a></h2>'
+            f'<p>{e(s.get("category") or "")} · Edition: {e(s.get("edition") or "")} · {e(currency_code)} {int(float(s["sale_price_inr"]))}</p>'
+            f'<p>{e(s["short_desc"])}</p></article>'
+            for s in shop_items
+        )
+        main_sections_html = f'<section>{shop_cards}</section>'
+        graph.append({"@type": "CollectionPage", "name": h1, "description": desc, "url": canon, "publisher": {"@id": "https://shamiit.com/#organization"}})
+        graph.append(_breadcrumb([("Home", "https://shamiit.com/"), ("Software Store", canon)]))
+
+    else:
+        matched_page = next(
+            (
+                p
+                for p in pages
+                if _norm_seo_path(p.get("canonical_path") or "") == clean
+                or _norm_seo_path(p.get("slug") or "") == clean
+                or p.get("page_key") == bare
+            ),
+            None,
+        )
+        if not matched_page and clean == "/software-development/":
+            matched_page = pages_by_key.get("service") or pages_by_key.get("solutions")
+        if not matched_page:
+            matched_page = pages_by_key.get("home") or {}
+
+        pk = matched_page.get("page_key") or "home"
+        canon = f"https://shamiit.com{_norm_seo_path(matched_page.get('canonical_path') or clean)}"
+        title = matched_page.get("seo_title") or title
+        desc = matched_page.get("seo_description") or desc
+        h1 = f"{matched_page.get('hero_title', '')} {matched_page.get('hero_highlight', '')}".strip() or h1
+        sub = matched_page.get("hero_subtitle") or desc
+
+        prod_html = "".join(f'<li><a href="{e(p["href"])}"><strong>{e(p["name"])}</strong> ({e(p["category"])} · {e(p["status"])})</a>: {e(p["short_desc"])}</li>' for p in products)
+        svc_html = "".join(f'<li><a href="{e(s["target_href"])}"><strong>{e(s["name"])}</strong> ({e(s["category_title"])})</a>: {e(s["short_desc"])}</li>' for s in services)
+        ind_html = "".join(f'<li><strong>{e(i["title"])}</strong>: {e(i["short_desc"])} — {e(i.get("solutions_text") or "")}</li>' for i in industries)
+        port_html = "".join(f'<li><strong>{e(pt["title"])}</strong> ({e(pt["category"])}): {e(pt["short_desc"])}</li>' for pt in portfolio)
+        faq_html = "".join(f'<details><summary>{e(f["question"])}</summary><p>{e(f["answer"])}</p></details>' for f in faqs)
+        blog_html = "".join(f'<li><a href="/blog/{e(b["slug"])}/"><strong>{e(b["title"])}</strong></a> ({e(b.get("category") or "")}): {e(b["excerpt"])}</li>' for b in blogs)
+        shop_html = "".join(f'<li><a href="/product/{e(s["slug"])}/"><strong>{e(s["title"])}</strong></a> — {e(currency_code)} {int(float(s["sale_price_inr"]))}: {e(s["short_desc"])}</li>' for s in shop_items)
+        test_html = "".join(f'<blockquote><p>{e(t["quote"])}</p><cite>{e(t["author_name"])} ({e(t["author_role"])})</cite></blockquote>' for t in testimonials)
+        legal_html = "".join(f'<li><a href="/{e(l["doc_key"])}/">{e(l["title"])}</a> — {e(l.get("subtitle") or "")}</li>' for l in legal_docs)
+        jobs_html = "".join(
+            f'<li><strong>{e(j["job_title"])}</strong> · {e(j.get("department") or "")} · {e(j.get("location") or "")} ({e(j.get("employment_type") or "")} / {e(j.get("work_mode") or "")}): {e((j.get("description") or "")[:240])}</li>'
+            for j in open_jobs
+        )
+
+        if pk in ("solutions", "service"):
+            main_sections_html = f'<section><h2>Engineering Services Catalogue ({len(services)} Capabilities)</h2><ul>{svc_html}</ul></section><section><h2>Industries We Engineer For</h2><ul>{ind_html}</ul></section>'
+            for sv in services[:12]:
+                graph.append({"@type": "Service", "name": sv["name"], "serviceType": sv["category_title"], "description": sv["short_desc"], "provider": {"@id": "https://shamiit.com/#organization"}})
+        elif pk == "products":
+            main_sections_html = f'<section><h2>SHAMIIT Products Ecosystem</h2><ul>{prod_html}</ul></section><section><h2>Software License Store</h2><ul>{shop_html}</ul></section>'
+        elif pk == "industries":
+            main_sections_html = f'<section><h2>Industry Verticals</h2><ul>{ind_html}</ul></section><section><h2>Related Products</h2><ul>{prod_html}</ul></section>'
+        elif pk == "portfolio":
+            main_sections_html = f'<section><h2>Verified Engineering Portfolio</h2><ul>{port_html}</ul></section>'
+        elif pk in ("about", "testimonial"):
+            main_sections_html = f'<section><h2>About {e(legal_name)}</h2><p>{e(company_desc)} Registered MCA LLPIN: {e(llpin)} · {e(company_addr)}.</p></section><section><h2>Client &amp; Partner Testimonials</h2>{test_html}</section><section><h2>Governance Policies</h2><ul>{legal_html}</ul></section>'
+            graph.append({"@type": "AboutPage", "name": h1, "description": desc, "url": canon, "mainEntity": {"@id": "https://shamiit.com/#organization"}})
+        elif pk == "careers":
+            main_sections_html = f'<section><h2>Open Engineering &amp; Product Roles</h2>{"<ul>" + jobs_html + "</ul>" if jobs_html else "<p>No active public openings right now. Submit general engineering profiles via /careers/.</p>"}</section>'
+            for j in open_jobs:
+                graph.append({
+                    "@type": "JobPosting",
+                    "title": j["job_title"],
+                    "description": j.get("description") or j["job_title"],
+                    "employmentType": j.get("employment_type") or "FULL_TIME",
+                    "datePosted": j["job_posting_date"].isoformat() if j.get("job_posting_date") else "2026-12-20",
+                    "hiringOrganization": {"@id": "https://shamiit.com/#organization"},
+                    "jobLocation": {"@type": "Place", "address": {"@type": "PostalAddress", "addressLocality": j.get("location") or "Greater Noida", "addressCountry": "IN"}},
+                })
+        elif pk in ("contact", "book-a-meeting", "start-a-project"):
+            main_sections_html = (
+                f'<section><h2>Direct Company Contact</h2><ul>'
+                f'<li>Legal Entity: {e(legal_name)} (LLPIN: {e(llpin)})</li>'
+                f'<li>Email: <a href="mailto:{e(company_email)}">{e(company_email)}</a></li>'
+                f'<li>Phone: {e(company_phone)}</li>'
+                f'<li>Location: {e(company_addr)}</li>'
+                f'</ul></section>'
+                f'<section><h2>Services &amp; Products We Discuss</h2><ul>{svc_html}</ul></section>'
+            )
+            graph.append({"@type": "ContactPage", "name": h1, "description": desc, "url": canon, "mainEntity": {"@id": "https://shamiit.com/#organization"}})
+        elif pk == "blog":
+            main_sections_html = f'<section><h2>Research &amp; Engineering Articles</h2><ul>{blog_html}</ul></section>'
+            graph.append({"@type": "Blog", "name": h1, "description": desc, "url": canon, "publisher": {"@id": "https://shamiit.com/#organization"}})
+        elif pk == "faq":
+            main_sections_html = f'<section><h2>Frequently Asked Questions</h2>{faq_html}</section>'
+            graph.append({
+                "@type": "FAQPage",
+                "mainEntity": [
+                    {"@type": "Question", "name": f["question"], "acceptedAnswer": {"@type": "Answer", "text": f["answer"]}}
+                    for f in faqs
+                ],
+            })
+        else:
+            main_sections_html = (
+                f'<section><h2>Products Ecosystem</h2><ul>{prod_html}</ul></section>'
+                f'<section><h2>Software License Store</h2><ul>{shop_html}</ul></section>'
+                f'<section><h2>Engineering Services</h2><ul>{svc_html}</ul></section>'
+                f'<section><h2>Industries We Serve</h2><ul>{ind_html}</ul></section>'
+                f'<section><h2>Verified Portfolio</h2><ul>{port_html}</ul></section>'
+                f'<section><h2>Research &amp; Insights</h2><ul>{blog_html}</ul></section>'
+                f'<section><h2>Frequently Asked Questions</h2>{faq_html}</section>'
+                f'<section><h2>Governance &amp; Legal Policies</h2><ul>{legal_html}</ul></section>'
+            )
+
+        if clean != "/":
+            graph.append(_breadcrumb([("Home", "https://shamiit.com/"), (matched_page.get("nav_label") or h1, canon)]))
+
+    ld_json = json.dumps({"@context": "https://schema.org", "@graph": graph}, ensure_ascii=False)
+    verif_tags = ""
+    if seo_company.get("google_site_verification"):
+        verif_tags += f'<meta name="google-site-verification" content="{e(str(seo_company["google_site_verification"]))}"/>\n'
+    if seo_company.get("bing_site_verification"):
+        verif_tags += f'<meta name="msvalidate.01" content="{e(str(seo_company["bing_site_verification"]))}"/>\n'
+
+    html_doc = f"""<!DOCTYPE html><html lang="en"><head>
 <meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
-<title>{title}</title><meta name="description" content="{desc}"/>
-<meta name="robots" content="index, follow"/><link rel="canonical" href="{e(canon)}"/>
-<meta property="og:title" content="{title}"/><meta property="og:description" content="{desc}"/><meta property="og:url" content="{e(canon)}"/>
-<script type="application/ld+json">{org_ld}</script></head>
+<title>{e(title)}</title><meta name="description" content="{e(desc)}"/>
+<meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1"/>
+{verif_tags}<link rel="canonical" href="{e(canon)}"/>
+<meta property="og:type" content="{og_type}"/><meta property="og:site_name" content="{e(org_name)}"/>
+<meta property="og:title" content="{e(title)}"/><meta property="og:description" content="{e(desc)}"/><meta property="og:url" content="{e(canon)}"/>
+<meta name="twitter:card" content="summary_large_image"/><meta name="twitter:title" content="{e(title)}"/><meta name="twitter:description" content="{e(desc)}"/>
+<script type="application/ld+json">{ld_json}</script></head>
 <body>
-<header><nav>
-  <a href="/">SHAMIIT</a> | <a href="/solutions/">Solutions</a> | <a href="/products/">Products</a> |
-  <a href="/industries/">Industries</a> | <a href="/portfolio/">Portfolio</a> | <a href="/about/">About</a> |
-  <a href="/careers/">Careers</a> | <a href="/contact/">Contact</a> | <a href="/book-a-meeting/">Book a Meeting</a> |
-  <a href="/start-a-project/">Start a Project</a> | <a href="/service/">All Services</a> | <a href="/blog/">Insights &amp; Blogs</a> | <a href="/shop/">Software Store</a>
+<header><nav aria-label="Primary">
+  <a href="/">{e(org_name)}</a> | <a href="/solutions/">Solutions</a> | <a href="/products/">Products</a> |
+  <a href="/shop/">Store</a> | <a href="/industries/">Industries</a> | <a href="/portfolio/">Portfolio</a> |
+  <a href="/about/">About</a> | <a href="/careers/">Careers</a> | <a href="/contact/">Contact</a> |
+  <a href="/book-a-meeting/">Book a Meeting</a> | <a href="/start-a-project/">Start a Project</a> |
+  <a href="/service/">All Services</a> | <a href="/blog/">Insights &amp; Blogs</a> | <a href="/faq/">FAQ</a>
 </nav></header>
 <main>
-  <h1>{h1}</h1><p>{sub}</p>
-  <section><h2>Products Ecosystem</h2><ul>{prod_html}</ul></section>
-  <section><h2>Software License Store</h2><ul>{shop_html}</ul></section>
-  <section><h2>Engineering Services</h2><ul>{svc_html}</ul></section>
-  <section><h2>Industries We Serve</h2><ul>{ind_html}</ul></section>
-  <section><h2>Research &amp; Insights</h2><ul>{blog_html}</ul></section>
-  <section><h2>Client &amp; Partner Testimonials</h2>{test_html}</section>
-  <section><h2>Frequently Asked Questions</h2>{faq_html}</section>
-  <section><h2>Governance &amp; Legal Policies</h2><ul>{legal_html}</ul></section>
+  <h1>{e(h1)}</h1><p>{e(sub)}</p>
+  {main_sections_html}
 </main>
-<footer><p>Shami Innovation and Technologies LLP (SHAMIIT) · MCA Registered LLP · LLPIN: ABZ-3395 · Greater Noida, Uttar Pradesh, India · info@shamiit.com · +91 95484 50539</p></footer>
+<footer><p>{e(legal_name)} ({e(org_name)}) · MCA Registered LLP · LLPIN: {e(llpin)} · {e(company_addr)} · {e(company_email)} · {e(company_phone)}</p></footer>
 </body></html>"""
-    )
+    if os.environ.get("TESTING") != "1":
+        try:
+            rc = get_redis()
+            if rc is not None:
+                await rc.setex(ssr_cache_key, 300, html_doc)
+        except Exception:
+            pass
+    return HTMLResponse(html_doc, headers={"X-SEO-Cache": "MISS"})

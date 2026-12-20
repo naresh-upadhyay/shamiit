@@ -4,6 +4,7 @@ EduSHAMIIT Campus Management Platform
 Provides high-performance endpoints executing PostgreSQL stored procedures and MQTT integration.
 """
 
+from app.utils.csv_safety import SafeCsvDictWriter, SafeCsvWriter
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
@@ -2823,7 +2824,7 @@ async def export_audit_logs(
         ), fetch=False)
 
         output = io.StringIO()
-        writer = csv.writer(output)
+        writer = SafeCsvWriter(output)
         writer.writerow(["Event ID", "Timestamp", "User", "Event Type", "Action / Operation", "Target", "Details", "Result", "Source", "IP Address"])
         for r in rows:
             writer.writerow([
@@ -3109,7 +3110,7 @@ async def export_devices_csv(
         rows = await exec_sql(sql, (sid,))
 
         output = io.StringIO()
-        writer = csv.DictWriter(output, fieldnames=["device_code", "device_name", "type", "building", "floor", "room", "is_online", "power_state", "ip_address", "mac_address", "rated_power_watts"])
+        writer = SafeCsvDictWriter(output, fieldnames=["device_code", "device_name", "type", "building", "floor", "room", "is_online", "power_state", "ip_address", "mac_address", "rated_power_watts"])
         writer.writeheader()
         for r in rows:
             writer.writerow(dict(r))
@@ -4353,7 +4354,7 @@ async def export_locations_mapping(
         """, (sid,))
 
         output = io.StringIO()
-        writer = csv.writer(output)
+        writer = SafeCsvWriter(output)
         writer.writerow(["Device Code", "Device Name", "Device Type", "Building", "Floor", "Room / Space", "Mount Type", "Mount Height (m)", "Asset Tag", "Mapping Status"])
 
         for r in rows:
@@ -7632,7 +7633,7 @@ async def download_template_file(template_name: str, current_user: dict = Depend
     """Generate and stream a sample template file in CSV or JSON format."""
     try:
         output = io.StringIO()
-        writer = csv.writer(output)
+        writer = SafeCsvWriter(output)
         
         name_clean = template_name.lower()
         if "group" in name_clean:

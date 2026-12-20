@@ -66,13 +66,15 @@ async def list_platform_users(
     search: Optional[str] = Query(None),
     status: Optional[str] = Query(None),
     role_code: Optional[str] = Query(None),
+    mfa_filter: Optional[str] = Query(None),
+    scope_filter: Optional[str] = Query(None),
     sort_by: str = Query("created_at"),
     sort_dir: Optional[str] = Query(None),
     sort_order: str = Query("DESC"),
     _: dict = Depends(require_platform_permission("platform.users.read")),
 ):
     sd = "ASC" if (sort_dir or sort_order or "DESC").upper() == "ASC" else "DESC"
-    items = await call_sp("fn_platform_list_users", "%s, %s, %s, %s, %s", (search, status, role_code, sort_by or "created_at", sd))
+    items = await call_sp("fn_platform_list_users_v2", "%s, %s, %s, %s, %s, %s, %s", (search, status, role_code, mfa_filter, scope_filter, sort_by or "created_at", sd))
     return {"success": True, "data": items if isinstance(items, list) else []}
 
 

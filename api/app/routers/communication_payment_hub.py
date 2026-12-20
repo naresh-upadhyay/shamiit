@@ -21,7 +21,7 @@ from app.api.sms_gateway import analyze_sms_encoding, normalize_phone_number, re
 from app.core.security import require_permission
 from app.routers.identity import _verify_internal_secret
 from app.services.central_identity_service import ensure_central_org
-from app.services.db_pool import exec_one, exec_sql
+from app.services.db_pool import call_sp, exec_one, exec_sql
 from app.services.upi_service import generate_upi_link
 from app.services.webhook_outbox import replay_webhook_event
 
@@ -99,65 +99,9 @@ async def master_payment_bridge_overview(
     org_id: Optional[str] = None,
     user: dict = Depends(require_permission("master.payment_bridge.manage")),
 ):
-    where_org = ""
-    params: list = []
-    if org_id and org_id.lower() != "all":
-        where_org = "WHERE COALESCE(org_id, institute_id) = %s::uuid"
-        params.append(org_id)
-
-    dev_stats = await exec_one(
-        f"""
-        SELECT
-            COUNT(*) AS total_devices,
-            COUNT(*) FILTER (WHERE is_online = TRUE AND status = 'ACTIVE') AS online_devices,
-            COUNT(*) FILTER (WHERE notification_access_granted = TRUE) AS permission_ready_devices
-        FROM public.payment_bridge_devices
-        {where_org};
-        """,
-        tuple(params),
-    )
-    notif_stats = await exec_one(
-        f"""
-        SELECT
-            COUNT(*) AS total_notifications,
-            COUNT(*) FILTER (WHERE created_at >= NOW() - INTERVAL '24 hours') AS notifications_24h,
-            COUNT(*) FILTER (WHERE candidate_match_status = 'MATCHED_CANDIDATE') AS matched_count,
-            COUNT(*) FILTER (WHERE candidate_match_status = 'REVIEW_REQUIRED') AS review_required_count,
-            COUNT(*) FILTER (WHERE candidate_match_status = 'UNMATCHED') AS unmatched_count
-        FROM public.payment_notification_events
-        {where_org};
-        """,
-        tuple(params),
-    )
-    intent_stats = await exec_one(
-        f"""
-        SELECT
-            COUNT(*) AS total_intents,
-            COUNT(*) FILTER (WHERE status = 'PENDING') AS pending_intents,
-            COUNT(*) FILTER (WHERE status = 'VERIFIED_SUCCESS') AS settled_intents,
-            COALESCE(SUM(total_amount_paise) FILTER (WHERE status = 'VERIFIED_SUCCESS'), 0) AS settled_paise
-        FROM public.payment_intents
-        {where_org};
-        """,
-        tuple(params),
-    )
-    wh_stats = await exec_one(
-        """
-        SELECT
-            COUNT(*) FILTER (WHERE event_type LIKE 'PAYMENT_%%' AND status = 'DELIVERED') AS delivered,
-            COUNT(*) FILTER (WHERE event_type LIKE 'PAYMENT_%%' AND status IN ('PENDING','RETRYING','DEAD_LETTER')) AS pending_or_failed
-        FROM public.central_webhook_outbox;
-        """
-    )
-    return {
-        "success": True,
-        "data": {
-            "devices": dev_stats or {},
-            "notifications": notif_stats or {},
-            "intents": intent_stats or {},
-            "webhooks": wh_stats or {},
-        },
-    }
+    clean_org = None if (not org_id or org_id.lower() == "all") else org_id
+    data = await call_sp("fn_master_pb_overview", "%s::uuid", (clean_org,))
+    return {"success": True, "data": data or {}}
 
 
 @router.get("/api/master/payment-bridge/devices")
@@ -165,114 +109,63 @@ async def master_list_payment_devices(
     org_id: Optional[str] = None,
     search: Optional[str] = None,
     status: Optional[str] = None,
+    access_granted: Optional[str] = None,
+    sort_by: str = Query("is_online"),
+    sort_dir: str = Query("DESC"),
+    limit: int = Query(25, ge=1, le=500),
+    offset: int = Query(0, ge=0),
     user: dict = Depends(require_permission("master.payment_bridge.manage")),
 ):
-    where = ["1=1"]
-    params: list = []
-    if org_id and org_id.lower() != "all":
-        where.append("COALESCE(d.org_id, d.institute_id) = %s::uuid")
-        params.append(org_id)
-    if status and status.lower() != "all":
-        if status.upper() == "ONLINE":
-            where.append("d.is_online = TRUE")
-        elif status.upper() == "OFFLINE":
-            where.append("d.is_online = FALSE")
-        else:
-            where.append("UPPER(d.status) = %s")
-            params.append(status.upper())
-    if search and search.strip():
-        q = f"%{search.strip()}%"
-        where.append("(d.device_id ILIKE %s OR d.device_name ILIKE %s OR d.model ILIKE %s OR COALESCE(co.name, s.name, '') ILIKE %s)")
-        params.extend([q, q, q, q])
-    rows = await exec_sql(
-        f"""
-        SELECT d.id::text, d.device_id, d.device_name, d.model, d.android_version, d.app_version,
-               d.status, d.is_online, d.battery_level, d.listener_service_running,
-               d.notification_access_granted, d.last_heartbeat_at, d.last_sync_at, d.created_at,
-               COALESCE(d.org_id, d.institute_id)::text AS org_id,
-               COALESCE(co.name, s.name, 'Organization') AS org_name,
-               COALESCE(co.org_type, 'INSTITUTE') AS org_type
-        FROM public.payment_bridge_devices d
-        LEFT JOIN public.central_organizations co ON co.id = COALESCE(d.org_id, d.institute_id)
-        LEFT JOIN public.institutes s ON s.id = d.institute_id
-        WHERE {' AND '.join(where)}
-        ORDER BY d.is_online DESC, d.last_heartbeat_at DESC NULLS LAST, d.created_at DESC
-        LIMIT 200;
-        """,
-        tuple(params),
-    )
-    return {"success": True, "data": rows}
+    clean_org = None if (not org_id or org_id.lower() == "all") else org_id
+    data = await call_sp(
+        "fn_master_pb_list_devices",
+        "%s::uuid, %s, %s, %s, %s, %s, %s::int, %s::int",
+        (clean_org, status, access_granted, search, sort_by, sort_dir, limit, offset),
+    ) or {"items": [], "total": 0}
+    return {"success": True, "data": data.get("items") or [], "total": data.get("total", 0)}
 
 
 @router.get("/api/master/payment-bridge/notifications")
 async def master_list_payment_notifications(
     org_id: Optional[str] = None,
     match_status: Optional[str] = None,
-    limit: int = Query(100, ge=1, le=500),
+    source_app: Optional[str] = None,
+    search: Optional[str] = None,
+    sort_by: str = Query("created_at"),
+    sort_dir: str = Query("DESC"),
+    limit: int = Query(25, ge=1, le=500),
+    offset: int = Query(0, ge=0),
     user: dict = Depends(require_permission("master.payment_bridge.manage")),
 ):
-    where = ["1=1"]
-    params: list = []
-    if org_id and org_id.lower() != "all":
-        where.append("COALESCE(e.org_id, e.institute_id) = %s::uuid")
-        params.append(org_id)
-    if match_status and match_status.upper() != "ALL":
-        where.append("UPPER(e.candidate_match_status) = %s")
-        params.append(match_status.upper())
-    rows = await exec_sql(
-        f"""
-        SELECT e.id::text, e.event_uuid, e.source_app, e.event_type, e.amount_paise,
-               e.sender_name, e.masked_sender_identifier, e.transaction_reference,
-               e.candidate_match_status, e.parsing_status, e.notification_timestamp, e.created_at,
-               COALESCE(e.org_id, e.institute_id)::text AS org_id,
-               COALESCE(co.name, s.name, 'Organization') AS org_name,
-               pi.intent_reference, pi.status AS intent_status, pi.receipt_number
-        FROM public.payment_notification_events e
-        LEFT JOIN public.central_organizations co ON co.id = COALESCE(e.org_id, e.institute_id)
-        LEFT JOIN public.institutes s ON s.id = e.institute_id
-        LEFT JOIN public.payment_intents pi ON pi.id = e.matched_intent_id
-        WHERE {' AND '.join(where)}
-        ORDER BY e.created_at DESC
-        LIMIT %s;
-        """,
-        tuple(params + [limit]),
-    )
-    return {"success": True, "data": rows}
+    clean_org = None if (not org_id or org_id.lower() == "all") else org_id
+    data = await call_sp(
+        "fn_master_pb_list_notifications",
+        "%s::uuid, %s, %s, %s, %s, %s, %s::int, %s::int",
+        (clean_org, match_status, source_app, search, sort_by, sort_dir, limit, offset),
+    ) or {"items": [], "total": 0}
+    return {"success": True, "data": data.get("items") or [], "total": data.get("total", 0)}
 
 
 @router.get("/api/master/payment-bridge/intents")
 async def master_list_payment_intents(
     org_id: Optional[str] = None,
     status: Optional[str] = None,
-    limit: int = Query(100, ge=1, le=500),
+    entity_type: Optional[str] = None,
+    source_app: Optional[str] = None,
+    search: Optional[str] = None,
+    sort_by: str = Query("created_at"),
+    sort_dir: str = Query("DESC"),
+    limit: int = Query(25, ge=1, le=500),
+    offset: int = Query(0, ge=0),
     user: dict = Depends(require_permission("master.payment_bridge.manage")),
 ):
-    where = ["1=1"]
-    params: list = []
-    if org_id and org_id.lower() != "all":
-        where.append("COALESCE(pi.org_id, pi.institute_id) = %s::uuid")
-        params.append(org_id)
-    if status and status.upper() != "ALL":
-        where.append("UPPER(pi.status) = %s")
-        params.append(status.upper())
-    rows = await exec_sql(
-        f"""
-        SELECT pi.id::text, COALESCE(pi.org_id, pi.institute_id)::text AS org_id,
-               COALESCE(co.name, s.name, 'Organization') AS org_name,
-               pi.intent_reference, pi.base_amount_paise, pi.total_amount_paise, pi.unique_paise,
-               pi.upi_vpa, pi.status, pi.utr_number, pi.receipt_number,
-               pi.source_app, pi.entity_type, pi.entity_id, pi.payer_name,
-               pi.paid_at, pi.grace_expires_at, pi.created_at
-        FROM public.payment_intents pi
-        LEFT JOIN public.central_organizations co ON co.id = COALESCE(pi.org_id, pi.institute_id)
-        LEFT JOIN public.institutes s ON s.id = pi.institute_id
-        WHERE {' AND '.join(where)}
-        ORDER BY pi.created_at DESC
-        LIMIT %s;
-        """,
-        tuple(params + [limit]),
-    )
-    return {"success": True, "data": rows}
+    clean_org = None if (not org_id or org_id.lower() == "all") else org_id
+    data = await call_sp(
+        "fn_master_pb_list_intents",
+        "%s::uuid, %s, %s, %s, %s, %s, %s, %s::int, %s::int",
+        (clean_org, status, entity_type, source_app, search, sort_by, sort_dir, limit, offset),
+    ) or {"items": [], "total": 0}
+    return {"success": True, "data": data.get("items") or [], "total": data.get("total", 0)}
 
 
 @router.post("/api/master/payment-bridge/intents")
@@ -337,28 +230,23 @@ async def master_create_generic_intent(
 
 @router.get("/api/master/payment-bridge/webhooks")
 async def master_list_payment_webhooks(
+    org_id: Optional[str] = None,
     status: Optional[str] = None,
+    event_type: Optional[str] = None,
+    search: Optional[str] = None,
+    sort_by: str = Query("created_at"),
+    sort_dir: str = Query("DESC"),
+    limit: int = Query(25, ge=1, le=500),
+    offset: int = Query(0, ge=0),
     user: dict = Depends(require_permission("master.payment_bridge.manage")),
 ):
-    where = ["w.event_type LIKE 'PAYMENT_%%'"]
-    params: list = []
-    if status and status.upper() != "ALL":
-        where.append("w.status = %s")
-        params.append(status.upper())
-    rows = await exec_sql(
-        f"""
-        SELECT w.id::text, w.org_id::text, o.name AS org_name, w.event_type, w.target_url,
-               w.status, w.attempts, w.max_attempts, w.last_http_status, w.last_error,
-               w.delivered_at, w.created_at
-        FROM public.central_webhook_outbox w
-        LEFT JOIN public.central_organizations o ON o.id = w.org_id
-        WHERE {' AND '.join(where)}
-        ORDER BY w.created_at DESC
-        LIMIT 100;
-        """,
-        tuple(params),
-    )
-    return {"success": True, "data": rows}
+    clean_org = None if (not org_id or org_id.lower() == "all") else org_id
+    data = await call_sp(
+        "fn_identity_admin_list_webhook_outbox",
+        "%s::uuid, %s, %s, %s, %s, %s, %s, %s, %s::int, %s::int",
+        (clean_org, status, event_type, None, "PAYMENT_", search, sort_by, sort_dir, limit, offset),
+    ) or {"items": [], "total": 0}
+    return {"success": True, "data": data.get("items") or [], "total": data.get("total", 0)}
 
 
 @router.post("/api/master/payment-bridge/webhooks/{delivery_id}/replay")
@@ -380,97 +268,30 @@ async def master_sms_gateway_overview(
     org_id: Optional[str] = None,
     user: dict = Depends(require_permission("master.sms_gateway.manage")),
 ):
-    where_org = ""
-    params: list = []
-    if org_id and org_id.lower() != "all":
-        where_org = "WHERE COALESCE(org_id, institute_id) = %s::uuid"
-        params.append(org_id)
-
-    devs = await exec_one(
-        f"""
-        SELECT COUNT(*) AS total_devices,
-               COUNT(*) FILTER (WHERE is_online = TRUE AND status = 'ACTIVE') AS online_devices,
-               COUNT(*) FILTER (WHERE allow_shared_relay = TRUE) AS shared_relay_devices
-        FROM public.sms_gateway_devices
-        {where_org};
-        """,
-        tuple(params),
-    )
-    sims = await exec_one(
-        f"""
-        SELECT COUNT(*) AS total_sims,
-               COUNT(*) FILTER (WHERE is_active = TRUE AND usage_mode <> 'RECEIVE_ONLY') AS active_send_sims,
-               COALESCE(SUM(sent_count), 0) AS total_sent,
-               COALESCE(SUM(received_count), 0) AS total_received,
-               COALESCE(SUM(failed_count), 0) AS total_failed
-        FROM public.sms_gateway_sims
-        {where_org};
-        """,
-        tuple(params),
-    )
-    msgs = await exec_one(
-        f"""
-        SELECT COUNT(*) AS total_messages,
-               COUNT(*) FILTER (WHERE status IN ('QUEUED', 'SCHEDULED', 'LEASED', 'SENDING')) AS queued_or_active,
-               COUNT(*) FILTER (WHERE status IN ('SENT', 'DELIVERED')) AS delivered_messages,
-               COUNT(*) FILTER (WHERE status = 'FAILED') AS failed_messages
-        FROM public.sms_gateway_messages
-        {where_org};
-        """,
-        tuple(params),
-    )
-    wh = await exec_one(
-        """
-        SELECT COUNT(*) FILTER (WHERE event_type LIKE 'SMS_%%' AND status = 'DELIVERED') AS delivered,
-               COUNT(*) FILTER (WHERE event_type LIKE 'SMS_%%' AND status IN ('PENDING','RETRYING','DEAD_LETTER')) AS pending_or_failed
-        FROM public.central_webhook_outbox;
-        """
-    )
-    return {
-        "success": True,
-        "data": {
-            "devices": devs or {},
-            "sims": sims or {},
-            "messages": msgs or {},
-            "webhooks": wh or {},
-        },
-    }
+    clean_org = None if (not org_id or org_id.lower() == "all") else org_id
+    data = await call_sp("fn_master_sms_overview", "%s::uuid", (clean_org,))
+    return {"success": True, "data": data or {}}
 
 
 @router.get("/api/master/sms-gateway/devices")
 async def master_list_sms_devices(
     org_id: Optional[str] = None,
+    online: Optional[str] = None,
+    shared_relay: Optional[str] = None,
     search: Optional[str] = None,
+    sort_by: str = Query("is_online"),
+    sort_dir: str = Query("DESC"),
+    limit: int = Query(25, ge=1, le=500),
+    offset: int = Query(0, ge=0),
     user: dict = Depends(require_permission("master.sms_gateway.manage")),
 ):
-    where = ["1=1"]
-    params: list = []
-    if org_id and org_id.lower() != "all":
-        where.append("COALESCE(d.org_id, d.institute_id) = %s::uuid")
-        params.append(org_id)
-    if search and search.strip():
-        q = f"%{search.strip()}%"
-        where.append("(d.device_id ILIKE %s OR d.device_name ILIKE %s OR d.model ILIKE %s OR COALESCE(co.name, s.name, '') ILIKE %s)")
-        params.extend([q, q, q, q])
-    rows = await exec_sql(
-        f"""
-        SELECT d.id::text, d.device_id, d.device_name, d.model, d.android_version, d.app_version,
-               d.status, d.is_online, d.battery_level, d.network_type, d.allow_shared_relay,
-               d.last_heartbeat_at, d.last_sync_at, d.created_at,
-               COALESCE(d.org_id, d.institute_id)::text AS org_id,
-               COALESCE(co.name, s.name, 'Organization') AS org_name,
-               COALESCE(co.org_type, 'INSTITUTE') AS org_type,
-               (SELECT COUNT(*) FROM public.sms_gateway_sims sm WHERE sm.device_id = d.device_id AND sm.is_active = TRUE) AS active_sims
-        FROM public.sms_gateway_devices d
-        LEFT JOIN public.central_organizations co ON co.id = COALESCE(d.org_id, d.institute_id)
-        LEFT JOIN public.institutes s ON s.id = d.institute_id
-        WHERE {' AND '.join(where)}
-        ORDER BY d.is_online DESC, d.last_heartbeat_at DESC NULLS LAST
-        LIMIT 200;
-        """,
-        tuple(params),
-    )
-    return {"success": True, "data": rows}
+    clean_org = None if (not org_id or org_id.lower() == "all") else org_id
+    data = await call_sp(
+        "fn_master_sms_list_devices",
+        "%s::uuid, %s, %s, %s, %s, %s, %s::int, %s::int",
+        (clean_org, online, shared_relay, search, sort_by, sort_dir, limit, offset),
+    ) or {"items": [], "total": 0}
+    return {"success": True, "data": data.get("items") or [], "total": data.get("total", 0)}
 
 
 @router.post("/api/master/sms-gateway/devices/{device_id}/toggle-shared-relay")
@@ -496,32 +317,22 @@ async def master_toggle_sms_shared_relay(
 @router.get("/api/master/sms-gateway/sims")
 async def master_list_sms_sims(
     org_id: Optional[str] = None,
+    usage_mode: Optional[str] = None,
+    is_active: Optional[str] = None,
+    search: Optional[str] = None,
+    sort_by: str = Query("is_active"),
+    sort_dir: str = Query("DESC"),
+    limit: int = Query(25, ge=1, le=500),
+    offset: int = Query(0, ge=0),
     user: dict = Depends(require_permission("master.sms_gateway.manage")),
 ):
-    where = ["1=1"]
-    params: list = []
-    if org_id and org_id.lower() != "all":
-        where.append("COALESCE(sm.org_id, sm.institute_id) = %s::uuid")
-        params.append(org_id)
-    rows = await exec_sql(
-        f"""
-        SELECT sm.id::text, sm.device_id, d.device_name, d.is_online AS device_online,
-               sm.subscription_id, sm.sim_slot_index, sm.carrier_name, sm.display_name,
-               sm.phone_number, sm.sim_state, sm.is_active, sm.usage_mode,
-               sm.signal_level, sm.sent_count, sm.received_count, sm.failed_count, sm.last_seen_at,
-               COALESCE(sm.org_id, sm.institute_id)::text AS org_id,
-               COALESCE(co.name, s.name, 'Organization') AS org_name
-        FROM public.sms_gateway_sims sm
-        LEFT JOIN public.sms_gateway_devices d ON d.device_id = sm.device_id
-        LEFT JOIN public.central_organizations co ON co.id = COALESCE(sm.org_id, sm.institute_id)
-        LEFT JOIN public.institutes s ON s.id = sm.institute_id
-        WHERE {' AND '.join(where)}
-        ORDER BY sm.is_active DESC, sm.last_seen_at DESC
-        LIMIT 200;
-        """,
-        tuple(params),
-    )
-    return {"success": True, "data": rows}
+    clean_org = None if (not org_id or org_id.lower() == "all") else org_id
+    data = await call_sp(
+        "fn_master_sms_list_sims",
+        "%s::uuid, %s, %s, %s, %s, %s, %s::int, %s::int",
+        (clean_org, usage_mode, is_active, search, sort_by, sort_dir, limit, offset),
+    ) or {"items": [], "total": 0}
+    return {"success": True, "data": data.get("items") or [], "total": data.get("total", 0)}
 
 
 @router.get("/api/master/sms-gateway/messages")
@@ -529,38 +340,21 @@ async def master_list_sms_messages(
     org_id: Optional[str] = None,
     status: Optional[str] = None,
     direction: Optional[str] = None,
-    limit: int = Query(100, ge=1, le=500),
+    priority: Optional[str] = None,
+    search: Optional[str] = None,
+    sort_by: str = Query("created_at"),
+    sort_dir: str = Query("DESC"),
+    limit: int = Query(25, ge=1, le=500),
+    offset: int = Query(0, ge=0),
     user: dict = Depends(require_permission("master.sms_gateway.manage")),
 ):
-    where = ["1=1"]
-    params: list = []
-    if org_id and org_id.lower() != "all":
-        where.append("COALESCE(m.org_id, m.institute_id) = %s::uuid")
-        params.append(org_id)
-    if status and status.upper() != "ALL":
-        where.append("UPPER(m.status) = %s")
-        params.append(status.upper())
-    if direction and direction.upper() != "ALL":
-        where.append("UPPER(m.direction) = %s")
-        params.append(direction.upper())
-    rows = await exec_sql(
-        f"""
-        SELECT m.id::text, m.message_uuid, m.device_id, m.direction, m.sender_number,
-               m.recipient_number, m.message_body, m.encoding, m.segment_count,
-               m.priority, m.status, m.source_app, m.external_queue_id::text,
-               m.failure_reason, m.created_at, m.submitted_at, m.delivered_at,
-               COALESCE(m.org_id, m.institute_id)::text AS org_id,
-               COALESCE(co.name, s.name, 'Organization') AS org_name
-        FROM public.sms_gateway_messages m
-        LEFT JOIN public.central_organizations co ON co.id = COALESCE(m.org_id, m.institute_id)
-        LEFT JOIN public.institutes s ON s.id = m.institute_id
-        WHERE {' AND '.join(where)}
-        ORDER BY m.created_at DESC
-        LIMIT %s;
-        """,
-        tuple(params + [limit]),
-    )
-    return {"success": True, "data": rows}
+    clean_org = None if (not org_id or org_id.lower() == "all") else org_id
+    data = await call_sp(
+        "fn_master_sms_list_messages",
+        "%s::uuid, %s, %s, %s, %s, %s, %s, %s::int, %s::int",
+        (clean_org, status, direction, priority, search, sort_by, sort_dir, limit, offset),
+    ) or {"items": [], "total": 0}
+    return {"success": True, "data": data.get("items") or [], "total": data.get("total", 0)}
 
 
 @router.post("/api/master/sms-gateway/send-test")
@@ -612,28 +406,23 @@ async def master_send_test_sms(
 
 @router.get("/api/master/sms-gateway/webhooks")
 async def master_list_sms_webhooks(
+    org_id: Optional[str] = None,
     status: Optional[str] = None,
+    event_type: Optional[str] = None,
+    search: Optional[str] = None,
+    sort_by: str = Query("created_at"),
+    sort_dir: str = Query("DESC"),
+    limit: int = Query(25, ge=1, le=500),
+    offset: int = Query(0, ge=0),
     user: dict = Depends(require_permission("master.sms_gateway.manage")),
 ):
-    where = ["w.event_type LIKE 'SMS_%%'"]
-    params: list = []
-    if status and status.upper() != "ALL":
-        where.append("w.status = %s")
-        params.append(status.upper())
-    rows = await exec_sql(
-        f"""
-        SELECT w.id::text, w.org_id::text, o.name AS org_name, w.event_type, w.target_url,
-               w.status, w.attempts, w.max_attempts, w.last_http_status, w.last_error,
-               w.delivered_at, w.created_at
-        FROM public.central_webhook_outbox w
-        LEFT JOIN public.central_organizations o ON o.id = w.org_id
-        WHERE {' AND '.join(where)}
-        ORDER BY w.created_at DESC
-        LIMIT 100;
-        """,
-        tuple(params),
-    )
-    return {"success": True, "data": rows}
+    clean_org = None if (not org_id or org_id.lower() == "all") else org_id
+    data = await call_sp(
+        "fn_identity_admin_list_webhook_outbox",
+        "%s::uuid, %s, %s, %s, %s, %s, %s, %s, %s::int, %s::int",
+        (clean_org, status, event_type, None, "SMS_", search, sort_by, sort_dir, limit, offset),
+    ) or {"items": [], "total": 0}
+    return {"success": True, "data": data.get("items") or [], "total": data.get("total", 0)}
 
 
 @router.post("/api/master/sms-gateway/webhooks/{delivery_id}/replay")

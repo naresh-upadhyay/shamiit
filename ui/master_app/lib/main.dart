@@ -1,4 +1,5 @@
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'dart:async';
+import 'package:flutter/foundation.dart' show PlatformDispatcher, kDebugMode, kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -12,13 +13,70 @@ void main() async {
   usePathUrlStrategy();
   WidgetsFlutterBinding.ensureInitialized();
 
+  // Global error boundary: never leak raw red error screens in production UI.
+  FlutterError.onError = (FlutterErrorDetails details) {
+    if (kDebugMode) {
+      FlutterError.presentError(details);
+    } else {
+      debugPrint('[FlutterError] ${details.exceptionAsString()}');
+    }
+  };
+  PlatformDispatcher.instance.onError = (Object error, StackTrace stack) {
+    debugPrint('[UncaughtAsyncError] $error');
+    return true;
+  };
+  ErrorWidget.builder = (FlutterErrorDetails details) {
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: Material(
+        color: const Color(0xFF080D22),
+        child: Center(
+          child: Container(
+            margin: const EdgeInsets.all(24),
+            padding: const EdgeInsets.all(24),
+            constraints: const BoxConstraints(maxWidth: 440),
+            decoration: BoxDecoration(
+              color: const Color(0xFF101735),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: const Color(0xFF853BFF).withValues(alpha: 0.4)),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.warning_amber_rounded, color: Color(0xFF19D5F2), size: 36),
+                const SizedBox(height: 12),
+                const Text(
+                  'Something went wrong while rendering this view.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w700),
+                ),
+                if (kDebugMode) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    details.exceptionAsString(),
+                    maxLines: 4,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Color(0xFF94A3B8), fontSize: 12),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  };
+
   ApiService.isPlatformMode = true;
 
   await AppConfig.initialize();
-  await MasterConfig.initialize();
-  await TenantDomainService.instance.initialize();
-  await SupabaseService.initialize();
-  await CacheService().init();
+  await Future.wait([
+    MasterConfig.initialize(),
+    TenantDomainService.instance.initialize(),
+    SupabaseService.initialize(),
+    CacheService().init(),
+  ]);
 
   if (!kIsWeb) {
     SystemChrome.setSystemUIOverlayStyle(
@@ -30,10 +88,12 @@ void main() async {
   }
 
   final container = ProviderContainer();
-  await container.read(userAppearanceProvider.notifier).initialize();
-  await container.read(masterAuthProvider.notifier).restore();
-  await container.read(platformAuthProvider.notifier).ensureRestored();
-  await container.read(authProvider.notifier).initialize();
+  await Future.wait([
+    container.read(userAppearanceProvider.notifier).initialize(),
+    container.read(masterAuthProvider.notifier).restore(),
+    container.read(platformAuthProvider.notifier).ensureRestored(),
+    container.read(authProvider.notifier).initialize(),
+  ]);
 
   runApp(
     UncontrolledProviderScope(
@@ -50,6 +110,13 @@ class ShamiitMasterApp extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final router = ref.watch(masterRouterProvider);
     final userAppearance = ref.watch(userAppearanceProvider);
+    final isAuthenticated = ref.watch(platformAuthProvider).isAuthenticated ||
+        ref.watch(masterAuthProvider).isAuthenticated ||
+        ref.watch(authProvider).isAuthenticated;
+    final double activeZoomScale =
+        isAuthenticated ? userAppearance.desktopZoomScale : 1.0;
+    final bool hideHorizontalScrollbar =
+        isAuthenticated && userAppearance.hideHorizontalScrollbar;
 
     ApiService.isPlatformMode = true;
     ApiService().onUnauthorized = () {
@@ -94,8 +161,12 @@ class ShamiitMasterApp extends ConsumerWidget {
         final Color sysNavBg =
             isDark ? const Color(0xFF0F172A) : Colors.white;
 
-        Widget appChild = DesktopViewportScale(
-          child: child ?? const SizedBox.shrink(),
+        Widget appChild = HorizontalScrollbarPreferenceScope(
+          hideHorizontalScrollbar: hideHorizontalScrollbar,
+          child: DesktopViewportScale(
+            scale: activeZoomScale,
+            child: child ?? const SizedBox.shrink(),
+          ),
         );
 
         if (bottomSysPad > 0) {

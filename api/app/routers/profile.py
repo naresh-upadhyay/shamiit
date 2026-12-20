@@ -25,6 +25,8 @@ class ProfileUpdateRequest(BaseModel):
     language: Optional[str] = None
     preferred_theme: Optional[str] = None
     preferred_primary_color: Optional[str] = None
+    preferred_zoom_scale: Optional[float] = None
+    preferred_hide_horizontal_scrollbar: Optional[bool] = None
     city: Optional[str] = None
     country: Optional[str] = None
 
@@ -45,6 +47,9 @@ async def get_profile(user: dict = Depends(get_current_user)):
 
 @router.put("")
 async def update_profile(body: ProfileUpdateRequest, user: dict = Depends(get_current_user)):
+    zoom_val = None
+    if body.preferred_zoom_scale is not None:
+        zoom_val = round(max(0.50, min(1.50, float(body.preferred_zoom_scale))), 2)
     updated = await exec_one(
         """
         UPDATE public.master_users
@@ -57,12 +62,17 @@ async def update_profile(body: ProfileUpdateRequest, user: dict = Depends(get_cu
             language = COALESCE(%s, language),
             preferred_theme = COALESCE(%s, preferred_theme),
             preferred_primary_color = COALESCE(%s, preferred_primary_color),
+            preferred_zoom_scale = COALESCE(%s, preferred_zoom_scale),
+            preferred_hide_horizontal_scrollbar = COALESCE(%s, preferred_hide_horizontal_scrollbar),
             city = COALESCE(%s, city),
             country = COALESCE(%s, country),
             updated_at = NOW()
         WHERE id = %s::uuid
         RETURNING id::text, email, full_name, phone, department, designation, bio,
-                  timezone, language, preferred_theme, preferred_primary_color, city, country;
+                  timezone, language, preferred_theme, preferred_primary_color,
+                  COALESCE(preferred_zoom_scale, 1.00)::float8 AS preferred_zoom_scale,
+                  COALESCE(preferred_hide_horizontal_scrollbar, FALSE) AS preferred_hide_horizontal_scrollbar,
+                  city, country;
         """,
         (
             body.full_name,
@@ -74,6 +84,8 @@ async def update_profile(body: ProfileUpdateRequest, user: dict = Depends(get_cu
             body.language,
             body.preferred_theme,
             body.preferred_primary_color,
+            zoom_val,
+            body.preferred_hide_horizontal_scrollbar,
             body.city,
             body.country,
             user["id"],
