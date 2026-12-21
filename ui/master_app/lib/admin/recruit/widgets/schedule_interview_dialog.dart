@@ -1,6 +1,7 @@
 import 'package:shamiit_core/widgets/dropdowns/dropdowns.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:shamiit_core/widgets/platform_widgets.dart';
 import 'package:intl/intl.dart';
 import 'package:shamiit_core/services/api_service.dart';
 import 'package:shamiit_core/theme/responsive_dialog_padding.dart';
@@ -235,25 +236,7 @@ class _ScheduleInterviewDialogState extends State<ScheduleInterviewDialog> {
     if (!_formKey.currentState!.validate()) return;
 
     if (_selectedInterviewers.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: const Row(
-            children: [
-              Icon(Icons.warning_amber_rounded, color: Colors.white, size: 20),
-              SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  'Please assign at least one interviewer or panel member before scheduling.',
-                  style: TextStyle(fontWeight: FontWeight.w500),
-                ),
-              ),
-            ],
-          ),
-          backgroundColor: const Color(0xFFF59E0B),
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-        ),
-      );
+      showPlatformToast(context, 'Please assign at least one interviewer or panel member before scheduling.');
       return;
     }
 
@@ -286,37 +269,12 @@ class _ScheduleInterviewDialogState extends State<ScheduleInterviewDialog> {
       await _apiService.post('/recruitment/interviews', payload);
       if (mounted) {
         Navigator.of(context).pop();
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Row(
-              children: [
-                const Icon(Icons.check_circle, color: Colors.white, size: 20),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'Interview scheduled! Email invitation sent to ${widget.candidateName} & added to interviewer calendar.',
-                    style: const TextStyle(fontWeight: FontWeight.w500),
-                  ),
-                ),
-              ],
-            ),
-            backgroundColor: const Color(0xFF10B981),
-            behavior: SnackBarBehavior.floating,
-            shape:
-                RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-          ),
-        );
+        showPlatformToast(context, 'Interview scheduled! Email invitation sent to ${widget.candidateName} & added to interviewer calendar.');
         widget.onScheduled();
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Error scheduling interview: $e'),
-            backgroundColor: const Color(0xFFEF4444),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
+        showPlatformToast(context, 'Error scheduling interview: $e', isError: true);
       }
     } finally {
       if (mounted) {

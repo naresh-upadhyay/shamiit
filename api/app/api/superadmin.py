@@ -2642,9 +2642,13 @@ async def run_infra_terminal_command(
     req: TerminalRunRequest,
     user=Depends(require_super_admin_or_director),
 ):
-    import subprocess
-    import socket
     import json
+    import os
+    import re
+    import shlex
+    import socket
+    import subprocess
+    import time
 
     cmd = req.command.strip()
     if not cmd:
@@ -2729,9 +2733,14 @@ async def run_infra_terminal_command(
         else:
             return {"success": True, "output": f"Docker Daemon returned code {code}: {body}"}
 
+    def _valid_target(name: str) -> bool:
+        return bool(re.fullmatch(r"[a-zA-Z0-9_.-]{1,128}", name or ""))
+
     # 2. Intercept "docker restart"
     if lower_cmd.startswith("docker restart "):
         target = cmd[15:].strip()
+        if not _valid_target(target):
+            return {"success": False, "output": "Invalid container name."}
         code, body = query_docker_api(f"/containers/{target}/restart", "POST")
         if code in (200, 204):
             return {"success": True, "output": f"Container {target} restarted successfully."}
@@ -2741,6 +2750,8 @@ async def run_infra_terminal_command(
     # 3. Intercept "docker stop"
     if lower_cmd.startswith("docker stop "):
         target = cmd[12:].strip()
+        if not _valid_target(target):
+            return {"success": False, "output": "Invalid container name."}
         code, body = query_docker_api(f"/containers/{target}/stop", "POST")
         if code in (200, 204):
             return {"success": True, "output": f"Container {target} stopped successfully."}
@@ -2750,6 +2761,8 @@ async def run_infra_terminal_command(
     # 4. Intercept "docker start"
     if lower_cmd.startswith("docker start "):
         target = cmd[13:].strip()
+        if not _valid_target(target):
+            return {"success": False, "output": "Invalid container name."}
         code, body = query_docker_api(f"/containers/{target}/start", "POST")
         if code in (200, 204):
             return {"success": True, "output": f"Container {target} started successfully."}
@@ -2781,15 +2794,57 @@ async def run_infra_terminal_command(
         else:
             return {"success": True, "output": f"Error communicating with Docker socket: {body}"}
 
-    # Fallback to run standard host/container shell command
+    # Strict read-only diagnostics allowlist (shell=True removed to prevent arbitrary RCE)
     try:
-        process = subprocess.run(
-            cmd,
-            shell=True,
+        normalized = " ".join(shlex.split(cmd)).lower() if cmd else ""
+    except ValueError:
+        normalized = ""
+
+    if normalized == "uptime":
+        import psutil
+        up_secs = max(0, int(time.time() - psutil.boot_time()))
+        h, rem = divmod(up_secs, 3600)
+        m, _ = divmod(rem, 60)
+        load = os.getloadavg() if hasattr(os, "getloadavg") else (0.0, 0.0, 0.0)
+        return {"success": True, "output": f"up {h}h {m}m, load average: {load[0]:.2f}, {load[1]:.2f}, {load[2]:.2f}"}
+
+    if normalized == "free -m":
+        import psutil
+        vm = psutil.virtual_memory()
+        mb = 1024 * 1024
+        return {
+            "success": True,
+            "output": f"Mem total={vm.total // mb}MB used={vm.used // mb}MB free={vm.available // mb}MB ({vm.percent}%)",
+        }
+
+    if normalized == "ps aux":
+        import psutil
+        lines = [f"{'PID':<7} {'USER':<12} {'CPU%':<6} {'MEM%':<6} NAME"]
+        for p in sorted(psutil.process_iter(["pid", "username", "cpu_percent", "memory_percent", "name"]), key=lambda x: x.info.get("pid") or 0)[:25]:
+            info = p.info
+            lines.append(f"{info.get('pid', ''):<7} {(info.get('username') or '')[:12]:<12} {info.get('cpu_percent') or 0:<6.1f} {info.get('memory_percent') or 0:<6.1f} {info.get('name') or ''}")
+        return {"success": True, "output": "\n".join(lines)}
+
+    safe_commands = {
+        "df -h": ["df", "-h"],
+        "uname -a": ["uname", "-a"],
+        "whoami": ["whoami"],
+    }
+    argv = safe_commands.get(normalized)
+    if not argv:
+        return {
+            "success": False,
+            "output": "Command blocked by security policy. Allowed: docker ps, docker start|stop|restart <container>, restart docker, df -h, free -m, uptime, uname -a, whoami, ps aux.",
+        }
+    try:
+        process = await asyncio.to_thread(
+            subprocess.run,
+            argv,
+            shell=False,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
-            timeout=8.0
+            timeout=8.0,
         )
         output = process.stdout or ""
         if process.stderr:

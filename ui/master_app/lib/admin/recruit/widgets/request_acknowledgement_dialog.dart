@@ -259,11 +259,7 @@ class _RequestAcknowledgementDialogState
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text('Error: ${e.toString()}'),
-              backgroundColor: Colors.red),
-        );
+        showPlatformToast(context, 'Error: ${e.toString()}', isError: true);
       }
     } finally {
       if (mounted) setState(() => _isSubmitting = false);

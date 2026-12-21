@@ -195,12 +195,7 @@ class _StartOnboardingDialogState extends State<StartOnboardingDialog> {
         if (!mounted) return;
         Navigator.of(context).pop();
         widget.onOnboardingCreated();
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(res['message'] ?? 'Onboarding started successfully!'),
-            backgroundColor: const Color(0xFF10B981),
-          ),
-        );
+        showPlatformToast(context, res['message'] ?? 'Onboarding started successfully!');
       } else {
         setState(() {
           _errorMessage =

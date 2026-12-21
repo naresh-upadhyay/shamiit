@@ -5,7 +5,18 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 // ignore: depend_on_referenced_packages
 import 'package:flutter_web_plugins/url_strategy.dart';
-import 'package:shamiit_core/shamiit_core.dart';
+import 'package:shamiit_core/config/app_config.dart';
+import 'package:shamiit_core/config/master_config.dart';
+import 'package:shamiit_core/providers/auth_provider.dart';
+import 'package:shamiit_core/providers/master_auth_provider.dart';
+import 'package:shamiit_core/providers/user_appearance_provider.dart';
+import 'package:shamiit_core/services/api_service.dart';
+import 'package:shamiit_core/services/cache_service.dart';
+import 'package:shamiit_core/services/supabase_service.dart';
+import 'package:shamiit_core/services/tenant_domain_service.dart';
+import 'package:shamiit_core/theme/app_scroll_behavior.dart';
+import 'package:shamiit_core/theme/student_theme.dart';
+import 'package:shamiit_core/widgets/desktop_viewport_scale.dart';
 import 'package:master_shamiit_com/app_router.dart';
 import 'package:master_shamiit_com/platform/platform_providers.dart';
 

@@ -15,6 +15,7 @@ import 'package:master_shamiit_com/main.dart';
 import 'package:master_shamiit_com/platform/global_search_palette.dart';
 import 'package:master_shamiit_com/platform/platform_providers.dart';
 import 'package:master_shamiit_com/platform/platform_shell_screen.dart';
+import 'package:master_shamiit_com/widgets/deferred_screen.dart';
 import 'package:master_shamiit_com/screens/auth/company_login_screen.dart';
 import 'package:master_shamiit_com/screens/auth/partner_activation_screen.dart';
 import 'package:master_shamiit_com/platform/screens/platform_login_screen.dart';
@@ -1362,6 +1363,158 @@ void main() {
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pumpAndSettle();
     expect(navigatedRoute, '/platform/profile?tab=4');
+  });
+
+  testWidgets('DeferredScreen awaits new loader on didUpdateWidget even without widget key changes', (tester) async {
+    var libALoaded = false;
+    var libBLoaded = false;
+    final gateB = Completer<void>();
+
+    Future<void> loadA() async {
+      libALoaded = true;
+    }
+
+    Future<void> loadB() async {
+      await gateB.future;
+      libBLoaded = true;
+    }
+
+    final useB = ValueNotifier<bool>(false);
+    addTearDown(useB.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ValueListenableBuilder<bool>(
+          valueListenable: useB,
+          builder: (_, isB, __) => DeferredScreen(
+            chunkId: isB ? 'chunk_b' : 'chunk_a',
+            loader: isB ? loadB : loadA,
+            builder: (_) {
+              if (!isB) {
+                if (!libALoaded) throw StateError('Library A was not loaded');
+                return const Text('Screen A Ready');
+              }
+              if (!libBLoaded) throw StateError('Library B was not loaded');
+              return const Text('Screen B Ready');
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Screen A Ready'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    // Switch DeferredScreen in place to chunk B (simulating ShellRoute NoTransitionPage)
+    useB.value = true;
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+    gateB.complete();
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('Screen B Ready'), findsOneWidget);
+  });
+
+  testWidgets('masterRouterProvider navigates sequentially across all public & /platform/* deferred routes without deferred errors', (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    SharedPreferences.setMockInitialValues({
+      'platform_auth_token': 'e2e.jwt.token',
+      'platform_user_json': jsonEncode({
+        'id': 'u-owner-1',
+        'email': 'owner@shamiit.com',
+        'full_name': 'SHAMIIT Owner',
+        'role': 'company_owner',
+        'is_platform_owner': true,
+        'permissions': ['*'],
+      }),
+    });
+
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+
+    // Wait for platformAuthProvider restore so /platform/* routes stay unlocked
+    await container.read(platformAuthProvider.notifier).ensureRestored();
+    final router = container.read(masterRouterProvider);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp.router(
+          theme: buildMasterTheme(brightness: Brightness.light),
+          routerConfig: router,
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 250));
+
+    final routesToVisit = <String>[
+      '/',
+      '/solutions',
+      '/products',
+      '/store',
+      '/industries',
+      '/portfolio',
+      '/about',
+      '/careers',
+      '/contact',
+      '/book-a-meeting',
+      '/start-a-project',
+      '/privacy-policy',
+      '/faq',
+      '/blog',
+      '/nonexistent-404-route',
+      '/platform/dashboard',
+      '/platform/contact-queries',
+      '/platform/live-chat',
+      '/platform/hr/overview',
+      '/platform/hr/recruitment',
+      '/platform/hr/onboarding',
+      '/platform/hr/training',
+      '/platform/hr/policies',
+      '/platform/finance',
+      '/platform/institutes',
+      '/platform/domains',
+      '/platform/subscriptions',
+      '/platform/analytics',
+      '/platform/identity',
+      '/platform/payment-bridge',
+      '/platform/sms-gateway',
+      '/platform/website',
+      '/platform/system-config',
+      '/platform/users',
+      '/platform/roles',
+      '/platform/audit-logs',
+      '/platform/leaderboard?tab=rankings',
+      '/platform/profile',
+      '/platform/documents',
+      '/platform/backups',
+      '/platform/compliance/documents',
+      '/platform/infra',
+      '/platform/apis',
+      '/platform/lookups',
+      '/platform/announcements',
+      '/platform/notifications',
+      '/platform/calendar',
+      '/platform/messages',
+      '/platform/ai-chat',
+      '/platform/tickets',
+      '/platform/support-sessions',
+      '/platform/vault',
+      '/platform/work/board',
+    ];
+
+    for (final route in routesToVisit) {
+      router.go(route);
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.pump(const Duration(milliseconds: 120));
+      final err = tester.takeException();
+      expect(err, isNull, reason: 'Route $route threw exception: $err');
+    }
   });
 }
 

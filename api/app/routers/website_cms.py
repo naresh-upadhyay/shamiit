@@ -1722,7 +1722,7 @@ async def seo_crawler_render(path: str = Query("/")):
             "FROM public.website_industries WHERE is_active = TRUE ORDER BY sort_order;"
         ),
         exec_sql(
-            "SELECT project_key, title, category, status, short_desc, outcome_text, tech_stack, case_study_url "
+            "SELECT project_key, title, category, status, short_desc, outcome_text, case_study_url "
             "FROM public.website_portfolio WHERE is_active = TRUE ORDER BY sort_order;"
         ),
         exec_sql("SELECT category, question, answer FROM public.website_faqs WHERE is_active = TRUE ORDER BY sort_order;"),
@@ -1906,6 +1906,10 @@ async def seo_crawler_render(path: str = Query("/")):
     main_sections_html = ""
     og_type = "website"
 
+    status_code = 200
+    robots_directive = "index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1"
+    og_image_url = seo_company.get("logo_url") or "https://shamiit.com/icons/Icon-512.png"
+
     if matched_legal:
         canon = f"https://shamiit.com/{matched_legal['doc_key']}/"
         title = matched_legal.get("seo_title") or f"{matched_legal['title']} — {org_name}"
@@ -2049,91 +2053,107 @@ async def seo_crawler_render(path: str = Query("/")):
         if not matched_page and clean == "/software-development/":
             matched_page = pages_by_key.get("service") or pages_by_key.get("solutions")
         if not matched_page:
-            matched_page = pages_by_key.get("home") or {}
-
-        pk = matched_page.get("page_key") or "home"
-        canon = f"https://shamiit.com{_norm_seo_path(matched_page.get('canonical_path') or clean)}"
-        title = matched_page.get("seo_title") or title
-        desc = matched_page.get("seo_description") or desc
-        h1 = f"{matched_page.get('hero_title', '')} {matched_page.get('hero_highlight', '')}".strip() or h1
-        sub = matched_page.get("hero_subtitle") or desc
-
-        prod_html = "".join(f'<li><a href="{e(p["href"])}"><strong>{e(p["name"])}</strong> ({e(p["category"])} · {e(p["status"])})</a>: {e(p["short_desc"])}</li>' for p in products)
-        svc_html = "".join(f'<li><a href="{e(s["target_href"])}"><strong>{e(s["name"])}</strong> ({e(s["category_title"])})</a>: {e(s["short_desc"])}</li>' for s in services)
-        ind_html = "".join(f'<li><strong>{e(i["title"])}</strong>: {e(i["short_desc"])} — {e(i.get("solutions_text") or "")}</li>' for i in industries)
-        port_html = "".join(f'<li><strong>{e(pt["title"])}</strong> ({e(pt["category"])}): {e(pt["short_desc"])}</li>' for pt in portfolio)
-        faq_html = "".join(f'<details><summary>{e(f["question"])}</summary><p>{e(f["answer"])}</p></details>' for f in faqs)
-        blog_html = "".join(f'<li><a href="/blog/{e(b["slug"])}/"><strong>{e(b["title"])}</strong></a> ({e(b.get("category") or "")}): {e(b["excerpt"])}</li>' for b in blogs)
-        shop_html = "".join(f'<li><a href="/product/{e(s["slug"])}/"><strong>{e(s["title"])}</strong></a> — {e(currency_code)} {int(float(s["sale_price_inr"]))}: {e(s["short_desc"])}</li>' for s in shop_items)
-        test_html = "".join(f'<blockquote><p>{e(t["quote"])}</p><cite>{e(t["author_name"])} ({e(t["author_role"])})</cite></blockquote>' for t in testimonials)
-        legal_html = "".join(f'<li><a href="/{e(l["doc_key"])}/">{e(l["title"])}</a> — {e(l.get("subtitle") or "")}</li>' for l in legal_docs)
-        jobs_html = "".join(
-            f'<li><strong>{e(j["job_title"])}</strong> · {e(j.get("department") or "")} · {e(j.get("location") or "")} ({e(j.get("employment_type") or "")} / {e(j.get("work_mode") or "")}): {e((j.get("description") or "")[:240])}</li>'
-            for j in open_jobs
-        )
-
-        if pk in ("solutions", "service"):
-            main_sections_html = f'<section><h2>Engineering Services Catalogue ({len(services)} Capabilities)</h2><ul>{svc_html}</ul></section><section><h2>Industries We Engineer For</h2><ul>{ind_html}</ul></section>'
-            for sv in services[:12]:
-                graph.append({"@type": "Service", "name": sv["name"], "serviceType": sv["category_title"], "description": sv["short_desc"], "provider": {"@id": "https://shamiit.com/#organization"}})
-        elif pk == "products":
-            main_sections_html = f'<section><h2>SHAMIIT Products Ecosystem</h2><ul>{prod_html}</ul></section><section><h2>Software License Store</h2><ul>{shop_html}</ul></section>'
-        elif pk == "industries":
-            main_sections_html = f'<section><h2>Industry Verticals</h2><ul>{ind_html}</ul></section><section><h2>Related Products</h2><ul>{prod_html}</ul></section>'
-        elif pk == "portfolio":
-            main_sections_html = f'<section><h2>Verified Engineering Portfolio</h2><ul>{port_html}</ul></section>'
-        elif pk in ("about", "testimonial"):
-            main_sections_html = f'<section><h2>About {e(legal_name)}</h2><p>{e(company_desc)} Registered MCA LLPIN: {e(llpin)} · {e(company_addr)}.</p></section><section><h2>Client &amp; Partner Testimonials</h2>{test_html}</section><section><h2>Governance Policies</h2><ul>{legal_html}</ul></section>'
-            graph.append({"@type": "AboutPage", "name": h1, "description": desc, "url": canon, "mainEntity": {"@id": "https://shamiit.com/#organization"}})
-        elif pk == "careers":
-            main_sections_html = f'<section><h2>Open Engineering &amp; Product Roles</h2>{"<ul>" + jobs_html + "</ul>" if jobs_html else "<p>No active public openings right now. Submit general engineering profiles via /careers/.</p>"}</section>'
-            for j in open_jobs:
-                graph.append({
-                    "@type": "JobPosting",
-                    "title": j["job_title"],
-                    "description": j.get("description") or j["job_title"],
-                    "employmentType": j.get("employment_type") or "FULL_TIME",
-                    "datePosted": j["job_posting_date"].isoformat() if j.get("job_posting_date") else "2026-12-20",
-                    "hiringOrganization": {"@id": "https://shamiit.com/#organization"},
-                    "jobLocation": {"@type": "Place", "address": {"@type": "PostalAddress", "addressLocality": j.get("location") or "Greater Noida", "addressCountry": "IN"}},
-                })
-        elif pk in ("contact", "book-a-meeting", "start-a-project"):
+            status_code = 404
+            robots_directive = "noindex, nofollow"
+            canon = "https://shamiit.com/"
+            title = f"Page Not Found (404) — {org_name}"
+            desc = f"The requested page could not be found on {org_name} ({legal_name})."
+            h1 = "404 — Page Not Found"
+            sub = "The URL you requested does not match any active SHAMIIT page, product, or article."
             main_sections_html = (
-                f'<section><h2>Direct Company Contact</h2><ul>'
-                f'<li>Legal Entity: {e(legal_name)} (LLPIN: {e(llpin)})</li>'
-                f'<li>Email: <a href="mailto:{e(company_email)}">{e(company_email)}</a></li>'
-                f'<li>Phone: {e(company_phone)}</li>'
-                f'<li>Location: {e(company_addr)}</li>'
-                f'</ul></section>'
-                f'<section><h2>Services &amp; Products We Discuss</h2><ul>{svc_html}</ul></section>'
+                '<section><h2>Explore SHAMIIT</h2><ul>'
+                '<li><a href="/">Home</a></li>'
+                '<li><a href="/solutions/">Solutions</a></li>'
+                '<li><a href="/products/">Products</a></li>'
+                '<li><a href="/shop/">Software Store</a></li>'
+                '<li><a href="/blog/">Insights &amp; Blogs</a></li>'
+                '<li><a href="/contact/">Contact Us</a></li>'
+                '</ul></section>'
             )
-            graph.append({"@type": "ContactPage", "name": h1, "description": desc, "url": canon, "mainEntity": {"@id": "https://shamiit.com/#organization"}})
-        elif pk == "blog":
-            main_sections_html = f'<section><h2>Research &amp; Engineering Articles</h2><ul>{blog_html}</ul></section>'
-            graph.append({"@type": "Blog", "name": h1, "description": desc, "url": canon, "publisher": {"@id": "https://shamiit.com/#organization"}})
-        elif pk == "faq":
-            main_sections_html = f'<section><h2>Frequently Asked Questions</h2>{faq_html}</section>'
-            graph.append({
-                "@type": "FAQPage",
-                "mainEntity": [
-                    {"@type": "Question", "name": f["question"], "acceptedAnswer": {"@type": "Answer", "text": f["answer"]}}
-                    for f in faqs
-                ],
-            })
         else:
-            main_sections_html = (
-                f'<section><h2>Products Ecosystem</h2><ul>{prod_html}</ul></section>'
-                f'<section><h2>Software License Store</h2><ul>{shop_html}</ul></section>'
-                f'<section><h2>Engineering Services</h2><ul>{svc_html}</ul></section>'
-                f'<section><h2>Industries We Serve</h2><ul>{ind_html}</ul></section>'
-                f'<section><h2>Verified Portfolio</h2><ul>{port_html}</ul></section>'
-                f'<section><h2>Research &amp; Insights</h2><ul>{blog_html}</ul></section>'
-                f'<section><h2>Frequently Asked Questions</h2>{faq_html}</section>'
-                f'<section><h2>Governance &amp; Legal Policies</h2><ul>{legal_html}</ul></section>'
+            pk = matched_page.get("page_key") or "home"
+            canon = f"https://shamiit.com{_norm_seo_path(matched_page.get('canonical_path') or clean)}"
+            title = matched_page.get("seo_title") or title
+            desc = matched_page.get("seo_description") or desc
+            h1 = f"{matched_page.get('hero_title', '')} {matched_page.get('hero_highlight', '')}".strip() or h1
+            sub = matched_page.get("hero_subtitle") or desc
+
+            prod_html = "".join(f'<li><a href="{e(p["href"])}"><strong>{e(p["name"])}</strong> ({e(p["category"])} · {e(p["status"])})</a>: {e(p["short_desc"])}</li>' for p in products)
+            svc_html = "".join(f'<li><a href="{e(s["target_href"])}"><strong>{e(s["name"])}</strong> ({e(s["category_title"])})</a>: {e(s["short_desc"])}</li>' for s in services)
+            ind_html = "".join(f'<li><strong>{e(i["title"])}</strong>: {e(i["short_desc"])} — {e(i.get("solutions_text") or "")}</li>' for i in industries)
+            port_html = "".join(f'<li><strong>{e(pt["title"])}</strong> ({e(pt["category"])}): {e(pt["short_desc"])}</li>' for pt in portfolio)
+            faq_html = "".join(f'<details><summary>{e(f["question"])}</summary><p>{e(f["answer"])}</p></details>' for f in faqs)
+            blog_html = "".join(f'<li><a href="/blog/{e(b["slug"])}/"><strong>{e(b["title"])}</strong></a> ({e(b.get("category") or "")}): {e(b["excerpt"])}</li>' for b in blogs)
+            shop_html = "".join(f'<li><a href="/product/{e(s["slug"])}/"><strong>{e(s["title"])}</strong></a> — {e(currency_code)} {int(float(s["sale_price_inr"]))}: {e(s["short_desc"])}</li>' for s in shop_items)
+            test_html = "".join(f'<blockquote><p>{e(t["quote"])}</p><cite>{e(t["author_name"])} ({e(t["author_role"])})</cite></blockquote>' for t in testimonials)
+            legal_html = "".join(f'<li><a href="/{e(l["doc_key"])}/">{e(l["title"])}</a> — {e(l.get("subtitle") or "")}</li>' for l in legal_docs)
+            jobs_html = "".join(
+                f'<li><strong>{e(j["job_title"])}</strong> · {e(j.get("department") or "")} · {e(j.get("location") or "")} ({e(j.get("employment_type") or "")} / {e(j.get("work_mode") or "")}): {e((j.get("description") or "")[:240])}</li>'
+                for j in open_jobs
             )
 
-        if clean != "/":
-            graph.append(_breadcrumb([("Home", "https://shamiit.com/"), (matched_page.get("nav_label") or h1, canon)]))
+            if pk in ("solutions", "service"):
+                main_sections_html = f'<section><h2>Engineering Services Catalogue ({len(services)} Capabilities)</h2><ul>{svc_html}</ul></section><section><h2>Industries We Engineer For</h2><ul>{ind_html}</ul></section>'
+                for sv in services[:12]:
+                    graph.append({"@type": "Service", "name": sv["name"], "serviceType": sv["category_title"], "description": sv["short_desc"], "provider": {"@id": "https://shamiit.com/#organization"}})
+            elif pk == "products":
+                main_sections_html = f'<section><h2>SHAMIIT Products Ecosystem</h2><ul>{prod_html}</ul></section><section><h2>Software License Store</h2><ul>{shop_html}</ul></section>'
+            elif pk == "industries":
+                main_sections_html = f'<section><h2>Industry Verticals</h2><ul>{ind_html}</ul></section><section><h2>Related Products</h2><ul>{prod_html}</ul></section>'
+            elif pk == "portfolio":
+                main_sections_html = f'<section><h2>Verified Engineering Portfolio</h2><ul>{port_html}</ul></section>'
+            elif pk in ("about", "testimonial"):
+                main_sections_html = f'<section><h2>About {e(legal_name)}</h2><p>{e(company_desc)} Registered MCA LLPIN: {e(llpin)} · {e(company_addr)}.</p></section><section><h2>Client &amp; Partner Testimonials</h2>{test_html}</section><section><h2>Governance Policies</h2><ul>{legal_html}</ul></section>'
+                graph.append({"@type": "AboutPage", "name": h1, "description": desc, "url": canon, "mainEntity": {"@id": "https://shamiit.com/#organization"}})
+            elif pk == "careers":
+                main_sections_html = f'<section><h2>Open Engineering &amp; Product Roles</h2>{"<ul>" + jobs_html + "</ul>" if jobs_html else "<p>No active public openings right now. Submit general engineering profiles via /careers/.</p>"}</section>'
+                for j in open_jobs:
+                    graph.append({
+                        "@type": "JobPosting",
+                        "title": j["job_title"],
+                        "description": j.get("description") or j["job_title"],
+                        "employmentType": j.get("employment_type") or "FULL_TIME",
+                        "datePosted": j["job_posting_date"].isoformat() if j.get("job_posting_date") else "2026-12-20",
+                        "hiringOrganization": {"@id": "https://shamiit.com/#organization"},
+                        "jobLocation": {"@type": "Place", "address": {"@type": "PostalAddress", "addressLocality": j.get("location") or "Greater Noida", "addressCountry": "IN"}},
+                    })
+            elif pk in ("contact", "book-a-meeting", "start-a-project"):
+                main_sections_html = (
+                    f'<section><h2>Direct Company Contact</h2><ul>'
+                    f'<li>Legal Entity: {e(legal_name)} (LLPIN: {e(llpin)})</li>'
+                    f'<li>Email: <a href="mailto:{e(company_email)}">{e(company_email)}</a></li>'
+                    f'<li>Phone: {e(company_phone)}</li>'
+                    f'<li>Location: {e(company_addr)}</li>'
+                    f'</ul></section>'
+                    f'<section><h2>Services &amp; Products We Discuss</h2><ul>{svc_html}</ul></section>'
+                )
+                graph.append({"@type": "ContactPage", "name": h1, "description": desc, "url": canon, "mainEntity": {"@id": "https://shamiit.com/#organization"}})
+            elif pk == "blog":
+                main_sections_html = f'<section><h2>Research &amp; Engineering Articles</h2><ul>{blog_html}</ul></section>'
+                graph.append({"@type": "Blog", "name": h1, "description": desc, "url": canon, "publisher": {"@id": "https://shamiit.com/#organization"}})
+            elif pk == "faq":
+                main_sections_html = f'<section><h2>Frequently Asked Questions</h2>{faq_html}</section>'
+                graph.append({
+                    "@type": "FAQPage",
+                    "mainEntity": [
+                        {"@type": "Question", "name": f["question"], "acceptedAnswer": {"@type": "Answer", "text": f["answer"]}}
+                        for f in faqs
+                    ],
+                })
+            else:
+                main_sections_html = (
+                    f'<section><h2>Products Ecosystem</h2><ul>{prod_html}</ul></section>'
+                    f'<section><h2>Software License Store</h2><ul>{shop_html}</ul></section>'
+                    f'<section><h2>Engineering Services</h2><ul>{svc_html}</ul></section>'
+                    f'<section><h2>Industries We Serve</h2><ul>{ind_html}</ul></section>'
+                    f'<section><h2>Verified Portfolio</h2><ul>{port_html}</ul></section>'
+                    f'<section><h2>Research &amp; Insights</h2><ul>{blog_html}</ul></section>'
+                    f'<section><h2>Frequently Asked Questions</h2>{faq_html}</section>'
+                    f'<section><h2>Governance &amp; Legal Policies</h2><ul>{legal_html}</ul></section>'
+                )
+
+            if clean != "/":
+                graph.append(_breadcrumb([("Home", "https://shamiit.com/"), (matched_page.get("nav_label") or h1, canon)]))
 
     ld_json = json.dumps({"@context": "https://schema.org", "@graph": graph}, ensure_ascii=False)
     verif_tags = ""
@@ -2145,11 +2165,11 @@ async def seo_crawler_render(path: str = Query("/")):
     html_doc = f"""<!DOCTYPE html><html lang="en"><head>
 <meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
 <title>{e(title)}</title><meta name="description" content="{e(desc)}"/>
-<meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1"/>
+<meta name="robots" content="{robots_directive}"/>
 {verif_tags}<link rel="canonical" href="{e(canon)}"/>
 <meta property="og:type" content="{og_type}"/><meta property="og:site_name" content="{e(org_name)}"/>
-<meta property="og:title" content="{e(title)}"/><meta property="og:description" content="{e(desc)}"/><meta property="og:url" content="{e(canon)}"/>
-<meta name="twitter:card" content="summary_large_image"/><meta name="twitter:title" content="{e(title)}"/><meta name="twitter:description" content="{e(desc)}"/>
+<meta property="og:title" content="{e(title)}"/><meta property="og:description" content="{e(desc)}"/><meta property="og:url" content="{e(canon)}"/><meta property="og:image" content="{e(og_image_url)}"/>
+<meta name="twitter:card" content="summary_large_image"/><meta name="twitter:title" content="{e(title)}"/><meta name="twitter:description" content="{e(desc)}"/><meta name="twitter:image" content="{e(og_image_url)}"/>
 <script type="application/ld+json">{ld_json}</script></head>
 <body>
 <header><nav aria-label="Primary">
@@ -2165,11 +2185,18 @@ async def seo_crawler_render(path: str = Query("/")):
 </main>
 <footer><p>{e(legal_name)} ({e(org_name)}) · MCA Registered LLP · LLPIN: {e(llpin)} · {e(company_addr)} · {e(company_email)} · {e(company_phone)}</p></footer>
 </body></html>"""
-    if os.environ.get("TESTING") != "1":
+    if status_code == 200 and os.environ.get("TESTING") != "1":
         try:
             rc = get_redis()
             if rc is not None:
                 await rc.setex(ssr_cache_key, 300, html_doc)
         except Exception:
             pass
-    return HTMLResponse(html_doc, headers={"X-SEO-Cache": "MISS"})
+    return HTMLResponse(
+        html_doc,
+        status_code=status_code,
+        headers={
+            "X-SEO-Cache": "MISS",
+            "X-Robots-Tag": "noindex, nofollow" if status_code == 404 else "index, follow",
+        },
+    )

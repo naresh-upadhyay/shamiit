@@ -1,7 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:shamiit_core/shamiit_core.dart';
+import 'package:shamiit_core/services/master_api_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class PublicWebsiteData {

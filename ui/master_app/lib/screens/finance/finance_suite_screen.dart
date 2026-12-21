@@ -4196,12 +4196,7 @@ class _FinanceTabState extends ConsumerState<FinanceSuiteScreen>
       showPlatformToast(context, 'Voucher deleted');
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Delete failed: ${_cleanError(e)}'),
-          backgroundColor: _red,
-        ),
-      );
+      showPlatformToast(context, 'Delete failed: ${_cleanError(e)}');
     }
   }
 
@@ -4367,12 +4362,7 @@ class _FinanceTabState extends ConsumerState<FinanceSuiteScreen>
       _loadOverview();
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Failed to remove budget: ${_cleanError(e)}'),
-          backgroundColor: _red,
-        ),
-      );
+      showPlatformToast(context, 'Failed to remove budget: ${_cleanError(e)}');
     }
   }
 

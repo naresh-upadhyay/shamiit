@@ -3,6 +3,7 @@ import 'package:shamiit_core/widgets/dropdowns/dropdowns.dart';
 import 'package:shamiit_core/widgets/pagination/app_pagination_bar.dart';
 import 'package:shamiit_core/theme/responsive_dialog_padding.dart';
 import 'package:flutter/material.dart';
+import 'package:shamiit_core/widgets/platform_widgets.dart';
 import 'package:shamiit_core/services/api_service.dart';
 import 'package:shamiit_core/utils/date_formatter.dart';
 import 'package:master_shamiit_com/admin/services/hr_lookup_helper.dart';
@@ -188,17 +189,13 @@ class _OnboardingPipelineDialogState extends State<OnboardingPipelineDialog> {
         });
         if (res['success'] == true) {
           if (!mounted) return;
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Stage transitioned to $targetStage'), backgroundColor: const Color(0xFF10B981)),
-          );
+          showPlatformToast(context, 'Stage transitioned to $targetStage');
           _fetchRecords(page: _pagination['page'] ?? 1);
           widget.onDataChanged();
         }
       } catch (e) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.toString().replaceAll('ApiException: ', '')), backgroundColor: const Color(0xFFEF4444)),
-        );
+        showPlatformToast(context, e.toString().replaceAll('ApiException: ', ''), isError: true);
       }
     }
   }

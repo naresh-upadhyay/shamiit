@@ -78,13 +78,7 @@ class _ReportsDialogState extends State<ReportsDialog> {
       if (mounted) {
         downloadFile(res,
             'hr_${_selectedReport}_report_${DateTime.now().millisecondsSinceEpoch}.csv');
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-                'Report exported successfully (${res.length} bytes downloaded).'),
-            backgroundColor: const Color(0xFF10B981),
-          ),
-        );
+        showPlatformToast(context, 'Report exported successfully (${res.length} bytes downloaded).');
       }
     } catch (e) {
       if (mounted) {

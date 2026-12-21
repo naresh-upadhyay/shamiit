@@ -306,12 +306,7 @@ class _UploadDocumentDialogState extends State<UploadDocumentDialog> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text(
-                  'Upload failed: ${e.toString().replaceAll('Exception:', '').trim()}'),
-              backgroundColor: Colors.red),
-        );
+        showPlatformToast(context, 'Upload failed: ${e.toString().replaceAll('Exception:', '').trim()}', isError: true);
       }
     } finally {
       if (mounted) setState(() => _isUploading = false);

@@ -1,6 +1,7 @@
 import 'package:shamiit_core/widgets/dropdowns/dropdowns.dart';
 import 'dart:math';
 import 'package:flutter/material.dart';
+import 'package:shamiit_core/widgets/platform_widgets.dart';
 import 'package:intl/intl.dart';
 import 'package:shamiit_core/services/api_service.dart';
 import 'package:shamiit_core/theme/responsive_dialog_padding.dart';
@@ -161,22 +162,12 @@ class _CreateJobDialogState extends State<CreateJobDialog> {
 
       if (mounted) {
         Navigator.of(context).pop();
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Job Opening "${_titleController.text.trim()}" created successfully!'),
-            backgroundColor: const Color(0xFF10B981),
-          ),
-        );
+        showPlatformToast(context, 'Job Opening "${_titleController.text.trim()}" created successfully!');
         widget.onJobCreated();
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Error: $e'),
-            backgroundColor: const Color(0xFFEF4444),
-          ),
-        );
+        showPlatformToast(context, 'Error: $e', isError: true);
       }
     } finally {
       if (mounted) {

@@ -2,6 +2,7 @@ import 'package:shamiit_core/widgets/dropdowns/dropdowns.dart';
 import 'package:shamiit_core/widgets/pagination/app_pagination_bar.dart';
 import 'package:shamiit_core/theme/responsive_dialog_padding.dart';
 import 'package:flutter/material.dart';
+import 'package:shamiit_core/widgets/platform_widgets.dart';
 import 'package:shamiit_core/services/api_service.dart';
 import 'onboarding_document_viewer_dialog.dart';
 
@@ -153,11 +154,7 @@ class _OnboardingDocumentsDialogState extends State<OnboardingDocumentsDialog> {
       }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-            content: Text('Failed to verify document: $e'),
-            backgroundColor: const Color(0xFFEF4444)),
-      );
+      showPlatformToast(context, 'Failed to verify document: $e', isError: true);
     }
   }
 
@@ -208,11 +205,7 @@ class _OnboardingDocumentsDialogState extends State<OnboardingDocumentsDialog> {
       }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-            content: Text('Failed to reject document: $e'),
-            backgroundColor: const Color(0xFFEF4444)),
-      );
+      showPlatformToast(context, 'Failed to reject document: $e', isError: true);
     }
   }
 

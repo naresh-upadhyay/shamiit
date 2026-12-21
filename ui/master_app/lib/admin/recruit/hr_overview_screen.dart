@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:shamiit_core/widgets/platform_widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shamiit_core/services/api_service.dart';
@@ -124,24 +125,11 @@ class _HROverviewScreenState extends ConsumerState<HROverviewScreen> {
       if (mounted) {
         downloadFile(res,
             'hr_executive_report_${DateTime.now().millisecondsSinceEpoch}.csv');
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-                'Executive HR Summary report downloaded (${res.length} bytes).'),
-            backgroundColor: const Color(0xFF10B981),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
+        showPlatformToast(context, 'Executive HR Summary report downloaded (${res.length} bytes).');
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Export Failed: $e'),
-            backgroundColor: const Color(0xFFEF4444),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
+        showPlatformToast(context, 'Export Failed: $e', isError: true);
       }
     }
   }
@@ -920,36 +908,42 @@ class _HROverviewScreenState extends ConsumerState<HROverviewScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF0284C7).withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(8),
+              Expanded(
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF0284C7).withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: const Icon(Icons.badge_outlined,
+                          color: Color(0xFF0284C7), size: 18),
                     ),
-                    child: const Icon(Icons.badge_outlined,
-                        color: Color(0xFF0284C7), size: 18),
-                  ),
-                  const SizedBox(width: 12),
-                  const Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Recruitment & Talent Acquisition',
-                        style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.bold,
-                            fontFamily: 'Outfit'),
+                    const SizedBox(width: 12),
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Recruitment & Talent Acquisition',
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.bold,
+                                fontFamily: 'Outfit'),
+                          ),
+                          Text(
+                            'Funnel stages, scheduled interviews & active job openings',
+                            overflow: TextOverflow.ellipsis,
+                            style:
+                                TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                          ),
+                        ],
                       ),
-                      Text(
-                        'Funnel stages, scheduled interviews & active job openings',
-                        style:
-                            TextStyle(fontSize: 11, color: Color(0xFF64748B)),
-                      ),
-                    ],
-                  ),
-                ],
+                    ),
+                  ],
+                ),
               ),
               TextButton.icon(
                 onPressed: () => context.go('/platform/hr/recruitment'),
@@ -1031,20 +1025,26 @@ class _HROverviewScreenState extends ConsumerState<HROverviewScreen> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const Row(
-                      children: [
-                        Icon(Icons.event_available_outlined,
-                            size: 15, color: Color(0xFF0284C7)),
-                        SizedBox(width: 6),
-                        Text(
-                          'Upcoming Scheduled Interviews',
-                          style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.bold,
-                              fontFamily: 'Outfit'),
-                        ),
-                      ],
+                    const Expanded(
+                      child: Row(
+                        children: [
+                          Icon(Icons.event_available_outlined,
+                              size: 15, color: Color(0xFF0284C7)),
+                          SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              'Upcoming Scheduled Interviews',
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                  fontFamily: 'Outfit'),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
+                    const SizedBox(width: 8),
                     Text(
                       '${rec['interviews_scheduled'] ?? 0} scheduled',
                       style: const TextStyle(
@@ -1122,15 +1122,19 @@ class _HROverviewScreenState extends ConsumerState<HROverviewScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                'Active Openings: ${rec['open_positions'] ?? 0} jobs (${rec['total_vacancies'] ?? 0} vacancies)',
-                style: TextStyle(
-                    fontSize: 11,
-                    color: isDark
-                        ? const Color(0xFF94A3B8)
-                        : const Color(0xFF64748B),
-                    fontWeight: FontWeight.w500),
+              Expanded(
+                child: Text(
+                  'Active Openings: ${rec['open_positions'] ?? 0} jobs (${rec['total_vacancies'] ?? 0} vacancies)',
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      fontSize: 11,
+                      color: isDark
+                          ? const Color(0xFF94A3B8)
+                          : const Color(0xFF64748B),
+                      fontWeight: FontWeight.w500),
+                ),
               ),
+              const SizedBox(width: 8),
               InkWell(
                 onTap: () => context.go('/platform/hr/recruitment'),
                 child: const Text('Manage Openings →',
@@ -1198,36 +1202,42 @@ class _HROverviewScreenState extends ConsumerState<HROverviewScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF10B981).withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(8),
+              Expanded(
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF10B981).withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: const Icon(Icons.person_add_alt_1_outlined,
+                          color: Color(0xFF10B981), size: 18),
                     ),
-                    child: const Icon(Icons.person_add_alt_1_outlined,
-                        color: Color(0xFF10B981), size: 18),
-                  ),
-                  const SizedBox(width: 12),
-                  const Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Employee Onboarding Pipeline',
-                        style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.bold,
-                            fontFamily: 'Outfit'),
+                    const SizedBox(width: 12),
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Employee Onboarding Pipeline',
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.bold,
+                                fontFamily: 'Outfit'),
+                          ),
+                          Text(
+                            'New hire progression, document verification & task matrix',
+                            overflow: TextOverflow.ellipsis,
+                            style:
+                                TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                          ),
+                        ],
                       ),
-                      Text(
-                        'New hire progression, document verification & task matrix',
-                        style:
-                            TextStyle(fontSize: 11, color: Color(0xFF64748B)),
-                      ),
-                    ],
-                  ),
-                ],
+                    ),
+                  ],
+                ),
               ),
               TextButton.icon(
                 onPressed: () => context.go('/platform/hr/onboarding'),
@@ -1504,36 +1514,42 @@ class _HROverviewScreenState extends ConsumerState<HROverviewScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF8B5CF6).withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(8),
+              Expanded(
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF8B5CF6).withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: const Icon(Icons.school_outlined,
+                          color: Color(0xFF8B5CF6), size: 18),
                     ),
-                    child: const Icon(Icons.school_outlined,
-                        color: Color(0xFF8B5CF6), size: 18),
-                  ),
-                  const SizedBox(width: 12),
-                  const Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Training & Professional Learning',
-                        style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.bold,
-                            fontFamily: 'Outfit'),
+                    const SizedBox(width: 12),
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Training & Professional Learning',
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.bold,
+                                fontFamily: 'Outfit'),
+                          ),
+                          Text(
+                            'Course catalog, active workshops & faculty completion rates',
+                            overflow: TextOverflow.ellipsis,
+                            style:
+                                TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                          ),
+                        ],
                       ),
-                      Text(
-                        'Course catalog, active workshops & faculty completion rates',
-                        style:
-                            TextStyle(fontSize: 11, color: Color(0xFF64748B)),
-                      ),
-                    ],
-                  ),
-                ],
+                    ),
+                  ],
+                ),
               ),
               TextButton.icon(
                 onPressed: () => context.go('/platform/hr/training'),
@@ -1684,15 +1700,19 @@ class _HROverviewScreenState extends ConsumerState<HROverviewScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                'Active Programs Catalog (${trn['in_progress'] ?? 0} active)',
-                style: TextStyle(
-                    fontSize: 11,
-                    color: isDark
-                        ? const Color(0xFF94A3B8)
-                        : const Color(0xFF64748B),
-                    fontWeight: FontWeight.w500),
+              Expanded(
+                child: Text(
+                  'Active Programs Catalog (${trn['in_progress'] ?? 0} active)',
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      fontSize: 11,
+                      color: isDark
+                          ? const Color(0xFF94A3B8)
+                          : const Color(0xFF64748B),
+                      fontWeight: FontWeight.w500),
+                ),
               ),
+              const SizedBox(width: 8),
               InkWell(
                 onTap: () => context.go('/platform/hr/training'),
                 child: const Text('View All Programs →',
@@ -1755,36 +1775,42 @@ class _HROverviewScreenState extends ConsumerState<HROverviewScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFEC4899).withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(8),
+              Expanded(
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEC4899).withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: const Icon(Icons.verified_outlined,
+                          color: Color(0xFFEC4899), size: 18),
                     ),
-                    child: const Icon(Icons.verified_outlined,
-                        color: Color(0xFFEC4899), size: 18),
-                  ),
-                  const SizedBox(width: 12),
-                  const Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Policies & Compliance Vault',
-                        style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.bold,
-                            fontFamily: 'Outfit'),
+                    const SizedBox(width: 12),
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Policies & Compliance Vault',
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.bold,
+                                fontFamily: 'Outfit'),
+                          ),
+                          Text(
+                            'Compliance rates, document expiries & digital sign-offs',
+                            overflow: TextOverflow.ellipsis,
+                            style:
+                                TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                          ),
+                        ],
                       ),
-                      Text(
-                        'Compliance rates, document expiries & digital sign-offs',
-                        style:
-                            TextStyle(fontSize: 11, color: Color(0xFF64748B)),
-                      ),
-                    ],
-                  ),
-                ],
+                    ),
+                  ],
+                ),
               ),
               TextButton.icon(
                 onPressed: () => context.go('/platform/hr/policies'),
@@ -1844,20 +1870,26 @@ class _HROverviewScreenState extends ConsumerState<HROverviewScreen> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const Row(
-                      children: [
-                        Icon(Icons.event_busy_outlined,
-                            size: 15, color: Color(0xFFEF4444)),
-                        SizedBox(width: 6),
-                        Text(
-                          'Expiring Compliance Documents',
-                          style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.bold,
-                              fontFamily: 'Outfit'),
-                        ),
-                      ],
+                    const Expanded(
+                      child: Row(
+                        children: [
+                          Icon(Icons.event_busy_outlined,
+                              size: 15, color: Color(0xFFEF4444)),
+                          SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              'Expiring Compliance Documents',
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                  fontFamily: 'Outfit'),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
+                    const SizedBox(width: 8),
                     Text(
                       '${pol['expiring_documents'] ?? 0} expiring soon',
                       style: const TextStyle(
@@ -1938,15 +1970,19 @@ class _HROverviewScreenState extends ConsumerState<HROverviewScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                'Active Policies (${pol['active_policies'] ?? 0} published)',
-                style: TextStyle(
-                    fontSize: 11,
-                    color: isDark
-                        ? const Color(0xFF94A3B8)
-                        : const Color(0xFF64748B),
-                    fontWeight: FontWeight.w500),
+              Expanded(
+                child: Text(
+                  'Active Policies (${pol['active_policies'] ?? 0} published)',
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      fontSize: 11,
+                      color: isDark
+                          ? const Color(0xFF94A3B8)
+                          : const Color(0xFF64748B),
+                      fontWeight: FontWeight.w500),
+                ),
               ),
+              const SizedBox(width: 8),
               InkWell(
                 onTap: () => context.go('/platform/hr/policies'),
                 child: const Text('Manage Policies →',
@@ -2041,27 +2077,33 @@ class _HROverviewScreenState extends ConsumerState<HROverviewScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFEF4444).withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(8),
+              Expanded(
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEF4444).withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: const Icon(Icons.notifications_active_outlined,
+                          color: Color(0xFFEF4444), size: 18),
                     ),
-                    child: const Icon(Icons.notifications_active_outlined,
-                        color: Color(0xFFEF4444), size: 18),
-                  ),
-                  const SizedBox(width: 12),
-                  const Text(
-                    'Actionable Pending HR Alerts',
-                    style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.bold,
-                        fontFamily: 'Outfit'),
-                  ),
-                ],
+                    const SizedBox(width: 12),
+                    const Expanded(
+                      child: Text(
+                        'Actionable Pending HR Alerts',
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.bold,
+                            fontFamily: 'Outfit'),
+                      ),
+                    ),
+                  ],
+                ),
               ),
+              const SizedBox(width: 8),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(

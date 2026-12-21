@@ -1,6 +1,7 @@
 import 'package:shamiit_core/widgets/dropdowns/dropdowns.dart';
 import 'dart:math';
 import 'package:flutter/material.dart';
+import 'package:shamiit_core/widgets/platform_widgets.dart';
 import 'package:shamiit_core/services/api_service.dart';
 import 'package:shamiit_core/theme/responsive_dialog_padding.dart';
 import 'package:master_shamiit_com/admin/services/hr_lookup_helper.dart';
@@ -145,22 +146,12 @@ class _AddCandidateDialogState extends State<AddCandidateDialog> {
 
       if (mounted) {
         Navigator.of(context).pop();
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Candidate ${_nameController.text.trim()} added successfully to Applied pipeline!'),
-            backgroundColor: const Color(0xFF10B981),
-          ),
-        );
+        showPlatformToast(context, 'Candidate ${_nameController.text.trim()} added successfully to Applied pipeline!');
         widget.onCandidateAdded();
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Error: $e'),
-            backgroundColor: const Color(0xFFEF4444),
-          ),
-        );
+        showPlatformToast(context, 'Error: $e', isError: true);
       }
     } finally {
       if (mounted) setState(() => _isSubmitting = false);

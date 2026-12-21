@@ -517,9 +517,7 @@ class _LiveChatSupportScreenState extends ConsumerState<LiveChatSupportScreen> {
               await _selectConversation(_detailConv!['id'].toString(),
                   silent: true);
               if (mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                    content: Text('Linked Enquiry: ${res['reference_number']}'),
-                    backgroundColor: Colors.green));
+                showPlatformToast(context, 'Linked Enquiry: ${res['reference_number']}');
               }
             },
             child: const Text('Create & Link Enquiry'),

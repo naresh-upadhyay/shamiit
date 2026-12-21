@@ -41,3 +41,51 @@ def test_master_fail_closed_security_endpoints():
         422,
         503,
     )
+    # Idempotent platform logout even with expired/invalid bearer token
+    logout_resp = client.post("/api/platform/auth/logout", headers={"Authorization": "Bearer expired.invalid.jwt"})
+    assert logout_resp.status_code == 200
+    assert logout_resp.json().get("success") is True
+
+
+def test_infra_terminal_blocks_arbitrary_shell_commands():
+    from app.api.superadmin import require_super_admin_or_director
+
+    app.dependency_overrides[require_super_admin_or_director] = lambda: {
+        "id": "00000000-0000-0000-0000-000000000001",
+        "role": "super_admin",
+        "is_platform_owner": True,
+    }
+    try:
+        client = TestClient(app)
+        blocked = client.post(
+            "/api/admin/institutes/infra/terminal/run",
+            json={"server_name": "master", "command": "echo pwned; cat /etc/passwd"},
+        )
+        assert blocked.status_code == 200
+        assert blocked.json().get("success") is False
+        assert "blocked" in (blocked.json().get("output") or "").lower()
+
+        bad_docker = client.post(
+            "/api/admin/institutes/infra/terminal/run",
+            json={"server_name": "master", "command": "docker restart foo;id"},
+        )
+        assert bad_docker.status_code == 200
+        assert bad_docker.json().get("success") is False
+
+        ok_uptime = client.post(
+            "/api/admin/institutes/infra/terminal/run",
+            json={"server_name": "master", "command": "uptime"},
+        )
+        assert ok_uptime.status_code == 200
+        assert ok_uptime.json().get("success") is True
+        assert "up" in (ok_uptime.json().get("output") or "").lower()
+
+        ok_free = client.post(
+            "/api/admin/institutes/infra/terminal/run",
+            json={"server_name": "master", "command": "free -m"},
+        )
+        assert ok_free.status_code == 200
+        assert ok_free.json().get("success") is True
+        assert "mem" in (ok_free.json().get("output") or "").lower()
+    finally:
+        app.dependency_overrides.pop(require_super_admin_or_director, None)

@@ -135,16 +135,9 @@ class _JobOpeningsListDialogState extends State<JobOpeningsListDialog> {
             _jobs[idx]['is_public'] = isNowPublic;
           }
         });
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(isNowPublic
+        showPlatformToast(context, isNowPublic
                 ? 'Job published to Public Careers!'
-                : 'Job unpublished from Public Careers.'),
-            backgroundColor:
-                isNowPublic ? const Color(0xFF16A34A) : const Color(0xFF475569),
-            duration: const Duration(seconds: 2),
-          ),
-        );
+                : 'Job unpublished from Public Careers.');
         widget.onDataChanged();
       }
     } catch (e) {
@@ -767,16 +760,7 @@ class _JobOpeningsListDialogState extends State<JobOpeningsListDialog> {
                                                           ClipboardData(
                                                               text: url));
                                                       if (context.mounted) {
-                                                        ScaffoldMessenger.of(
-                                                                context)
-                                                            .showSnackBar(
-                                                          SnackBar(
-                                                              content: Text(
-                                                                  'Public link copied: $url'),
-                                                              backgroundColor:
-                                                                  const Color(
-                                                                      0xFF16A34A)),
-                                                        );
+                                                        showPlatformToast(context, 'Public link copied: $url');
                                                       }
                                                     },
                                                     padding: EdgeInsets.zero,

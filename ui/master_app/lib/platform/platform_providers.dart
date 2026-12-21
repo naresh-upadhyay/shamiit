@@ -2,7 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:shamiit_core/shamiit_core.dart';
+import 'package:shamiit_core/providers/auth_provider.dart';
+import 'package:shamiit_core/providers/user_appearance_provider.dart';
+import 'package:shamiit_core/services/api_service.dart';
+import 'package:shamiit_core/services/lookup_event_bus.dart';
 
 /// Holds authenticated Platform Owner / Internal SaaS Staff state,
 /// completely isolated from Institute Admin ERP RBAC.
@@ -76,9 +79,8 @@ class PlatformAuthNotifier extends StateNotifier<PlatformAuthState> {
       ApiService.isPlatformMode = true;
 
       final user = jsonDecode(userJson) as Map<String, dynamic>;
-      await _applyUser(token, prefs.getString('platform_session_id'), user);
 
-      // Refresh authoritative identity (including saved preferred_theme & preferred_primary_color) from PostgreSQL
+      // Validate session authoritatively before marking authenticated so disabled/expired tokens never flash /platform/dashboard -> 401
       try {
         final res = await ApiService()
             .get('/platform/auth/me', useCache: false)
@@ -87,12 +89,23 @@ class PlatformAuthNotifier extends StateNotifier<PlatformAuthState> {
           final fresh = Map<String, dynamic>.from(res['data'] as Map);
           await prefs.setString('platform_user_json', jsonEncode(fresh));
           await _applyUser(token, prefs.getString('platform_session_id'), fresh);
+          return;
         }
       } catch (e) {
-        if (e is ApiException && e.message.toLowerCase().contains('unauthorized')) {
+        final msg = e.toString().toLowerCase();
+        final isAuthReject = (e is ApiException && e.statusCode == 401) ||
+            msg.contains('unauthorized') ||
+            msg.contains('disabled') ||
+            msg.contains('deleted') ||
+            msg.contains('expired') ||
+            msg.contains('revoked') ||
+            msg.contains('invalid token');
+        if (isAuthReject) {
           await logout(notifyServer: false);
+          return;
         }
       }
+      await _applyUser(token, prefs.getString('platform_session_id'), user);
     } catch (_) {}
   }
 

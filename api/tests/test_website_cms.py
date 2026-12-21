@@ -235,3 +235,11 @@ def test_seo_crawler_render_handles_dict_address_and_legal_route(monkeypatch):
     assert "<h2>1. Scope</h2>" in body
     assert "Greater Noida" in body
     assert "ABZ-3395" in body
+    assert 'property="og:image"' in body
+    assert 'name="twitter:image"' in body
+
+    resp_404 = asyncio.run(website_cms.seo_crawler_render("/nonexistent-soft404-slug"))
+    body_404 = resp_404.body.decode("utf-8")
+    assert resp_404.status_code == 404
+    assert "noindex, nofollow" in body_404
+    assert "Page Not Found" in body_404

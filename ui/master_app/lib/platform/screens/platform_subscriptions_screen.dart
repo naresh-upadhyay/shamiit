@@ -1175,49 +1175,91 @@ class _PlatformSubscriptionsScreenState
   }
 
   Widget _buildPlanComparisonMatrix(List<Map<String, dynamic>> visiblePlans, bool isDark, Color primary) {
-    if (visiblePlans.isEmpty) return const PlatformEmptyState(title: 'No Plans Found', subtitle: 'Create a plan tier to compare features.');
-    return PlatformSectionCard(
+    if (visiblePlans.isEmpty) {
+      return const PlatformEmptyState(title: 'No Plans Found', subtitle: 'Create a plan tier to compare features.');
+    }
+    return CommonGrid<Map<String, dynamic>>(
       title: 'Plan Entitlement Comparison Matrix',
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: DataTable(
-          columns: [
-            const DataColumn(label: Text('Feature / Entitlement')),
-            ...visiblePlans.map((p) => DataColumn(label: Text('${p['name']} (${p['code']})'))),
-          ],
-          rows: _featuresCatalog.map((f) {
-            final fk = '${f['feature_key']}';
-            return DataRow(
-              cells: [
-                DataCell(Text('${f['feature_name']}', style: const TextStyle(fontWeight: FontWeight.w600))),
-                ...visiblePlans.map((p) {
-                  final list = (p['plan_features'] as List<dynamic>? ?? []).whereType<Map>();
-                  Map? match;
-                  for (final x in list) {
-                    if ('${x['feature_key']}' == fk) {
-                      match = x;
-                      break;
+      items: _featuresCatalog.cast<Map<String, dynamic>>(),
+      itemKey: (f) => '${f['feature_key'] ?? f['feature_name']}',
+      disableVerticalScroll: true,
+      searchHint: 'Filter feature entitlements...',
+      searchMatcher: (f) => '${f['feature_name'] ?? ''} ${f['feature_key'] ?? ''}',
+      mobileCardBuilder: (ctx, f) {
+        final fk = '${f['feature_key']}';
+        return Card(
+          margin: const EdgeInsets.only(bottom: 8),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('${f['feature_name'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: visiblePlans.map((p) {
+                    final list = (p['plan_features'] as List<dynamic>? ?? []).whereType<Map>();
+                    Map? match;
+                    for (final x in list) {
+                      if ('${x['feature_key']}' == fk) {
+                        match = x;
+                        break;
+                      }
                     }
-                  }
-                  final on = match?['is_enabled'] == true;
-                  final lim = match?['limit_value'];
-                  return DataCell(
-                    on
-                        ? Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(Icons.check_circle, size: 16, color: Color(0xFF10B981)),
-                              if (lim != null) Text(' $lim', style: const TextStyle(fontWeight: FontWeight.w700)),
-                            ],
-                          )
-                        : const Icon(Icons.remove, size: 16, color: Colors.grey),
-                  );
-                }),
+                    final on = match?['is_enabled'] == true;
+                    final lim = match?['limit_value'];
+                    return Chip(
+                      label: Text('${p['code']}: ${on ? (lim != null ? '$lim' : 'Yes') : 'No'}', style: const TextStyle(fontSize: 11)),
+                    );
+                  }).toList(),
+                ),
               ],
-            );
-          }).toList(),
+            ),
+          ),
+        );
+      },
+      columns: [
+        CommonGridColumn<Map<String, dynamic>>(
+          label: 'Feature / Entitlement',
+          width: 240,
+          sortKey: 'feature_name',
+          compare: (a, b) => '${a['feature_name'] ?? ''}'.compareTo('${b['feature_name'] ?? ''}'),
+          cellBuilder: (f) => Text(
+            '${f['feature_name'] ?? ''}',
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
         ),
-      ),
+        ...visiblePlans.map((p) {
+          return CommonGridColumn<Map<String, dynamic>>(
+            label: '${p['name']} (${p['code']})',
+            width: 150,
+            cellBuilder: (f) {
+              final fk = '${f['feature_key']}';
+              final list = (p['plan_features'] as List<dynamic>? ?? []).whereType<Map>();
+              Map? match;
+              for (final x in list) {
+                if ('${x['feature_key']}' == fk) {
+                  match = x;
+                  break;
+                }
+              }
+              final on = match?['is_enabled'] == true;
+              final lim = match?['limit_value'];
+              return on
+                  ? Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.check_circle, size: 16, color: Color(0xFF10B981)),
+                        if (lim != null) Text(' $lim', style: const TextStyle(fontWeight: FontWeight.w700)),
+                      ],
+                    )
+                  : const Icon(Icons.remove, size: 16, color: Colors.grey);
+            },
+          );
+        }),
+      ],
     );
   }
 

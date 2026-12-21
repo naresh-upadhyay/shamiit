@@ -40,6 +40,12 @@ services:
       timeout: 5s
       retries: 30
       start_period: 60s
+    deploy:
+      resources:
+        limits:
+          memory: ${DB_MEMORY_LIMIT:-1536M}
+        reservations:
+          memory: 512M
     networks:
       - master-net
 
@@ -84,6 +90,10 @@ services:
       GOTRUE_MAILER_URLPATHS_EMAIL_CHANGE: ${MAILER_URLPATHS_EMAIL_CHANGE:-/auth/v1/verify}
       GOTRUE_EXTERNAL_ANONYMOUS_USERS_ENABLED: ${ENABLE_ANONYMOUS_USERS}
       GOTRUE_EXTERNAL_PHONE_ENABLED: ${ENABLE_PHONE_SIGNUP}
+    deploy:
+      resources:
+        limits:
+          memory: 256M
     networks:
       - master-net
 
@@ -106,6 +116,10 @@ services:
       PGRST_APP_SETTINGS_JWT_SECRET: ${SUPABASE_JWT_SECRET}
       PGRST_APP_SETTINGS_JWT_EXP: ${JWT_EXPIRY}
     command: ["postgrest"]
+    deploy:
+      resources:
+        limits:
+          memory: 256M
     networks:
       - master-net
 
@@ -126,6 +140,10 @@ services:
       IMGPROXY_AUTO_WEBP: ${IMGPROXY_AUTO_WEBP:-true}
     volumes:
       - master_storage_data:/var/lib/storage:z
+    deploy:
+      resources:
+        limits:
+          memory: 256M
     networks:
       - master-net
 
@@ -168,6 +186,10 @@ services:
       IMGPROXY_URL: http://master-imgproxy:5001
     volumes:
       - master_storage_data:/var/lib/storage:z
+    deploy:
+      resources:
+        limits:
+          memory: 384M
     networks:
       - master-net
 
@@ -187,6 +209,10 @@ services:
       PG_META_DB_USER: supabase_admin
       PG_META_DB_PASSWORD: ${POSTGRES_PASSWORD}
       CRYPTO_KEY: ${PG_META_CRYPTO_KEY}
+    deploy:
+      resources:
+        limits:
+          memory: 256M
     networks:
       - master-net
 
@@ -222,6 +248,10 @@ services:
       DASHBOARD_USERNAME: ${DASHBOARD_USERNAME}
       DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD}
     entrypoint: /home/kong/kong-entrypoint.sh
+    deploy:
+      resources:
+        limits:
+          memory: 384M
     networks:
       - master-net
 
@@ -261,6 +291,10 @@ services:
     volumes:
       - ./volumes/snippets:/app/snippets:Z
       - ./volumes/functions:/app/edge-functions:Z
+    deploy:
+      resources:
+        limits:
+          memory: 512M
     networks:
       - master-net
 
@@ -277,6 +311,10 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+    deploy:
+      resources:
+        limits:
+          memory: 192M
     networks:
       - master-net
 
@@ -493,6 +531,10 @@ services:
         condition: service_healthy
       master-minio:
         condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 192M
     networks:
       - master-net
 

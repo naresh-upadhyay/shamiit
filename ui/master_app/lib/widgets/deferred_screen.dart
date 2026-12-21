@@ -2,14 +2,17 @@ import 'package:flutter/material.dart';
 
 typedef DeferredLibraryLoader = Future<void> Function();
 
-/// Loads a Dart deferred library chunk on demand and caches completion so
-/// subsequent visits to the same route render synchronously with zero flicker.
+/// Loads a Dart deferred library chunk on demand and caches completion by
+/// explicit [chunkId] (avoiding Dart web tear-off equality edge cases) and
+/// handles route updates safely via [didUpdateWidget].
 class DeferredScreen extends StatefulWidget {
+  final String? chunkId;
   final DeferredLibraryLoader loader;
   final WidgetBuilder builder;
 
   const DeferredScreen({
     super.key,
+    this.chunkId,
     required this.loader,
     required this.builder,
   });
@@ -19,34 +22,67 @@ class DeferredScreen extends StatefulWidget {
 }
 
 class _DeferredScreenState extends State<DeferredScreen> {
-  static final Set<DeferredLibraryLoader> _loaded = <DeferredLibraryLoader>{};
-  static final Map<DeferredLibraryLoader, Future<void>> _inFlight =
-      <DeferredLibraryLoader, Future<void>>{};
+  static final Set<String> _loadedChunks = <String>{};
+  static final Map<String, Future<void>> _inFlightChunks =
+      <String, Future<void>>{};
 
-  late final Future<void>? _future;
+  Future<void>? _future;
+  bool _readyInState = false;
 
   @override
   void initState() {
     super.initState();
-    if (_loaded.contains(widget.loader)) {
-      _future = null;
-    } else {
-      _future = _inFlight.putIfAbsent(
-        widget.loader,
-        () => widget.loader().then((_) => _loaded.add(widget.loader)),
+    _initOrReuseFuture();
+  }
+
+  @override
+  void didUpdateWidget(covariant DeferredScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final chunkChanged = widget.chunkId != oldWidget.chunkId;
+    final loaderChanged = widget.chunkId == null && widget.loader != oldWidget.loader;
+    if (chunkChanged || loaderChanged) {
+      _readyInState = false;
+      _initOrReuseFuture();
+    }
+  }
+
+  void _initOrReuseFuture() {
+    final cid = widget.chunkId;
+    if (cid != null) {
+      if (_loadedChunks.contains(cid)) {
+        _readyInState = true;
+        _future = null;
+        return;
+      }
+      _future = _inFlightChunks.putIfAbsent(
+        cid,
+        () => widget.loader().then((_) {
+          _loadedChunks.add(cid);
+          _inFlightChunks.remove(cid);
+        }, onError: (Object err, StackTrace st) {
+          _inFlightChunks.remove(cid);
+          Error.throwWithStackTrace(err, st);
+        }),
       );
+    } else {
+      _future = widget.loader().then((_) {
+        if (mounted) _readyInState = true;
+      });
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_future == null || _loaded.contains(widget.loader)) {
+    final cid = widget.chunkId;
+    if (_readyInState || (cid != null && _loadedChunks.contains(cid))) {
       return widget.builder(context);
     }
     return FutureBuilder<void>(
       future: _future,
       builder: (context, snap) {
         if (snap.connectionState == ConnectionState.done && !snap.hasError) {
+          if (cid != null) _loadedChunks.add(cid);
+          _readyInState = true;
           return widget.builder(context);
         }
         if (snap.hasError) {
@@ -71,8 +107,9 @@ class _DeferredScreenState extends State<DeferredScreen> {
                     const SizedBox(height: 12),
                     FilledButton(
                       onPressed: () {
-                        _inFlight.remove(widget.loader);
-                        setState(() {});
+                        if (cid != null) _inFlightChunks.remove(cid);
+                        _readyInState = false;
+                        setState(_initOrReuseFuture);
                       },
                       child: const Text('Retry'),
                     ),

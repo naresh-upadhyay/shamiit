@@ -703,11 +703,7 @@ class _StageProgressionDialogState extends State<StageProgressionDialog> {
     } catch (e) {
       if (mounted) {
         setState(() => _isSubmitting = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text(e.toString()),
-              backgroundColor: const Color(0xFFEF4444)),
-        );
+        showPlatformToast(context, e.toString(), isError: true);
       }
     }
   }

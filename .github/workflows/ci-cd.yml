@@ -70,7 +70,7 @@ jobs:
       - name: Build immutable master-api image & run offline unit pytest inside container
         run: |
           docker build -t shamiit-master-api:latest ./api
-          docker run --rm -e TESTING=1 -e PYTHONPATH=/app shamiit-master-api:latest sh -c "python -c 'import app.main; print(\"APP_IMPORT_OK\")' && pip install -q pytest httpx && python -m pytest tests/test_master_security_unit.py -v"
+          docker run --rm -e TESTING=1 -e PYTHONPATH=/app shamiit-master-api:latest sh -c "python -c 'import app.main; print(\"APP_IMPORT_OK\")' && python -m pytest tests/test_master_security_unit.py -v"
           docker save shamiit-master-api:latest | gzip > master-api-image.tar.gz
           ls -lh master-api-image.tar.gz
 
@@ -135,7 +135,7 @@ jobs:
           flutter pub get
           flutter analyze --no-pub --no-fatal-infos
           flutter test --no-pub test/master_app_e2e_test.dart
-          flutter build web --release --base-href=/ --no-tree-shake-icons
+          flutter build web --release --base-href=/
           test -s build/web/index.html
           test -s build/web/main.dart.js
           test -s build/web/flutter_bootstrap.js

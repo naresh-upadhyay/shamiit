@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:shamiit_core/widgets/platform_widgets.dart';
 import 'package:intl/intl.dart';
 import 'package:shamiit_core/theme/responsive_dialog_padding.dart';
 import 'package:shamiit_core/utils/date_formatter.dart';
@@ -104,13 +105,7 @@ class _RecruitmentAnalyticsReportDialogState
         'recruitment_analytics_report_${DateFormat('yyyyMMdd_HHmmss').format(DateTime.now())}.csv';
     downloadFile(buffer.toString(), filename);
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-            'Recruitment Analytics Report exported successfully ($filename).'),
-        backgroundColor: const Color(0xFF10B981),
-      ),
-    );
+    showPlatformToast(context, 'Recruitment Analytics Report exported successfully ($filename).');
   }
 
   @override

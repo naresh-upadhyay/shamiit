@@ -432,12 +432,7 @@ class _AdminSystemConfigScreenState
         });
 
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Image uploaded successfully!'),
-              backgroundColor: Color(0xFF10B981),
-            ),
-          );
+          showPlatformToast(context, 'Image uploaded successfully!');
         }
       }
     } catch (e) {
@@ -841,12 +836,7 @@ class _AdminSystemConfigScreenState
             );
         _fetchStats();
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('System configuration saved successfully!'),
-              backgroundColor: Color(0xFF10B981),
-            ),
-          );
+          showPlatformToast(context, 'System configuration saved successfully!');
         }
       }
     } catch (e) {
@@ -1318,12 +1308,7 @@ class _AdminSystemConfigScreenState
   }
 
   Future<void> _triggerQuickAction(String action) async {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Triggering $action...'),
-        duration: const Duration(seconds: 1),
-      ),
-    );
+    showPlatformToast(context, 'Triggering $action...');
     try {
       String endpoint = '';
       bool isPost = true;
@@ -1349,30 +1334,15 @@ class _AdminSystemConfigScreenState
           } else if (action == "System Health Check") {
             _showHealthCheckDialog(res['data'] as Map<String, dynamic>);
           } else {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text('$action completed successfully!'),
-                backgroundColor: const Color(0xFF10B981),
-              ),
-            );
+            showPlatformToast(context, '$action completed successfully!');
           }
           _fetchStats();
         } else {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Failed: ${res['message'] ?? 'Unknown error'}'),
-              backgroundColor: const Color(0xFFEF4444),
-            ),
-          );
+          showPlatformToast(context, 'Failed: ${res['message'] ?? 'Unknown error'}', isError: true);
         }
       }
     } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Error: $e'),
-          backgroundColor: const Color(0xFFEF4444),
-        ),
-      );
+      showPlatformToast(context, 'Error: $e', isError: true);
     }
   }
 
@@ -2749,12 +2719,7 @@ class _AdminSystemConfigScreenState
       });
       if (mounted) {
         setState(() => _testingSmtp = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(res['message']?.toString() ?? 'SMTP test succeeded!'),
-            backgroundColor: const Color(0xFF10B981),
-          ),
-        );
+        showPlatformToast(context, res['message']?.toString() ?? 'SMTP test succeeded!');
       }
     } catch (e) {
       if (mounted) {
@@ -2763,11 +2728,7 @@ class _AdminSystemConfigScreenState
         final displayErr = errText.toLowerCase().contains('smtp test failed')
             ? errText
             : 'SMTP test failed: $errText';
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text(displayErr),
-              backgroundColor: const Color(0xFFEF4444)),
-        );
+        showPlatformToast(context, displayErr, isError: true);
       }
     }
   }
@@ -2827,21 +2788,11 @@ class _AdminSystemConfigScreenState
         'message_body': bodyCtrl.text.trim(),
       });
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-                'Test SMS queued (${res['queued_count'] ?? 1} item). Check Announcements > Message Queue!'),
-            backgroundColor: const Color(0xFF10B981),
-          ),
-        );
+        showPlatformToast(context, 'Test SMS queued (${res['queued_count'] ?? 1} item). Check Announcements > Message Queue!');
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text('Test SMS failed: $e'),
-              backgroundColor: const Color(0xFFEF4444)),
-        );
+        showPlatformToast(context, 'Test SMS failed: $e', isError: true);
       }
     }
   }

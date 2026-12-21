@@ -274,16 +274,9 @@ class _RecruitmentScreenState extends State<RecruitmentScreen> {
             _jobs[idx]['is_public'] = isNowPublic;
           }
         });
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(isNowPublic
+        showPlatformToast(context, isNowPublic
                 ? 'Job is now published to Public Careers!'
-                : 'Job unpublished from Public Careers.'),
-            backgroundColor:
-                isNowPublic ? const Color(0xFF16A34A) : const Color(0xFF475569),
-            duration: const Duration(seconds: 2),
-          ),
-        );
+                : 'Job unpublished from Public Careers.');
         _loadAllData(silent: true);
       }
     } catch (e) {
@@ -341,21 +334,11 @@ class _RecruitmentScreenState extends State<RecruitmentScreen> {
       if (mounted) {
         downloadFile(
             res, '${type}_export_${DateTime.now().millisecondsSinceEpoch}.csv');
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-                '$type export downloaded successfully (${res.length} bytes).'),
-            backgroundColor: const Color(0xFF10B981),
-          ),
-        );
+        showPlatformToast(context, '$type export downloaded successfully (${res.length} bytes).');
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text('Export failed: $e'),
-              backgroundColor: const Color(0xFFEF4444)),
-        );
+        showPlatformToast(context, 'Export failed: $e', isError: true);
       }
     }
   }
@@ -1475,44 +1458,51 @@ class _RecruitmentScreenState extends State<RecruitmentScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: Theme.of(context)
-                          .colorScheme
-                          .primary
-                          .withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(8),
+              Expanded(
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: Theme.of(context)
+                            .colorScheme
+                            .primary
+                            .withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Icon(Icons.event_note_rounded,
+                          size: 18, color: Theme.of(context).colorScheme.primary),
                     ),
-                    child: Icon(Icons.event_note_rounded,
-                        size: 18, color: Theme.of(context).colorScheme.primary),
-                  ),
-                  const SizedBox(width: 10),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Interviews',
-                        style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                            color: Color(0xFF0F172A)),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Interviews',
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                                color: Color(0xFF0F172A)),
+                          ),
+                          Text(
+                            _interviewScope == 'today'
+                                ? '$todayCount scheduled for today'
+                                : _interviewScope == 'completed'
+                                    ? '$completedCount completed rounds'
+                                    : '$upcomingCount scheduled upcoming',
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                fontSize: 11, color: Color(0xFF64748B)),
+                          ),
+                        ],
                       ),
-                      Text(
-                        _interviewScope == 'today'
-                            ? '$todayCount scheduled for today'
-                            : _interviewScope == 'completed'
-                                ? '$completedCount completed rounds'
-                                : '$upcomingCount scheduled upcoming',
-                        style: const TextStyle(
-                            fontSize: 11, color: Color(0xFF64748B)),
-                      ),
-                    ],
-                  ),
-                ],
+                    ),
+                  ],
+                ),
               ),
+              const SizedBox(width: 8),
               Row(
                 children: [
                   // Schedule button
@@ -1615,14 +1605,17 @@ class _RecruitmentScreenState extends State<RecruitmentScreen> {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-                  color: isSelected
-                      ? const Color(0xFF1E293B)
-                      : const Color(0xFF64748B),
+              Flexible(
+                child: Text(
+                  label,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                    color: isSelected
+                        ? const Color(0xFF1E293B)
+                        : const Color(0xFF64748B),
+                  ),
                 ),
               ),
               const SizedBox(width: 5),
@@ -1670,11 +1663,14 @@ class _RecruitmentScreenState extends State<RecruitmentScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text('Department-wise Hiring',
-                  style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.bold,
-                      color: _textPrimary)),
+              Expanded(
+                child: Text('Department-wise Hiring',
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
+                        color: _textPrimary)),
+              ),
               InkWell(
                 onTap: _openDepartmentHiringReportDialog,
                 child: const Text('View Report →',

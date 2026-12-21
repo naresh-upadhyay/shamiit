@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:shamiit_core/widgets/platform_widgets.dart';
 import 'package:shamiit_core/services/api_service.dart';
 import 'package:shamiit_core/theme/responsive_dialog_padding.dart';
 
@@ -82,28 +83,14 @@ class _RecordAssessmentResultDialogState extends State<RecordAssessmentResultDia
 
       if (mounted) {
         Navigator.of(context).pop();
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              _sendEmail && (_result == 'Passed' || _result == 'Failed')
+        showPlatformToast(context, _sendEmail && (_result == 'Passed' || _result == 'Failed')
                   ? 'Assessment result recorded and outcome email sent to ${widget.candidateName}!'
-                  : 'Assessment result saved successfully!',
-            ),
-            backgroundColor: _result == 'Passed'
-                ? const Color(0xFF10B981)
-                : (_result == 'Failed' ? const Color(0xFFEF4444) : const Color(0xFFF59E0B)),
-          ),
-        );
+                  : 'Assessment result saved successfully!', isError: true);
         widget.onResultUpdated();
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Error recording result: $e'),
-            backgroundColor: const Color(0xFFEF4444),
-          ),
-        );
+        showPlatformToast(context, 'Error recording result: $e', isError: true);
       }
     } finally {
       if (mounted) {

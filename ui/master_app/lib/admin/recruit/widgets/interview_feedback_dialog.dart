@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:shamiit_core/widgets/platform_widgets.dart';
 import 'package:shamiit_core/services/api_service.dart';
 import 'package:shamiit_core/theme/responsive_dialog_padding.dart';
 
@@ -76,22 +77,12 @@ class _InterviewFeedbackDialogState extends State<InterviewFeedbackDialog> {
 
       if (mounted) {
         Navigator.of(context).pop();
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Interview feedback submitted successfully!'),
-            backgroundColor: Color(0xFF10B981),
-          ),
-        );
+        showPlatformToast(context, 'Interview feedback submitted successfully!');
         widget.onFeedbackSubmitted();
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Error: $e'),
-            backgroundColor: const Color(0xFFEF4444),
-          ),
-        );
+        showPlatformToast(context, 'Error: $e', isError: true);
       }
     } finally {
       if (mounted) {

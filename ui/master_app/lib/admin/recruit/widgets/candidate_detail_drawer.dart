@@ -91,22 +91,13 @@ class _CandidateDetailDrawerState extends State<CandidateDetailDrawer>
       });
       if (res['success'] == true) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Candidate stage moved to $targetStage'),
-            backgroundColor: const Color(0xFF10B981),
-          ),
-        );
+        showPlatformToast(context, 'Candidate stage moved to $targetStage');
         _fetchCandidateDetails();
         widget.onActionCompleted();
       }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-            content: Text(e.toString().replaceAll('ApiException: ', '')),
-            backgroundColor: const Color(0xFFEF4444)),
-      );
+      showPlatformToast(context, e.toString().replaceAll('ApiException: ', ''), isError: true);
     }
   }
 
@@ -187,21 +178,13 @@ class _CandidateDetailDrawerState extends State<CandidateDetailDrawer>
         });
         if (res['success'] == true) {
           if (!mounted) return;
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-                content: Text('Candidate application marked as Rejected'),
-                backgroundColor: Color(0xFFEF4444)),
-          );
+          showPlatformToast(context, 'Candidate application marked as Rejected', isError: true);
           _fetchCandidateDetails();
           widget.onActionCompleted();
         }
       } catch (e) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text(e.toString().replaceAll('ApiException: ', '')),
-              backgroundColor: const Color(0xFFEF4444)),
-        );
+        showPlatformToast(context, e.toString().replaceAll('ApiException: ', ''), isError: true);
       }
     }
   }
@@ -219,11 +202,7 @@ class _CandidateDetailDrawerState extends State<CandidateDetailDrawer>
   Future<void> _viewInNewTab(String? fileUrl, {String? title}) async {
     final fullUrl = _resolveFileUrl(fileUrl);
     if (fullUrl.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-            content: Text('Document URL is not available.'),
-            backgroundColor: Color(0xFFEF4444)),
-      );
+      showPlatformToast(context, 'Document URL is not available.', isError: true);
       return;
     }
 
@@ -236,11 +215,7 @@ class _CandidateDetailDrawerState extends State<CandidateDetailDrawer>
       }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-            content: Text('Could not open document: $e'),
-            backgroundColor: const Color(0xFFEF4444)),
-      );
+      showPlatformToast(context, 'Could not open document: $e', isError: true);
     }
   }
 
@@ -272,11 +247,7 @@ class _CandidateDetailDrawerState extends State<CandidateDetailDrawer>
   Future<void> _downloadDocument(String? fileUrl, {String? filename}) async {
     final fullUrl = _resolveFileUrl(fileUrl);
     if (fullUrl.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-            content: Text('Document URL is not available.'),
-            backgroundColor: Color(0xFFEF4444)),
-      );
+      showPlatformToast(context, 'Document URL is not available.', isError: true);
       return;
     }
 
@@ -286,22 +257,14 @@ class _CandidateDetailDrawerState extends State<CandidateDetailDrawer>
       final helper = getDownloadHelper();
       await helper.downloadFile(fullUrl, safeFilename);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-            content: Text('Downloading $safeFilename...'),
-            backgroundColor: const Color(0xFF10B981)),
-      );
+      showPlatformToast(context, 'Downloading $safeFilename...');
     } catch (e) {
       try {
         await launchUrl(Uri.parse(fullUrl),
             mode: LaunchMode.externalApplication);
       } catch (launchErr) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text('Download failed: $e'),
-              backgroundColor: const Color(0xFFEF4444)),
-        );
+        showPlatformToast(context, 'Download failed: $e', isError: true);
       }
     }
   }
@@ -346,21 +309,12 @@ class _CandidateDetailDrawerState extends State<CandidateDetailDrawer>
           'note': controller.text.trim(),
         });
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(res['message'] ?? 'Note saved successfully!'),
-              backgroundColor: const Color(0xFF10B981),
-            ),
-          );
+          showPlatformToast(context, res['message'] ?? 'Note saved successfully!');
         }
         _fetchCandidateDetails();
       } catch (e) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text(e.toString().replaceAll('ApiException: ', '')),
-              backgroundColor: const Color(0xFFEF4444)),
-        );
+        showPlatformToast(context, e.toString().replaceAll('ApiException: ', ''), isError: true);
       }
     }
   }
@@ -1160,23 +1114,13 @@ class _CandidateDetailDrawerState extends State<CandidateDetailDrawer>
     try {
       await _api.post('/recruitment/offers/$offerId/send', {});
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-                'Offer sent to candidate and formal letter email dispatched to ${_data['email'] ?? 'candidate'}!'),
-            backgroundColor: const Color(0xFF10B981),
-          ),
-        );
+        showPlatformToast(context, 'Offer sent to candidate and formal letter email dispatched to ${_data['email'] ?? 'candidate'}!');
         _fetchCandidateDetails();
         widget.onActionCompleted();
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text('Error: $e'),
-              backgroundColor: const Color(0xFFEF4444)),
-        );
+        showPlatformToast(context, 'Error: $e', isError: true);
       }
     }
   }
@@ -1185,23 +1129,13 @@ class _CandidateDetailDrawerState extends State<CandidateDetailDrawer>
     try {
       await _api.post('/recruitment/offers/$offerId/accept', {});
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-                'Offer marked as Accepted! Candidate is ready to be officially Hired.'),
-            backgroundColor: Color(0xFF10B981),
-          ),
-        );
+        showPlatformToast(context, 'Offer marked as Accepted! Candidate is ready to be officially Hired.');
         _fetchCandidateDetails();
         widget.onActionCompleted();
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text('Error: $e'),
-              backgroundColor: const Color(0xFFEF4444)),
-        );
+        showPlatformToast(context, 'Error: $e', isError: true);
       }
     }
   }
@@ -1252,22 +1186,13 @@ class _CandidateDetailDrawerState extends State<CandidateDetailDrawer>
           'reason': reasonController.text.trim(),
         });
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Offer marked as declined/rejected.'),
-              backgroundColor: Color(0xFF64748B),
-            ),
-          );
+          showPlatformToast(context, 'Offer marked as declined/rejected.');
           _fetchCandidateDetails();
           widget.onActionCompleted();
         }
       } catch (e) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-                content: Text('Error: $e'),
-                backgroundColor: const Color(0xFFEF4444)),
-          );
+          showPlatformToast(context, 'Error: $e', isError: true);
         }
       }
     }

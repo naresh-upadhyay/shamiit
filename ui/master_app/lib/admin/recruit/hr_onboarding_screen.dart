@@ -216,24 +216,11 @@ class _HROnboardingScreenState extends State<HROnboardingScreen> {
       if (mounted) {
         downloadFile(res,
             'onboarding_records_${DateTime.now().millisecondsSinceEpoch}.csv');
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-                'Onboarding records downloaded successfully (${res.length} bytes).'),
-            backgroundColor: const Color(0xFF10B981),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
+        showPlatformToast(context, 'Onboarding records downloaded successfully (${res.length} bytes).');
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to export onboarding records: $e'),
-            backgroundColor: const Color(0xFFEF4444),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
+        showPlatformToast(context, 'Failed to export onboarding records: $e', isError: true);
       }
     }
   }
@@ -378,24 +365,11 @@ class _HROnboardingScreenState extends State<HROnboardingScreen> {
         'send_email': true,
       });
       if (!mounted) return;
-      final emailSent = res['data']?['email_sent'] == true;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(res['message'] ?? 'Reminder sent successfully!'),
-          backgroundColor:
-              emailSent ? const Color(0xFF10B981) : const Color(0xFFF59E0B),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
+      showPlatformToast(context, res['message'] ?? 'Reminder sent successfully!');
       _fetchRecords(page: _pagination['page'] ?? 1);
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(e.toString().replaceAll('ApiException: ', '')),
-          backgroundColor: const Color(0xFFEF4444),
-        ),
-      );
+      showPlatformToast(context, e.toString().replaceAll('ApiException: ', ''), isError: true);
     }
   }
 
@@ -1153,13 +1127,16 @@ class _HROnboardingScreenState extends State<HROnboardingScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                'Onboarding by Department',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
-                  fontFamily: 'Outfit',
-                  color: isDark ? Colors.white : const Color(0xFF0F172A),
+              Expanded(
+                child: Text(
+                  'Onboarding by Department',
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    fontFamily: 'Outfit',
+                    color: isDark ? Colors.white : const Color(0xFF0F172A),
+                  ),
                 ),
               ),
               TextButton(
@@ -2338,13 +2315,16 @@ class _HROnboardingScreenState extends State<HROnboardingScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                'Recent Activities',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
-                  fontFamily: 'Outfit',
-                  color: isDark ? Colors.white : const Color(0xFF0F172A),
+              Expanded(
+                child: Text(
+                  'Recent Activities',
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    fontFamily: 'Outfit',
+                    color: isDark ? Colors.white : const Color(0xFF0F172A),
+                  ),
                 ),
               ),
               TextButton(
@@ -2447,13 +2427,16 @@ class _HROnboardingScreenState extends State<HROnboardingScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                'Onboarding Documents',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
-                  fontFamily: 'Outfit',
-                  color: isDark ? Colors.white : const Color(0xFF0F172A),
+              Expanded(
+                child: Text(
+                  'Onboarding Documents',
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    fontFamily: 'Outfit',
+                    color: isDark ? Colors.white : const Color(0xFF0F172A),
+                  ),
                 ),
               ),
               TextButton(

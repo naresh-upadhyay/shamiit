@@ -203,14 +203,9 @@ class _CreateTrainingDialogState extends State<CreateTrainingDialog> {
         widget.onTrainingCreated();
         if (mounted) {
           Navigator.pop(context);
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(targetStatus == 'DRAFT'
+          showPlatformToast(context, targetStatus == 'DRAFT'
                   ? 'Training saved as draft'
-                  : 'Training program published successfully!'),
-              backgroundColor: const Color(0xFF10B981),
-            ),
-          );
+                  : 'Training program published successfully!');
         }
       }
     } catch (e) {

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:shamiit_core/widgets/platform_widgets.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:go_router/go_router.dart';
@@ -560,13 +561,7 @@ class JobPreviewDialog extends StatelessWidget {
                                 await Clipboard.setData(
                                     ClipboardData(text: url));
                                 if (context.mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(
-                                        content:
-                                            Text('Public link copied: $url'),
-                                        backgroundColor:
-                                            const Color(0xFF16A34A)),
-                                  );
+                                  showPlatformToast(context, 'Public link copied: $url');
                                 }
                               },
                               icon: const Icon(Icons.copy_rounded, size: 14),
@@ -642,18 +637,9 @@ class JobPreviewDialog extends StatelessWidget {
                             final url = '${Uri.base.origin}/careers/jobs/$slug';
                             await Clipboard.setData(ClipboardData(text: url));
                             if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    isPublic
+                              showPlatformToast(context, isPublic
                                         ? 'Public link copied: $url'
-                                        : 'Link copied! Note: Job is currently Private. Publish to Careers for candidates to view.',
-                                  ),
-                                  backgroundColor: isPublic
-                                      ? const Color(0xFF16A34A)
-                                      : const Color(0xFFD97706),
-                                ),
-                              );
+                                        : 'Link copied! Note: Job is currently Private. Publish to Careers for candidates to view.');
                             }
                           },
                           icon: const Icon(Icons.link_rounded, size: 16),

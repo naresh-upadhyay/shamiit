@@ -77,12 +77,7 @@ class _AddSessionDialogState extends State<AddSessionDialog> {
         widget.onSessionAdded();
         if (mounted) {
           Navigator.pop(context);
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Session scheduled successfully!'),
-              backgroundColor: Color(0xFF10B981),
-            ),
-          );
+          showPlatformToast(context, 'Session scheduled successfully!');
         }
       }
     } catch (e) {

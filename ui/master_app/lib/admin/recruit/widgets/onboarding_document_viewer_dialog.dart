@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:shamiit_core/widgets/platform_widgets.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:shamiit_core/config/app_config.dart';
@@ -87,11 +88,7 @@ class _OnboardingDocumentViewerDialogState
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text('Error selecting file: $e'),
-              backgroundColor: const Color(0xFFEF4444)),
-        );
+        showPlatformToast(context, 'Error selecting file: $e', isError: true);
       }
     }
   }
@@ -101,12 +98,7 @@ class _OnboardingDocumentViewerDialogState
     if (docId == null) return;
 
     if (_pickedBytes == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please select a file to upload first.'),
-          backgroundColor: Color(0xFFF59E0B),
-        ),
-      );
+      showPlatformToast(context, 'Please select a file to upload first.');
       return;
     }
 
@@ -147,13 +139,7 @@ class _OnboardingDocumentViewerDialogState
 
       if (response.statusCode >= 200 && response.statusCode < 300) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                  'Document successfully uploaded${_autoVerify ? ' and verified' : ''}!'),
-              backgroundColor: const Color(0xFF10B981),
-            ),
-          );
+          showPlatformToast(context, 'Document successfully uploaded${_autoVerify ? ' and verified' : ''}!');
           widget.onDocumentUpdated();
           await _fetchLatestDoc();
           setState(() {
@@ -169,11 +155,7 @@ class _OnboardingDocumentViewerDialogState
     } catch (e) {
       if (mounted) {
         setState(() => _isUploading = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text('Upload failed: $e'),
-              backgroundColor: const Color(0xFFEF4444)),
-        );
+        showPlatformToast(context, 'Upload failed: $e', isError: true);
       }
     }
   }
@@ -189,11 +171,7 @@ class _OnboardingDocumentViewerDialogState
       });
       if (res['success'] == true) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-                content: Text('Document verified and approved!'),
-                backgroundColor: Color(0xFF10B981)),
-          );
+          showPlatformToast(context, 'Document verified and approved!');
           widget.onDocumentUpdated();
           await _fetchLatestDoc();
           setState(() => _isLoading = false);
@@ -204,11 +182,7 @@ class _OnboardingDocumentViewerDialogState
     } catch (e) {
       if (mounted) {
         setState(() => _isLoading = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text('Verification failed: $e'),
-              backgroundColor: const Color(0xFFEF4444)),
-        );
+        showPlatformToast(context, 'Verification failed: $e', isError: true);
       }
     }
   }
@@ -266,11 +240,7 @@ class _OnboardingDocumentViewerDialogState
       });
       if (res['success'] == true) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-                content: Text('Document has been rejected.'),
-                backgroundColor: Color(0xFFEF4444)),
-          );
+          showPlatformToast(context, 'Document has been rejected.', isError: true);
           widget.onDocumentUpdated();
           await _fetchLatestDoc();
           setState(() => _isLoading = false);
@@ -281,11 +251,7 @@ class _OnboardingDocumentViewerDialogState
     } catch (e) {
       if (mounted) {
         setState(() => _isLoading = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text('Rejection failed: $e'),
-              backgroundColor: const Color(0xFFEF4444)),
-        );
+        showPlatformToast(context, 'Rejection failed: $e', isError: true);
       }
     }
   }
@@ -307,20 +273,12 @@ class _OnboardingDocumentViewerDialogState
         await launchUrl(downloadUrl, mode: LaunchMode.externalApplication);
       } else {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-                content: Text('Could not open document viewer.'),
-                backgroundColor: Color(0xFFEF4444)),
-          );
+          showPlatformToast(context, 'Could not open document viewer.', isError: true);
         }
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text('Error opening document: $e'),
-              backgroundColor: const Color(0xFFEF4444)),
-        );
+        showPlatformToast(context, 'Error opening document: $e', isError: true);
       }
     }
   }

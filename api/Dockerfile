@@ -11,6 +11,15 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
+RUN addgroup --system --gid 1001 appgroup \
+    && adduser --system --uid 1001 --ingroup appgroup --no-create-home appuser \
+    && mkdir -p /app/volumes/uploads /app/assets \
+    && sed -i 's/\r$//' /app/entrypoint.sh \
+    && chmod +x /app/entrypoint.sh \
+    && chown -R appuser:appgroup /app
+
+ENTRYPOINT ["/app/entrypoint.sh"]
+
 HEALTHCHECK --interval=15s --timeout=5s --start-period=5s --retries=3 \
   CMD curl -fsS http://localhost:8000/health || exit 1
 

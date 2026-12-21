@@ -477,12 +477,15 @@ class _SolutionsScreenState extends ConsumerState<SolutionsScreen> {
                                                 Row(
                                                   mainAxisSize: MainAxisSize.min,
                                                   children: [
-                                                    Text(
-                                                      'Explore Solutions',
-                                                      style: ShamiitPalette.sans(
-                                                          fontSize: 12.5,
-                                                          fontWeight: FontWeight.w700,
-                                                          color: ShamiitPalette.violet),
+                                                    Flexible(
+                                                      child: Text(
+                                                        'Explore Solutions',
+                                                        overflow: TextOverflow.ellipsis,
+                                                        style: ShamiitPalette.sans(
+                                                            fontSize: 12.5,
+                                                            fontWeight: FontWeight.w700,
+                                                            color: ShamiitPalette.violet),
+                                                      ),
                                                     ),
                                                     const SizedBox(width: 4),
                                                     const Icon(Icons.arrow_forward_rounded,

@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'package:shamiit_core/widgets/dropdowns/dropdowns.dart';
 import 'package:flutter/material.dart';
+import 'package:shamiit_core/widgets/platform_widgets.dart';
 import 'package:intl/intl.dart';
 import 'package:shamiit_core/services/api_service.dart';
 import 'package:shamiit_core/theme/responsive_dialog_padding.dart';
@@ -113,26 +114,14 @@ class _AssignAssessmentDialogState extends State<AssignAssessmentDialog> {
 
       if (mounted) {
         Navigator.of(context).pop();
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              _sendEmail
+        showPlatformToast(context, _sendEmail
                   ? 'Assessment assigned and email notification dispatched to ${widget.candidateName}!'
-                  : 'Assessment recorded successfully!',
-            ),
-            backgroundColor: const Color(0xFF10B981),
-          ),
-        );
+                  : 'Assessment recorded successfully!');
         widget.onAssessmentAssigned();
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Error assigning assessment: $e'),
-            backgroundColor: const Color(0xFFEF4444),
-          ),
-        );
+        showPlatformToast(context, 'Error assigning assessment: $e', isError: true);
       }
     } finally {
       if (mounted) {

@@ -174,13 +174,7 @@ class _BackupRestoreCenterWidgetState extends State<BackupRestoreCenterWidget> {
 
   void _showSnack(String msg, {bool isError = false}) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(msg, style: GoogleFonts.inter(color: Colors.white)),
-        backgroundColor: isError ? Colors.red.shade600 : const Color(0xFF10B981),
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
+    showPlatformToast(context, msg, isError: true);
   }
 
   String _formatBytes(dynamic raw) {
@@ -625,7 +619,7 @@ class _BackupRestoreCenterWidgetState extends State<BackupRestoreCenterWidget> {
                   : [const Color(0xFFF5F3FF), const Color(0xFFEEF2FF)],
             ),
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: _primaryPurple.withOpacity(0.35)),
+            border: Border.all(color: _primaryPurple.withValues(alpha: 0.35)),
           ),
           child: Wrap(
             spacing: 16,
@@ -746,7 +740,7 @@ class _BackupRestoreCenterWidgetState extends State<BackupRestoreCenterWidget> {
                       Container(
                         padding: const EdgeInsets.all(9),
                         decoration: BoxDecoration(
-                          color: it.$4.withOpacity(0.12),
+                          color: it.$4.withValues(alpha: 0.12),
                           borderRadius: BorderRadius.circular(10),
                         ),
                         child: Icon(it.$3, color: it.$4, size: 20),
@@ -1343,7 +1337,7 @@ class _BackupRestoreCenterWidgetState extends State<BackupRestoreCenterWidget> {
       decoration: BoxDecoration(
         color: cardBg,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.orange.withOpacity(0.45)),
+        border: Border.all(color: Colors.orange.withValues(alpha: 0.45)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1570,7 +1564,7 @@ class _BackupRestoreCenterWidgetState extends State<BackupRestoreCenterWidget> {
               width: double.infinity,
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
-                color: const Color(0xFF10B981).withOpacity(0.1),
+                color: const Color(0xFF10B981).withValues(alpha: 0.1),
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(color: const Color(0xFF10B981)),
               ),
@@ -1600,7 +1594,7 @@ class _BackupRestoreCenterWidgetState extends State<BackupRestoreCenterWidget> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
-        color: color.withOpacity(0.12),
+        color: color.withValues(alpha: 0.12),
         borderRadius: BorderRadius.circular(20),
       ),
       child: Text(

@@ -117,12 +117,7 @@ class _AssignEmployeesDialogState extends State<AssignEmployeesDialog> {
         widget.onAssigned();
         if (mounted) {
           Navigator.pop(context);
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(res['message'] ?? 'Employees assigned successfully!'),
-              backgroundColor: const Color(0xFF10B981),
-            ),
-          );
+          showPlatformToast(context, res['message'] ?? 'Employees assigned successfully!');
         }
       }
     } catch (e) {

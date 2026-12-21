@@ -225,6 +225,7 @@ async def _maintenance_housekeeping_loop() -> None:
             await asyncio.sleep(3600)
             from app.services.db_pool import call_sp
             await call_sp("fn_prune_api_request_logs", "%s::INT", (30,))
+            await call_sp("fn_prune_audit_logs", "%s::INT", (90,))
         except asyncio.CancelledError:
             break
         except Exception:

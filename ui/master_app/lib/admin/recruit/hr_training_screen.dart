@@ -771,11 +771,7 @@ class _HRTrainingScreenState extends State<HRTrainingScreen> {
       if (res['success'] == true) {
         _loadAllData();
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-                content: Text('Status updated to $newStatus!'),
-                backgroundColor: const Color(0xFF10B981)),
-          );
+          showPlatformToast(context, 'Status updated to $newStatus!');
         }
       }
     } catch (e) {
@@ -858,12 +854,7 @@ class _HRTrainingScreenState extends State<HRTrainingScreen> {
                 if (res['success'] == true) {
                   _loadAllData();
                   if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                          content:
-                              Text('Program "$title" deleted successfully.'),
-                          backgroundColor: const Color(0xFF10B981)),
-                    );
+                    showPlatformToast(context, 'Program "$title" deleted successfully.');
                   }
                 }
               } catch (e) {
@@ -1231,12 +1222,15 @@ class _HRTrainingScreenState extends State<HRTrainingScreen> {
           const SizedBox(height: 6),
           Row(
             children: [
-              Text(
-                trend,
-                style: const TextStyle(
-                    fontSize: 11,
-                    color: Color(0xFF10B981),
-                    fontWeight: FontWeight.w600),
+              Expanded(
+                child: Text(
+                  trend,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: 11,
+                      color: Color(0xFF10B981),
+                      fontWeight: FontWeight.w600),
+                ),
               ),
             ],
           ),
@@ -2222,7 +2216,7 @@ class _HRTrainingScreenState extends State<HRTrainingScreen> {
               ),
               CommonGridColumn<dynamic>(
                 label: 'Actions',
-                width: 96,
+                width: 112,
                 cellBuilder: (p) {
                   final id = p['id'].toString();
                   final title = p['title'] ?? 'Course';

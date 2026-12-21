@@ -156,12 +156,7 @@ class _TrainingDetailDrawerState extends State<TrainingDetailDrawer>
         widget.onProgramUpdated();
         _fetchDetails();
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Training program status updated to $newStatus!'),
-              backgroundColor: const Color(0xFF10B981),
-            ),
-          );
+          showPlatformToast(context, 'Training program status updated to $newStatus!');
         }
       }
     } catch (e) {
@@ -197,11 +192,7 @@ class _TrainingDetailDrawerState extends State<TrainingDetailDrawer>
         _fetchDetails();
         widget.onProgramUpdated();
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-                content: Text('Certificate issued successfully!'),
-                backgroundColor: Color(0xFF10B981)),
-          );
+          showPlatformToast(context, 'Certificate issued successfully!');
         }
       }
     } catch (e) {

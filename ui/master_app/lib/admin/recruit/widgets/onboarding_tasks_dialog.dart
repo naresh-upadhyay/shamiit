@@ -2,6 +2,7 @@ import 'package:shamiit_core/widgets/dropdowns/dropdowns.dart';
 import 'package:shamiit_core/widgets/pagination/app_pagination_bar.dart';
 import 'package:shamiit_core/theme/responsive_dialog_padding.dart';
 import 'package:flutter/material.dart';
+import 'package:shamiit_core/widgets/platform_widgets.dart';
 import 'package:shamiit_core/services/api_service.dart';
 import 'package:shamiit_core/utils/date_formatter.dart';
 
@@ -102,9 +103,7 @@ class _OnboardingTasksDialogState extends State<OnboardingTasksDialog> {
       }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed to update task: $e'), backgroundColor: const Color(0xFFEF4444)),
-      );
+      showPlatformToast(context, 'Failed to update task: $e', isError: true);
     }
   }
 

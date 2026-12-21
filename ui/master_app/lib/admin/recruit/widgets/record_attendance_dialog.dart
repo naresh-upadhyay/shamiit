@@ -95,12 +95,7 @@ class _RecordAttendanceDialogState extends State<RecordAttendanceDialog> {
         widget.onAttendanceSaved();
         if (mounted) {
           Navigator.pop(context);
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Attendance records updated successfully!'),
-              backgroundColor: Color(0xFF10B981),
-            ),
-          );
+          showPlatformToast(context, 'Attendance records updated successfully!');
         }
       }
     } catch (e) {

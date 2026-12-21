@@ -22,12 +22,7 @@ class _TrainingReportsDialogState extends State<TrainingReportsDialog> {
       final res = await _api.getString('/training/reports/$type');
       if (mounted) {
         downloadFile(res, 'training_${type}_report_${DateTime.now().millisecondsSinceEpoch}.csv');
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Successfully downloaded $type report (${res.length} bytes).'),
-            backgroundColor: const Color(0xFF10B981),
-          ),
-        );
+        showPlatformToast(context, 'Successfully downloaded $type report (${res.length} bytes).');
       }
     } catch (e) {
       if (mounted) {

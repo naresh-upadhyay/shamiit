@@ -111,13 +111,7 @@ class _TemplateDetailDrawerState extends State<TemplateDetailDrawer>
         await _fetchTemplate();
         widget.onTemplateUpdated();
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content:
-                  Text('Successfully upgraded to standard $type template!'),
-              backgroundColor: const Color(0xFF10B981),
-            ),
-          );
+          showPlatformToast(context, 'Successfully upgraded to standard $type template!');
         }
       }
     } catch (e) {
@@ -131,20 +125,7 @@ class _TemplateDetailDrawerState extends State<TemplateDetailDrawer>
 
   void _copyToClipboard(String text, String successMsg) {
     Clipboard.setData(ClipboardData(text: text));
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Row(
-          children: [
-            const Icon(Icons.check_circle_rounded,
-                color: Colors.white, size: 18),
-            const SizedBox(width: 10),
-            Text(successMsg),
-          ],
-        ),
-        backgroundColor: const Color(0xFF10B981),
-        duration: const Duration(seconds: 2),
-      ),
-    );
+    showPlatformToast(context, successMsg);
   }
 
   Color _getTypeColor(String type) {

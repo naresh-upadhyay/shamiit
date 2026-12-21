@@ -56,13 +56,7 @@ class _OfferLetterPreviewDialogState extends State<OfferLetterPreviewDialog> {
         downloadBytes(res.bodyBytes, fileName, mimeType: 'application/pdf');
 
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content:
-                  Text('Offer letter PDF ($fileName) downloaded successfully!'),
-              backgroundColor: const Color(0xFF10B981),
-            ),
-          );
+          showPlatformToast(context, 'Offer letter PDF ($fileName) downloaded successfully!');
         }
       } else {
         throw Exception(
@@ -70,11 +64,7 @@ class _OfferLetterPreviewDialogState extends State<OfferLetterPreviewDialog> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text('Failed to download PDF: $e'),
-              backgroundColor: const Color(0xFFEF4444)),
-        );
+        showPlatformToast(context, 'Failed to download PDF: $e', isError: true);
       }
     } finally {
       if (mounted) setState(() => _isDownloadingPdf = false);
@@ -88,22 +78,12 @@ class _OfferLetterPreviewDialogState extends State<OfferLetterPreviewDialog> {
           .post('/recruitment/offers/${widget.offer['id']}/send', {});
       if (mounted) {
         Navigator.of(context).pop();
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-                'Formal job offer letter successfully sent to ${widget.candidateEmail}!'),
-            backgroundColor: const Color(0xFF10B981),
-          ),
-        );
+        showPlatformToast(context, 'Formal job offer letter successfully sent to ${widget.candidateEmail}!');
         widget.onOfferUpdated();
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text('Error: $e'),
-              backgroundColor: const Color(0xFFEF4444)),
-        );
+        showPlatformToast(context, 'Error: $e', isError: true);
       }
     } finally {
       if (mounted) setState(() => _isLoading = false);
@@ -117,22 +97,12 @@ class _OfferLetterPreviewDialogState extends State<OfferLetterPreviewDialog> {
           .post('/recruitment/offers/${widget.offer['id']}/accept', {});
       if (mounted) {
         Navigator.of(context).pop();
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-                'Offer marked as Accepted! Candidate is ready to be Hired.'),
-            backgroundColor: Color(0xFF10B981),
-          ),
-        );
+        showPlatformToast(context, 'Offer marked as Accepted! Candidate is ready to be Hired.');
         widget.onOfferUpdated();
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text('Error: $e'),
-              backgroundColor: const Color(0xFFEF4444)),
-        );
+        showPlatformToast(context, 'Error: $e', isError: true);
       }
     } finally {
       if (mounted) setState(() => _isLoading = false);
@@ -190,21 +160,12 @@ class _OfferLetterPreviewDialogState extends State<OfferLetterPreviewDialog> {
         });
         if (mounted) {
           Navigator.of(context).pop();
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Offer has been marked as Declined/Rejected.'),
-              backgroundColor: Color(0xFF64748B),
-            ),
-          );
+          showPlatformToast(context, 'Offer has been marked as Declined/Rejected.');
           widget.onOfferUpdated();
         }
       } catch (e) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-                content: Text('Error: $e'),
-                backgroundColor: const Color(0xFFEF4444)),
-          );
+          showPlatformToast(context, 'Error: $e', isError: true);
         }
       } finally {
         if (mounted) setState(() => _isLoading = false);
@@ -251,12 +212,7 @@ class _OfferLetterPreviewDialogState extends State<OfferLetterPreviewDialog> {
     buffer.writeln('SHAMIIT Human Resources Directorate');
 
     Clipboard.setData(ClipboardData(text: buffer.toString()));
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: const Text('Offer letter text copied to clipboard!'),
-        backgroundColor: Theme.of(context).colorScheme.primary,
-      ),
-    );
+    showPlatformToast(context, 'Offer letter text copied to clipboard!');
   }
 
   @override

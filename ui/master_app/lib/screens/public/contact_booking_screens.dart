@@ -3,7 +3,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
-import 'package:shamiit_core/shamiit_core.dart';
+import 'package:shamiit_core/services/master_api_service.dart';
+import 'package:shamiit_core/widgets/platform_widgets.dart';
 
 import 'public_website_provider.dart';
 import 'widgets/shamiit_design_tokens.dart';
@@ -369,9 +370,14 @@ class _ContactScreenState extends ConsumerState<ContactScreen> {
                     const Icon(Icons.lock_outline_rounded,
                         size: 14, color: ShamiitPalette.inkMuted),
                     const SizedBox(width: 6),
-                    Text('Your information is secure and not shared with third parties.',
+                    Flexible(
+                      child: Text(
+                        'Your information is secure and not shared with third parties.',
+                        overflow: TextOverflow.ellipsis,
                         style: ShamiitPalette.sans(
-                            fontSize: 12, color: ShamiitPalette.inkMuted)),
+                            fontSize: 12, color: ShamiitPalette.inkMuted),
+                      ),
+                    ),
                   ],
                 ),
               ],
@@ -514,18 +520,20 @@ class _ContactScreenState extends ConsumerState<ContactScreen> {
                         color: ShamiitPalette.violet),
                   ),
                   const SizedBox(width: 12),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Prefer a Meeting?',
-                          style: ShamiitPalette.sans(
-                              fontSize: 15.5,
-                              fontWeight: FontWeight.w800,
-                              color: ShamiitPalette.ink)),
-                      Text('Pick a live available slot with our engineering team.',
-                          style: ShamiitPalette.sans(
-                              fontSize: 12.5, color: ShamiitPalette.inkMuted)),
-                    ],
+                  Flexible(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Prefer a Meeting?',
+                            style: ShamiitPalette.sans(
+                                fontSize: 15.5,
+                                fontWeight: FontWeight.w800,
+                                color: ShamiitPalette.ink)),
+                        Text('Pick a live available slot with our engineering team.',
+                            style: ShamiitPalette.sans(
+                                fontSize: 12.5, color: ShamiitPalette.inkMuted)),
+                      ],
+                    ),
                   ),
                 ],
               ),

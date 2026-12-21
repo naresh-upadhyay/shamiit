@@ -565,24 +565,7 @@ class _HRPoliciesScreenState extends State<HRPoliciesScreen> {
 
     if (action == 'download') {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Row(
-              children: [
-                const SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(
-                      strokeWidth: 2, color: Colors.white),
-                ),
-                const SizedBox(width: 12),
-                Text(
-                    'Packaging ${_selectedItemIds.length} item(s) into ZIP archive...'),
-              ],
-            ),
-            duration: const Duration(seconds: 4),
-          ),
-        );
+        showPlatformToast(context, 'Packaging ${_selectedItemIds.length} item(s) into ZIP archive...');
       }
 
       try {
@@ -597,13 +580,7 @@ class _HRPoliciesScreenState extends State<HRPoliciesScreen> {
               'hr_documents_${DateFormat('yyyyMMdd_HHmmss').format(DateTime.now())}.zip';
           downloadBytes(bytes, zipName, mimeType: 'application/zip');
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(
-                    'Successfully downloaded ${_selectedItemIds.length} item(s) as $zipName'),
-                backgroundColor: const Color(0xFF10B981),
-              ),
-            );
+            showPlatformToast(context, 'Successfully downloaded ${_selectedItemIds.length} item(s) as $zipName');
           }
         } else {
           throw Exception('Server returned empty file archive.');
@@ -700,13 +677,7 @@ class _HRPoliciesScreenState extends State<HRPoliciesScreen> {
           _fetchTableData();
           _fetchMetrics();
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(
-                    'Successfully moved ${res['affected_count']} item(s) to "${selectedCategory['name']}"'),
-                backgroundColor: const Color(0xFF10B981),
-              ),
-            );
+            showPlatformToast(context, 'Successfully moved ${res['affected_count']} item(s) to "${selectedCategory['name']}"');
           }
         }
       } catch (e) {
@@ -762,14 +733,7 @@ class _HRPoliciesScreenState extends State<HRPoliciesScreen> {
         _fetchTableData();
         _fetchMetrics();
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                  'Successfully ${action}d ${res['affected_count']} item(s)'),
-              backgroundColor:
-                  isDelete ? const Color(0xFFEF4444) : const Color(0xFF10B981),
-            ),
-          );
+          showPlatformToast(context, 'Successfully ${action}d ${res['affected_count']} item(s)', isError: true);
         }
       }
     } catch (e) {

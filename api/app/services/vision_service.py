@@ -1,6 +1,6 @@
 import os
-import requests
 import json
+import httpx
 from typing import Optional
 from app.agents.router import (
     get_gemini_key,
@@ -61,45 +61,45 @@ async def analyze_image(image_b64: str, question: str = "Describe this image", u
             "nvidia/nemotron-3.5-super-vl:free",
             "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"
         ]
-        for v_model in vision_models:
-            try:
-                headers = {
-                    "Authorization": f"Bearer {openrouter_key}",
-                    "Content-Type": "application/json",
-                    "HTTP-Referer": "https://shamiit.com",
-                    "X-Title": "SHAMIIT Vision"
-                }
-                payload = {
-                    "model": v_model,
-                    "messages": [
-                        {
-                            "role": "user",
-                            "content": [
-                                {"type": "text", "text": clean_question},
-                                {"type": "image_url", "image_url": {"url": image_url}}
-                            ]
-                        }
-                    ],
-                    "temperature": 0.3,
-                    "max_tokens": 2048
-                }
-                resp = requests.post(
-                    "https://openrouter.ai/api/v1/chat/completions",
-                    headers=headers,
-                    json=payload,
-                    timeout=30
-                )
-                if resp.status_code == 200:
-                    data = resp.json()
-                    choices = data.get("choices", [])
-                    if choices:
-                        content = choices[0].get("message", {}).get("content", "")
-                        if content:
-                            return content
-                else:
-                    print(f"[Vision Fallback] OpenRouter ({v_model}) HTTP {resp.status_code}: {resp.text}")
-            except Exception as e:
-                print(f"[Vision Fallback] OpenRouter ({v_model}) exception: {e}")
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            for v_model in vision_models:
+                try:
+                    headers = {
+                        "Authorization": f"Bearer {openrouter_key}",
+                        "Content-Type": "application/json",
+                        "HTTP-Referer": "https://shamiit.com",
+                        "X-Title": "SHAMIIT Vision"
+                    }
+                    payload = {
+                        "model": v_model,
+                        "messages": [
+                            {
+                                "role": "user",
+                                "content": [
+                                    {"type": "text", "text": clean_question},
+                                    {"type": "image_url", "image_url": {"url": image_url}}
+                                ]
+                            }
+                        ],
+                        "temperature": 0.3,
+                        "max_tokens": 2048
+                    }
+                    resp = await client.post(
+                        "https://openrouter.ai/api/v1/chat/completions",
+                        headers=headers,
+                        json=payload,
+                    )
+                    if resp.status_code == 200:
+                        data = resp.json()
+                        choices = data.get("choices", [])
+                        if choices:
+                            content = choices[0].get("message", {}).get("content", "")
+                            if content:
+                                return content
+                    else:
+                        print(f"[Vision Fallback] OpenRouter ({v_model}) HTTP {resp.status_code}: {resp.text}")
+                except Exception as e:
+                    print(f"[Vision Fallback] OpenRouter ({v_model}) exception: {e}")
 
     # -------------------------------------------------------------------------
     # Provider 3: Cloudflare Workers AI Vision
@@ -126,7 +126,8 @@ async def analyze_image(image_b64: str, question: str = "Describe this image", u
                 ],
                 "max_tokens": 2048
             }
-            resp = requests.post(cf_url, headers=headers, json=payload, timeout=30)
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                resp = await client.post(cf_url, headers=headers, json=payload)
             if resp.status_code == 200:
                 data = resp.json()
                 choices = data.get("choices", [])

@@ -2,6 +2,7 @@ import 'package:shamiit_core/widgets/dropdowns/dropdowns.dart';
 import 'package:shamiit_core/widgets/pagination/app_pagination_bar.dart';
 import 'package:shamiit_core/theme/responsive_dialog_padding.dart';
 import 'package:flutter/material.dart';
+import 'package:shamiit_core/widgets/platform_widgets.dart';
 import 'package:shamiit_core/services/api_service.dart';
 import 'package:master_shamiit_com/admin/services/hr_lookup_helper.dart';
 import 'candidate_detail_drawer.dart';
@@ -247,23 +248,13 @@ class _StageDetailsDialogState extends State<StageDetailsDialog> {
       );
       if (res['success'] == true) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Candidate successfully moved to $targetStage'),
-            backgroundColor: const Color(0xFF10B981),
-          ),
-        );
+        showPlatformToast(context, 'Candidate successfully moved to $targetStage');
         _fetchStageData(page: _pagination['page'] ?? 1);
         widget.onDataChanged();
       }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(e.toString().replaceAll('ApiException: ', '')),
-          backgroundColor: const Color(0xFFEF4444),
-        ),
-      );
+      showPlatformToast(context, e.toString().replaceAll('ApiException: ', ''), isError: true);
     }
   }
 
@@ -338,21 +329,13 @@ class _StageDetailsDialogState extends State<StageDetailsDialog> {
         );
         if (res['success'] == true) {
           if (!mounted) return;
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-                content: Text('Candidate application marked as Rejected'),
-                backgroundColor: Color(0xFFEF4444)),
-          );
+          showPlatformToast(context, 'Candidate application marked as Rejected', isError: true);
           _fetchStageData(page: _pagination['page'] ?? 1);
           widget.onDataChanged();
         }
       } catch (e) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text(e.toString().replaceAll('ApiException: ', '')),
-              backgroundColor: const Color(0xFFEF4444)),
-        );
+        showPlatformToast(context, e.toString().replaceAll('ApiException: ', ''), isError: true);
       }
     }
   }
@@ -370,21 +353,13 @@ class _StageDetailsDialogState extends State<StageDetailsDialog> {
       );
       if (res['success'] == true) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text(res['message'] ?? 'Bulk action executed'),
-              backgroundColor: const Color(0xFF10B981)),
-        );
+        showPlatformToast(context, res['message'] ?? 'Bulk action executed');
         _fetchStageData(page: _pagination['page'] ?? 1);
         widget.onDataChanged();
       }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-            content: Text(e.toString().replaceAll('ApiException: ', '')),
-            backgroundColor: const Color(0xFFEF4444)),
-      );
+      showPlatformToast(context, e.toString().replaceAll('ApiException: ', ''), isError: true);
     }
   }
 

@@ -150,30 +150,14 @@ class _OnboardingStageTransitionDialogState
         if (!mounted) return;
         Navigator.of(context).pop(true);
         widget.onStageChanged();
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Stage successfully updated to "$_selectedStage"!'),
-            backgroundColor: const Color(0xFF10B981),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
+        showPlatformToast(context, 'Stage successfully updated to "$_selectedStage"!');
       } else {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(res['detail'] ?? 'Failed to update stage.'),
-            backgroundColor: const Color(0xFFEF4444),
-          ),
-        );
+        showPlatformToast(context, res['detail'] ?? 'Failed to update stage.', isError: true);
       }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(e.toString().replaceAll('ApiException: ', '')),
-          backgroundColor: const Color(0xFFEF4444),
-        ),
-      );
+      showPlatformToast(context, e.toString().replaceAll('ApiException: ', ''), isError: true);
     } finally {
       if (mounted) {
         setState(() => _isSubmitting = false);

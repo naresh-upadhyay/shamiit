@@ -145,14 +145,9 @@ class _PaymentConfigurationCenterWidgetState
     });
 
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(ok
+      showPlatformToast(context, ok
               ? 'General Payment Settings saved successfully!'
-              : 'Failed to save settings'),
-          backgroundColor: ok ? const Color(0xFF16A34A) : Colors.red,
-        ),
-      );
+              : 'Failed to save settings', isError: true);
     }
   }
 
@@ -168,14 +163,9 @@ class _PaymentConfigurationCenterWidgetState
     });
 
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(ok
+      showPlatformToast(context, ok
               ? 'QR Expiry & Unique-Paise Engine settings saved!'
-              : 'Failed to save settings'),
-          backgroundColor: ok ? const Color(0xFF16A34A) : Colors.red,
-        ),
-      );
+              : 'Failed to save settings', isError: true);
     }
   }
 
@@ -641,10 +631,7 @@ class _PaymentConfigurationCenterWidgetState
                     InkWell(
                       onTap: () {
                         Clipboard.setData(ClipboardData(text: vpa));
-                        ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                                content: Text('VPA copied!'),
-                                duration: Duration(seconds: 1)));
+                        showPlatformToast(context, 'VPA copied!');
                       },
                       child: const Icon(Icons.copy_rounded,
                           size: 14, color: Color(0xFF2563EB)),
@@ -696,16 +683,7 @@ class _PaymentConfigurationCenterWidgetState
                           final res = await PaymentManagementApiService.instance
                               .testDeviceActive(did);
                           if (mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content:
-                                    Text(res['message'] ?? 'Device checked'),
-                                backgroundColor: res['is_active'] == true
-                                    ? const Color(0xFF16A34A)
-                                    : Colors.orange,
-                                duration: const Duration(seconds: 4),
-                              ),
-                            );
+                            showPlatformToast(context, res['message'] ?? 'Device checked');
                           }
                         },
                         child: Container(
@@ -1352,14 +1330,7 @@ class _PaymentConfigurationCenterWidgetState
                 if (ctx.mounted) Navigator.of(ctx).pop();
                 if (!mounted) return;
                 if (ok) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content:
-                          Text('UPI account details updated successfully!'),
-                      backgroundColor: Color(0xFF16A34A),
-                      duration: Duration(seconds: 3),
-                    ),
-                  );
+                  showPlatformToast(context, 'UPI account details updated successfully!');
                 }
                 _loadConfig();
               },
@@ -1886,14 +1857,7 @@ class _PaymentConfigurationCenterWidgetState
                 if (ctx.mounted) Navigator.of(ctx).pop();
                 if (!mounted) return;
                 if (ok) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content:
-                          Text('Bank account details updated successfully!'),
-                      backgroundColor: Color(0xFF0D9488),
-                      duration: Duration(seconds: 3),
-                    ),
-                  );
+                  showPlatformToast(context, 'Bank account details updated successfully!');
                 }
                 _loadConfig();
               },
@@ -2074,16 +2038,8 @@ class _PaymentConfigurationCenterWidgetState
                                   .instance
                                   .testDeviceActive(devId);
                               if (mounted) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Text(res['message'] ??
-                                        'Device status checked'),
-                                    backgroundColor: res['is_active'] == true
-                                        ? const Color(0xFF16A34A)
-                                        : Colors.orange,
-                                    duration: const Duration(seconds: 4),
-                                  ),
-                                );
+                                showPlatformToast(context, res['message'] ??
+                                        'Device status checked');
                               }
                             },
                           ),
@@ -2104,15 +2060,8 @@ class _PaymentConfigurationCenterWidgetState
                                   .instance
                                   .testBridgeConnection();
                               if (mounted) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Text(ping['message'] ??
-                                        'Ping response received'),
-                                    backgroundColor: ping['connected'] == true
-                                        ? const Color(0xFF16A34A)
-                                        : Colors.orange,
-                                  ),
-                                );
+                                showPlatformToast(context, ping['message'] ??
+                                        'Ping response received');
                               }
                             },
                           ),

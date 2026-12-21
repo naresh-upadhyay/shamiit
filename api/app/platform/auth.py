@@ -393,21 +393,40 @@ async def platform_me(platform_user: Dict[str, Any] = Depends(get_platform_user)
 
 
 @router.post("/logout")
-async def platform_logout(request: Request, platform_user: Dict[str, Any] = Depends(get_platform_user)):
-    jti = platform_user.get("token_jti")
-    if jti:
+async def platform_logout(request: Request):
+    """Idempotent logout: revokes active session if Bearer token decodes, even if expired or disabled."""
+    auth_header = (request.headers.get("authorization") or "").strip()
+    platform_user: Optional[Dict[str, Any]] = None
+    jti: Optional[str] = None
+    sub: Optional[str] = None
+    if auth_header.lower().startswith("bearer "):
+        tok = auth_header[7:].strip()
+        try:
+            payload = decode_jwt_payload(tok, verify_exp=False)
+            jti = payload.get("jti")
+            sub = payload.get("sub")
+        except Exception:
+            pass
+        try:
+            platform_user = await get_platform_user(request)
+        except HTTPException:
+            platform_user = None
+    if jti and sub:
         from app.services.db_pool import exec_sql
 
-        rows = await exec_sql(
-            "SELECT id FROM public.platform_admin_sessions WHERE token_jti = %s AND platform_user_id = %s::UUID LIMIT 1",
-            (jti, platform_user["id"]),
-        )
-        if rows:
-            await call_sp(
-                "fn_platform_revoke_session",
-                "%s::UUID, %s::UUID, %s",
-                (str(rows[0]["id"]), platform_user["id"], "User logged out"),
+        try:
+            rows = await exec_sql(
+                "SELECT id FROM public.platform_admin_sessions WHERE token_jti = %s AND platform_user_id = %s::UUID LIMIT 1",
+                (jti, sub),
             )
+            if rows:
+                await call_sp(
+                    "fn_platform_revoke_session",
+                    "%s::UUID, %s::UUID, %s",
+                    (str(rows[0]["id"]), sub, "User logged out"),
+                )
+        except Exception:
+            pass
         try:
             await exec_sql(
                 "UPDATE public.master_sessions SET is_revoked = TRUE WHERE id = %s::uuid;",
@@ -416,7 +435,8 @@ async def platform_logout(request: Request, platform_user: Dict[str, Any] = Depe
             )
         except Exception:
             pass
-    await record_platform_audit(platform_user, "PLATFORM_LOGOUT", "platform_auth", platform_user["id"], request=request)
+    if platform_user:
+        await record_platform_audit(platform_user, "PLATFORM_LOGOUT", "platform_auth", platform_user["id"], request=request)
     return {"success": True, "message": "Logged out successfully"}
 
 

@@ -225,19 +225,7 @@ class _TemplateEditorDialogState extends State<TemplateEditorDialog>
       }
     });
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Row(
-          children: [
-            const Icon(Icons.auto_awesome, color: Colors.white, size: 18),
-            const SizedBox(width: 8),
-            Text('Loaded standard $_templateType enterprise template!'),
-          ],
-        ),
-        backgroundColor: const Color(0xFF10B981),
-        duration: const Duration(seconds: 2),
-      ),
-    );
+    showPlatformToast(context, 'Loaded standard $_templateType enterprise template!');
   }
 
   void _onTypeChanged(String? newType) {
@@ -328,11 +316,7 @@ class _TemplateEditorDialogState extends State<TemplateEditorDialog>
           widget.onTemplatesChanged();
           await _fetchTemplates();
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                  content: Text('New template created successfully!'),
-                  backgroundColor: Color(0xFF10B981)),
-            );
+            showPlatformToast(context, 'New template created successfully!');
           }
         } else {
           throw Exception(res['message'] ?? 'Failed to create template');
@@ -345,11 +329,7 @@ class _TemplateEditorDialogState extends State<TemplateEditorDialog>
           widget.onTemplatesChanged();
           await _fetchTemplates();
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                  content: Text('Template updated successfully!'),
-                  backgroundColor: Color(0xFF10B981)),
-            );
+            showPlatformToast(context, 'Template updated successfully!');
           }
         } else {
           throw Exception(res['message'] ?? 'Failed to update template');
@@ -401,11 +381,7 @@ class _TemplateEditorDialogState extends State<TemplateEditorDialog>
         _selectedTemplate = null;
         await _fetchTemplates();
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-                content: Text('Template deactivated successfully.'),
-                backgroundColor: Color(0xFF10B981)),
-          );
+          showPlatformToast(context, 'Template deactivated successfully.');
         }
       }
     } catch (e) {

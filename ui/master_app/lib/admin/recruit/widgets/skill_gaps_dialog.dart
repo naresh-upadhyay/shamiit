@@ -157,12 +157,7 @@ class _SkillGapsDialogState extends State<SkillGapsDialog> {
           _fetchSkillGaps();
           widget.onGapsChanged?.call();
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text('Training program created for "$topic"! Skill gap updated.'),
-                backgroundColor: const Color(0xFF10B981),
-              ),
-            );
+            showPlatformToast(context, 'Training program created for "$topic"! Skill gap updated.');
           }
         },
       ),

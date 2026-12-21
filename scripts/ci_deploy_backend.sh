@@ -81,7 +81,8 @@ run_ssh_retry() {
 run_ssh_retry "Preparing VPS directory & pre-deploy rollback snapshot" \
   ssh $SSH_OPTS "root@$TARGET_HOST" '
     set -e
-    mkdir -p /root/shamiit-master/.prev_cfg /root/shamiit-master/volumes/web /root/shamiit-master/volumes/uploads /root/shamiit-master/volumes/assets/nginx_domains /root/shamiit-master/volumes/snippets /root/shamiit-master/volumes/functions
+    mkdir -p /root/shamiit-master/.prev_cfg /root/shamiit-master/volumes/web /root/shamiit-master/volumes/uploads /root/shamiit-master/volumes/assets/nginx_domains /root/shamiit-master/volumes/assets/backups /root/shamiit-master/volumes/assets/campus_images /root/shamiit-master/volumes/snippets /root/shamiit-master/volumes/functions
+    chown -R 1001:1001 /root/shamiit-master/volumes/uploads /root/shamiit-master/volumes/assets || true
     if [ -f /root/shamiit-master/docker-compose.yml ]; then
       cp /root/shamiit-master/docker-compose.yml /root/shamiit-master/.prev_cfg/docker-compose.yml
     fi

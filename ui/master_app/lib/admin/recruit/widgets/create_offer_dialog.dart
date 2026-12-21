@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'package:shamiit_core/widgets/dropdowns/dropdowns.dart';
 import 'package:flutter/material.dart';
+import 'package:shamiit_core/widgets/platform_widgets.dart';
 import 'package:intl/intl.dart';
 import 'package:shamiit_core/services/api_service.dart';
 import 'package:shamiit_core/theme/responsive_dialog_padding.dart';
@@ -131,26 +132,14 @@ class _CreateOfferDialogState extends State<CreateOfferDialog> {
 
       if (mounted) {
         Navigator.of(context).pop();
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              _sendImmediately
+        showPlatformToast(context, _sendImmediately
                   ? 'Job offer generated and formal offer email dispatched to ${widget.candidateName}!'
-                  : 'Job offer drafted successfully for ${widget.candidateName}!',
-            ),
-            backgroundColor: const Color(0xFF10B981),
-          ),
-        );
+                  : 'Job offer drafted successfully for ${widget.candidateName}!');
         widget.onOfferCreated();
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Error creating offer: $e'),
-            backgroundColor: const Color(0xFFEF4444),
-          ),
-        );
+        showPlatformToast(context, 'Error creating offer: $e', isError: true);
       }
     } finally {
       if (mounted) {

@@ -125,19 +125,11 @@ class _OnboardingDetailDrawerState extends State<OnboardingDetailDrawer>
         _fetchDetails();
         widget.onActionCompleted();
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text('Document "$docName" verified successfully!'),
-              backgroundColor: const Color(0xFF10B981)),
-        );
+        showPlatformToast(context, 'Document "$docName" verified successfully!');
       }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-            content: Text(e.toString().replaceAll('ApiException: ', '')),
-            backgroundColor: const Color(0xFFEF4444)),
-      );
+      showPlatformToast(context, e.toString().replaceAll('ApiException: ', ''), isError: true);
     }
   }
 
@@ -187,19 +179,11 @@ class _OnboardingDetailDrawerState extends State<OnboardingDetailDrawer>
         _fetchDetails();
         widget.onActionCompleted();
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text('Document "$docName" marked as rejected.'),
-              backgroundColor: const Color(0xFFEF4444)),
-        );
+        showPlatformToast(context, 'Document "$docName" marked as rejected.', isError: true);
       }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-            content: Text(e.toString().replaceAll('ApiException: ', '')),
-            backgroundColor: const Color(0xFFEF4444)),
-      );
+      showPlatformToast(context, e.toString().replaceAll('ApiException: ', ''), isError: true);
     }
   }
 
@@ -215,11 +199,7 @@ class _OnboardingDetailDrawerState extends State<OnboardingDetailDrawer>
       }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-            content: Text(e.toString().replaceAll('ApiException: ', '')),
-            backgroundColor: const Color(0xFFEF4444)),
-      );
+      showPlatformToast(context, e.toString().replaceAll('ApiException: ', ''), isError: true);
     }
   }
 
@@ -311,19 +291,11 @@ class _OnboardingDetailDrawerState extends State<OnboardingDetailDrawer>
         _fetchDetails();
         widget.onActionCompleted();
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-              content: Text('Joining date rescheduled successfully.'),
-              backgroundColor: Color(0xFF10B981)),
-        );
+        showPlatformToast(context, 'Joining date rescheduled successfully.');
       }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-            content: Text(e.toString().replaceAll('ApiException: ', '')),
-            backgroundColor: const Color(0xFFEF4444)),
-      );
+      showPlatformToast(context, e.toString().replaceAll('ApiException: ', ''), isError: true);
     }
   }
 
@@ -427,24 +399,11 @@ class _OnboardingDetailDrawerState extends State<OnboardingDetailDrawer>
         'send_email': true,
       });
       if (!mounted) return;
-      final emailSent = res['data']?['email_sent'] == true;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(res['message'] ?? 'Reminder sent successfully!'),
-          backgroundColor:
-              emailSent ? const Color(0xFF10B981) : const Color(0xFFF59E0B),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
+      showPlatformToast(context, res['message'] ?? 'Reminder sent successfully!');
       _fetchDetails();
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(e.toString().replaceAll('ApiException: ', '')),
-          backgroundColor: const Color(0xFFEF4444),
-        ),
-      );
+      showPlatformToast(context, e.toString().replaceAll('ApiException: ', ''), isError: true);
     }
   }
 
@@ -484,19 +443,11 @@ class _OnboardingDetailDrawerState extends State<OnboardingDetailDrawer>
         _fetchDetails();
         widget.onActionCompleted();
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-              content: Text('Candidate marked as Joined!'),
-              backgroundColor: Color(0xFF10B981)),
-        );
+        showPlatformToast(context, 'Candidate marked as Joined!');
       }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-            content: Text(e.toString().replaceAll('ApiException: ', '')),
-            backgroundColor: const Color(0xFFEF4444)),
-      );
+      showPlatformToast(context, e.toString().replaceAll('ApiException: ', ''), isError: true);
     }
   }
 
@@ -596,19 +547,11 @@ class _OnboardingDetailDrawerState extends State<OnboardingDetailDrawer>
           _fetchDetails();
           widget.onActionCompleted();
           if (!mounted) return;
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-                content: Text(res['message'] ?? 'Onboarding completed!'),
-                backgroundColor: const Color(0xFF10B981)),
-          );
+          showPlatformToast(context, res['message'] ?? 'Onboarding completed!');
         }
       } catch (e) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text(e.toString().replaceAll('ApiException: ', '')),
-              backgroundColor: const Color(0xFFEF4444)),
-        );
+        showPlatformToast(context, e.toString().replaceAll('ApiException: ', ''), isError: true);
       }
       return;
     }
@@ -623,19 +566,11 @@ class _OnboardingDetailDrawerState extends State<OnboardingDetailDrawer>
         _fetchDetails();
         widget.onActionCompleted();
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text(res['message'] ?? 'Onboarding completed!'),
-              backgroundColor: const Color(0xFF10B981)),
-        );
+        showPlatformToast(context, res['message'] ?? 'Onboarding completed!');
       }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-            content: Text(e.toString().replaceAll('ApiException: ', '')),
-            backgroundColor: const Color(0xFFEF4444)),
-      );
+      showPlatformToast(context, e.toString().replaceAll('ApiException: ', ''), isError: true);
     }
   }
 

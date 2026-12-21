@@ -92,11 +92,7 @@ class _PolicyDetailDrawerState extends State<PolicyDetailDrawer>
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text('Error: ${e.toString()}'),
-              backgroundColor: Colors.red),
-        );
+        showPlatformToast(context, 'Error: ${e.toString()}', isError: true);
       }
     }
   }
