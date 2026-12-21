@@ -182,6 +182,7 @@ def master_env():
             ops_tok = ops_r.json()["data"]["token"]
 
             partner_row = exec_sql_sync("SELECT id::text AS id FROM public.master_partners LIMIT 1;", fetch=True)
+            inst_row = exec_sql_sync("SELECT id::text AS id FROM public.institutes ORDER BY (id = '00000000-0000-0000-0000-000000000001') DESC LIMIT 1;", fetch=True)
             plan_row = exec_sql_sync("SELECT id::text AS id FROM public.subscription_plans LIMIT 1;", fetch=True)
             role_row = exec_sql_sync("SELECT id::text AS id FROM public.platform_roles LIMIT 1;", fetch=True)
             cal_row = exec_sql_sync("SELECT id::text AS id FROM public.platform_calendars LIMIT 1;", fetch=True)
@@ -189,7 +190,7 @@ def master_env():
             ids = {
                 "default_uuid": str(uuid.uuid4()),
                 "partner_id": partner_row[0]["id"] if partner_row else str(uuid.uuid4()),
-                "institute_id": partner_row[0]["id"] if partner_row else str(uuid.uuid4()),
+                "institute_id": inst_row[0]["id"] if inst_row else "00000000-0000-0000-0000-000000000001",
                 "plan_id": plan_row[0]["id"] if plan_row else str(uuid.uuid4()),
                 "role_id": role_row[0]["id"] if role_row else str(uuid.uuid4()),
                 "calendar_id": cal_row[0]["id"] if cal_row else str(uuid.uuid4()),
