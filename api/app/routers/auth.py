@@ -3,12 +3,16 @@ Company Owner & Staff Authentication, TOTP MFA Verification, Session Management 
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
+import logging
 import os
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Optional
+
+logger = logging.getLogger(__name__)
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
@@ -696,7 +700,8 @@ async def resend_partner_invite(body: PartnerResendInviteRequest):
         from app.services.email_service import get_email_service
         activate_url = f"https://shamiit.com/activate-partner?token={raw_token}"
         email_sent = bool(
-            get_email_service().send_email(
+            await asyncio.to_thread(
+                get_email_service().send_email,
                 to_email=inv_email,
                 subject=f"Your Fresh SHAMIIT Partner Activation Token — {comp_name}",
                 html_content=(
@@ -707,7 +712,10 @@ async def resend_partner_invite(body: PartnerResendInviteRequest):
                 ),
             )
         )
-    except Exception:
+        if not email_sent:
+            logger.error("[resend_partner_invite] EmailService returned False for %s (partner=%s)", inv_email, pid)
+    except Exception as mail_exc:
+        logger.error("[resend_partner_invite] Failed to send activation email to %s: %s", inv_email, mail_exc, exc_info=True)
         email_sent = False
 
     return {

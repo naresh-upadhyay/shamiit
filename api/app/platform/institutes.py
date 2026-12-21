@@ -9,6 +9,7 @@ activate / reactivate, bulk status transitions, CSV export, and institute user o
 from __future__ import annotations
 
 from app.utils.csv_safety import SafeCsvDictWriter, SafeCsvWriter
+import asyncio
 import csv
 import hashlib
 import io
@@ -18,6 +19,8 @@ import os
 import secrets
 import urllib.parse
 from typing import Any, Dict, List, Optional
+
+logger = logging.getLogger(__name__)
 
 import httpx
 
@@ -391,6 +394,7 @@ async def list_platform_institutes(
     status: Optional[str] = Query(None),
     subscription_status: Optional[str] = Query(None),
     plan_code: Optional[str] = Query(None),
+    region: Optional[str] = Query(None),
     reg_from: Optional[str] = Query(None),
     reg_to: Optional[str] = Query(None),
     sort_by: str = Query("created_at"),
@@ -401,7 +405,7 @@ async def list_platform_institutes(
 ):
     data = await call_sp(
         "fn_platform_list_institutes",
-        "%s, %s, %s, %s, %s::TIMESTAMPTZ, %s::TIMESTAMPTZ, %s, %s, %s::INT, %s::INT, %s::UUID",
+        "%s, %s, %s, %s, %s::TIMESTAMPTZ, %s::TIMESTAMPTZ, %s, %s, %s::INT, %s::INT, %s::UUID, %s",
         (
             search,
             status,
@@ -414,6 +418,7 @@ async def list_platform_institutes(
             page,
             page_size,
             actor["id"],
+            region,
         ),
     )
     return {"success": True, "data": data or {"items": [], "total": 0, "page": page, "page_size": page_size}}
@@ -517,6 +522,7 @@ async def register_institute_and_invite(
     activate_url = f"https://shamiit.com/activate-partner?token={raw_token}"
 
     # Dispatch activation / onboarding email cleanly (never block if SMTP disabled locally)
+    email_sent = False
     try:
         email_svc = get_email_service()
         if initial_pw:
@@ -540,13 +546,19 @@ async def register_institute_and_invite(
                 f"<p>Complete activation here: <a href='{activate_url}'>{activate_url}</a></p>"
                 f"<p>Activation Token: <code>{raw_token}</code> (expires in 72 hours) to verify your invitation, set your password, and activate your account.</p>"
             )
-        email_svc.send_email(
-            to_email=body.admin_email.strip().lower(),
-            subject=f"Welcome to SHAMIIT Partner Portal — {body.name}",
-            html_content=email_html,
+        email_sent = bool(
+            await asyncio.to_thread(
+                email_svc.send_email,
+                to_email=body.admin_email.strip().lower(),
+                subject=f"Welcome to SHAMIIT Partner Portal — {body.name}",
+                html_content=email_html,
+            )
         )
-    except Exception:
-        pass
+        if not email_sent:
+            logger.error("[register_institute_and_invite] EmailService returned False for %s (partner=%s)", body.admin_email, institute_id)
+    except Exception as mail_exc:
+        logger.error("[register_institute_and_invite] Failed to dispatch invite email to %s: %s", body.admin_email, mail_exc, exc_info=True)
+        email_sent = False
 
     await record_platform_audit(
         actor,
@@ -600,6 +612,7 @@ async def register_institute_and_invite(
         "data": {
             **res,
             "activation_token": raw_token,
+            "email_dispatched": email_sent,
             "initial_password_configured": bool(initial_pw),
             "portal_login_url": portal_login_url,
             "domain_probe": domain_probe,
@@ -762,23 +775,30 @@ async def issue_or_resend_institute_admin_invite(
         pass
 
     activate_url = f"https://shamiit.com/activate-partner?token={raw_token}"
+    email_sent = False
     try:
         email_svc = get_email_service()
-        email_svc.send_email(
-            to_email=body.email.strip().lower(),
-            subject=f"Activate your SHAMIIT Admin Account — {res.get('institute_name')}",
-            html_content=(
-                f"<p>Hello {body.full_name},</p>"
-                f"<p>You have been invited as an administrator for <strong>{res.get('institute_name')}</strong>.</p>"
-                f"<p>Activate online: <a href='{activate_url}'>{activate_url}</a></p>"
-                f"<p>Use activation token <code>{raw_token}</code> within 72 hours.</p>"
-            ),
+        email_sent = bool(
+            await asyncio.to_thread(
+                email_svc.send_email,
+                to_email=body.email.strip().lower(),
+                subject=f"Activate your SHAMIIT Admin Account — {res.get('institute_name')}",
+                html_content=(
+                    f"<p>Hello {body.full_name},</p>"
+                    f"<p>You have been invited as an administrator for <strong>{res.get('institute_name')}</strong>.</p>"
+                    f"<p>Activate online: <a href='{activate_url}'>{activate_url}</a></p>"
+                    f"<p>Use activation token <code>{raw_token}</code> within 72 hours.</p>"
+                ),
+            )
         )
-    except Exception:
-        pass
+        if not email_sent:
+            logger.error("[issue_or_resend_institute_admin_invite] EmailService returned False for %s (partner=%s)", body.email, institute_id)
+    except Exception as mail_exc:
+        logger.error("[issue_or_resend_institute_admin_invite] Failed to dispatch invite email to %s: %s", body.email, mail_exc, exc_info=True)
+        email_sent = False
 
-    await record_platform_audit(actor, "INSTITUTE_ADMIN_INVITED", "institute_admin_invitations", str(res.get("invitation_id")), target_institute_id=institute_id, request=request)
-    return {"success": True, "data": {**res, "activation_token": raw_token}}
+    await record_platform_audit(actor, "INSTITUTE_ADMIN_INVITED", "institute_admin_invitations", str(res.get("invitation_id")), target_institute_id=institute_id, request=request, metadata={"email_dispatched": email_sent})
+    return {"success": True, "data": {**res, "activation_token": raw_token, "email_dispatched": email_sent}}
 
 
 @router.post("/institutes/{institute_id}/invitations/{invitation_id}/revoke")

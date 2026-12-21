@@ -4,15 +4,19 @@ SHAMIIT Master Control Plane — Partners Registry, Billing, Domains, Entitlemen
 from __future__ import annotations
 
 from app.utils.csv_safety import SafeCsvDictWriter, SafeCsvWriter
+import asyncio
 import csv
 import hashlib
 import io
 import json
+import logging
 import os
 import re
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
+
+logger = logging.getLogger(__name__)
 
 import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
@@ -403,6 +407,7 @@ async def create_partner(
     )
 
     invite_token = None
+    email_sent = False
     if body.send_invite:
         invite_token = secrets.token_urlsafe(24)
         await exec_sql(
@@ -419,6 +424,29 @@ async def create_partner(
             ),
             fetch=False,
         )
+        try:
+            from app.services.email_service import get_email_service
+            activate_url = f"https://shamiit.com/activate-partner?token={invite_token}"
+            portal_url = f"https://{domain_clean}/login" if domain_clean else "https://shamiit.com/login"
+            email_sent = bool(
+                await asyncio.to_thread(
+                    get_email_service().send_email,
+                    to_email=owner_email,
+                    subject=f"Welcome to SHAMIIT Partner Portal — {body.company_name}",
+                    html_content=(
+                        f"<p>Hello {body.owner_name.strip()},</p>"
+                        f"<p>Your partner organization <strong>{body.company_name}</strong> has been created on SHAMIIT Cloud.</p>"
+                        f"<p><strong>Activation Link:</strong> <a href='{activate_url}'>{activate_url}</a></p>"
+                        f"<p><strong>Portal URL:</strong> <a href='{portal_url}'>{portal_url}</a></p>"
+                        f"<p><strong>Activation Token:</strong> <code>{invite_token}</code> (expires in 7 days)</p>"
+                    ),
+                )
+            )
+            if not email_sent:
+                logger.error("[create_partner] EmailService returned False for %s (partner=%s)", owner_email, partner["id"])
+        except Exception as mail_exc:
+            logger.error("[create_partner] Failed to dispatch partner activation email to %s: %s", owner_email, mail_exc, exc_info=True)
+            email_sent = False
 
     await record_audit_log(
         actor_id=user["id"],
@@ -426,7 +454,7 @@ async def create_partner(
         action="partner_created",
         resource_type="partner",
         resource_id=partner["id"],
-        metadata={"company_name": body.company_name, "plan": body.plan_code},
+        metadata={"company_name": body.company_name, "plan": body.plan_code, "email_dispatched": email_sent},
     )
     return {
         "success": True,
@@ -434,6 +462,7 @@ async def create_partner(
             **partner,
             "api_key_once": raw_api_key,
             "invite_token_once": invite_token,
+            "email_dispatched": email_sent,
         },
     }
 
