@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import html as _html_mod
 import json
 import logging
 import os
@@ -95,10 +96,8 @@ class MasterVerifyLoginOtpRequest(BaseModel):
 
 
 def _client_ip(request: Request) -> str:
-    fwd = request.headers.get("x-forwarded-for")
-    if fwd:
-        return fwd.split(",")[0].strip()
-    return request.client.host if request.client else "127.0.0.1"
+    from app.middleware.ddos_shield import get_true_client_ip
+    return get_true_client_ip(request)
 
 
 async def _issue_session_response(user_row: dict, request: Request, supabase_session: Optional[dict] = None) -> dict:
@@ -705,8 +704,8 @@ async def resend_partner_invite(body: PartnerResendInviteRequest):
                 to_email=inv_email,
                 subject=f"Your Fresh SHAMIIT Partner Activation Token — {comp_name}",
                 html_content=(
-                    f"<p>Hello {inv_name},</p>"
-                    f"<p>Here is your new 72-hour activation token for <strong>{comp_name}</strong>:</p>"
+                    f"<p>Hello {_html_mod.escape(inv_name)},</p>"
+                    f"<p>Here is your new 72-hour activation token for <strong>{_html_mod.escape(comp_name)}</strong>:</p>"
                     f"<p><strong>Activation Link:</strong> <a href='{activate_url}'>{activate_url}</a></p>"
                     f"<p><strong>Activation Token:</strong> <code>{raw_token}</code></p>"
                 ),

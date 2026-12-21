@@ -37,11 +37,6 @@ def _b64u_int(val: int) -> str:
 
 
 def _issuer_url(request: Optional[Request] = None) -> str:
-    if request is not None:
-        proto = request.headers.get("x-forwarded-proto") or request.url.scheme or "https"
-        host = request.headers.get("x-forwarded-host") or request.headers.get("host") or ""
-        if host:
-            return f"{proto}://{host}".rstrip("/")
     return (os.environ.get("SITE_URL") or "https://shamiit.com").rstrip("/")
 
 

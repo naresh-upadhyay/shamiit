@@ -72,17 +72,26 @@ void registerDigitalVideoView(
         return div;
       }
 
-      // Check if embed (YouTube / Vimeo / IFrame embed)
-      if (streamUrl.contains('youtube.com/embed') || streamUrl.contains('player.vimeo.com')) {
+      // Check if embed (strictly validated HTTPS YouTube / Vimeo embed only)
+      final embedUri = Uri.tryParse(streamUrl);
+      final embedHost = (embedUri?.host ?? '').toLowerCase();
+      final isAllowedEmbed = embedUri != null &&
+          embedUri.scheme == 'https' &&
+          ((embedHost == 'www.youtube.com' || embedHost == 'youtube.com' || embedHost == 'www.youtube-nocookie.com') &&
+                  embedUri.path.startsWith('/embed/') ||
+              (embedHost == 'player.vimeo.com' && embedUri.path.startsWith('/video/')));
+      if (isAllowedEmbed) {
         return html.IFrameElement()
           ..id = 'video-element-$viewKey'
           ..width = '100%'
           ..height = '100%'
-          ..src = streamUrl
+          ..src = embedUri.toString()
           ..style.border = 'none'
           ..style.width = '100%'
           ..style.height = '100%'
           ..allow = 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen'
+          ..attributes['sandbox'] = 'allow-scripts allow-same-origin allow-presentation allow-popups'
+          ..attributes['referrerpolicy'] = 'strict-origin-when-cross-origin'
           ..attributes['allowfullscreen'] = 'true';
       }
 

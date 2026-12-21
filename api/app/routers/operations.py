@@ -127,7 +127,7 @@ async def list_tickets(status: Optional[str] = None, user: dict = Depends(requir
 
 @router.post("/tickets")
 async def create_ticket(body: TicketCreateRequest, user: dict = Depends(require_permission("master.tickets.manage"))):
-    tno = f"TKT-M-{1000 + secrets.randbelow(8999)}"
+    tno = f"TKT-M-{secrets.token_hex(3).upper()}"
     row = await exec_one(
         """
         INSERT INTO public.support_tickets (ticket_number, subject, description, category, priority, partner_id, requested_by_name, requested_by_email, assigned_to_id)
@@ -216,11 +216,16 @@ async def list_roles(user: dict = Depends(require_permission("master.roles.manag
 
 @router.put("/roles/{role_id}/permissions")
 async def set_role_permissions(role_id: str, body: RoleUpdatePermsRequest, user: dict = Depends(require_permission("master.roles.manage"))):
+    keys = [str(k).strip() for k in (body.permission_keys or []) if str(k).strip()]
     await exec_sql("DELETE FROM public.master_role_permissions WHERE role_id = %s::uuid;", (role_id,), fetch=False)
-    for k in body.permission_keys:
+    if keys:
         await exec_sql(
-            "INSERT INTO public.master_role_permissions (role_id, permission_key) VALUES (%s::uuid, %s) ON CONFLICT DO NOTHING;",
-            (role_id, k),
+            """
+            INSERT INTO public.master_role_permissions (role_id, permission_key)
+            SELECT %s::uuid, UNNEST(%s::text[])
+            ON CONFLICT DO NOTHING;
+            """,
+            (role_id, keys),
             fetch=False,
         )
     return {"success": True}
@@ -617,13 +622,16 @@ async def _fetch_public_chat_bundle(conversation_id: str) -> Dict[str, Any]:
 @router.get("/public/live-chat/{conversation_id}/messages")
 async def get_public_live_chat_messages(conversation_id: str, session_token: Optional[str] = Query(None)):
     bundle = await _fetch_public_chat_bundle(conversation_id)
-    if session_token and bundle["session_token"] and session_token.strip() != bundle["session_token"]:
-        raise HTTPException(status_code=403, detail="Invalid chat session token")
+    if not session_token or not bundle["session_token"] or not secrets.compare_digest(session_token.strip(), str(bundle["session_token"])):
+        raise HTTPException(status_code=403, detail="Valid chat session token is required")
     return {"success": True, "data": bundle}
 
 
 @router.post("/public/live-chat/{conversation_id}/handover")
-async def request_public_live_chat_handover(conversation_id: str):
+async def request_public_live_chat_handover(conversation_id: str, session_token: Optional[str] = Query(None)):
+    bundle_chk = await _fetch_public_chat_bundle(conversation_id)
+    if not session_token or not bundle_chk["session_token"] or not secrets.compare_digest(session_token.strip(), str(bundle_chk["session_token"])):
+        raise HTTPException(status_code=403, detail="Valid chat session token is required")
     conv = await exec_one(
         "SELECT id::text, institute_id::text, handover_status FROM public.live_chat_conversations WHERE id = %s::uuid LIMIT 1;",
         (conversation_id,),
@@ -687,11 +695,13 @@ async def public_live_chat(body: PublicLiveChatRequest):
         cid = conv["id"]
     else:
         existing = await exec_one(
-            "SELECT c.id::text, c.visitor_id::text, c.mode, c.handover_status FROM public.live_chat_conversations c WHERE c.id = %s::uuid LIMIT 1;",
+            "SELECT c.id::text, c.visitor_id::text, c.mode, c.handover_status, v.session_token FROM public.live_chat_conversations c JOIN public.live_chat_visitors v ON v.id = c.visitor_id WHERE c.id = %s::uuid LIMIT 1;",
             (cid,),
         )
         if not existing:
             raise HTTPException(status_code=404, detail="Conversation not found")
+        if not body.session_token or not existing.get("session_token") or not secrets.compare_digest(body.session_token.strip(), str(existing["session_token"])):
+            raise HTTPException(status_code=403, detail="Valid chat session token is required")
         if clean_name != "Website Visitor" or clean_email or clean_phone:
             await exec_sql(
                 """
@@ -828,17 +838,28 @@ async def master_ddos_status(user: dict = Depends(require_permission("master.con
 async def master_ddos_ban(body: DdosBanRequest, user: dict = Depends(require_permission("master.config.manage"))):
     from app.middleware.ddos_shield import ban_ip
     import ipaddress
+    clean_ip = body.ip.strip()
     try:
-        ipaddress.ip_address(body.ip.strip())
+        ipaddress.ip_address(clean_ip)
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid IP address")
     dur = max(60, min(int(body.duration_sec or 3600), 86400 * 30))
-    res = await ban_ip(body.ip.strip(), dur, body.reason[:180], manual=True)
+    res = await ban_ip(clean_ip, dur, body.reason[:180], manual=True)
+    if not res.get("banned"):
+        raise HTTPException(status_code=400, detail=f"Cannot ban IP: {res.get('reason')}")
+    await record_audit_log(actor_id=user["id"], actor_email=user["email"], action="ddos_ip_banned", resource_type="ddos_shield", resource_id=clean_ip, severity="warning")
     return {"success": True, "data": res}
 
 
 @router.post("/platform/security/ddos-unban")
 async def master_ddos_unban(body: DdosUnbanRequest, user: dict = Depends(require_permission("master.config.manage"))):
     from app.middleware.ddos_shield import unban_ip
-    ok = await unban_ip(body.ip.strip())
-    return {"success": True, "data": {"ip": body.ip.strip(), "unbanned": ok}}
+    import ipaddress
+    clean_ip = body.ip.strip()
+    try:
+        ipaddress.ip_network(clean_ip, strict=False)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid IP address or CIDR")
+    ok = await unban_ip(clean_ip)
+    await record_audit_log(actor_id=user["id"], actor_email=user["email"], action="ddos_ip_unbanned", resource_type="ddos_shield", resource_id=clean_ip)
+    return {"success": True, "data": {"ip": clean_ip, "unbanned": ok}}

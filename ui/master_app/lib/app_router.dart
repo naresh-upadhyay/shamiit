@@ -187,6 +187,23 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
       if (!isAuth && (path.startsWith('/platform') || path.startsWith('/meet'))) {
         return '/login';
       }
+      if (isAuth && path.startsWith('/platform/')) {
+        const rootOnlyPrefixes = [
+          '/platform/vault',
+          '/platform/infra',
+          '/platform/config',
+          '/platform/compliance',
+          '/platform/data-management',
+          '/platform/backups',
+          '/platform/apis',
+          '/platform/lookups',
+        ];
+        final isRoot = mAuth.isAuthenticated || pAuth.isPlatformOwner;
+        if (!isRoot &&
+            rootOnlyPrefixes.any((p) => path == p || path.startsWith('$p/'))) {
+          return '/platform/dashboard';
+        }
+      }
       return null;
     },
     routes: [

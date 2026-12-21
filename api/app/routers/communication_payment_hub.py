@@ -179,8 +179,8 @@ async def master_create_generic_intent(
         from app.core.ssrf import validate_external_url
         try:
             validate_external_url(body.callback_url.strip())
-        except Exception as ssrf_exc:
-            raise HTTPException(status_code=400, detail=f"Invalid callback_url: {ssrf_exc}")
+        except Exception:
+            raise HTTPException(status_code=400, detail="Invalid or disallowed callback_url")
     base_paise = int(round(body.amount_inr * 100))
     unique_paise = secrets.randbelow(98) + 1
     total_paise = base_paise + unique_paise

@@ -858,7 +858,7 @@ async def bind_partner_domain(
     if dup:
         raise HTTPException(status_code=409, detail="Domain is already bound")
 
-    edge_host = (os.getenv("PUBLIC_EDGE_HOST") or request.headers.get("x-forwarded-host") or request.url.hostname or "shamiit.com").split(":")[0].strip()
+    edge_host = (os.getenv("PUBLIC_EDGE_HOST") or "shamiit.com").split(":")[0].strip()
     edge_ip = (os.getenv("PUBLIC_EDGE_IP") or "").strip()
     if not edge_ip:
         try:

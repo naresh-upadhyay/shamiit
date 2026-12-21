@@ -115,6 +115,13 @@ class SmsGatewayForegroundService : Service() {
         return START_STICKY
     }
 
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        isRunning = false
+        pollJob?.cancel()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf(startId)
+    }
+
     override fun onDestroy() {
         isRunning = false
         pollJob?.cancel()

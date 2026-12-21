@@ -444,7 +444,7 @@ class ApiService {
     final prefs = await SharedPreferences.getInstance();
     return {
       'name': prefs.getString(AppConstants.prefsUserNameKey) ?? 'Gateway Admin',
-      'email': prefs.getString(AppConstants.prefsUserEmailKey) ?? 'admin@shamiit.com',
+      'email': prefs.getString(AppConstants.prefsUserEmailKey) ?? '',
       'role': prefs.getString(AppConstants.prefsUserRoleKey) ?? 'Enterprise Admin',
       'institution': prefs.getString(AppConstants.prefsInstitutionKey) ?? _institutionName,
       'photo_url': prefs.getString(AppConstants.prefsUserPhotoKey) ?? '',

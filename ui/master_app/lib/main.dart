@@ -130,7 +130,7 @@ class ShamiitMasterApp extends ConsumerWidget {
         isAuthenticated && userAppearance.hideHorizontalScrollbar;
 
     ApiService.isPlatformMode = true;
-    ApiService().onUnauthorized = () {
+    ApiService().onUnauthorized ??= () {
       Future.microtask(() {
         final pState = ref.read(platformAuthProvider);
         final mState = ref.read(masterAuthProvider);

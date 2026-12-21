@@ -792,6 +792,11 @@ async def revoke_device(request: Request, device_id: str = Query(...)):
         (device_id, institute_id),
         fetch=False,
     )
+    await exec_sql(
+        "UPDATE public.payment_bridge_device_credentials SET is_active = FALSE WHERE device_pk IN (SELECT id FROM public.payment_bridge_devices WHERE device_id = %s AND institute_id = %s::uuid)",
+        (device_id, institute_id),
+        fetch=False,
+    )
     return {"success": True, "message": f"Device {device_id} revoked"}
 
 

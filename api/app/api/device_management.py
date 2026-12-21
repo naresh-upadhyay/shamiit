@@ -2403,7 +2403,7 @@ async def run_schedule_now(
     schedule_id: str,
     req: Optional[ScheduleRunNowRequest] = None,
     institute_id: Optional[str] = Query(None),
-    current_user: Optional[Dict[str, Any]] = Depends(get_current_user_optional)
+    current_user: Dict[str, Any] = Depends(get_current_user)
 ):
     """Trigger immediate run of schedule with optional action override."""
     uname = current_user.get("full_name") or current_user.get("email") if current_user else "Admin"
@@ -5287,7 +5287,7 @@ async def delete_scene_preset(
 async def run_scene_preset_now(
     scene_id: str,
     institute_id: Optional[str] = Query(None),
-    current_user: Optional[Dict[str, Any]] = Depends(get_current_user_optional)
+    current_user: Dict[str, Any] = Depends(get_current_user)
 ):
     """
     Execute scene or preset immediately via Stored Procedure sp_trigger_device_scene_run:

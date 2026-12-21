@@ -12,7 +12,6 @@ class SecureCredentialStore(context: Context) {
 
     companion object {
         private const val ENCRYPTED_PREFS_NAME = "shamiit_payment_bridge_secure_prefs"
-        private const val FALLBACK_PREFS_NAME = "shamiit_payment_bridge_secure_fallback"
         private const val KEY_DEVICE_TOKEN = "device_token"
         private const val KEY_AUTH_TOKEN = "auth_token"
         private const val KEY_DEVICE_ID = "device_id"

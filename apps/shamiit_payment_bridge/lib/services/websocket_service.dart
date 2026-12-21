@@ -48,6 +48,11 @@ class WebSocketService {
           _scheduleReconnect();
         },
         onDone: () {
+          final code = _channel?.closeCode;
+          if (code == 1008 || code == 4401 || code == 4403) {
+            debugPrint('[WS] Auth rejected (code=$code); halting reconnect.');
+            return;
+          }
           debugPrint('[WS] disconnected');
           _scheduleReconnect();
         },

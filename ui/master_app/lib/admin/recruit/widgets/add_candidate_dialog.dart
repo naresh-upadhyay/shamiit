@@ -27,14 +27,14 @@ class _AddCandidateDialogState extends State<AddCandidateDialog> {
   final TextEditingController _nameController = TextEditingController();
   final TextEditingController _emailController = TextEditingController();
   final TextEditingController _phoneController = TextEditingController();
-  final TextEditingController _qualificationController = TextEditingController(text: 'M.Sc., B.Ed.');
-  final TextEditingController _specializationController = TextEditingController(text: 'Physics');
-  final TextEditingController _experienceController = TextEditingController(text: '3.5');
-  final TextEditingController _currentOrgController = TextEditingController(text: 'DPS Delhi');
-  final TextEditingController _currentDesignationController = TextEditingController(text: 'Assistant Teacher');
-  final TextEditingController _expectedSalaryController = TextEditingController(text: '55000');
+  final TextEditingController _qualificationController = TextEditingController();
+  final TextEditingController _specializationController = TextEditingController();
+  final TextEditingController _experienceController = TextEditingController();
+  final TextEditingController _currentOrgController = TextEditingController();
+  final TextEditingController _currentDesignationController = TextEditingController();
+  final TextEditingController _expectedSalaryController = TextEditingController();
   final TextEditingController _noticePeriodController = TextEditingController(text: '30');
-  final TextEditingController _skillsController = TextEditingController(text: 'CBSE Curriculum, Lab Sessions, Student Counseling');
+  final TextEditingController _skillsController = TextEditingController();
   final TextEditingController _notesController = TextEditingController();
 
   String? _selectedJobId;

@@ -40,6 +40,14 @@ async def list_storage_files(
 ):
     clauses = ["1=1"]
     params: list = []
+    if not (user.get("is_company_owner") or user.get("is_platform_owner")):
+        caller_pid = str(user.get("partner_id") or user.get("org_id") or "").strip()
+        if caller_pid:
+            clauses.append("(f.partner_id = %s::uuid OR f.uploaded_by = %s::uuid)")
+            params.extend([caller_pid, user["id"]])
+        else:
+            clauses.append("f.uploaded_by = %s::uuid")
+            params.append(user["id"])
     if bucket:
         clauses.append("f.bucket = %s")
         params.append(bucket)
@@ -110,13 +118,14 @@ async def upload_file_to_supabase(
         if not caller_pid or caller_pid != str(partner_id).strip().lower():
             raise HTTPException(status_code=403, detail="Cannot upload files under another partner")
 
+    safe_cat = re.sub(r"[^a-zA-Z0-9_-]", "", (category or "general").strip())[:40] or "general"
     prefix = f"partners/{partner_id}" if partner_id else f"users/{user['id']}"
-    object_path = f"{prefix}/{category}/{secrets.token_hex(6)}_{safe_name}"
+    object_path = f"{prefix}/{safe_cat}/{secrets.token_hex(6)}_{safe_name}"
 
     try:
         await storage_upload_object(target_bucket, object_path, data, content_type)
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=str(exc))
+    except Exception:
+        raise HTTPException(status_code=502, detail="File storage upload failed")
 
     public_url = f"/storage/v1/object/public/{target_bucket}/{object_path}"
     row = await exec_one(

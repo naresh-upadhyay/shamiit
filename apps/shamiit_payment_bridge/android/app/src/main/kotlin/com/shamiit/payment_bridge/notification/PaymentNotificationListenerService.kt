@@ -278,10 +278,15 @@ class PaymentNotificationListenerService : NotificationListenerService() {
             try {
                 // Privacy check FIRST: reject OTP/PIN/password notifications before logging or persisting!
                 val combinedLower = "$title $effectiveText".lowercase()
-                val isOtpPin = combinedLower.contains("otp") || combinedLower.contains("secret code") ||
-                    combinedLower.contains("password") || combinedLower.contains("passcode") ||
-                    Regex("\\bpin\\b").containsMatchIn(combinedLower)
-                if (isOtpPin && !combinedLower.contains("has sent") && !combinedLower.contains("received") && !combinedLower.contains("credited")) {
+                val isOtpPin = combinedLower.contains("otp") || combinedLower.contains("one-time password") ||
+                    combinedLower.contains("one time password") || combinedLower.contains("secret code") ||
+                    combinedLower.contains("verification code") || combinedLower.contains("password") ||
+                    combinedLower.contains("passcode") || Regex("\\bpin\\b").containsMatchIn(combinedLower) ||
+                    Regex("\\bcvv\\b").containsMatchIn(combinedLower)
+                val isExplicitCredit = (combinedLower.contains("credited to") || combinedLower.contains("credited with") ||
+                    combinedLower.contains("received rs") || combinedLower.contains("received ₹") ||
+                    combinedLower.contains("paid you")) && !combinedLower.contains("otp") && !combinedLower.contains("verification code")
+                if (isOtpPin && !isExplicitCredit) {
                     Log.w(TAG, "Ignoring notification from $packageName containing authentication keywords (redacted).")
                     return@execute
                 }
@@ -343,5 +348,10 @@ class PaymentNotificationListenerService : NotificationListenerService() {
                 Log.e(TAG, "Error processing notification in background", t)
             }
         }
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf(startId)
     }
 }

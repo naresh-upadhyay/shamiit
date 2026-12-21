@@ -152,7 +152,7 @@ async def _attempt_delivery(outbox_row: Dict[str, Any]) -> bool:
         "X-Shamiit-Event": str(outbox_row.get("event_type") or ""),
         "X-Shamiit-Delivery-Id": delivery_id,
     }
-    if secret:
+    if secret and _is_trusted_internal_target(target_url):
         headers["X-Master-Sync-Secret"] = secret
 
     attempts = int(outbox_row.get("attempts") or 0) + 1
@@ -161,7 +161,7 @@ async def _attempt_delivery(outbox_row: Dict[str, Any]) -> bool:
     err_msg: Optional[str] = None
 
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
+        async with httpx.AsyncClient(timeout=5.0, follow_redirects=False) as client:
             resp = await client.post(target_url, content=raw_bytes, headers=headers)
         http_code = resp.status_code
         if 200 <= resp.status_code < 300:

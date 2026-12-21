@@ -62,6 +62,11 @@ class WebSocketService {
         },
         onDone: () {
           isConnected = false;
+          final code = _channel?.closeCode;
+          if (code == 1008 || code == 4401 || code == 4403) {
+            debugPrint('[SMS WS] Auth rejected (code=$code); halting reconnect.');
+            return;
+          }
           _scheduleReconnect();
         },
         cancelOnError: false,
@@ -83,6 +88,8 @@ class WebSocketService {
     final exp = _reconnectAttempts.clamp(0, 6);
     var delay = 1 << exp;
     if (delay > 60) delay = 60;
+    final jitter = (delay * 0.25 * (DateTime.now().millisecond / 1000)).toInt();
+    delay += jitter;
     _reconnectAttempts++;
     _reconnectTimer = Timer(Duration(seconds: delay), connect);
   }

@@ -470,6 +470,13 @@ class ApiService {
         _extractErrorMessage(response, fallback: 'Unauthorized: Please login again'),
         statusCode: 401,
       );
+    } else if (response.statusCode == 429) {
+      final retryAfter = int.tryParse(response.headers['retry-after'] ?? '');
+      final baseMsg = _extractErrorMessage(response, fallback: 'Too many requests.');
+      final msg = retryAfter != null && retryAfter > 0
+          ? '$baseMsg Please retry in ${retryAfter}s.'
+          : '$baseMsg Please slow down and try again shortly.';
+      throw ApiException(msg, statusCode: 429, retryAfter: retryAfter);
     } else {
       final errMsg = _extractErrorMessage(response, fallback: 'Server error: ${response.statusCode}');
       
@@ -611,7 +618,8 @@ class ApiService {
 class ApiException implements Exception {
   final String message;
   final int? statusCode;
-  ApiException(this.message, {this.statusCode});
+  final int? retryAfter;
+  ApiException(this.message, {this.statusCode, this.retryAfter});
   @override
   String toString() => message;
 }

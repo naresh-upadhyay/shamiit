@@ -513,7 +513,7 @@ class _AdminSystemConfigScreenState
         });
       }
     } catch (e) {
-      print("Error fetching institutes: $e");
+      debugPrint("Error fetching institutes: $e");
     }
   }
 
@@ -713,7 +713,7 @@ class _AdminSystemConfigScreenState
         });
       }
     } catch (e) {
-      print("Error fetching stats: $e");
+      debugPrint("Error fetching stats: $e");
     }
   }
 

@@ -894,8 +894,10 @@ def test_bug_regressions_all_nine_reported_flows_e2e(monkeypatch):
         assert c_data["visitor"]["phone"] == "+919900112233"
         assert c_data["reply"] is not None  # AI responds initially
 
-        # Request human handover -> Agent accepts & posts reply via admin endpoint -> visitor polls and receives it; AI pauses!
-        ho = client.post(f"/api/public/live-chat/{cid}/handover")
+        # Request human handover requires valid session_token (403 without it)
+        ho_unauth = client.post(f"/api/public/live-chat/{cid}/handover")
+        assert ho_unauth.status_code == 403
+        ho = client.post(f"/api/public/live-chat/{cid}/handover?session_token={stoken}")
         assert ho.status_code == 200 and ho.json()["data"]["handover_status"] in ("QUEUED", "AGENT_JOINED")
         assert client.post(f"/api/live-chat/admin/conversations/{cid}/accept", headers=hdr, json={}).status_code == 200
         rep = client.post(
