@@ -402,28 +402,9 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
 
 @app.middleware("http")
 async def rate_limit_middleware(request: Request, call_next):
-    path = request.url.path
-    if path.startswith("/api/") and os.environ.get("TESTING") != "1":
-        try:
-            from app.middleware.rate_limit import rate_limit_api
-            client_ip = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip() or (request.client.host if request.client else "127.0.0.1")
-            if (
-                path.startswith("/api/auth/")
-                or path.startswith("/api/platform/auth/")
-                or path.startswith("/api/identity/login")
-                or path.startswith("/api/identity/otp/")
-                or path.startswith("/api/v1/identity/login")
-                or path.startswith("/api/v1/identity/otp/")
-            ):
-                await rate_limit_api(f"auth:{client_ip}", limit=30, window=60)
-            else:
-                await rate_limit_api(f"api:{client_ip}", limit=240, window=60)
-        except HTTPException as exc:
-            return _with_cors_headers(request, JSONResponse(status_code=exc.status_code, content={"success": False, "detail": exc.detail}))
-        except Exception:
-            pass
     try:
-        return await call_next(request)
+        from app.middleware.ddos_shield import ddos_shield_dispatch
+        return await ddos_shield_dispatch(request, call_next)
     except Exception as exc:
         from app.services.pg_error_mapper import translate_db_exception
         mapped = translate_db_exception(exc)

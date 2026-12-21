@@ -805,3 +805,40 @@ async def public_live_chat(body: PublicLiveChatRequest):
     bundle = await _fetch_public_chat_bundle(cid)
     bundle["reply"] = msg
     return {"success": True, "data": bundle}
+
+
+# ---------------- DDoS Shield & Auto-Ban Management (Root Owner) ----------------
+class DdosBanRequest(BaseModel):
+    ip: str
+    duration_sec: int = 3600
+    reason: str = "Manual admin block"
+
+
+class DdosUnbanRequest(BaseModel):
+    ip: str
+
+
+@router.get("/platform/security/ddos-status")
+async def master_ddos_status(user: dict = Depends(require_permission("master.config.manage"))):
+    from app.middleware.ddos_shield import get_ddos_status
+    return {"success": True, "data": await get_ddos_status()}
+
+
+@router.post("/platform/security/ddos-ban")
+async def master_ddos_ban(body: DdosBanRequest, user: dict = Depends(require_permission("master.config.manage"))):
+    from app.middleware.ddos_shield import ban_ip
+    import ipaddress
+    try:
+        ipaddress.ip_address(body.ip.strip())
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid IP address")
+    dur = max(60, min(int(body.duration_sec or 3600), 86400 * 30))
+    res = await ban_ip(body.ip.strip(), dur, body.reason[:180], manual=True)
+    return {"success": True, "data": res}
+
+
+@router.post("/platform/security/ddos-unban")
+async def master_ddos_unban(body: DdosUnbanRequest, user: dict = Depends(require_permission("master.config.manage"))):
+    from app.middleware.ddos_shield import unban_ip
+    ok = await unban_ip(body.ip.strip())
+    return {"success": True, "data": {"ip": body.ip.strip(), "unbanned": ok}}
