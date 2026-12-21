@@ -10,6 +10,7 @@ import logging
 import os
 import re
 import secrets
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional, Tuple
@@ -300,27 +301,41 @@ async def verify_otp_challenge(
             (scope, purpose, email, list(allowed_statuses)),
         )
         if latest:
+            fail_cnt = None
             try:
                 from app.cache.redis_client import get_redis
                 rc = get_redis()
                 if rc:
                     akey = f"otp_fail:{latest['id']}"
-                    cnt = await rc.incr(akey)
+                    fail_cnt = int(await rc.incr(akey))
                     await rc.expire(akey, 900)
-                    if int(cnt) >= 5:
-                        await exec_sql(
-                            "UPDATE public.platform_auth_otps SET status = 'used', updated_at = NOW() WHERE id = %s::uuid;",
-                            (latest["id"],),
-                            fetch=False,
-                        )
-                        raise HTTPException(
-                            status_code=429,
-                            detail="Too many failed OTP attempts. Please request a fresh verification code.",
-                        )
-            except HTTPException:
-                raise
             except Exception:
-                pass
+                fail_cnt = None
+            if fail_cnt is None:
+                # Fail-closed in-process fallback when Redis is unavailable
+                now_ts = time.time()
+                mem_fails = globals().setdefault("_OTP_FAIL_FALLBACK", {})
+                rec = mem_fails.get(str(latest["id"]))
+                if not rec or now_ts > rec[1]:
+                    rec = (1, now_ts + 900)
+                else:
+                    rec = (rec[0] + 1, rec[1])
+                mem_fails[str(latest["id"])] = rec
+                fail_cnt = rec[0]
+                if len(mem_fails) > 5000:
+                    stale = [k for k, v in mem_fails.items() if now_ts > v[1]]
+                    for k in stale:
+                        mem_fails.pop(k, None)
+            if int(fail_cnt) >= 5:
+                await exec_sql(
+                    "UPDATE public.platform_auth_otps SET status = 'used', updated_at = NOW() WHERE id = %s::uuid;",
+                    (latest["id"],),
+                    fetch=False,
+                )
+                raise HTTPException(
+                    status_code=429,
+                    detail="Too many failed OTP attempts. Please request a fresh verification code.",
+                )
             if latest.get("expires_at") is not None:
                 exp_dt = latest["expires_at"]
                 if exp_dt.tzinfo is None:

@@ -110,7 +110,7 @@ def _is_trusted_internal_target(url: str) -> bool:
             if p1.netloc and p1.netloc == p2.netloc:
                 return True
     p = urllib.parse.urlparse(url)
-    return (p.hostname or "").lower() in ("edushamiit-api", "edushamiit_api", "eduapi.shamiit.com", "host.docker.internal")
+    return (p.hostname or "").lower() in ("edushamiit-api", "edushamiit_api", "eduapi.shamiit.com")
 
 
 async def _attempt_delivery(outbox_row: Dict[str, Any]) -> bool:

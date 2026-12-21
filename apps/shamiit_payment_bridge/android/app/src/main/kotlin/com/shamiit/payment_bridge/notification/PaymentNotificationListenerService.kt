@@ -46,30 +46,23 @@ class PaymentNotificationListenerService : NotificationListenerService() {
             "com.canarabank.mobility",
             "com.google.android.apps.messaging",
             "com.android.mms",
-            "com.miui.mms",
-            "com.android.shell"
+            "com.miui.mms"
         )
 
         private const val PREFS_APPS = "monitored_apps_prefs"
         private const val KEY_ENABLED_PREFIX = "pkg_enabled_"
 
         fun isPackageMonitored(context: Context, packageName: String): Boolean {
-            val lower = packageName.lowercase()
             val prefs = context.getSharedPreferences(PREFS_APPS, Context.MODE_PRIVATE)
+            val key = "$KEY_ENABLED_PREFIX$packageName"
+            if (prefs.contains(key)) {
+                return prefs.getBoolean(key, false)
+            }
             if (prefs.getBoolean("monitor_all_apps", false)) {
                 return true
             }
-            val key = "$KEY_ENABLED_PREFIX$packageName"
-            if (prefs.contains(key)) {
-                return prefs.getBoolean(key, true)
-            }
-            if (defaultMonitoredPackages.contains(packageName)) return true
-            // Support PhonePe, GPay, Paytm, BHIM, Cred, bank apps, and SMS variants automatically
-            return lower.contains("phonepe") || lower.contains("paisa") || 
-                   lower.contains("paytm") || lower.contains("upi") || 
-                   lower.contains("cred") || lower.contains("dreamplug") || lower.contains("message") ||
-                   lower.contains("mms") || lower.contains("sms") ||
-                   lower.contains("bank")
+            // Strict allowlist only — never trust arbitrary packages matching loose substrings
+            return defaultMonitoredPackages.contains(packageName)
         }
 
         fun setPackageMonitored(context: Context, packageName: String, enabled: Boolean) {
@@ -283,9 +276,19 @@ class PaymentNotificationListenerService : NotificationListenerService() {
         // Immediately offload all database and sync work to backgroundExecutor
         backgroundExecutor.execute {
             try {
-                Log.d(TAG, "Processing notification on background thread from: $packageName - Title: $title, Text: $effectiveText")
+                // Privacy check FIRST: reject OTP/PIN/password notifications before logging or persisting!
+                val combinedLower = "$title $effectiveText".lowercase()
+                val isOtpPin = combinedLower.contains("otp") || combinedLower.contains("secret code") ||
+                    combinedLower.contains("password") || combinedLower.contains("passcode") ||
+                    Regex("\\bpin\\b").containsMatchIn(combinedLower)
+                if (isOtpPin && !combinedLower.contains("has sent") && !combinedLower.contains("received") && !combinedLower.contains("credited")) {
+                    Log.w(TAG, "Ignoring notification from $packageName containing authentication keywords (redacted).")
+                    return@execute
+                }
 
-                // Step 1: Capture Raw Notification into local SQLite log unconditionally
+                Log.d(TAG, "Processing notification on background thread from: $packageName (len=${effectiveText.length})")
+
+                // Step 1: Capture sanitized non-OTP Raw Notification into local SQLite log
                 dbHelper.insertRawNotification(
                     id = rawId,
                     packageName = packageName,
@@ -299,18 +302,6 @@ class PaymentNotificationListenerService : NotificationListenerService() {
                 // Step 2: Parse notification
                 val parser = parserFactory.getParser(packageName)
                 val event = parser.parse(packageName, title, effectiveText, postTime)
-
-                // Privacy check: reject any notification with OTP/PIN keywords
-                // Note: match word boundaries for 'pin' so words like 'Spin' or bank codes aren't falsely dropped
-                val combinedLower = "$title $effectiveText".lowercase()
-                val isOtpPin = combinedLower.contains("otp") || combinedLower.contains("secret code") || 
-                               combinedLower.contains("password") || combinedLower.contains("passcode") || 
-                               Regex("\\bpin\\b").containsMatchIn(combinedLower)
-                if (isOtpPin && !combinedLower.contains("has sent") && !combinedLower.contains("received") && !combinedLower.contains("credited")) {
-                    Log.w(TAG, "Notification contains authentication keywords; ignoring.")
-                    dbHelper.updateRawNotificationStatus(rawId, "IGNORED_OTP", 0, null, null, null)
-                    return@execute
-                }
 
                 val parsedStatus = when {
                     event.eventType == "PAYMENT_IGNORED" -> event.parsingStatus
@@ -333,7 +324,9 @@ class PaymentNotificationListenerService : NotificationListenerService() {
                     // Deduplication check: 5-minute window for identical amounts and references
                     val isDup = dbHelper.isDuplicate(event.amountPaise, event.transactionReference, windowMinutes = 5)
                     if (isDup) {
-                        Log.w(TAG, "Duplicate notification detected for ref: ${event.transactionReference}, amount: ${event.amountPaise}")
+                        Log.w(TAG, "Duplicate notification dropped for ref: ${event.transactionReference}, amount: ${event.amountPaise}")
+                        dbHelper.updateRawNotificationStatus(rawId, "DUPLICATE_IGNORED", event.amountPaise, event.senderName, event.transactionReference, event.maskedSenderIdentifier)
+                        return@execute
                     }
 
                     // Store into SQLite persistent queue

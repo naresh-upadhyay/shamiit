@@ -134,7 +134,16 @@ class ApiService {
 
   Future<void> setServerUrl(String newUrl) async {
     if (newUrl.trim().isEmpty) return;
-    _baseUrl = _normalizeApiBase(newUrl);
+    final normalized = _normalizeApiBase(newUrl);
+    final parsed = Uri.tryParse(normalized);
+    if (parsed == null || !parsed.hasScheme || parsed.host.isEmpty) {
+      throw ArgumentError('Invalid server URL');
+    }
+    final isLocalHost = parsed.host == 'localhost' || parsed.host == '127.0.0.1' || parsed.host == '10.0.2.2';
+    if (parsed.scheme.toLowerCase() != 'https' && !(isLocalHost && parsed.scheme.toLowerCase() == 'http')) {
+      throw ArgumentError('Server URL must use HTTPS (HTTP allowed only for localhost/10.0.2.2)');
+    }
+    _baseUrl = normalized;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(AppConstants.prefsServerUrlKey, _baseUrl);
     await PlatformBridge.saveLocalSettings({'server_url': _baseUrl});

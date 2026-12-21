@@ -20,7 +20,7 @@ on:
         type: boolean
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: shamiit-sms-gateway-${{ github.ref }}
@@ -61,6 +61,8 @@ jobs:
   cd-release-apk:
     name: "2. CD: Build & Release SMS Gateway APK"
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     needs: [ci-test]
     if: |
       github.event_name != 'pull_request' &&

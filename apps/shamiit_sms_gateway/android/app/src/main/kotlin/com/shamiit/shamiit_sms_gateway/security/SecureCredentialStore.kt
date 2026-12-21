@@ -29,8 +29,8 @@ class SecureCredentialStore(context: Context) {
             EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
             EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
         )
-    } catch (_: Exception) {
-        context.applicationContext.getSharedPreferences(FALLBACK_PREFS_NAME, Context.MODE_PRIVATE)
+    } catch (e: Exception) {
+        throw SecurityException("Android Keystore encrypted storage unavailable; refusing plaintext credential fallback", e)
     }
 
     fun saveDeviceToken(token: String) {

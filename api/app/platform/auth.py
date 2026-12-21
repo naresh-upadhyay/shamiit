@@ -402,11 +402,23 @@ async def platform_logout(request: Request):
     if auth_header.lower().startswith("bearer "):
         tok = auth_header[7:].strip()
         try:
-            payload = decode_jwt_payload(tok, verify_exp=False)
+            payload = decode_jwt_payload(tok)
             jti = payload.get("jti")
             sub = payload.get("sub")
         except Exception:
-            pass
+            try:
+                from jose import jwt as _jose_jwt
+                from app.config import settings as _cfg
+                payload = _jose_jwt.decode(
+                    tok,
+                    _cfg.SUPABASE_JWT_SECRET or _cfg.JWT_SECRET,
+                    algorithms=["HS256"],
+                    options={"verify_exp": False, "verify_aud": False},
+                )
+                jti = payload.get("jti")
+                sub = payload.get("sub")
+            except Exception:
+                pass
         try:
             platform_user = await get_platform_user(request)
         except HTTPException:
@@ -478,6 +490,13 @@ async def accept_institute_admin_invitation(body: AcceptInvitationRequest, reque
     inv = rows[0]
     if inv["status"] != "pending":
         raise HTTPException(status_code=400, detail=f"Invitation is already {inv['status']}")
+    exp_at = inv.get("expires_at")
+    if exp_at is not None:
+        exp_dt = datetime.fromisoformat(exp_at.replace("Z", "+00:00")) if isinstance(exp_at, str) else exp_at
+        if exp_dt.tzinfo is None:
+            exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+        if exp_dt < datetime.now(timezone.utc):
+            raise HTTPException(status_code=400, detail="Invitation token has expired. Request a fresh invite.")
 
     sb = get_supabase()
     try:

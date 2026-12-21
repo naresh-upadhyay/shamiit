@@ -720,7 +720,11 @@ async def resend_partner_invite(body: PartnerResendInviteRequest):
 
     return {
         "success": True,
-        "message": "A fresh 72-hour activation token has been issued and sent to the registered email.",
+        "message": (
+            "A fresh 72-hour activation token has been issued and sent to the registered email."
+            if email_sent
+            else "A fresh 72-hour activation token was generated, but SMTP delivery failed. Please check SMTP Vault settings and retry."
+        ),
         "data": {"email_dispatched": email_sent},
     }
 
@@ -738,8 +742,9 @@ async def accept_partner_invite(body: PartnerAcceptInviteRequest):
         raise HTTPException(status_code=400, detail="Invalid, accepted, or expired invitation token")
 
     pw = (body.password or "").strip()
-    if pw and len(pw) < 8:
-        raise HTTPException(status_code=400, detail="Password must be at least 8 characters long")
+    if pw:
+        from app.services.otp_auth_service import validate_password_complexity
+        validate_password_complexity(pw)
 
     clean_dom = (body.primary_domain or "").strip().lower()
     if clean_dom.startswith("https://"):

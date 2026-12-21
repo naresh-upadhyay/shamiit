@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, urlparse
 
-HOST = os.environ.get("SSL_AGENT_BIND", "0.0.0.0")
+HOST = os.environ.get("SSL_AGENT_BIND", "127.0.0.1")
 PORT = int(os.environ.get("SSL_AGENT_PORT", "8899"))
 AGENT_SECRET = (os.environ.get("SSL_AGENT_SECRET") or os.environ.get("MASTER_SYNC_SECRET") or "").strip()
 ACME_WEBROOT = Path(os.environ.get("ACME_WEBROOT", "/var/www/edushamiit-acme"))
@@ -195,7 +195,7 @@ def _sync_cert_to_nginx_store(domain: str) -> Optional[Tuple[Path, Path]]:
         shutil.chown(dest_key, user="root", group="www-data")
         os.chmod(dest_key, 0o640)
     except Exception:
-        os.chmod(dest_key, 0o644)
+        os.chmod(dest_key, 0o600)
     return dest_cert, dest_key
 
 
@@ -217,7 +217,7 @@ def _import_existing_hestia_cert(domain: str) -> Optional[Tuple[Path, Path]]:
         shutil.chown(dest_key, user="root", group="www-data")
         os.chmod(dest_key, 0o640)
     except Exception:
-        os.chmod(dest_key, 0o644)
+        os.chmod(dest_key, 0o600)
     return dest_cert, dest_key
 
 
@@ -412,11 +412,13 @@ class SslAgentHandler(BaseHTTPRequestHandler):
         if not _is_trusted_caller(client_ip):
             self._send_json(403, {"success": False, "error": "Forbidden caller network"})
             return False
-        if AGENT_SECRET:
-            provided = (self.headers.get("X-SSL-Agent-Secret") or "").strip()
-            if not provided or not hmac.compare_digest(provided, AGENT_SECRET):
-                self._send_json(403, {"success": False, "error": "Invalid SSL agent secret"})
-                return False
+        if not AGENT_SECRET:
+            self._send_json(503, {"success": False, "error": "SSL agent secret not configured (fail-closed)"})
+            return False
+        provided = (self.headers.get("X-SSL-Agent-Secret") or "").strip()
+        if not provided or not hmac.compare_digest(provided, AGENT_SECRET):
+            self._send_json(403, {"success": False, "error": "Invalid SSL agent secret"})
+            return False
         return True
 
     def do_GET(self) -> None:
@@ -446,12 +448,20 @@ class SslAgentHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         if not self._authorize():
             return
-        length = int(self.headers.get("Content-Length") or 0)
-        body_raw = self.rfile.read(min(length, 65536)) if length > 0 else b"{}"
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            self._send_json(400, {"success": False, "error": "Invalid Content-Length header"})
+            return
+        if length < 0 or length > 65536:
+            self._send_json(413, {"success": False, "error": "Request body too large"})
+            return
+        body_raw = self.rfile.read(length) if length > 0 else b"{}"
         try:
             body = json.loads(body_raw.decode("utf-8") or "{}")
         except Exception:
-            body = {}
+            self._send_json(400, {"success": False, "error": "Invalid JSON body"})
+            return
 
         parsed = urlparse(self.path)
         if parsed.path == "/ssl/issue":

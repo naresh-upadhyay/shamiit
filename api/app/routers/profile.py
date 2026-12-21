@@ -103,8 +103,8 @@ async def update_profile(body: ProfileUpdateRequest, user: dict = Depends(get_cu
 
 @router.post("/password")
 async def change_password(body: PasswordChangeRequest, user: dict = Depends(get_current_user)):
-    if len(body.new_password) < 8:
-        raise HTTPException(status_code=400, detail="New password must be at least 8 characters")
+    from app.services.otp_auth_service import validate_password_complexity
+    validate_password_complexity(body.new_password)
     chk = await exec_one(
         "SELECT (password_hash = crypt(%s, password_hash)) AS ok FROM public.master_users WHERE id = %s::uuid;",
         (body.current_password, user["id"]),
@@ -127,13 +127,29 @@ async def change_password(body: PasswordChangeRequest, user: dict = Depends(get_
         (user["id"],),
     )
     if u_row and u_row.get("auth_uid"):
-        await gotrue_update_password(u_row["auth_uid"], body.new_password)
+        ok_gt = await gotrue_update_password(u_row["auth_uid"], body.new_password)
+        if not ok_gt:
+            import logging
+            logging.getLogger(__name__).warning("gotrue_update_password returned False for user=%s", user["id"])
         if u_row.get("needs_backfill"):
             await exec_sql(
                 "UPDATE public.master_users SET auth_user_id = %s::uuid WHERE id = %s::uuid;",
                 (u_row["auth_uid"], user["id"]),
                 fetch=False,
             )
+    cur_sid = user.get("session_id")
+    if cur_sid:
+        await exec_sql(
+            "UPDATE public.master_sessions SET is_revoked = TRUE WHERE user_id = %s::uuid AND id <> %s::uuid AND is_revoked = FALSE;",
+            (user["id"], cur_sid),
+            fetch=False,
+        )
+    else:
+        await exec_sql(
+            "UPDATE public.master_sessions SET is_revoked = TRUE WHERE user_id = %s::uuid AND is_revoked = FALSE;",
+            (user["id"],),
+            fetch=False,
+        )
     await record_audit_log(
         actor_id=user["id"],
         actor_email=user["email"],

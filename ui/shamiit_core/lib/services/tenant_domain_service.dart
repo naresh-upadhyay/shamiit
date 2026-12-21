@@ -88,7 +88,11 @@ class TenantDomainService {
         }
       }
     } catch (e) {
-      debugPrint('[TenantDomainService] Domain lookup skipped: $e');
+      debugPrint('[TenantDomainService] Domain lookup failed (fail-closed): $e');
+      // Fail closed on network/timeout errors for custom hosts until resolved successfully
+      isTenantDomain = true;
+      isPlatformHost = false;
+      instituteId = null;
     } finally {
       _initialized = true;
     }

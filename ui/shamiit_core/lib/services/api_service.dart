@@ -86,6 +86,8 @@ class ApiService {
         p.contains('/auth/reset-password') ||
         p.contains('/auth/verify-otp') ||
         p.contains('/auth/send-otp') ||
+        p.contains('/auth/send-login-otp') ||
+        p.contains('/auth/verify-login-otp') ||
         p.contains('/activate') ||
         p.contains('/public/') ||
         p.endsWith('/health');

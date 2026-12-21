@@ -53,7 +53,12 @@ class SmsReceiver : BroadcastReceiver() {
                 val sims = db.getSims()
 
                 for (item in merged) {
-                    val msgUuid = "in-${UUID.randomUUID().toString().replace("-", "")}"
+                    val dedupBasis = "${item.sender}|${item.body}|${item.timestampMillis}|${item.subscriptionId ?: -1}"
+                    val digest = java.security.MessageDigest.getInstance("SHA-256")
+                        .digest(dedupBasis.toByteArray(Charsets.UTF_8))
+                        .joinToString("") { "%02x".format(it) }
+                        .take(32)
+                    val msgUuid = "in-$digest"
                     val tsIso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {
                         timeZone = TimeZone.getTimeZone("UTC")
                     }.format(Date(if (item.timestampMillis > 0) item.timestampMillis else System.currentTimeMillis()))

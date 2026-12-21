@@ -385,9 +385,10 @@ async def update_system_config(body: ConfigUpdateRequest, user: dict = Depends(r
 # ---------------- Live Infra Monitor & API Gateway ----------------
 @router.get("/infra/overview")
 async def get_infra_overview(user: dict = Depends(require_permission("master.infra.read"))):
+    import asyncio as _asyncio
     vm = psutil.virtual_memory()
     disk = psutil.disk_usage("/")
-    cpu_pct = psutil.cpu_percent(interval=0.1)
+    cpu_pct = await _asyncio.to_thread(psutil.cpu_percent, 0.1)
     pg_stat = await exec_one(
         """
         SELECT COUNT(*) AS total_conns,
@@ -404,12 +405,20 @@ async def get_infra_overview(user: dict = Depends(require_permission("master.inf
         FROM public.api_request_logs WHERE created_at > NOW() - INTERVAL '24 hours';
         """
     )
-    redis_ok = False
-    try:
-        r = redis.Redis(host=settings.REDIS_HOST, port=settings.REDIS_PORT, password=settings.REDIS_PASSWORD, socket_timeout=1.5)
-        redis_ok = bool(r.ping())
-    except Exception:
-        pass
+    def _ping_redis() -> bool:
+        cli = None
+        try:
+            cli = redis.Redis(host=settings.REDIS_HOST, port=settings.REDIS_PORT, password=settings.REDIS_PASSWORD, socket_timeout=1.5)
+            return bool(cli.ping())
+        except Exception:
+            return False
+        finally:
+            if cli is not None:
+                try:
+                    cli.close()
+                except Exception:
+                    pass
+    redis_ok = await _asyncio.to_thread(_ping_redis)
     supabase_health = await probe_supabase_health()
     storage_cnt = await exec_one("SELECT COUNT(*) AS cnt, COALESCE(SUM(size_bytes), 0) AS total_bytes FROM public.master_storage_files;")
     latency_series = await exec_sql(
@@ -508,11 +517,15 @@ async def submit_public_contact(body: PublicContactRequest):
         (ref_no, body.full_name.strip(), body.email.strip().lower(), body.phone, subj, body.message.strip(), body.inquiry_type, body.inquiry_type, meta),
     )
     try:
+        import html as _html
         from app.api.contact import _enqueue_contact_email
+        safe_name = _html.escape(body.full_name.strip())
+        safe_ref = _html.escape(str(ref_no))
+        safe_subj = _html.escape(str(subj))
         ack_html = (
             f"<div style='font-family:sans-serif;line-height:1.6'>"
-            f"<h3>Thank you for contacting SHAMIIT, {body.full_name.strip()}!</h3>"
-            f"<p>We have received your inquiry (Reference: <b>{ref_no}</b>) regarding <b>{subj}</b>.</p>"
+            f"<h3>Thank you for contacting SHAMIIT, {safe_name}!</h3>"
+            f"<p>We have received your inquiry (Reference: <b>{safe_ref}</b>) regarding <b>{safe_subj}</b>.</p>"
             f"<p>A SHAMIIT advisor will respond shortly.</p>"
             f"<p style='color:#64748b;font-size:12px'>Shami Innovation &amp; Technologies LLP</p></div>"
         )

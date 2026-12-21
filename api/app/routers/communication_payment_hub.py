@@ -175,6 +175,12 @@ async def master_create_generic_intent(
 ):
     if body.amount_inr <= 0:
         raise HTTPException(status_code=400, detail="amount_inr must be positive")
+    if body.callback_url and body.callback_url.strip():
+        from app.core.ssrf import validate_external_url
+        try:
+            validate_external_url(body.callback_url.strip())
+        except Exception as ssrf_exc:
+            raise HTTPException(status_code=400, detail=f"Invalid callback_url: {ssrf_exc}")
     base_paise = int(round(body.amount_inr * 100))
     unique_paise = secrets.randbelow(98) + 1
     total_paise = base_paise + unique_paise

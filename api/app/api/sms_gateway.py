@@ -220,12 +220,12 @@ async def resolve_institute_id(
             tok_hash = hashlib.sha256(dev_tok.strip().encode()).hexdigest()
             if eff_dev_id and eff_dev_id.strip():
                 tok_rows = await exec_sql(
-                    "SELECT institute_id FROM public.sms_gateway_devices WHERE device_id = %s AND device_token_hash = %s LIMIT 1",
+                    "SELECT institute_id FROM public.sms_gateway_devices WHERE device_id = %s AND device_token_hash = %s AND COALESCE(status, 'ACTIVE') NOT IN ('EMERGENCY_DISABLED', 'REVOKED') LIMIT 1",
                     (eff_dev_id.strip(), tok_hash),
                 )
             else:
                 tok_rows = await exec_sql(
-                    "SELECT institute_id FROM public.sms_gateway_devices WHERE device_token_hash = %s LIMIT 1",
+                    "SELECT institute_id FROM public.sms_gateway_devices WHERE device_token_hash = %s AND COALESCE(status, 'ACTIVE') NOT IN ('EMERGENCY_DISABLED', 'REVOKED') LIMIT 1",
                     (tok_hash,),
                 )
             if not tok_rows:
@@ -308,8 +308,10 @@ async def record_gateway_event(
 
 async def forward_webhook_async(url: str, payload: Dict[str, Any], rule_id: str, institute_id: str):
     try:
-        async with httpx.AsyncClient(timeout=8.0) as client:
-            resp = await client.post(url, json=payload)
+        from app.core.ssrf import validate_external_url
+        safe_url = validate_external_url(url)
+        async with httpx.AsyncClient(timeout=8.0, follow_redirects=False) as client:
+            resp = await client.post(safe_url, json=payload)
         await exec_sql(
             """
             INSERT INTO public.sms_gateway_rule_executions (
@@ -784,9 +786,11 @@ async def emergency_disable_gateway(request: Request, disabled: bool = True, dev
 async def device_heartbeat(payload: DeviceHeartbeatRequest, request: Request):
     institute_id = await resolve_institute_id(request, x_device_id=payload.device_id)
     devices = await exec_sql(
-        "SELECT id, status FROM public.sms_gateway_devices WHERE device_id = %s LIMIT 1",
+        "SELECT id, status, institute_id::text FROM public.sms_gateway_devices WHERE device_id = %s LIMIT 1",
         (payload.device_id,),
     )
+    if devices and str(devices[0].get("institute_id") or "").lower() != str(institute_id).lower():
+        raise HTTPException(status_code=403, detail="Device belongs to another organization")
     if not devices:
         await exec_sql(
             """
@@ -950,6 +954,13 @@ async def sync_sim_configuration(payload: SimConfigurationUpdateRequest, request
 
     conflicts: List[str] = []
 
+    existing_dev = await exec_sql(
+        "SELECT institute_id::text FROM public.sms_gateway_devices WHERE device_id = %s LIMIT 1",
+        (did,),
+    )
+    if existing_dev and str(existing_dev[0].get("institute_id") or "").lower() != str(institute_id).lower():
+        raise HTTPException(status_code=403, detail="Device belongs to another organization")
+
     # Device is source of truth for observed SIM hardware inventory
     if payload.sims is not None:
         observed_sub_ids = [s.subscription_id for s in payload.sims]
@@ -958,9 +969,9 @@ async def sync_sim_configuration(payload: SimConfigurationUpdateRequest, request
                 """
                 UPDATE public.sms_gateway_sims
                 SET is_active = FALSE, sim_state = 'REMOVED', updated_at = NOW()
-                WHERE device_id = %s AND subscription_id != ALL(%s)
+                WHERE device_id = %s AND institute_id = %s::uuid AND subscription_id != ALL(%s)
                 """,
-                (did, observed_sub_ids),
+                (did, institute_id, observed_sub_ids),
                 fetch=False,
             )
         else:
@@ -968,9 +979,9 @@ async def sync_sim_configuration(payload: SimConfigurationUpdateRequest, request
                 """
                 UPDATE public.sms_gateway_sims
                 SET is_active = FALSE, sim_state = 'REMOVED', updated_at = NOW()
-                WHERE device_id = %s
+                WHERE device_id = %s AND institute_id = %s::uuid
                 """,
-                (did,),
+                (did, institute_id),
                 fetch=False,
             )
 
@@ -987,7 +998,6 @@ async def sync_sim_configuration(payload: SimConfigurationUpdateRequest, request
                     %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW()
                 )
                 ON CONFLICT (device_id, subscription_id) DO UPDATE SET
-                    institute_id = EXCLUDED.institute_id,
                     sim_slot_index = EXCLUDED.sim_slot_index,
                     carrier_name = EXCLUDED.carrier_name,
                     display_name = EXCLUDED.display_name,
@@ -1129,12 +1139,12 @@ async def get_device_configuration(request: Request, device_id: Optional[str] = 
     institute_id = await resolve_institute_id(request, x_device_id=did)
     cfg = await _get_or_init_settings(institute_id, did)
     sims = await exec_sql(
-        "SELECT * FROM public.sms_gateway_sims WHERE device_id = %s ORDER BY sim_slot_index ASC",
-        (did,),
+        "SELECT * FROM public.sms_gateway_sims WHERE device_id = %s AND institute_id = %s::uuid ORDER BY sim_slot_index ASC",
+        (did, institute_id),
     )
     device = await exec_sql(
-        "SELECT * FROM public.sms_gateway_devices WHERE device_id = %s LIMIT 1",
-        (did,),
+        "SELECT id, institute_id, device_id, device_name, is_online, battery_level, is_charging, status, network_type, active_sim_slot, active_subscription_id, last_heartbeat_at, created_at, updated_at FROM public.sms_gateway_devices WHERE device_id = %s AND institute_id = %s::uuid LIMIT 1",
+        (did, institute_id),
     )
     return {
         "device_id": did,
@@ -2390,17 +2400,23 @@ async def sms_gateway_websocket(
         try:
             from app.services.central_identity_service import decode_central_token
             claims = decode_central_token(token)
+            if claims.get("mfa_pending") is True:
+                await websocket.close(code=1008)
+                return
             resolved_sid = claims.get("org_id") or claims.get("institute_id")
-            if claims.get("is_company_owner") or str(claims.get("role") or "").lower() in ("platform_owner", "super_admin", "platform_super_admin"):
+            if claims.get("is_company_owner") is True or str(claims.get("role") or "").lower() == "platform_owner":
                 if institute_id:
                     resolved_sid = institute_id
+            elif institute_id and str(institute_id).lower() != str(resolved_sid or "").lower():
+                await websocket.close(code=1008)
+                return
         except Exception:
             await websocket.close(code=1008)
             return
     elif device_token:
         tok_hash = hashlib.sha256(device_token.strip().encode()).hexdigest()
         rows = await exec_sql(
-            "SELECT institute_id FROM public.sms_gateway_devices WHERE device_token_hash = %s LIMIT 1",
+            "SELECT institute_id FROM public.sms_gateway_devices WHERE device_token_hash = %s AND COALESCE(status, 'ACTIVE') NOT IN ('EMERGENCY_DISABLED', 'REVOKED') LIMIT 1",
             (tok_hash,),
         )
         if not rows:

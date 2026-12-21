@@ -42,11 +42,11 @@ class WebSocketService {
           : 'org_id=${Uri.encodeQueryComponent(sid)}&institute_id=${Uri.encodeQueryComponent(sid)}&token=${Uri.encodeQueryComponent(tok)}';
       final uri = Uri.parse('$base/sms-gateway/ws?$qp');
       _channel = WebSocketChannel.connect(uri);
-      isConnected = true;
-      _reconnectAttempts = 0;
 
       _channel?.stream.listen(
         (data) {
+          isConnected = true;
+          _reconnectAttempts = 0;
           try {
             final parsed = json.decode(data.toString());
             if (parsed is Map) {
@@ -80,7 +80,8 @@ class WebSocketService {
 
   void _scheduleReconnect() {
     _reconnectTimer?.cancel();
-    var delay = 1 << _reconnectAttempts;
+    final exp = _reconnectAttempts.clamp(0, 6);
+    var delay = 1 << exp;
     if (delay > 60) delay = 60;
     _reconnectAttempts++;
     _reconnectTimer = Timer(Duration(seconds: delay), connect);

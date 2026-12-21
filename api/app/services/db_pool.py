@@ -179,6 +179,9 @@ def call_sp_tx_sync(
                     if v is not None:
                         cur.execute("SELECT set_config(%s, %s, true);", (k, str(v)))
             placeholders = arg_casts if arg_casts else ", ".join(["%s"] * len(params))
+            import re as _re
+            if not _re.match(r"^[a-zA-Z_][a-zA-Z0-9_]*$", str(fn_name or "")):
+                raise ValueError(f"Invalid stored procedure identifier: {fn_name!r}")
             cur.execute(f"SELECT public.{fn_name}({placeholders}) AS result;", params)
             row = cur.fetchone()
             conn.commit()

@@ -484,23 +484,23 @@ The covenants contained herein shall survive the termination or cessation of emp
         'employee_name', 'employee_id', 'designation', 'effective_date', 'institution_name',
       ],
       contentHtml: '''
-<p><strong>INSTITUTIONAL CODE OF ETHICAL CONDUCT & WORKPLACE DECORUM</strong></p>
+<p><strong>CORPORATE CODE OF ETHICAL CONDUCT & WORKPLACE DECORUM</strong></p>
 
-<p><strong>Applicability:</strong> Mandatory for all Academic, Administrative, and Operational Personnel<br>
+<p><strong>Applicability:</strong> Mandatory for all Corporate, Engineering, Operations, and Partner Success Personnel<br>
 <strong>Effective Date:</strong> {{effective_date}}<br>
-<strong>Issued by:</strong> Governing Council of {{institution_name}}</p>
+<strong>Issued by:</strong> Executive Leadership of {{institution_name}}</p>
 
 <p><strong>1. Fundamental Principles:</strong><br>
-Every employee of <strong>{{institution_name}}</strong> is an ambassador of academic integrity, moral rectitude, and student welfare. Professional conduct must at all times inspire trust and reflect dignity.</p>
+Every employee of <strong>{{institution_name}}</strong> is an ambassador of professional integrity, ethical governance, and client trust. Workplace conduct must at all times uphold company values and dignity.</p>
 
-<p><strong>2. Child Safeguarding & Zero-Tolerance Harassment Policy:</strong><br>
-The Institution enforces strict compliance with statutory Child Protection Directives and Workplace Harassment Laws. Corporal punishment, verbal abuse, discriminatory remarks, or unauthorized personal contact with students is strictly forbidden and constitutes gross misconduct resulting in summary termination and statutory prosecution.</p>
+<p><strong>2. Safe Workplace & Zero-Tolerance Harassment Policy:</strong><br>
+The Organization enforces strict compliance with statutory Workplace Safety and Prevention of Sexual Harassment (POSH) laws. Abuse, discriminatory remarks, retaliation, or harassment of colleagues, partners, or clients is strictly forbidden and constitutes gross misconduct resulting in disciplinary action up to termination.</p>
 
-<p><strong>3. Conflict of Interest & Private Remuneration:</strong><br>
-Faculty members are strictly prohibited from conducting private paid tuitions for currently enrolled institutional students, or accepting gratuities from commercial textbook vendors or campus contractors.</p>
+<p><strong>3. Conflict of Interest & External Engagements:</strong><br>
+Team members may not accept undisclosed commissions, gratuities from vendors/partners, or engage in competing commercial work using company confidential information, code, or client relationships.</p>
 
-<p><strong>4. Digital Communications Decorum:</strong><br>
-Staff members must maintain professional boundaries on all electronic platforms. Publishing student likenesses without institutional consent or disparaging institutional integrity on social media is actionable.</p>
+<p><strong>4. Digital Communications & Confidentiality:</strong><br>
+Staff members must protect proprietary data, customer records, and internal communications across all electronic platforms. Disclosing confidential information without written authorization is actionable.</p>
 
 <p><strong>AFFIRMATION STATEMENT:</strong><br>
 I, <strong>{{employee_name}}</strong> (Staff ID: <strong>{{employee_id}}</strong>), hereby certify that I have received, reviewed, and fully comprehend this Code of Conduct. I pledge my solemn commitment to adhere to every mandate herein.</p>

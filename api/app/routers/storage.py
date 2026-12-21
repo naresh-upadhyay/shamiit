@@ -68,6 +68,20 @@ async def list_storage_files(
     return {"success": True, "data": rows}
 
 
+_ALLOWED_UPLOAD_EXTS = {
+    ".png", ".jpg", ".jpeg", ".webp", ".gif", ".pdf", ".csv", ".txt",
+    ".doc", ".docx", ".xls", ".xlsx", ".zip", ".mp4", ".mp3",
+}
+_ALLOWED_UPLOAD_MIMES = {
+    "image/png", "image/jpeg", "image/webp", "image/gif", "application/pdf",
+    "text/csv", "text/plain", "application/msword",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/vnd.ms-excel",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "application/zip", "video/mp4", "audio/mpeg", "application/octet-stream",
+}
+
+
 @router.post("/upload")
 async def upload_file_to_supabase(
     file: UploadFile = File(...),
@@ -84,9 +98,20 @@ async def upload_file_to_supabase(
         raise HTTPException(status_code=413, detail="File exceeds 50 MB limit")
 
     safe_name = _safe_filename(file.filename or "upload.bin")
+    ext = ("." + safe_name.rsplit(".", 1)[-1].lower()) if "." in safe_name else ""
+    if ext and ext not in _ALLOWED_UPLOAD_EXTS:
+        raise HTTPException(status_code=400, detail=f"File extension '{ext}' is not allowed")
+    content_type = (file.content_type or "application/octet-stream").split(";", 1)[0].strip().lower()
+    if content_type not in _ALLOWED_UPLOAD_MIMES:
+        raise HTTPException(status_code=400, detail=f"MIME type '{content_type}' is not allowed")
+
+    if partner_id and not (user.get("is_company_owner") or user.get("is_platform_owner")):
+        caller_pid = str(user.get("partner_id") or user.get("org_id") or "").strip().lower()
+        if not caller_pid or caller_pid != str(partner_id).strip().lower():
+            raise HTTPException(status_code=403, detail="Cannot upload files under another partner")
+
     prefix = f"partners/{partner_id}" if partner_id else f"users/{user['id']}"
     object_path = f"{prefix}/{category}/{secrets.token_hex(6)}_{safe_name}"
-    content_type = file.content_type or "application/octet-stream"
 
     try:
         await storage_upload_object(target_bucket, object_path, data, content_type)
@@ -135,11 +160,16 @@ async def upload_file_to_supabase(
 @router.delete("/files/{file_id}")
 async def delete_storage_file(file_id: str, user: dict = Depends(get_current_user)):
     row = await exec_one(
-        "SELECT id::text, bucket, object_path FROM public.master_storage_files WHERE id = %s::uuid;",
+        "SELECT id::text, bucket, object_path, uploaded_by::text, partner_id::text FROM public.master_storage_files WHERE id = %s::uuid;",
         (file_id,),
     )
     if not row:
         raise HTTPException(status_code=404, detail="File not found")
+
+    is_owner = bool(user.get("is_company_owner") or user.get("is_platform_owner"))
+    is_uploader = str(row.get("uploaded_by") or "").lower() == str(user.get("id") or "").lower()
+    if not is_owner and not is_uploader:
+        raise HTTPException(status_code=403, detail="You are not authorized to delete this file")
 
     await storage_delete_object(row["bucket"], row["object_path"])
     await exec_sql("DELETE FROM public.master_storage_files WHERE id = %s::uuid;", (file_id,), fetch=False)

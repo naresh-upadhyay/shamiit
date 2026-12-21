@@ -32,10 +32,10 @@ class WebSocketService {
           : 'org_id=${Uri.encodeQueryComponent(sid)}&institute_id=${Uri.encodeQueryComponent(sid)}&token=${Uri.encodeQueryComponent(tok)}';
       final uri = Uri.parse('$base/ws?$q');
       _channel = WebSocketChannel.connect(uri);
-      _reconnectAttempts = 0; // Reset backoff on connection attempt
 
       _channel?.stream.listen(
         (data) {
+          _reconnectAttempts = 0; // Reset backoff ONLY after receiving valid frame from server
           try {
             final parsed = json.decode(data.toString());
             _eventController.add(parsed);
@@ -71,8 +71,9 @@ class WebSocketService {
   void _scheduleReconnect() {
     _reconnectTimer?.cancel();
     
-    // Exponential backoff: 2, 4, 8, 16, 32... capped at 60s
-    int delaySeconds = 1 << _reconnectAttempts;
+    // Exponential backoff: 1, 2, 4, 8, 16, 32, 60s (clamped exponent to prevent int shift overflow!)
+    final exp = _reconnectAttempts.clamp(0, 6);
+    int delaySeconds = 1 << exp;
     if (delaySeconds > _maxReconnectDelay) {
       delaySeconds = _maxReconnectDelay;
     }

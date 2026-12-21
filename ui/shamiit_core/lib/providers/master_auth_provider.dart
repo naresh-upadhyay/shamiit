@@ -64,10 +64,25 @@ class MasterAuthNotifier extends StateNotifier<MasterAuthState> {
         isCompanyOwner: u['is_company_owner'] == true,
       );
       await _ref?.read(userAppearanceProvider.notifier).syncFromProfile(u);
-    } catch (_) {
-      await prefs.remove(MasterConfig.tokenKey);
-      await prefs.remove(MasterConfig.userKey);
-      state = const MasterAuthState();
+    } catch (e) {
+      final msg = e.toString().toLowerCase();
+      final isUnauthorized = msg.contains('401') ||
+          msg.contains('unauthorized') ||
+          msg.contains('not authenticated') ||
+          msg.contains('session expired') ||
+          msg.contains('revoked') ||
+          msg.contains('invalid token');
+      if (isUnauthorized) {
+        await prefs.remove(MasterConfig.tokenKey);
+        await prefs.remove(MasterConfig.userKey);
+        state = const MasterAuthState();
+      } else {
+        // Keep session token on transient offline/timeout/5xx errors so users aren't falsely logged out
+        state = MasterAuthState(
+          token: token,
+          error: 'Could not reach server. Please retry.',
+        );
+      }
     }
   }
 

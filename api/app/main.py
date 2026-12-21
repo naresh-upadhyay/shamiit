@@ -159,11 +159,15 @@ async def lifespan(app: FastAPI):
     print("SHAMIIT Master Control Plane API shutting down.", flush=True)
 
 
+_is_prod = str(os.getenv("ENVIRONMENT") or settings.ENVIRONMENT or "").strip().lower() == "production"
 app = FastAPI(
     title=settings.APP_NAME,
     version="2.0.0",
     description="SHAMIIT Company Owner Portal, Partner Control Plane, and Enterprise Suite API",
     lifespan=lifespan,
+    docs_url=None if _is_prod else "/docs",
+    redoc_url=None if _is_prod else "/redoc",
+    openapi_url=None if _is_prod else "/openapi.json",
 )
 
 _SUPABASE_LOGGING_DISABLED_UNTIL = 0.0
@@ -300,8 +304,11 @@ async def add_request_host_middleware(request: Request, call_next):
         reset_request_host(tok)
 
 
+_IS_PROD_ENV = (os.getenv("ENVIRONMENT") or settings.ENVIRONMENT or "").strip().lower() == "production"
 _CORS_ORIGIN_REGEX = re.compile(
-    r"^https?://(localhost|127\.0\.0\.1|10\.0\.2\.2|192\.168\.\d+\.\d+)(:\d+)?$|^https://([a-zA-Z0-9-]+\.)?shamiit\.com$"
+    r"^https://([a-zA-Z0-9-]+\.)?shamiit\.com$"
+    if _IS_PROD_ENV
+    else r"^https?://(localhost|127\.0\.0\.1|10\.0\.2\.2|192\.168\.\d+\.\d+)(:\d+)?$|^https://([a-zA-Z0-9-]+\.)?shamiit\.com$"
 )
 _cors_origins_env = os.getenv("CORS_ALLOW_ORIGINS", "")
 _cors_origins = [o.strip() for o in _cors_origins_env.split(",") if o.strip()] if _cors_origins_env else []
@@ -578,7 +585,7 @@ async def ws_whiteboard_collab(websocket: WebSocket, whiteboard_id: str):
     await whiteboard_ws_manager.handle_connection(websocket, whiteboard_id)
 
 
-@app.get("/health")
-@app.get("/api/health")
+@app.api_route("/health", methods=["GET", "HEAD"])
+@app.api_route("/api/health", methods=["GET", "HEAD"])
 async def health():
     return {"status": "healthy", "service": "shamiit-master-api", "version": "2.0.0"}

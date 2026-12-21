@@ -295,6 +295,8 @@ async def create_partner(
     user: dict = Depends(require_permission("master.partners.write")),
 ):
     owner_email = body.owner_email.strip().lower()
+    if not owner_email or "@" not in owner_email or "." not in owner_email.split("@", 1)[-1]:
+        raise HTTPException(status_code=400, detail="A valid owner_email is required")
 
     domain_clean = _normalize_domain(body.primary_domain or "")
     if domain_clean:

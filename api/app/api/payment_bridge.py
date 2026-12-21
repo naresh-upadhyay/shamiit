@@ -38,7 +38,7 @@ from psycopg2.extras import RealDictCursor, register_uuid
 from pydantic import BaseModel, Field
 
 from app.config import settings
-from app.middleware.auth import get_current_user_optional
+from app.middleware.auth import get_current_user, get_current_user_optional
 
 register_uuid()
 logger = logging.getLogger(__name__)
@@ -2583,6 +2583,17 @@ async def get_custom_parsers(request: Request):
 @router.post("/custom-parsers", tags=["Settings"])
 async def save_custom_parser(req: CustomParserConfig, request: Request):
     institute_id = await resolve_institute_id(request)
+    # Guard against ReDoS / invalid user-supplied regexes
+    import re as _re
+    for field_name in ("amount_regex", "sender_regex", "reference_regex", "bank_regex"):
+        pat = getattr(req, field_name, None)
+        if pat:
+            if len(pat) > 200 or _re.search(r"\([^)]*[+*][^)]*\)\s*[+*]", pat):
+                raise HTTPException(status_code=400, detail=f"Unsafe or overly complex regex in {field_name}")
+            try:
+                _re.compile(pat)
+            except _re.error as rx_err:
+                raise HTTPException(status_code=400, detail=f"Invalid regex in {field_name}: {rx_err}")
     try:
         inserted = await exec_sql(
             """
@@ -2761,7 +2772,7 @@ async def trigger_sync(request: Request):
 
 
 @router.post("/sync/test", tags=["Diagnostics"])
-async def test_sync_connectivity():
+async def test_sync_connectivity(_: dict = Depends(get_current_user)):
     return {
         "status": "SUCCESS",
         "message": "Connection to SHAMIIT Payment Bridge backend verified",
@@ -2787,10 +2798,16 @@ async def websocket_endpoint(
         try:
             from app.services.central_identity_service import decode_central_token
             claims = decode_central_token(token)
+            if claims.get("mfa_pending") is True:
+                await websocket.close(code=1008)
+                return
             resolved_sid = claims.get("org_id") or claims.get("institute_id")
-            if claims.get("is_company_owner") or str(claims.get("role") or "").lower() in ("platform_owner", "super_admin", "platform_super_admin"):
+            if claims.get("is_company_owner") is True or str(claims.get("role") or "").lower() == "platform_owner":
                 if institute_id:
                     resolved_sid = institute_id
+            elif institute_id and str(institute_id).lower() != str(resolved_sid or "").lower():
+                await websocket.close(code=1008)
+                return
         except Exception:
             await websocket.close(code=1008)
             return

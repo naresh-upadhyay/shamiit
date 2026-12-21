@@ -58,14 +58,26 @@ class MasterApiService {
     return uri.replace(queryParameters: qp);
   }
 
+  static const Duration _timeout = Duration(seconds: 30);
+
   Map<String, dynamic> _decode(http.Response res, {String path = ''}) {
     Map<String, dynamic> decoded = {};
     if (res.body.isNotEmpty) {
-      final raw = jsonDecode(res.body);
-      if (raw is Map<String, dynamic>) {
-        decoded = raw;
-      } else {
-        decoded = {'data': raw};
+      try {
+        final raw = jsonDecode(res.body);
+        if (raw is Map<String, dynamic>) {
+          decoded = raw;
+        } else {
+          decoded = {'data': raw};
+        }
+      } catch (_) {
+        if (res.statusCode >= 400) {
+          throw MasterApiException(
+            res.statusCode,
+            'Server returned unexpected response (${res.statusCode})',
+          );
+        }
+        decoded = {'raw': res.body};
       }
     }
     if (res.statusCode == 401) {
@@ -90,7 +102,9 @@ class MasterApiService {
     String path, {
     Map<String, dynamic>? query,
   }) async {
-    final res = await http.get(_uri(path, query), headers: await _headers());
+    final res = await http
+        .get(_uri(path, query), headers: await _headers())
+        .timeout(_timeout);
     return _decode(res, path: path);
   }
 
@@ -98,11 +112,13 @@ class MasterApiService {
     String path,
     Map<String, dynamic> body,
   ) async {
-    final res = await http.post(
-      _uri(path),
-      headers: await _headers(),
-      body: jsonEncode(body),
-    );
+    final res = await http
+        .post(
+          _uri(path),
+          headers: await _headers(),
+          body: jsonEncode(body),
+        )
+        .timeout(_timeout);
     return _decode(res, path: path);
   }
 
@@ -110,11 +126,13 @@ class MasterApiService {
     String path,
     Map<String, dynamic> body,
   ) async {
-    final res = await http.put(
-      _uri(path),
-      headers: await _headers(),
-      body: jsonEncode(body),
-    );
+    final res = await http
+        .put(
+          _uri(path),
+          headers: await _headers(),
+          body: jsonEncode(body),
+        )
+        .timeout(_timeout);
     return _decode(res, path: path);
   }
 
@@ -123,16 +141,20 @@ class MasterApiService {
     Map<String, dynamic>? query,
     Map<String, dynamic>? body,
   }) async {
-    final res = await http.patch(
-      _uri(path, query),
-      headers: await _headers(),
-      body: body != null ? jsonEncode(body) : null,
-    );
+    final res = await http
+        .patch(
+          _uri(path, query),
+          headers: await _headers(),
+          body: body != null ? jsonEncode(body) : null,
+        )
+        .timeout(_timeout);
     return _decode(res, path: path);
   }
 
   Future<Map<String, dynamic>> delete(String path) async {
-    final res = await http.delete(_uri(path), headers: await _headers());
+    final res = await http
+        .delete(_uri(path), headers: await _headers())
+        .timeout(_timeout);
     return _decode(res, path: path);
   }
 
