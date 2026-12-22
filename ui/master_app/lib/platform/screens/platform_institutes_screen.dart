@@ -24,6 +24,7 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
   int _page = 1;
   int _pageSize = 20;
   int _gridSelectionReset = 0;
+  final TextEditingController _searchCtrl = TextEditingController();
   String _search = '';
   String _statusFilter = 'All';
   String _planFilter = 'All';
@@ -36,7 +37,24 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
   @override
   void dispose() {
     _searchDebounce?.cancel();
+    _searchCtrl.dispose();
     super.dispose();
+  }
+
+  void _resetFilters() {
+    _searchDebounce?.cancel();
+    setState(() {
+      _searchCtrl.clear();
+      _search = '';
+      _statusFilter = 'All';
+      _planFilter = 'All';
+      _regionFilter = 'All';
+      _sortBy = 'created_at';
+      _sortDir = 'desc';
+      _page = 1;
+      _gridSelectionReset++;
+    });
+    _load();
   }
 
   @override
@@ -69,6 +87,7 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
           if (_search.isNotEmpty) 'search': _search,
           if (_statusFilter != 'All') 'status': _statusFilter,
           if (_planFilter != 'All') 'plan_code': _planFilter,
+          if (_regionFilter != 'All') 'region': _regionFilter,
           'sort_by': _sortBy,
           'sort_dir': _sortDir,
           'page': _page,
@@ -476,6 +495,13 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
               selectionResetVersion: _gridSelectionReset,
               loading: _loading,
               enableSelection: true,
+              hasActiveFilters: _search.isNotEmpty ||
+                  _statusFilter != 'All' ||
+                  _planFilter != 'All' ||
+                  _regionFilter != 'All' ||
+                  _sortBy != 'created_at' ||
+                  _sortDir != 'desc',
+              onResetFilters: _resetFilters,
               onRowTap: (s) => context.go('/platform/institutes/${s['id']}'),
               totalItemsOverride: _total,
               currentPageOverride: _page - 1,
@@ -505,6 +531,7 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
                 SizedBox(
                   width: 210,
                   child: TextField(
+                    controller: _searchCtrl,
                     decoration: const InputDecoration(
                       hintText: 'Search name, code, email...',
                       prefixIcon: Icon(Icons.search, size: 16),
@@ -573,7 +600,11 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
                     items: regionOpts,
                     onChanged: (v) {
                       if (v != null) {
-                        setState(() => _regionFilter = v);
+                        setState(() {
+                          _regionFilter = v;
+                          _page = 1;
+                        });
+                        _load();
                       }
                     },
                   ),
@@ -631,6 +662,7 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
                 CommonGridColumn(
                   label: 'License & Billing',
                   width: 175,
+                  sortKey: 'plan_name',
                   cellBuilder: (s) => InkWell(
                     onTap: () => context.go('/platform/billing?institute_id=${s['id']}'),
                     child: Container(
@@ -651,18 +683,20 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
                 ),
                 CommonGridColumn(
                   label: 'Institutes / Quota',
-                  width: 120,
+                  width: 150,
                   sortKey: 'institutes_managed',
                   cellBuilder: (s) => Text('${s['institutes_count_reported'] ?? s['institutes_managed'] ?? 0} / ${s['max_institutes_quota'] ?? 25}'),
                 ),
                 CommonGridColumn(
                   label: 'Students',
-                  width: 95,
+                  width: 105,
+                  sortKey: 'students_count',
                   cellBuilder: (s) => Text('${s['students_count_reported'] ?? s['students_count'] ?? 0}'),
                 ),
                 CommonGridColumn(
                   label: 'Partner Owner',
-                  width: 200,
+                  width: 210,
+                  sortKey: 'owner_email',
                   cellBuilder: (s) => Text('${s['owner_email'] ?? '-'}', maxLines: 1, overflow: TextOverflow.ellipsis),
                 ),
                 CommonGridColumn(

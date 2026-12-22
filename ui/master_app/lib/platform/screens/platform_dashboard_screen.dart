@@ -498,6 +498,14 @@ class _PlatformDashboardScreenState extends ConsumerState<PlatformDashboardScree
                 enableSelection: true,
                 loading: _loading,
                 onRefresh: _load,
+                hasActiveFilters: _sortBy != 'institutes_managed' || _sortOrder != 'DESC',
+                onResetFilters: () {
+                  setState(() {
+                    _sortBy = 'institutes_managed';
+                    _sortOrder = 'DESC';
+                  });
+                  _load();
+                },
                 onRowTap: (s) => context.go('/platform/institutes/${s['id']}'),
                 onSortChanged: (colIdx, sortKey, asc) {
                   if (sortKey != null) {

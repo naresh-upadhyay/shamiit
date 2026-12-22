@@ -398,10 +398,16 @@ class _PlatformSupportSessionsScreenState
                     setState(() => _search = q);
                     _load();
                   },
+                  hasActiveFilters: _search.isNotEmpty ||
+                      _statusFilter != 'All' ||
+                      _sortBy != 'created_at' ||
+                      _sortDir != 'DESC',
                   onResetFilters: () {
                     setState(() {
                       _search = '';
                       _statusFilter = 'All';
+                      _sortBy = 'created_at';
+                      _sortDir = 'DESC';
                     });
                     _load();
                   },

@@ -1232,9 +1232,24 @@ class _PlatformSubscriptionsScreenState
           ),
         ),
         ...visiblePlans.map((p) {
+          int entitlementRank(Map<String, dynamic> row) {
+            final fk = '${row['feature_key']}';
+            final list = (p['plan_features'] as List<dynamic>? ?? []).whereType<Map>();
+            for (final x in list) {
+              if ('${x['feature_key']}' == fk) {
+                if (x['is_enabled'] != true) return -1;
+                final lim = x['limit_value'];
+                if (lim is num) return lim.toInt();
+                return 999999999;
+              }
+            }
+            return -1;
+          }
+
           return CommonGridColumn<Map<String, dynamic>>(
             label: '${p['name']} (${p['code']})',
             width: 150,
+            compare: (a, b) => entitlementRank(a).compareTo(entitlementRank(b)),
             cellBuilder: (f) {
               final fk = '${f['feature_key']}';
               final list = (p['plan_features'] as List<dynamic>? ?? []).whereType<Map>();
@@ -1293,6 +1308,12 @@ class _PlatformSubscriptionsScreenState
       loading: _loading,
       enableSelection: true,
       onRefresh: _load,
+      hasActiveFilters: _subSearch.isNotEmpty ||
+          _subStatusFilter != 'All' ||
+          _subCycleFilter != 'All' ||
+          (_planFilterCode ?? '').isNotEmpty ||
+          _subSortBy != 'current_period_end' ||
+          _subSortDir != 'ASC',
       searchHint: 'Search partner, code, plan, or owner...',
       onSearchChanged: (q) {
         setState(() => _subSearch = q);

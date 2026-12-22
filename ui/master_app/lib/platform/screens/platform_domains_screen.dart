@@ -711,6 +711,13 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
             _load();
           }
         },
+        hasActiveFilters: _search.isNotEmpty ||
+            _instituteFilter != 'all' ||
+            _statusFilter != 'all' ||
+            _portalFilter != 'all' ||
+            _tlsFilter != 'all' ||
+            _sortBy != 'default' ||
+            _sortDir != 'DESC',
         onResetFilters: () {
           setState(() {
             _search = '';

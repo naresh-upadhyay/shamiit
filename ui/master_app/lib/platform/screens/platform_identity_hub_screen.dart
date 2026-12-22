@@ -730,6 +730,13 @@ class _PlatformIdentityHubScreenState
                   });
                   _reloadOrgs();
                 },
+                hasActiveFilters: _orgSearch.isNotEmpty ||
+                    _orgTypeFilter != 'All' ||
+                    _orgAppFilter != 'All' ||
+                    _orgStatusFilter != 'All' ||
+                    _orgDomainFilter != 'All' ||
+                    _orgSortBy != 'default' ||
+                    _orgSortDir != 'ASC',
                 onResetFilters: () {
                   setState(() {
                     _orgSearch = '';
@@ -737,6 +744,8 @@ class _PlatformIdentityHubScreenState
                     _orgAppFilter = 'All';
                     _orgStatusFilter = 'All';
                     _orgDomainFilter = 'All';
+                    _orgSortBy = 'default';
+                    _orgSortDir = 'ASC';
                     _orgPage = 0;
                   });
                   _reloadOrgs();
@@ -950,6 +959,13 @@ class _PlatformIdentityHubScreenState
                   });
                   _reloadUsers();
                 },
+                hasActiveFilters: _userSearch.isNotEmpty ||
+                    _userOrgFilter != 'all' ||
+                    _userStatusFilter != 'All' ||
+                    _userMfaFilter != 'All' ||
+                    _userSessionFilter != 'All' ||
+                    _userSortBy != 'last_login_at' ||
+                    _userSortDir != 'DESC',
                 onResetFilters: () {
                   setState(() {
                     _userSearch = '';
@@ -957,6 +973,8 @@ class _PlatformIdentityHubScreenState
                     _userStatusFilter = 'All';
                     _userMfaFilter = 'All';
                     _userSessionFilter = 'All';
+                    _userSortBy = 'last_login_at';
+                    _userSortDir = 'DESC';
                     _userPage = 0;
                   });
                   _reloadUsers();
@@ -1273,11 +1291,18 @@ class _PlatformIdentityHubScreenState
                       });
                       _reloadClients();
                     },
+                    hasActiveFilters: _clientSearch.isNotEmpty ||
+                        _clientAppTypeFilter != 'All' ||
+                        _clientActiveFilter != 'All' ||
+                        _clientSortBy != 'created_at' ||
+                        _clientSortDir != 'DESC',
                     onResetFilters: () {
                       setState(() {
                         _clientSearch = '';
                         _clientAppTypeFilter = 'All';
                         _clientActiveFilter = 'All';
+                        _clientSortBy = 'created_at';
+                        _clientSortDir = 'DESC';
                         _clientPage = 0;
                       });
                       _reloadClients();
@@ -1398,12 +1423,20 @@ class _PlatformIdentityHubScreenState
                       });
                       _reloadOutbox();
                     },
+                    hasActiveFilters: _outboxSearch.isNotEmpty ||
+                        _outboxOrgFilter != 'all' ||
+                        _outboxStatusFilter != 'All' ||
+                        _outboxServiceFilter != 'All' ||
+                        _outboxSortBy != 'created_at' ||
+                        _outboxSortDir != 'DESC',
                     onResetFilters: () {
                       setState(() {
                         _outboxSearch = '';
                         _outboxOrgFilter = 'all';
                         _outboxStatusFilter = 'All';
                         _outboxServiceFilter = 'All';
+                        _outboxSortBy = 'created_at';
+                        _outboxSortDir = 'DESC';
                         _outboxPage = 0;
                       });
                       _reloadOutbox();

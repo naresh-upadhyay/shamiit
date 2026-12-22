@@ -74,6 +74,7 @@ class CommonGrid<T> extends StatefulWidget {
   final int? initialSortColumnIndex;
   final bool initialSortAscending;
   final VoidCallback? onResetFilters;
+  final bool hasActiveFilters;
   final void Function(int colIndex, String? sortKey, bool ascending)?
       onSortChanged;
   final void Function(int page)? onPageChanged;
@@ -106,6 +107,7 @@ class CommonGrid<T> extends StatefulWidget {
     this.initialSortColumnIndex,
     this.initialSortAscending = true,
     this.onResetFilters,
+    this.hasActiveFilters = false,
     this.totalItemsOverride,
     this.currentPageOverride,
     this.pageSizeOverride,
@@ -266,6 +268,111 @@ class _CommonGridState<T> extends State<CommonGrid<T>> {
       _currentPage = 0;
     });
     widget.onSearchChanged?.call('');
+  }
+
+  bool get _hasSortOverride =>
+      _sortColumnIndex != widget.initialSortColumnIndex ||
+      (_sortColumnIndex != null && _sortAscending != widget.initialSortAscending);
+
+  bool get _hasAnyResettableState =>
+      widget.hasActiveFilters ||
+      _searchQuery.isNotEmpty ||
+      _activeFilters.values.any((v) => v != 'All') ||
+      _hasSortOverride;
+
+  bool get _showResetFiltersControl =>
+      widget.onResetFilters != null ||
+      widget.filters != null ||
+      widget.extraCommandFilters != null ||
+      widget.searchMatcher != null ||
+      widget.onSearchChanged != null;
+
+  int get _activeResetCount {
+    int count = _activeFilters.values.where((v) => v != 'All').length;
+    if (_searchQuery.isNotEmpty) count++;
+    if (_hasSortOverride) count++;
+    return count;
+  }
+
+  void _resetAllFilters() {
+    _searchDebounce?.cancel();
+    final hadSearch = _searchQuery.isNotEmpty;
+    final prevFilters = Map<String, String>.from(_activeFilters);
+    final hadSortOverride = _hasSortOverride;
+    final hadPageOverride = _currentPage != 0;
+    setState(() {
+      _searchController.clear();
+      _searchQuery = '';
+      _activeFilters.clear();
+      _sortColumnIndex = widget.initialSortColumnIndex;
+      _sortAscending = widget.initialSortAscending;
+      _currentPage = 0;
+    });
+    if (widget.onResetFilters != null) {
+      widget.onResetFilters!();
+      return;
+    }
+    if (hadSearch) {
+      widget.onSearchChanged?.call('');
+    }
+    if (widget.onFilterChanged != null && widget.filters != null) {
+      for (final f in widget.filters!) {
+        if ((prevFilters[f.label] ?? 'All') != 'All') {
+          widget.onFilterChanged!(f.label, 'All');
+        }
+      }
+    }
+    if (hadSortOverride && widget.onSortChanged != null) {
+      final idx = widget.initialSortColumnIndex;
+      final key = (idx != null && idx >= 0 && idx < widget.columns.length)
+          ? (widget.columns[idx].sortKey ?? '')
+          : '';
+      widget.onSortChanged!(idx ?? -1, key, widget.initialSortAscending);
+    }
+    if (hadPageOverride && widget.onPageChanged != null) {
+      widget.onPageChanged!(0);
+    }
+  }
+
+  Widget _buildResetFiltersButton(BuildContext context, bool isDark) {
+    final theme = Theme.of(context);
+    final active = _hasAnyResettableState;
+    final count = _activeResetCount;
+    final fgColor = active
+        ? theme.colorScheme.primary
+        : (isDark ? Colors.grey.shade300 : const Color(0xFF475569));
+    final borderColor = active
+        ? theme.colorScheme.primary.withValues(alpha: 0.55)
+        : (isDark ? const Color(0xFF3A3A4A) : Colors.grey.shade300);
+    final bgColor = active
+        ? theme.colorScheme.primary.withValues(alpha: isDark ? 0.14 : 0.08)
+        : (isDark ? const Color(0xFF262633) : Colors.white);
+
+    return Tooltip(
+      message: 'Reset all search, filters, and column sort to default',
+      child: OutlinedButton.icon(
+        onPressed: _resetAllFilters,
+        icon: Icon(Icons.filter_alt_off_rounded, size: 14, color: fgColor),
+        label: Text(
+          count > 0 ? 'Reset Filters ($count)' : 'Reset Filters',
+          style: GoogleFonts.dmSans(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w600,
+            color: fgColor,
+          ),
+        ),
+        style: OutlinedButton.styleFrom(
+          backgroundColor: bgColor,
+          foregroundColor: fgColor,
+          side: BorderSide(color: borderColor),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
+          minimumSize: const Size(0, 32),
+          maximumSize: const Size(double.infinity, 32),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
+      ),
+    );
   }
 
   // Helper: Retrieve filtered and sorted items list
@@ -667,6 +774,8 @@ class _CommonGridState<T> extends State<CommonGrid<T>> {
                     );
                   }),
                 ],
+                if (_showResetFiltersControl)
+                  _buildResetFiltersButton(context, isDark),
                 if (_selectedKeys.isNotEmpty && widget.bulkActions != null) ...[
                   ...widget.bulkActions!(context, _selectedItems).map((action) => SizedBox(
                         height: 32,
@@ -772,37 +881,8 @@ class _CommonGridState<T> extends State<CommonGrid<T>> {
                       ),
                     );
                   }),
-                if (_searchQuery.isNotEmpty || _activeFilters.values.any((v) => v != 'All'))
-                  TextButton.icon(
-                    onPressed: () {
-                      _searchDebounce?.cancel();
-                      setState(() {
-                        _searchController.clear();
-                        _searchQuery = '';
-                        _activeFilters.clear();
-                        _currentPage = 0;
-                      });
-                      if (widget.onResetFilters != null) {
-                        widget.onResetFilters!();
-                      } else {
-                        widget.onSearchChanged?.call('');
-                        if (widget.onFilterChanged != null && widget.filters != null) {
-                          for (final f in widget.filters!) {
-                            widget.onFilterChanged!(f.label, 'All');
-                          }
-                        }
-                      }
-                    },
-                    icon: const Icon(Icons.filter_alt_off_rounded, size: 14),
-                    label: Text(
-                      'Reset (${_activeFilters.values.where((v) => v != 'All').length + (_searchQuery.isNotEmpty ? 1 : 0)})',
-                      style: GoogleFonts.dmSans(fontSize: 11.5, fontWeight: FontWeight.w600),
-                    ),
-                    style: TextButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                      minimumSize: const Size(0, 32),
-                    ),
-                  ),
+                if (_showResetFiltersControl)
+                  _buildResetFiltersButton(context, isDark),
                 if (_selectedKeys.isNotEmpty && widget.bulkActions != null)
                   ...widget.bulkActions!(context, _selectedItems).map((action) {
                     return SizedBox(
@@ -1021,11 +1101,20 @@ class _CommonGridState<T> extends State<CommonGrid<T>> {
                     });
                   }
                 },
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                      vertical: 8.0, horizontal: 4.0),
-                  child: headerCell,
+                child: SizedBox(
+                  height: double.infinity,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12.0),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: headerCell,
+                    ),
+                  ),
                 ),
+              );
+              return SizedBox(
+                width: colWidth,
+                child: headerCell,
               );
             }
 

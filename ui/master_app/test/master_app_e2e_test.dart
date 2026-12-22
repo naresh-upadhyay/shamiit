@@ -1225,32 +1225,35 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
+    expect(find.text('Reset Filters'), findsOneWidget);
 
     // Search debounce triggers onSearchChanged after 300ms
     await tester.enterText(find.byType(TextField).first, 'apex');
     await tester.pump(const Duration(milliseconds: 350));
     expect(lastSearch, 'apex');
-    expect(find.text('Reset (1)'), findsOneWidget);
+    expect(find.text('Reset Filters (1)'), findsOneWidget);
 
     // Clicking sortable column header triggers onSortChanged with sortKey
     await tester.tap(find.text('Name'));
     await tester.pumpAndSettle();
     expect(lastSortKey, 'name');
     expect(lastSortAsc, isTrue);
+    expect(find.text('Reset Filters (2)'), findsOneWidget);
 
-    // Filter selection triggers onFilterChanged and increments Reset count
+    // Filter selection triggers onFilterChanged and increments Reset Filters count
     await tester.tap(find.text('Status: All'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('active').last);
     await tester.pumpAndSettle();
     expect(lastFilterLabel, 'Status');
     expect(lastFilterVal, 'active');
-    expect(find.text('Reset (2)'), findsOneWidget);
+    expect(find.text('Reset Filters (3)'), findsOneWidget);
 
-    // Clicking Reset triggers onResetFilters
-    await tester.tap(find.text('Reset (2)'));
+    // Clicking Reset Filters triggers onResetFilters and restores idle label
+    await tester.tap(find.text('Reset Filters (3)'));
     await tester.pumpAndSettle();
     expect(resetCalls, 1);
+    expect(find.text('Reset Filters'), findsOneWidget);
 
     // Pagination Next button updates page callback cleanly
     await tester.tap(find.byIcon(Icons.chevron_right_rounded));
