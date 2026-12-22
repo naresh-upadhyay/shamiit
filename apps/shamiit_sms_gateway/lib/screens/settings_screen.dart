@@ -579,11 +579,11 @@ class SettingsScreenState extends State<SettingsScreen> {
                         bg: AppColors.primaryBlueLight,
                         title: 'Active Organization (${ApiService().orgType.isNotEmpty ? ApiService().orgType : 'ORG'})',
                         subtitle: ApiService().institutionName.isNotEmpty ? ApiService().institutionName : 'SHAMIIT Cloud',
-                        trailing: ApiService().memberships.length > 1
+                        trailing: ApiService().uniqueMemberships.length > 1
                             ? const Text('Switch', style: TextStyle(color: AppColors.primaryBlue, fontWeight: FontWeight.w600, fontSize: 12))
                             : const Icon(Icons.verified_rounded, color: AppColors.successGreen, size: 18),
                         onTap: () {
-                          if (ApiService().memberships.length > 1) _switchOrgDialog();
+                          if (ApiService().uniqueMemberships.length > 1) _switchOrgDialog();
                         },
                       ),
                       const Divider(height: 1),

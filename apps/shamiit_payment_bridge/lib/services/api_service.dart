@@ -161,6 +161,15 @@ class ApiService {
   String get orgType => _orgType;
   String get parentOrgName => _parentOrgName;
   List<Map<String, dynamic>> get memberships => _memberships;
+  List<Map<String, dynamic>> get uniqueMemberships {
+    final seen = <String>{};
+    final out = <Map<String, dynamic>>[];
+    for (final m in _memberships) {
+      final oid = '${m['org_id'] ?? ''}';
+      if (oid.isNotEmpty && seen.add(oid)) out.add(m);
+    }
+    return out;
+  }
   String get deviceId => _deviceId;
   String get deviceToken => _deviceToken;
   String get authToken => _authToken;

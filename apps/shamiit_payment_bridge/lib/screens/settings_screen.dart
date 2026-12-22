@@ -671,7 +671,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
             subtitle: ApiService().parentOrgName.isNotEmpty
                 ? '$_institutionName • Parent: ${ApiService().parentOrgName}'
                 : _institutionName,
-            trailing: ApiService().memberships.length > 1
+            trailing: ApiService().uniqueMemberships.length > 1
                 ? TextButton(
                     onPressed: _showSwitchOrgDialog,
                     child: const Text('Switch'),
