@@ -78,6 +78,8 @@ _PUBLIC_PATH_PREFIXES = (
     "/api/notices/template/download",
     "/api/hr/overview/health",
     "/api/v1/hr/overview/health",
+    "/api/payment-bridge/health",
+    "/api/v1/payment-bridge/health",
     "/api/v1/sms-gateway/health",
     "/api/devices/capabilities/library",
     "/api/v1/devices/capabilities/library",
