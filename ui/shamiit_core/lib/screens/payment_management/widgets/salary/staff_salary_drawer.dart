@@ -311,6 +311,7 @@ class _StaffSalaryDrawerState extends ConsumerState<StaffSalaryDrawer>
           // 4. Tab Views
           Expanded(
             child: TabBarView(
+              physics: const NeverScrollableScrollPhysics(),
               controller: _tabController,
               children: [
                 // Tab 1: Overview

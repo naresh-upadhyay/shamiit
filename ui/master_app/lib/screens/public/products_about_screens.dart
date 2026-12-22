@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shamiit_core/services/master_api_service.dart';
 import 'package:shamiit_core/widgets/master_ui_kit.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -357,9 +359,34 @@ class ProductsScreen extends ConsumerWidget {
             subtitle: subtitle,
             heroImageAsset: 'assets/images/hero_products_3d.jpg',
             primaryLabel: focused != null ? 'Request Product Demo' : '${page['primary_cta_label'] ?? 'Explore All Products'}',
-            onPrimary: () => context.go(focused != null ? '/book-a-meeting' : '/portfolio'),
+            primaryRoute: focused != null
+                ? Uri(path: '/book-a-meeting', queryParameters: {
+                    'purpose': 'Product Demo',
+                    if ('${focused['name'] ?? ''}'.trim().isNotEmpty) 'product': '${focused['name'] ?? ''}'.trim(),
+                    if ('${focused['product_key'] ?? focused['slug'] ?? ''}'.trim().isNotEmpty)
+                      'slug': '${focused['product_key'] ?? focused['slug'] ?? ''}'.trim(),
+                    if ('${focused['category'] ?? ''}'.trim().isNotEmpty) 'category': '${focused['category'] ?? ''}'.trim(),
+                  }).toString()
+                : '/portfolio',
+            onPrimary: () {
+              if (focused != null) {
+                final pName = '${focused['name'] ?? ''}'.trim();
+                final pSlug = '${focused['product_key'] ?? focused['slug'] ?? ''}'.trim();
+                final pCat = '${focused['category'] ?? ''}'.trim();
+                final qp = <String, String>{
+                  'purpose': 'Product Demo',
+                  if (pName.isNotEmpty) 'product': pName,
+                  if (pSlug.isNotEmpty) 'slug': pSlug,
+                  if (pCat.isNotEmpty) 'category': pCat,
+                };
+                shamiitSmartNavigate(context, Uri(path: '/book-a-meeting', queryParameters: qp).toString());
+              } else {
+                shamiitSmartNavigate(context, '/portfolio');
+              }
+            },
             secondaryLabel: focused != null ? 'All SHAMIIT Products' : '${page['secondary_cta_label'] ?? 'Open Software Store'}',
-            onSecondary: () => context.go(focused != null ? '/products' : '/shop'),
+            secondaryRoute: focused != null ? '/products' : '/shop',
+            onSecondary: () => shamiitSmartNavigate(context, focused != null ? '/products' : '/shop'),
             stripItems: const [
               (Icons.rocket_launch_outlined, 'Domain-Focused Products', 'Built for real, everyday operations.'),
               (Icons.layers_rounded, 'Scalable & Reliable', 'Cloud & multi-tenant foundations.'),
@@ -1188,7 +1215,8 @@ class AboutScreen extends ConsumerWidget {
               }
             },
             secondaryLabel: '${page['secondary_cta_label'] ?? 'Join Our Team'}',
-            onSecondary: () => context.go('/careers'),
+            secondaryRoute: '/careers',
+            onSecondary: () => shamiitSmartNavigate(context, '/careers'),
             heroImageAsset: 'assets/images/hero_about_3d.jpg',
             stripItems: const [
               (Icons.engineering_outlined, 'Engineering-Driven', 'Built by passionate builders and architects.'),

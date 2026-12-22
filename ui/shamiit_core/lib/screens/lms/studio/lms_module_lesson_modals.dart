@@ -77,6 +77,7 @@ Future<bool?> showStudioModuleModal(
                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
                     decoration: BoxDecoration(border: Border(bottom: BorderSide(color: p.border))),
                     child: SingleChildScrollView(
+                      padding: const EdgeInsets.only(top: 10),
                       scrollDirection: Axis.horizontal,
                       child: Row(
                         children: [

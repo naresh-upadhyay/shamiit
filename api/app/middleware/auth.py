@@ -382,7 +382,17 @@ async def get_current_user(request: Request) -> dict:
                 "SELECT is_revoked, expires_at FROM public.master_sessions WHERE id = %s::uuid AND user_id = %s::uuid;",
                 (str(cached["sid"]), str(cached.get("sub"))),
             )
-            if not msess or msess["is_revoked"] or msess["expires_at"] < datetime.now(timezone.utc):
+            if msess:
+                if msess["is_revoked"] or msess["expires_at"] < datetime.now(timezone.utc):
+                    raise HTTPException(status_code=401, detail="Session expired or revoked")
+            elif cached.get("jti"):
+                csess = await exec_one(
+                    "SELECT is_revoked, expires_at FROM public.central_sessions WHERE id = %s::uuid LIMIT 1;",
+                    (str(cached["jti"]),),
+                )
+                if not csess or csess["is_revoked"] or csess["expires_at"] < datetime.now(timezone.utc):
+                    raise HTTPException(status_code=401, detail="Session expired or revoked")
+            else:
                 raise HTTPException(status_code=401, detail="Session expired or revoked")
         elif cached.get("jti"):
             from app.services.db_pool import call_sp, exec_one
@@ -427,7 +437,17 @@ async def get_current_user(request: Request) -> dict:
                 "SELECT is_revoked, expires_at FROM public.master_sessions WHERE id = %s::uuid AND user_id = %s::uuid;",
                 (str(payload["sid"]), str(payload.get("sub"))),
             )
-            if not msess or msess["is_revoked"] or msess["expires_at"] < datetime.now(timezone.utc):
+            if msess:
+                if msess["is_revoked"] or msess["expires_at"] < datetime.now(timezone.utc):
+                    raise HTTPException(status_code=401, detail="Session expired or revoked")
+            elif payload.get("jti"):
+                csess = await exec_one(
+                    "SELECT is_revoked, expires_at FROM public.central_sessions WHERE id = %s::uuid LIMIT 1;",
+                    (str(payload["jti"]),),
+                )
+                if not csess or csess["is_revoked"] or csess["expires_at"] < datetime.now(timezone.utc):
+                    raise HTTPException(status_code=401, detail="Session expired or revoked")
+            else:
                 raise HTTPException(status_code=401, detail="Session expired or revoked")
         elif payload.get("jti"):
             from app.services.db_pool import call_sp, exec_one

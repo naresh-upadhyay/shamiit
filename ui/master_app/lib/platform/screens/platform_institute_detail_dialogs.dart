@@ -144,6 +144,7 @@ Future<bool> showExtendTrialDialog(
         content: SizedBox(
           width: 440,
           child: SingleChildScrollView(
+            padding: const EdgeInsets.only(top: 10),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -326,6 +327,7 @@ Future<bool> showIssueInstituteInvoiceDialog(
         content: SizedBox(
           width: 480,
           child: SingleChildScrollView(
+            padding: const EdgeInsets.only(top: 10),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -411,6 +413,7 @@ Future<bool> showFeatureOverrideModal(
         content: SizedBox(
           width: 460,
           child: SingleChildScrollView(
+            padding: const EdgeInsets.only(top: 10),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [

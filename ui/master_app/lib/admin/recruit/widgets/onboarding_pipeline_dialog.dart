@@ -376,6 +376,7 @@ class _OnboardingPipelineDialogState extends State<OnboardingPipelineDialog> {
 
             // Toolbar: Search + Stage + Department + Status + Refresh + Reset
             SingleChildScrollView(
+              padding: const EdgeInsets.only(top: 10),
               scrollDirection: Axis.horizontal,
               child: Row(
                 children: [

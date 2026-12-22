@@ -525,6 +525,7 @@ class _LmsCourseEditorScreenState extends State<LmsCourseEditorScreen> with Sing
                   // Main Tab Body
                   Expanded(
                     child: TabBarView(
+                      physics: const NeverScrollableScrollPhysics(),
                       controller: _tabCtrl,
                       children: [
                         _buildCourseDetailsTab(p, isWide),

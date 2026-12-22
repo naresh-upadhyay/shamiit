@@ -245,26 +245,38 @@ class _Shamiit3DHeroSectionState extends State<Shamiit3DHeroSection>
           children: [
             ShamiitGradientButton(
               label: pStr('primary_cta_label', 'Discuss your project'),
+              route: pStr('primary_cta_href', '/start-a-project'),
               gradient: const LinearGradient(
                 colors: [Color(0xFF7C3AED), Color(0xFF853BFF)],
               ),
               onPressed: widget.onDiscussProject,
             ),
-            MouseRegion(
-              cursor: SystemMouseCursors.click,
-              child: OutlinedButton.icon(
-                onPressed: widget.onExploreProducts,
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: Colors.white,
-                  side: BorderSide(color: Colors.white.withValues(alpha: 0.32)),
-                  backgroundColor: Colors.white.withValues(alpha: 0.05),
-                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            ShamiitRouteLink(
+              route: pStr('secondary_cta_href', '/products'),
+              onTapOverride: widget.onExploreProducts,
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.05),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.32)),
                 ),
-                icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                label: Text(
-                  pStr('secondary_cta_label', 'Explore our products'),
-                  style: ShamiitPalette.sans(fontSize: 14, fontWeight: FontWeight.w600, color: Colors.white),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.play_arrow_rounded,
+                        size: 18, color: Colors.white),
+                    const SizedBox(width: 8),
+                    Text(
+                      pStr('secondary_cta_label', 'Explore our products'),
+                      style: ShamiitPalette.sans(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.white),
+                    ),
+                  ],
                 ),
               ),
             ),

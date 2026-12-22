@@ -91,6 +91,7 @@ class _OnboardingDetailDrawerState extends State<OnboardingDetailDrawer>
         insetPadding: const ResponsiveInsetPadding(),
         title: Text('Verify Document: $docName'),
         content: SingleChildScrollView(
+          padding: const EdgeInsets.only(top: 10),
           child: TextField(
             controller: remarksCtrl,
             decoration: const InputDecoration(
@@ -141,6 +142,7 @@ class _OnboardingDetailDrawerState extends State<OnboardingDetailDrawer>
         insetPadding: const ResponsiveInsetPadding(),
         title: Text('Reject Document: $docName'),
         content: SingleChildScrollView(
+          padding: const EdgeInsets.only(top: 10),
           child: TextField(
             controller: reasonCtrl,
             decoration: const InputDecoration(
@@ -348,6 +350,7 @@ class _OnboardingDetailDrawerState extends State<OnboardingDetailDrawer>
           ],
         ),
         content: SingleChildScrollView(
+          padding: const EdgeInsets.only(top: 10),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -473,6 +476,7 @@ class _OnboardingDetailDrawerState extends State<OnboardingDetailDrawer>
             ],
           ),
           content: SingleChildScrollView(
+            padding: const EdgeInsets.only(top: 10),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -634,6 +638,7 @@ class _OnboardingDetailDrawerState extends State<OnboardingDetailDrawer>
                     // Tab Views
                     Expanded(
                       child: TabBarView(
+                        physics: const NeverScrollableScrollPhysics(),
                         controller: _tabController,
                         children: [
                           _buildOverviewTab(onb, progress, isDark),
@@ -1039,6 +1044,7 @@ class _OnboardingDetailDrawerState extends State<OnboardingDetailDrawer>
                       insetPadding: const ResponsiveInsetPadding(),
                       title: const Text('Add Required Document'),
                       content: SingleChildScrollView(
+                        padding: const EdgeInsets.only(top: 10),
                         child: TextField(
                           controller: nameCtrl,
                           decoration: const InputDecoration(
@@ -1262,6 +1268,7 @@ class _OnboardingDetailDrawerState extends State<OnboardingDetailDrawer>
                         insetPadding: const ResponsiveInsetPadding(),
                         title: const Text('Add Onboarding Task'),
                         content: SingleChildScrollView(
+                          padding: const EdgeInsets.only(top: 10),
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             children: [
@@ -1525,6 +1532,7 @@ class _OnboardingDetailDrawerState extends State<OnboardingDetailDrawer>
                         insetPadding: const ResponsiveInsetPadding(),
                         title: const Text('Mark Candidate as No-Show'),
                         content: SingleChildScrollView(
+                          padding: const EdgeInsets.only(top: 10),
                           child: TextField(
                             controller: reasonCtrl,
                             decoration: const InputDecoration(

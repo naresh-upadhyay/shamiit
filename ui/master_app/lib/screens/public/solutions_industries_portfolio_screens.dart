@@ -327,12 +327,14 @@ class _SolutionsScreenState extends ConsumerState<SolutionsScreen> {
             highlight: heroHighlight,
             subtitle: heroSubtitle,
             primaryLabel: '${page['primary_cta_label'] ?? 'Discuss Your Requirement'}',
-            onPrimary: () => context.go('/start-a-project'),
+            primaryRoute: '/start-a-project',
+            onPrimary: () => shamiitSmartNavigate(context, '/start-a-project'),
             secondaryLabel: widget.mode == 'gaming'
                 ? 'Explore Desktop Games'
                 : '${page['secondary_cta_label'] ?? 'Explore Capabilities'}',
+            secondaryRoute: widget.mode == 'gaming' ? '/desktop-games' : null,
             onSecondary: () => widget.mode == 'gaming'
-                ? context.go('/desktop-games')
+                ? shamiitSmartNavigate(context, '/desktop-games')
                 : _scrollToCatalogue('all'),
             heroImageAsset: 'assets/images/hero_solutions_3d.jpg',
             stripItems: widget.mode == 'software'
@@ -963,7 +965,8 @@ class _IndustriesScreenState extends ConsumerState<IndustriesScreen> {
             primaryLabel: '${page['primary_cta_label'] ?? 'Explore Industries'}',
             onPrimary: () => _scrollToGrid(),
             secondaryLabel: '${page['secondary_cta_label'] ?? 'Discuss Your Needs'}',
-            onSecondary: () => context.go('/start-a-project'),
+            secondaryRoute: '/start-a-project',
+            onSecondary: () => shamiitSmartNavigate(context, '/start-a-project'),
             heroImageAsset: 'assets/images/hero_industries_3d.jpg',
             stripItems: const [
               (Icons.track_changes_rounded, 'Domain Expertise', 'Deep understanding of real sector needs.'),
@@ -1467,7 +1470,8 @@ class _PortfolioScreenState extends ConsumerState<PortfolioScreen> {
               }
             },
             secondaryLabel: '${page['secondary_cta_label'] ?? 'Discuss Your Project'}',
-            onSecondary: () => context.go('/start-a-project'),
+            secondaryRoute: '/start-a-project',
+            onSecondary: () => shamiitSmartNavigate(context, '/start-a-project'),
             heroImageAsset: 'assets/images/hero_portfolio_3d.jpg',
             stripItems: const [
               (Icons.layers_rounded, 'Real-World Solutions', 'Built for actual business needs.'),

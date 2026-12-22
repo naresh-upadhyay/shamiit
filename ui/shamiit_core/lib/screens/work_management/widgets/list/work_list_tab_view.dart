@@ -438,6 +438,14 @@ class _WorkListTabViewState extends ConsumerState<WorkListTabView> {
       return true;
     }).toList();
 
+    // Auto-clear drawer if the displayed item no longer exists (e.g. deleted)
+    if (_activeDrawerItem != null &&
+        !listState.items.any((i) => i.id == _activeDrawerItem!.id)) {
+      _activeDrawerItem = (!_isDrawerClosedByUser && filteredItems.isNotEmpty)
+          ? filteredItems.first
+          : null;
+    }
+
     // If active item is not set yet and drawer was not closed by user, pick first item from filteredItems
     if (!_isDrawerClosedByUser &&
         _activeDrawerItem == null &&
@@ -2481,7 +2489,13 @@ class _WorkListTabViewState extends ConsumerState<WorkListTabView> {
               final success =
                   await ref.read(workListProvider.notifier).bulkDelete(itemIds);
               if (mounted) {
-                setState(() => _selectedItemIds.clear());
+                setState(() {
+                  _selectedItemIds.clear();
+                  if (_activeDrawerItem != null &&
+                      itemIds.contains(_activeDrawerItem!.id)) {
+                    _activeDrawerItem = null;
+                  }
+                });
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
                       content: Text(success

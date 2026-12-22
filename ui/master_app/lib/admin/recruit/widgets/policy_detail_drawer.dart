@@ -203,6 +203,7 @@ class _PolicyDetailDrawerState extends State<PolicyDetailDrawer>
           content: SizedBox(
             width: math.min(520.0, MediaQuery.of(context).size.width * 0.9),
             child: SingleChildScrollView(
+              padding: const EdgeInsets.only(top: 10),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -646,6 +647,7 @@ class _PolicyDetailDrawerState extends State<PolicyDetailDrawer>
                     // Tab Contents
                     Expanded(
                       child: TabBarView(
+                        physics: const NeverScrollableScrollPhysics(),
                         controller: _tabController,
                         children: [
                           _buildOverviewTab(isDark),

@@ -70,6 +70,7 @@ class _LmsPlayerBottomTabsState extends State<LmsPlayerBottomTabs> {
           backgroundColor: p.surface,
             title: Text(existing == null ? 'Add Personal Note' : 'Edit Note', style: TextStyle(color: p.text, fontWeight: FontWeight.w800)),
             content: SingleChildScrollView(
+              padding: const EdgeInsets.only(top: 10),
               child: SizedBox(
                 width: math.min(420.0, MediaQuery.sizeOf(c).width - 64),
                 child: Column(

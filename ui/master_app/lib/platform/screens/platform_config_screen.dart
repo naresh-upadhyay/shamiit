@@ -576,6 +576,7 @@ class _PlatformConfigScreenState extends ConsumerState<PlatformConfigScreen>
         builder: (ctx) {
           final showRail = MediaQuery.sizeOf(ctx).width >= 1220;
           final tabView = TabBarView(
+            physics: const NeverScrollableScrollPhysics(),
             controller: _tabCtrl,
             children: [
               _buildBrandingAndDefaultsTab(primary),

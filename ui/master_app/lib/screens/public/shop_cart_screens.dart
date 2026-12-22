@@ -93,10 +93,12 @@ class ShopStoreScreen extends ConsumerWidget {
             primaryLabel: cart.totalCount > 0
                 ? 'View Cart (${cart.totalCount})'
                 : '${page['secondary_cta_label'] ?? 'Explore All Products'}',
+            primaryRoute: cart.totalCount > 0 ? '/cart' : '/products',
             onPrimary: () =>
-                context.go(cart.totalCount > 0 ? '/cart' : '/products'),
+                shamiitSmartNavigate(context, cart.totalCount > 0 ? '/cart' : '/products'),
             secondaryLabel: 'Licensing Support',
-            onSecondary: () => context.go('/contact'),
+            secondaryRoute: '/contact',
+            onSecondary: () => shamiitSmartNavigate(context, '/contact'),
             stripItems: const [
               (Icons.vpn_key_outlined, 'Lifetime Activation Keys', 'Pay once, activate permanently.'),
               (Icons.verified_user_outlined, 'Official SHAMIIT LLP', 'Delivered with PDF license certificate.'),
@@ -562,9 +564,11 @@ class _CartCheckoutScreenState extends ConsumerState<CartCheckoutScreen> {
                 'Review your selected SHAMIIT software licenses, adjust quantities, and submit your verified order to receive your official activation key.',
             heroImageAsset: 'assets/images/hero_products_3d.jpg',
             primaryLabel: 'Browse More Licenses',
-            onPrimary: () => context.go('/shop'),
+            primaryRoute: '/shop',
+            onPrimary: () => shamiitSmartNavigate(context, '/shop'),
             secondaryLabel: 'All Products',
-            onSecondary: () => context.go('/products'),
+            secondaryRoute: '/products',
+            onSecondary: () => shamiitSmartNavigate(context, '/products'),
             stripItems: const [
               (Icons.lock_outline_rounded, 'Verified Checkout', 'Authoritative server pricing & audit trail.'),
               (Icons.picture_as_pdf_outlined, 'License Certificate PDF', 'Issued directly for your institution.'),

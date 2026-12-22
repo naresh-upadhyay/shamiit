@@ -496,11 +496,16 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/book-a-meeting',
-        builder: (_, __) => DeferredScreen(
+        builder: (_, state) => DeferredScreen(
           key: const ValueKey('def_d_pub_cnt_31'),
           chunkId: 'd_pub_cnt',
           loader: d_pub_cnt.loadLibrary,
-          builder: (_) => d_pub_cnt.BookMeetingScreen(),
+          builder: (_) => d_pub_cnt.BookMeetingScreen(
+            initialPurpose: state.uri.queryParameters['purpose'],
+            initialProduct: state.uri.queryParameters['product'],
+            initialCategory: state.uri.queryParameters['category'],
+            initialNotes: state.uri.queryParameters['notes'] ?? state.uri.queryParameters['topic'],
+          ),
         ),
       ),
       GoRoute(
@@ -1037,7 +1042,7 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
             pageBuilder: (_, state) {
               final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
               return NoTransitionPage(
-                key: ValueKey('plat_roles_$tab'),
+                key: const ValueKey('plat_roles'),
                 child: DeferredScreen(
                   key: const ValueKey('def_d_core_72'),
                   chunkId: 'd_core',
@@ -1103,7 +1108,7 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
             pageBuilder: (_, state) {
               final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
               return NoTransitionPage(
-                key: ValueKey('plat_analytics_$tab'),
+                key: const ValueKey('plat_analytics'),
                 child: DeferredScreen(
                   key: const ValueKey('def_d_analytics_76'),
                   chunkId: 'd_analytics',

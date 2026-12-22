@@ -497,6 +497,7 @@ class _TemplateDetailDrawerState extends State<TemplateDetailDrawer>
           // Body Tabs
           Expanded(
             child: TabBarView(
+              physics: const NeverScrollableScrollPhysics(),
               controller: _tabController,
               children: [
                 // Tab 0: Document Preview

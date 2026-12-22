@@ -1171,6 +1171,7 @@ class _CompetitionDetailDialogState extends State<CompetitionDetailDialog> with 
           : SizedBox(
               height: math.min(440, mq.height * 0.56),
               child: TabBarView(
+                physics: const NeverScrollableScrollPhysics(),
                 controller: _tabs,
                 children: [
                   SingleChildScrollView(

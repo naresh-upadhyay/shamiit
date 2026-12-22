@@ -5993,6 +5993,7 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
               content: SizedBox(
                 width: math.min(440.0, MediaQuery.sizeOf(context).width - 80),
                 child: SingleChildScrollView(
+                  padding: const EdgeInsets.only(top: 10),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -6356,6 +6357,7 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
               content: SizedBox(
                 width: math.min(440.0, MediaQuery.sizeOf(context).width - 80),
                 child: SingleChildScrollView(
+                  padding: const EdgeInsets.only(top: 10),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -6591,6 +6593,7 @@ class _DeviceEnergyUsageSubviewState extends State<DeviceEnergyUsageSubview> {
               content: SizedBox(
                 width: math.min(440.0, MediaQuery.sizeOf(context).width - 80),
                 child: SingleChildScrollView(
+                  padding: const EdgeInsets.only(top: 10),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,

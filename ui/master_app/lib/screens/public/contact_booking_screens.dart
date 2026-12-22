@@ -130,9 +130,11 @@ class _ContactScreenState extends ConsumerState<ContactScreen> {
             subtitle:
                 '${page['hero_subtitle'] ?? 'Let’s discuss your idea, project or technology requirement. Our engineering team is here to help.'}',
             primaryLabel: '${page['primary_cta_label'] ?? 'Start a Project'}',
-            onPrimary: () => context.go('/start-a-project'),
+            primaryRoute: '/start-a-project',
+            onPrimary: () => shamiitSmartNavigate(context, '/start-a-project'),
             secondaryLabel: '${page['secondary_cta_label'] ?? 'Book a Meeting'}',
-            onSecondary: () => context.go('/book-a-meeting'),
+            secondaryRoute: '/book-a-meeting',
+            onSecondary: () => shamiitSmartNavigate(context, '/book-a-meeting'),
             heroImageAsset: 'assets/images/hero_contact_3d.jpg',
             stripItems: const [
               (Icons.rocket_launch_outlined, 'Quick Response', 'Direct review from our engineering team.'),
@@ -645,7 +647,18 @@ class _ChannelTile extends StatelessWidget {
 // ---------------------------------------------------------------------------
 
 class BookMeetingScreen extends ConsumerStatefulWidget {
-  const BookMeetingScreen({super.key});
+  final String? initialPurpose;
+  final String? initialProduct;
+  final String? initialCategory;
+  final String? initialNotes;
+
+  const BookMeetingScreen({
+    super.key,
+    this.initialPurpose,
+    this.initialProduct,
+    this.initialCategory,
+    this.initialNotes,
+  });
 
   @override
   ConsumerState<BookMeetingScreen> createState() => _BookMeetingScreenState();
@@ -661,6 +674,7 @@ class _BookMeetingScreenState extends ConsumerState<BookMeetingScreen> {
 
   bool _loadingAvail = true;
   bool _submitting = false;
+  bool _prefillApplied = false;
   String? _errorMsg;
   String? _bookedRef;
 
@@ -685,7 +699,78 @@ class _BookMeetingScreenState extends ConsumerState<BookMeetingScreen> {
   @override
   void initState() {
     super.initState();
+    _applyPrefillParams(
+      purpose: widget.initialPurpose,
+      product: widget.initialProduct,
+      category: widget.initialCategory,
+      notes: widget.initialNotes,
+    );
     _loadAvailability();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_prefillApplied) {
+      Map<String, String> qp = Uri.base.queryParameters;
+      try {
+        final routerQp = GoRouterState.of(context).uri.queryParameters;
+        if (routerQp.isNotEmpty) qp = routerQp;
+      } catch (_) {}
+      _applyPrefillParams(
+        purpose: widget.initialPurpose ?? qp['purpose'],
+        product: widget.initialProduct ?? qp['product'],
+        category: widget.initialCategory ?? qp['category'],
+        notes: widget.initialNotes ?? qp['notes'] ?? qp['topic'],
+      );
+    }
+  }
+
+  void _applyPrefillParams({
+    String? purpose,
+    String? product,
+    String? category,
+    String? notes,
+  }) {
+    final pPurpose = (purpose ?? '').trim();
+    final pProd = (product ?? '').trim();
+    final pCat = (category ?? '').trim();
+    final pNotes = (notes ?? '').trim();
+
+    if (pPurpose.isEmpty && pProd.isEmpty && pNotes.isEmpty) return;
+    _prefillApplied = true;
+
+    String desiredPurpose = pPurpose;
+    if (desiredPurpose.isEmpty && pProd.isNotEmpty) {
+      desiredPurpose = 'Product Demo';
+    } else if (desiredPurpose.toLowerCase().contains('demo')) {
+      desiredPurpose = 'Product Demo';
+    }
+    if (desiredPurpose.isNotEmpty) {
+      final matched = _purposes.cast<String?>().firstWhere(
+            (e) => e?.toLowerCase() == desiredPurpose.toLowerCase(),
+            orElse: () => null,
+          );
+      if (matched != null) {
+        _selectedPurpose = matched;
+      } else {
+        _purposes = [desiredPurpose, ..._purposes];
+        _selectedPurpose = desiredPurpose;
+      }
+    }
+
+    if (_notesCtrl.text.trim().isEmpty) {
+      if (pNotes.isNotEmpty) {
+        _notesCtrl.text = pNotes;
+      } else if (pProd.isNotEmpty) {
+        final catPart = pCat.isNotEmpty ? ' ($pCat)' : '';
+        _notesCtrl.text =
+            'Requesting a live product demo of $pProd$catPart. Please walk us through core capabilities, onboarding workflow, and deployment options.';
+      } else if (desiredPurpose == 'Product Demo') {
+        _notesCtrl.text =
+            'Requesting a live product demo and walkthrough of features, implementation timeline, and pricing.';
+      }
+    }
   }
 
   @override
@@ -730,10 +815,17 @@ class _BookMeetingScreenState extends ConsumerState<BookMeetingScreen> {
         _timezoneLabel = '${d['timezone_label'] ?? 'IST'}';
         _platform = '${d['platform'] ?? 'Google Meet / Zoom'}';
         if (purposesRaw.isNotEmpty) {
-          _purposes = purposesRaw;
-          if (!_purposes.contains(_selectedPurpose)) {
-            _selectedPurpose = _purposes.first;
+          final merged = List<String>.from(purposesRaw);
+          if (_selectedPurpose.isNotEmpty &&
+              !merged.any((e) => e.toLowerCase() == _selectedPurpose.toLowerCase())) {
+            merged.add(_selectedPurpose);
           }
+          _purposes = merged;
+          final matched = _purposes.cast<String?>().firstWhere(
+                (e) => e?.toLowerCase() == _selectedPurpose.toLowerCase(),
+                orElse: () => null,
+              );
+          _selectedPurpose = matched ?? _purposes.first;
         }
         _availableDates = datesRaw;
         _selectedDate = chosen.isNotEmpty ? chosen : (datesRaw.isNotEmpty ? datesRaw.first : null);
@@ -830,9 +922,11 @@ class _BookMeetingScreenState extends ConsumerState<BookMeetingScreen> {
             subtitle:
                 '${page['hero_subtitle'] ?? 'Schedule a live consultation with our engineering team on an available slot to discuss your goals, product or roadmap.'}',
             primaryLabel: 'Start a Project Intake',
-            onPrimary: () => context.go('/start-a-project'),
+            primaryRoute: '/start-a-project',
+            onPrimary: () => shamiitSmartNavigate(context, '/start-a-project'),
             secondaryLabel: 'General Contact',
-            onSecondary: () => context.go('/contact'),
+            secondaryRoute: '/contact',
+            onSecondary: () => shamiitSmartNavigate(context, '/contact'),
             heroImageAsset: 'assets/images/hero_booking_3d.jpg',
             stripItems: const [
               (Icons.calendar_today_outlined, 'Choose a Time', 'Live availability synced from database.'),

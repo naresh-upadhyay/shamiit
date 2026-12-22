@@ -314,6 +314,7 @@ class _HROnboardingScreenState extends State<HROnboardingScreen> {
           ],
         ),
         content: SingleChildScrollView(
+          padding: const EdgeInsets.only(top: 10),
           child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,

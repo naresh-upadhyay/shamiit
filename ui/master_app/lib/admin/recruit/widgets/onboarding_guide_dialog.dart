@@ -112,6 +112,7 @@ class _OnboardingGuideDialogState extends State<OnboardingGuideDialog> with Sing
             // 3. Tab Views Content
             Expanded(
               child: TabBarView(
+                physics: const NeverScrollableScrollPhysics(),
                 controller: _tabController,
                 children: [
                   _buildWorkflowTab(isDark),

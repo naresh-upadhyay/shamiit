@@ -423,13 +423,40 @@ async def compat_group_leave(group_id: str, actor: dict = Depends(get_platform_u
 @router.post("/v1-work/preview-assignees")
 async def compat_work_preview_assignees(payload: dict, _: dict = Depends(get_platform_user)):
     raw_ids = [u for u in (_safe_uuid(x) for x in (payload.get("assignee_ids") or [])) if u]
-    if not raw_ids:
-        return {"success": True, "assignees": [], "data": []}
-    rows = await exec_sql(
-        "SELECT id::text AS id, full_name, email, avatar_url, COALESCE(designation, 'Staff') AS role FROM public.platform_users WHERE id = ANY(%s::uuid[]);",
-        (raw_ids,),
-    ) or []
-    return {"success": True, "assignees": rows, "data": rows}
+    if raw_ids:
+        rows = await exec_sql(
+            """
+            SELECT id::text AS id, id::text AS user_id, full_name, email, avatar_url,
+                   COALESCE(NULLIF(TRIM(department), ''), 'Platform Operations') AS department,
+                   COALESCE(NULLIF(TRIM(designation), ''), 'Platform Staff') AS role
+            FROM public.platform_users
+            WHERE id = ANY(%s::uuid[])
+              AND deleted_at IS NULL
+              AND status = 'active'
+              AND LOWER(email) NOT LIKE '%%@shamiit.test'
+              AND LOWER(email) NOT LIKE '%%@example.%%'
+            ORDER BY full_name ASC;
+            """,
+            (raw_ids,),
+        ) or []
+        return {"success": True, "users": rows, "assignees": rows, "data": rows}
+
+    q = str(payload.get("q") or "").strip()
+    target_role = str(payload.get("target_role") or "").strip()
+    department = str(payload.get("department") or "").strip()
+    limit = min(max(int(payload.get("limit") or 150), 1), 500)
+
+    users = await call_sp("fn_platform_compat_msg_users_search", "%s, %s::UUID", (q, None)) or []
+    if target_role and target_role.lower() != "all":
+        users = [
+            u for u in users
+            if target_role.lower() in str(u.get("role") or "").lower()
+            or target_role.lower() in str(u.get("designation") or "").lower()
+        ]
+    if department and department.lower() != "all":
+        users = [u for u in users if department.lower() == str(u.get("department") or "").lower()]
+    users = users[:limit]
+    return {"success": True, "users": users, "assignees": users, "data": users}
 
 
 @router.post("/v1-work/items/{item_id}/copy")

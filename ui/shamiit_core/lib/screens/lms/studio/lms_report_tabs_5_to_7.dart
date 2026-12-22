@@ -471,6 +471,7 @@ class _LmsCompletionCertificatesTabState extends State<LmsCompletionCertificates
           content: SizedBox(
             width: math.min(460.0, MediaQuery.sizeOf(ctx).width - 80),
             child: SingleChildScrollView(
+              padding: const EdgeInsets.only(top: 10),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [

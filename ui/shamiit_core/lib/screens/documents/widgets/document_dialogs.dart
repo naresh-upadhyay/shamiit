@@ -1820,6 +1820,7 @@ class _DocumentRequestDialogState extends State<DocumentRequestDialog> {
         ),
         padding: const EdgeInsets.all(20),
         child: SingleChildScrollView(
+        padding: const EdgeInsets.only(top: 10),
         child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,

@@ -334,9 +334,10 @@ class StatusBadge extends StatelessWidget {
     } else if (upper == 'QUEUED' || upper == 'LEASED' || upper == 'SCHEDULED' || upper == 'CONNECTING' || upper == 'RESTRICTED' || upper == 'PAUSED') {
       fg = AppColors.warningOrange;
       bg = isDark ? AppColors.warningOrange.withValues(alpha: 0.16) : AppColors.warningOrangeBg;
-    } else if (upper == 'FAILED' || upper == 'ERROR' || upper == 'AUTH_ERROR' || upper == 'OFFLINE' || upper == 'DENIED' || upper == 'STOPPED' || upper == 'UNREACHABLE') {
+    } else if (upper == 'FAILED' || upper == 'ERROR' || upper == 'AUTH_ERROR' || upper == 'AUTH ERROR' || upper == 'OFFLINE' || upper == 'DENIED' || upper == 'STOPPED' || upper == 'UNREACHABLE') {
       fg = AppColors.errorRed;
       bg = isDark ? AppColors.errorRed.withValues(alpha: 0.16) : AppColors.errorRedBg;
+      if (upper == 'AUTH ERROR' || upper == 'AUTH_ERROR') label = 'Auth Error';
     } else {
       fg = isDark ? AppColors.darkSecondaryText : AppColors.secondaryText;
       bg = isDark ? AppColors.darkSurfaceElevated : AppColors.background;

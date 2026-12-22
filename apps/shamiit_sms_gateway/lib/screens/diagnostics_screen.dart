@@ -11,7 +11,7 @@ class DiagnosticsScreen extends StatefulWidget {
   State<DiagnosticsScreen> createState() => _DiagnosticsScreenState();
 }
 
-class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
+class _DiagnosticsScreenState extends State<DiagnosticsScreen> with WidgetsBindingObserver {
   Map<String, dynamic> _diag = {};
   bool _isLoading = true;
   bool _pingOk = false;
@@ -20,7 +20,21 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _refresh();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      _refresh();
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
   }
 
   Future<void> _refresh() async {
@@ -234,6 +248,7 @@ class _DiagnosticsScreenState extends State<DiagnosticsScreen> {
                                 _permRow('SEND_SMS', perms['send_sms'] == true),
                                 _permRow('RECEIVE_SMS', perms['receive_sms'] == true),
                                 _permRow('READ_PHONE_STATE', perms['read_phone_state'] == true),
+                                _permRow('READ_PHONE_NUMBERS', perms['read_phone_numbers'] == true),
                                 _permRow('POST_NOTIFICATIONS', perms['post_notifications'] == true),
                                 _permRow('READ_CONTACTS (Optional)', perms['read_contacts'] == true, optional: true),
                                 const SizedBox(height: 12),

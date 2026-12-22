@@ -1210,6 +1210,7 @@ class _CreateEditScheduleDialogState extends State<CreateEditScheduleDialog>
             // Tab Views Content
             Expanded(
               child: TabBarView(
+                physics: const NeverScrollableScrollPhysics(),
                 controller: _tabController,
                 children: [
                   _buildBasicInfoTab(),

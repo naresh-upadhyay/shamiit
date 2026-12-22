@@ -512,6 +512,7 @@ class _PlatformDataBackupsScreenState
         ],
       ),
       body: TabBarView(
+        physics: const NeverScrollableScrollPhysics(),
         controller: _tabCtrl,
         children: [
           _buildStorageTab(primary),

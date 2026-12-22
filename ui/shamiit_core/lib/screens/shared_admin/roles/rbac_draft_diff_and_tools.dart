@@ -951,6 +951,7 @@ Future<void> showCloneRoleDialog({
           child: SizedBox(
             width: double.maxFinite,
             child: SingleChildScrollView(
+              padding: const EdgeInsets.only(top: 10),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [

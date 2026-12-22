@@ -349,6 +349,7 @@ class _AutoRecordingRulesDialogState
               // Tab Views
               Expanded(
                 child: TabBarView(
+                  physics: const NeverScrollableScrollPhysics(),
                   controller: _tabController,
                   children: [
                     // TAB 1: Assigned Classes Quick Toggles

@@ -467,6 +467,7 @@ class _PlatformSubscriptionsScreenState
           content: SizedBox(
             width: 440,
             child: SingleChildScrollView(
+              padding: const EdgeInsets.only(top: 10),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -829,6 +830,7 @@ class _PlatformSubscriptionsScreenState
         ],
       ),
       body: TabBarView(
+        physics: const NeverScrollableScrollPhysics(),
         controller: _tabCtrl,
         children: [
           _buildPlansTab(isDark, primary),

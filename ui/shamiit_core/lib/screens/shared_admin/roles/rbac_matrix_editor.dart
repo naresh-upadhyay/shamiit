@@ -316,6 +316,7 @@ class _RbacMatrixEditorState extends ConsumerState<RbacMatrixEditor> {
               color: _textPrimary, fontSize: 15, fontWeight: FontWeight.bold),
         ),
         content: SingleChildScrollView(
+          padding: const EdgeInsets.only(top: 10),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,

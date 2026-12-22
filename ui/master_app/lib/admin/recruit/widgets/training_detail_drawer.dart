@@ -1078,6 +1078,7 @@ class _TrainingDetailDrawerState extends State<TrainingDetailDrawer>
           insetPadding: const ResponsiveInsetPadding(),
           title: const Text('Configure Assessment Settings'),
           content: SingleChildScrollView(
+            padding: const EdgeInsets.only(top: 10),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -1529,6 +1530,7 @@ class _TrainingDetailDrawerState extends State<TrainingDetailDrawer>
           insetPadding: const ResponsiveInsetPadding(maxWidth: 480),
           title: const Text('Submit Participant Feedback'),
           content: SingleChildScrollView(
+            padding: const EdgeInsets.only(top: 10),
             child: SizedBox(
               width: math.min(440.0, MediaQuery.sizeOf(ctx).width - 80),
               child: Column(
@@ -1774,6 +1776,7 @@ class _TrainingDetailDrawerState extends State<TrainingDetailDrawer>
                       // Tab Views
                       Expanded(
                         child: TabBarView(
+                          physics: const NeverScrollableScrollPhysics(),
                           controller: _tabController,
                           children: [
                             _buildOverviewTab(isDark),

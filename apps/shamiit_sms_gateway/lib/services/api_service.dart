@@ -132,6 +132,34 @@ class ApiService {
         if (_authToken.isNotEmpty) 'Authorization': 'Bearer $_authToken',
       };
 
+  Map<String, String> get _bearerOnlyHeaders => {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+        if (_instituteId.isNotEmpty) 'X-Org-ID': _instituteId,
+        if (_instituteId.isNotEmpty) 'X-Institute-ID': _instituteId,
+        if (_deviceId.isNotEmpty) 'X-Device-ID': _deviceId,
+        if (_authToken.isNotEmpty) 'Authorization': 'Bearer $_authToken',
+      };
+
+  bool _isRecoveringAuth = false;
+  String? lastAuthErrorDetail;
+
+  Future<bool> recoverDeviceAuth() async {
+    if (_isRecoveringAuth || _authToken.isEmpty) return false;
+    _isRecoveringAuth = true;
+    try {
+      final ok = await registerDeviceWithBackend();
+      if (ok) {
+        lastAuthErrorDetail = null;
+        connectionState = GatewayConnectionState.online;
+        WebSocketService().connect();
+      }
+      return ok;
+    } finally {
+      _isRecoveringAuth = false;
+    }
+  }
+
   Future<void> setServerUrl(String newUrl) async {
     if (newUrl.trim().isEmpty) return;
     final normalized = _normalizeApiBase(newUrl);
@@ -150,25 +178,33 @@ class ApiService {
     WebSocketService().connect();
   }
 
-  Future<http.Response> _request(String method, String path, {Object? body, Duration timeout = const Duration(seconds: 6)}) async {
+  Future<http.Response> _request(
+    String method,
+    String path, {
+    Object? body,
+    Duration timeout = const Duration(seconds: 12),
+    bool allowAuthRetry = true,
+    bool bearerOnly = false,
+  }) async {
     final cleanPath = path.startsWith('/') ? path : '/$path';
     final url = '$_baseUrl$cleanPath';
     final sw = Stopwatch()..start();
+    final hdrs = bearerOnly ? _bearerOnlyHeaders : _headers;
     try {
       late http.Response res;
       final uri = Uri.parse(url);
       switch (method) {
         case 'GET':
-          res = await http.get(uri, headers: _headers).timeout(timeout);
+          res = await http.get(uri, headers: hdrs).timeout(timeout);
           break;
         case 'POST':
-          res = await http.post(uri, headers: _headers, body: body).timeout(timeout);
+          res = await http.post(uri, headers: hdrs, body: body).timeout(timeout);
           break;
         case 'PUT':
-          res = await http.put(uri, headers: _headers, body: body).timeout(timeout);
+          res = await http.put(uri, headers: hdrs, body: body).timeout(timeout);
           break;
         case 'DELETE':
-          res = await http.delete(uri, headers: _headers).timeout(timeout);
+          res = await http.delete(uri, headers: hdrs).timeout(timeout);
           break;
         default:
           throw UnsupportedError(method);
@@ -176,10 +212,32 @@ class ApiService {
       sw.stop();
       lastApiLatencyMs = sw.elapsedMilliseconds;
       lastSuccessfulRequest = DateTime.now();
+
+      // Auto-recover stale/invalid device token once using Bearer JWT
+      if (allowAuthRetry &&
+          !bearerOnly &&
+          res.statusCode == 401 &&
+          _authToken.isNotEmpty &&
+          cleanPath != '/device/register') {
+        final recovered = await recoverDeviceAuth();
+        if (recovered) {
+          return await _request(method, path, body: body, timeout: timeout, allowAuthRetry: false);
+        }
+      }
+
       if (res.statusCode == 401 || res.statusCode == 403) {
         connectionState = GatewayConnectionState.authError;
+        try {
+          final parsed = json.decode(res.body);
+          if (parsed is Map && parsed['detail'] != null) {
+            lastAuthErrorDetail = parsed['detail'].toString();
+          }
+        } catch (_) {
+          lastAuthErrorDetail = 'HTTP ${res.statusCode} authentication error';
+        }
       } else if (res.statusCode < 500) {
         connectionState = GatewayConnectionState.online;
+        lastAuthErrorDetail = null;
       }
       return res;
     } catch (e) {
@@ -361,15 +419,17 @@ class ApiService {
         final res = await http
             .post(
               Uri.parse(url),
-              headers: _headers,
+              headers: _bearerOnlyHeaders,
               body: json.encode({
                 'org_id': targetOrgId,
                 'app_code': 'shamiit_sms_gateway',
               }),
             )
-            .timeout(const Duration(seconds: 10));
+            .timeout(const Duration(seconds: 12));
         final data = json.decode(res.body);
         if (res.statusCode == 200 && data['success'] == true) {
+          WebSocketService().disconnect();
+          _deviceToken = '';
           await _processLoginSuccess(data);
           WebSocketService().connect();
           return {'success': true, 'data': data['data']};
@@ -404,12 +464,15 @@ class ApiService {
         .toList();
 
     _authToken = token;
+    _deviceToken = '';
     _instituteId = orgId;
     _institutionName = institution;
     _orgType = orgType;
     _parentOrgName = parentOrgName;
+    lastAuthErrorDetail = null;
 
     await prefs.setString(AppConstants.prefsUserTokenKey, token);
+    await prefs.remove(AppConstants.prefsDeviceTokenKey);
     await prefs.setString(AppConstants.prefsOrgIdKey, orgId);
     await prefs.setString(AppConstants.prefsInstituteIdKey, orgId);
     await prefs.setString(AppConstants.prefsOrgNameKey, institution);
@@ -425,7 +488,7 @@ class ApiService {
 
     await PlatformBridge.saveCredentials(
       authToken: token,
-      deviceToken: _deviceToken,
+      deviceToken: '',
       deviceId: _deviceId,
       orgId: orgId,
       instituteId: orgId,
@@ -484,11 +547,14 @@ class ApiService {
   // DEVICE REGISTRATION, SYNC & HEARTBEAT
   // =========================================================================
   Future<bool> registerDeviceWithBackend() async {
+    if (_authToken.isEmpty) return false;
     try {
       final diag = await PlatformBridge.getDiagnostics();
       final res = await _request(
         'POST',
         '/device/register',
+        allowAuthRetry: false,
+        bearerOnly: true,
         body: json.encode({
           'device_id': _deviceId,
           'device_name': diag['device_model'] ?? 'Android Gateway',
@@ -507,8 +573,16 @@ class ApiService {
           _deviceToken = tok;
           final prefs = await SharedPreferences.getInstance();
           await prefs.setString(AppConstants.prefsDeviceTokenKey, tok);
-          await PlatformBridge.saveCredentials(deviceToken: tok, deviceId: _deviceId, orgId: _instituteId, instituteId: _instituteId);
+          await PlatformBridge.saveCredentials(
+            authToken: _authToken,
+            deviceToken: tok,
+            deviceId: _deviceId,
+            orgId: _instituteId,
+            instituteId: _instituteId,
+          );
         }
+        connectionState = GatewayConnectionState.online;
+        lastAuthErrorDetail = null;
         lastSuccessfulSync = DateTime.now();
         return true;
       }
@@ -564,6 +638,9 @@ class ApiService {
   }
 
   Future<Map<String, dynamic>> syncNow() async {
+    if (_deviceToken.isEmpty && _authToken.isNotEmpty) {
+      await registerDeviceWithBackend();
+    }
     final nativeSync = await PlatformBridge.syncNow();
     try {
       final sims = await PlatformBridge.discoverSims();

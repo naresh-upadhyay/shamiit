@@ -190,9 +190,13 @@ async def resolve_institute_id(
                     """,
                     (tok_hash, tok_hash),
                 )
-            if not tok_rows:
-                raise HTTPException(status_code=401, detail="Invalid or inactive Payment Bridge device credential")
-            return str(tok_rows[0]["institute_id"])
+            if tok_rows:
+                return str(tok_rows[0]["institute_id"])
+            # Fallback to verified Bearer JWT if the device credential is stale (e.g. after org switch/rotation)
+            user = await get_current_user_optional(request)
+            if user:
+                return _auth_resolve_institute_id(user, explicit_institute_id=explicit_institute)
+            raise HTTPException(status_code=401, detail="Invalid or inactive Payment Bridge device credential")
 
         # 2. Verified Bearer user session (with full tenant-isolation enforcement)
         user = await get_current_user_optional(request)
@@ -211,6 +215,7 @@ class DeviceRegisterRequest(BaseModel):
     model: Optional[str] = "Pixel 8"
     android_version: Optional[str] = "Android 14"
     app_version: Optional[str] = "1.0.0"
+    org_id: Optional[str] = None
     institute_id: Optional[str] = None
 
 
@@ -318,6 +323,43 @@ _ALLOWED_BRIDGE_ADMIN_ROLES = (
 )
 
 
+@router.get("/health", tags=["Diagnostics"])
+async def payment_bridge_health():
+    return {
+        "status": "healthy",
+        "service": "SHAMIIT PAYMENT BRIDGE API",
+        "company": "Shami Innovation & Technologies LLP",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+async def _pb_user_can_access_org(user: Dict[str, Any], target_org_id: str) -> bool:
+    if not target_org_id:
+        return False
+    if user.get("is_company_owner") or str(user.get("role") or "").lower() in ("platform_owner", "super_admin"):
+        return True
+    home = str(user.get("institute_id") or user.get("org_id") or "").lower()
+    if home and home == target_org_id.lower():
+        return True
+    email = str(user.get("email") or "").strip().lower()
+    if email:
+        mem_rows = await exec_sql(
+            """
+            SELECT 1
+            FROM public.central_identity_memberships m
+            JOIN public.central_identities ci ON ci.id = m.identity_id
+            WHERE LOWER(ci.email) = %s
+              AND m.org_id = %s::uuid
+              AND COALESCE(m.status, 'ACTIVE') = 'ACTIVE'
+            LIMIT 1
+            """,
+            (email, target_org_id),
+        )
+        if mem_rows:
+            return True
+    return False
+
+
 @router.post("/devices/register", tags=["Device Management"])
 async def register_device(req: DeviceRegisterRequest, request: Request):
     """Enrolls an Android device and provisions API keys (requires authenticated org admin)."""
@@ -325,7 +367,8 @@ async def register_device(req: DeviceRegisterRequest, request: Request):
     user = await get_current_user(request)
     if not (user.get("is_company_owner") or user.get("is_partner_owner") or str(user.get("role") or "").lower() in _ALLOWED_BRIDGE_ADMIN_ROLES):
         raise HTTPException(status_code=403, detail="Admin privileges required to register payment bridge device")
-    institute_id = _auth_resolve_institute_id(user, explicit_institute_id=req.institute_id)
+    explicit_org = req.org_id or req.institute_id
+    institute_id = _auth_resolve_institute_id(user, explicit_institute_id=explicit_org)
 
     # Generate device secret key
     api_key_plain = f"pb_{secrets.token_hex(16)}"
@@ -339,29 +382,39 @@ async def register_device(req: DeviceRegisterRequest, request: Request):
     )
 
     if existing:
-        if str(existing[0].get("institute_id") or "") != str(institute_id):
-            raise HTTPException(status_code=403, detail="Device ID is already registered to another institute")
+        existing_org = str(existing[0].get("institute_id") or "")
+        if existing_org and existing_org.lower() != str(institute_id).lower():
+            can_move = await _pb_user_can_access_org(user, existing_org)
+            if not can_move:
+                raise HTTPException(status_code=403, detail="Device ID is already registered to another organization")
         device_pk = existing[0]["id"]
         await exec_sql(
             """
             UPDATE public.payment_bridge_devices
-            SET device_name = %s, model = %s, android_version = %s, app_version = %s,
+            SET institute_id = %s::uuid, org_id = %s::uuid,
+                device_name = %s, model = %s, android_version = %s, app_version = %s,
                 status = 'ACTIVE', is_online = TRUE, updated_at = NOW(), last_sync_at = NOW()
             WHERE id = %s
             """,
-            (req.device_name, req.model, req.android_version, req.app_version, device_pk),
+            (institute_id, institute_id, req.device_name, req.model, req.android_version, req.app_version, device_pk),
+            fetch=False,
+        )
+        # Deactivate stale credentials before issuing fresh ones
+        await exec_sql(
+            "UPDATE public.payment_bridge_device_credentials SET is_active = FALSE WHERE device_pk = %s",
+            (device_pk,),
             fetch=False,
         )
     else:
         new_dev = await exec_sql(
             """
             INSERT INTO public.payment_bridge_devices (
-                institute_id, device_id, device_name, model, android_version, app_version,
+                institute_id, org_id, device_id, device_name, model, android_version, app_version,
                 status, is_online, last_heartbeat_at, last_sync_at
-            ) VALUES (%s, %s, %s, %s, %s, %s, 'ACTIVE', TRUE, NOW(), NOW())
+            ) VALUES (%s::uuid, %s::uuid, %s, %s, %s, %s, %s, 'ACTIVE', TRUE, NOW(), NOW())
             RETURNING id
             """,
-            (institute_id, req.device_id, req.device_name, req.model, req.android_version, req.app_version),
+            (institute_id, institute_id, req.device_id, req.device_name, req.model, req.android_version, req.app_version),
         )
         device_pk = new_dev[0]["id"]
 
@@ -380,6 +433,7 @@ async def register_device(req: DeviceRegisterRequest, request: Request):
         "success": True,
         "device_id": req.device_id,
         "device_pk": str(device_pk),
+        "org_id": institute_id,
         "institute_id": institute_id,
         "api_key": api_key_plain,
         "secret_token": secret_token_plain,
@@ -411,7 +465,7 @@ async def device_heartbeat(req: DeviceHeartbeatRequest, request: Request):
             (device_pk, tok_hash, tok_hash),
         )
         authorized = bool(creds)
-    elif auth_hdr.startswith("Bearer "):
+    if not authorized and auth_hdr.startswith("Bearer "):
         try:
             from app.middleware.auth import get_current_user, is_cross_institution_caller
             u = await get_current_user(request)
@@ -2792,31 +2846,16 @@ async def test_sync_connectivity(_: dict = Depends(get_current_user)):
 async def websocket_endpoint(
     websocket: WebSocket,
     institute_id: Optional[str] = Query(None),
+    org_id: Optional[str] = Query(None),
     token: Optional[str] = Query(None),
     device_token: Optional[str] = Query(None),
 ):
     from jose import jwt as jose_jwt, JWTError
     from app.middleware.auth import _is_valid_uuid
 
+    target_org = org_id or institute_id
     resolved_sid = None
-    if token:
-        try:
-            from app.services.central_identity_service import decode_central_token
-            claims = decode_central_token(token)
-            if claims.get("mfa_pending") is True:
-                await websocket.close(code=1008)
-                return
-            resolved_sid = claims.get("org_id") or claims.get("institute_id")
-            if claims.get("is_company_owner") is True or str(claims.get("role") or "").lower() == "platform_owner":
-                if institute_id:
-                    resolved_sid = institute_id
-            elif institute_id and str(institute_id).lower() != str(resolved_sid or "").lower():
-                await websocket.close(code=1008)
-                return
-        except Exception:
-            await websocket.close(code=1008)
-            return
-    elif device_token:
+    if device_token:
         tok_hash = hashlib.sha256(device_token.strip().encode()).hexdigest()
         rows = await exec_sql(
             """
@@ -2828,11 +2867,26 @@ async def websocket_endpoint(
             """,
             (tok_hash, tok_hash),
         )
-        if not rows:
+        if rows:
+            resolved_sid = str(rows[0]["institute_id"])
+    if not resolved_sid and token:
+        try:
+            from app.services.central_identity_service import decode_central_token
+            claims = decode_central_token(token)
+            if claims.get("mfa_pending") is True:
+                await websocket.close(code=1008)
+                return
+            resolved_sid = claims.get("org_id") or claims.get("institute_id")
+            if claims.get("is_company_owner") is True or str(claims.get("role") or "").lower() == "platform_owner":
+                if target_org:
+                    resolved_sid = target_org
+            elif target_org and str(target_org).lower() != str(resolved_sid or "").lower():
+                await websocket.close(code=1008)
+                return
+        except Exception:
             await websocket.close(code=1008)
             return
-        resolved_sid = str(rows[0]["institute_id"])
-    else:
+    if not resolved_sid:
         await websocket.close(code=1008)
         return
 

@@ -277,6 +277,7 @@ class _CandidateDetailDrawerState extends State<CandidateDetailDrawer>
         insetPadding: const ResponsiveInsetPadding(),
         title: const Text('Add Internal Recruitment Note'),
         content: SingleChildScrollView(
+          padding: const EdgeInsets.only(top: 10),
           child: TextField(
             controller: controller,
             maxLines: 4,
@@ -769,6 +770,7 @@ class _CandidateDetailDrawerState extends State<CandidateDetailDrawer>
                         // Tab Body Content
                         Expanded(
                           child: TabBarView(
+                            physics: const NeverScrollableScrollPhysics(),
                             controller: _tabController,
                             children: [
                               _buildProfileDetailsTab(isDark),

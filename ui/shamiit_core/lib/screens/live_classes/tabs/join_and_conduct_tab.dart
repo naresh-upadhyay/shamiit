@@ -381,6 +381,7 @@ class _JoinAndConductTabState extends ConsumerState<JoinAndConductTab> {
                           ConstrainedBox(
                             constraints: const BoxConstraints(maxHeight: 240),
                             child: SingleChildScrollView(
+                              padding: const EdgeInsets.only(top: 10),
                               child: Column(
                                 children: List.generate(
                                     optionControllers.length, (index) {

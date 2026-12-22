@@ -821,6 +821,7 @@ class _StudioPaperQuizBuilderViewState
                               builder: (_) => Padding(
                                   padding: const EdgeInsets.all(16),
                                   child: SingleChildScrollView(
+                                      padding: const EdgeInsets.only(top: 10),
                                       child: filterCard))),
                           icon: const Icon(Icons.filter_list_rounded, size: 17),
                           label: const Text('Filters'),

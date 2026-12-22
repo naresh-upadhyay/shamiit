@@ -492,7 +492,20 @@ class SettingsScreenState extends State<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final isOnline = ApiService().connectionState == GatewayConnectionState.online;
+    final connState = ApiService().connectionState;
+    final isOnline = connState == GatewayConnectionState.online;
+    final badgeStatus = switch (connState) {
+      GatewayConnectionState.online => 'ONLINE',
+      GatewayConnectionState.authError => 'AUTH ERROR',
+      GatewayConnectionState.connecting => 'CONNECTING',
+      GatewayConnectionState.offline => 'OFFLINE',
+    };
+    final serverTrailIcon = switch (connState) {
+      GatewayConnectionState.online => const Icon(Icons.check_circle_rounded, color: AppColors.successGreen),
+      GatewayConnectionState.authError => const Icon(Icons.lock_outline_rounded, color: AppColors.errorRed),
+      GatewayConnectionState.connecting => const Icon(Icons.sync_rounded, color: AppColors.warningOrange),
+      GatewayConnectionState.offline => const Icon(Icons.error_outline_rounded, color: AppColors.warningOrange),
+    };
 
     return SkyHeaderContainer(
       child: Column(
@@ -536,7 +549,7 @@ class SettingsScreenState extends State<SettingsScreen> {
                         ),
                       ),
                       const SizedBox(width: 8),
-                      StatusBadge(status: isOnline ? 'ONLINE' : 'OFFLINE'),
+                      StatusBadge(status: badgeStatus),
                     ],
                   ),
                 ),
@@ -553,11 +566,10 @@ class SettingsScreenState extends State<SettingsScreen> {
                         color: AppColors.primaryBlue,
                         bg: AppColors.primaryBlueLight,
                         title: 'Backend Server',
-                        subtitle: ApiService().displayServerHost,
-                        trailing: Icon(
-                          isOnline ? Icons.check_circle_rounded : Icons.error_outline_rounded,
-                          color: isOnline ? AppColors.successGreen : AppColors.warningOrange,
-                        ),
+                        subtitle: isOnline
+                            ? ApiService().displayServerHost
+                            : '${ApiService().displayServerHost} ($badgeStatus)',
+                        trailing: serverTrailIcon,
                         onTap: _editServerUrl,
                       ),
                       const Divider(height: 1),

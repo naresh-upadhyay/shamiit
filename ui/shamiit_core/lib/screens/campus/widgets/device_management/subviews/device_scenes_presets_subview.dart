@@ -3519,6 +3519,7 @@ class _CreateEditScenePresetDialogState
                 // Main Scrollable Form Body
                 Expanded(
                   child: SingleChildScrollView(
+                    padding: const EdgeInsets.only(top: 10),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [

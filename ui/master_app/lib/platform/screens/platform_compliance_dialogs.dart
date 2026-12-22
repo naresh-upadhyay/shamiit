@@ -90,6 +90,7 @@ Future<bool> showAgreementUpsertDialog(
         content: SizedBox(
           width: 540,
           child: SingleChildScrollView(
+            padding: const EdgeInsets.only(top: 10),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -217,6 +218,7 @@ Future<bool> showPublishVersionDialog(
         content: SizedBox(
           width: 640,
           child: SingleChildScrollView(
+            padding: const EdgeInsets.only(top: 10),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -715,6 +717,7 @@ Future<bool> showBreachIncidentDialog(
         content: SizedBox(
           width: 600,
           child: SingleChildScrollView(
+            padding: const EdgeInsets.only(top: 10),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -886,6 +889,7 @@ Future<bool> showRetentionPolicyDialog(
         content: SizedBox(
           width: 540,
           child: SingleChildScrollView(
+            padding: const EdgeInsets.only(top: 10),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -1163,6 +1167,7 @@ Future<bool> showRopaEntryDialog(
         content: SizedBox(
           width: 600,
           child: SingleChildScrollView(
+            padding: const EdgeInsets.only(top: 10),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [

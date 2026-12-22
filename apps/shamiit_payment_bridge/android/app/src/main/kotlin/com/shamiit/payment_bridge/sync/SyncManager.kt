@@ -93,27 +93,17 @@ class SyncManager(private val context: Context) {
     private fun getCandidateUrls(): List<String> {
         val primaryBase = getServerUrl().trimEnd('/')
         val list = mutableListOf<String>()
-        val connectivityManager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
-        val isCellular = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
-            val network = connectivityManager?.activeNetwork
-            val caps = connectivityManager?.getNetworkCapabilities(network)
-            caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) == true
-        } else false
-
-        if (isCellular) {
+        if (primaryBase.isNotEmpty()) {
+            list.add(primaryBase)
+        }
+        // Local emulator development convenience fallback ONLY for loopback addresses
+        if (primaryBase.contains("10.0.2.2")) {
+            list.add(primaryBase.replace("10.0.2.2", "127.0.0.1"))
+        } else if (primaryBase.contains("127.0.0.1")) {
+            list.add(primaryBase.replace("127.0.0.1", "10.0.2.2"))
+        }
+        if (list.isEmpty()) {
             list.add(DEFAULT_SERVER_URL)
-            if (primaryBase.isNotEmpty() && !primaryBase.contains("192.168.") && !primaryBase.contains("10.0.2.2") && !primaryBase.contains("127.0.0.1")) {
-                list.add(primaryBase)
-            }
-        } else {
-            if (primaryBase.isNotEmpty()) list.add(primaryBase)
-            if (primaryBase.contains("10.0.2.2") || primaryBase.contains("127.0.0.1")) {
-                list.add(primaryBase.replace("10.0.2.2", "127.0.0.1"))
-                list.add(primaryBase.replace("127.0.0.1", "10.0.2.2"))
-            }
-            if (!list.contains(DEFAULT_SERVER_URL)) {
-                list.add(DEFAULT_SERVER_URL)
-            }
         }
         return list.distinct()
     }
@@ -130,18 +120,43 @@ class SyncManager(private val context: Context) {
         return flutterPrefs.getString("flutter.pref_device_token", null)
     }
 
-    private fun applyAuthHeaders(conn: HttpURLConnection) {
+    private fun applyAuthHeaders(conn: HttpURLConnection, bearerOnly: Boolean = false) {
         conn.setRequestProperty("X-Device-ID", getDeviceId())
         val orgId = getOrgId()
         if (orgId.isNotEmpty()) {
             conn.setRequestProperty("X-Org-ID", orgId)
             conn.setRequestProperty("X-Institute-ID", orgId)
         }
-        getDeviceToken()?.takeIf { it.isNotEmpty() }?.let {
-            conn.setRequestProperty("X-Device-Token", it)
+        if (!bearerOnly) {
+            getDeviceToken()?.takeIf { it.isNotEmpty() }?.let {
+                conn.setRequestProperty("X-Device-Token", it)
+            }
         }
         getAuthToken()?.takeIf { it.isNotEmpty() }?.let {
             conn.setRequestProperty("Authorization", "Bearer $it")
+        }
+    }
+
+    private fun postJson(urlStr: String, jsonPayload: String, bearerOnly: Boolean = false): Int {
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection)
+        try {
+            conn.apply {
+                requestMethod = "POST"
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Accept", "application/json")
+                applyAuthHeaders(this, bearerOnly = bearerOnly)
+                connectTimeout = 12000
+                readTimeout = 12000
+                doOutput = true
+            }
+            OutputStreamWriter(conn.outputStream).use { it.write(jsonPayload) }
+            val code = conn.responseCode
+            if (code == 401 && !bearerOnly && !getAuthToken().isNullOrEmpty()) {
+                return postJson(urlStr, jsonPayload, bearerOnly = true)
+            }
+            return code
+        } finally {
+            conn.disconnect()
         }
     }
 
@@ -182,19 +197,7 @@ class SyncManager(private val context: Context) {
 
             for (serverBase in candidateUrls) {
                 try {
-                    val url = URL("$serverBase/notifications/batch")
-                    val connection = (url.openConnection() as HttpURLConnection).apply {
-                        requestMethod = "POST"
-                        setRequestProperty("Content-Type", "application/json")
-                        setRequestProperty("Accept", "application/json")
-                        applyAuthHeaders(this)
-                        connectTimeout = 4000
-                        readTimeout = 4000
-                        doOutput = true
-                    }
-
-                    OutputStreamWriter(connection.outputStream).use { it.write(jsonPayload) }
-                    val responseCode = connection.responseCode
+                    val responseCode = postJson("$serverBase/notifications/batch", jsonPayload)
                     if (responseCode in 200..299) {
                         val syncedUuids = pending.map { it.eventUuid }
                         dbHelper.markEventsAsSynced(syncedUuids)
@@ -217,27 +220,18 @@ class SyncManager(private val context: Context) {
     fun sendHeartbeat(batteryLevel: Int, isListenerActive: Boolean, isAccessGranted: Boolean) {
         coroutineScope.launch {
             val candidateUrls = getCandidateUrls()
+            val payload = mapOf(
+                "device_id" to getDeviceId(),
+                "listener_active" to isListenerActive,
+                "notification_access_granted" to isAccessGranted,
+                "battery_level" to batteryLevel,
+                "pending_queue_count" to dbHelper.getPendingQueueCount(),
+                "status" to "ACTIVE"
+            )
+            val jsonPayload = gson.toJson(payload)
             for (base in candidateUrls) {
                 try {
-                    val url = URL("$base/devices/heartbeat")
-                    val conn = (url.openConnection() as HttpURLConnection).apply {
-                        requestMethod = "POST"
-                        setRequestProperty("Content-Type", "application/json")
-                        applyAuthHeaders(this)
-                        connectTimeout = 3000
-                        readTimeout = 3000
-                        doOutput = true
-                    }
-                    val payload = mapOf(
-                        "device_id" to getDeviceId(),
-                        "listener_active" to isListenerActive,
-                        "notification_access_granted" to isAccessGranted,
-                        "battery_level" to batteryLevel,
-                        "pending_queue_count" to dbHelper.getPendingQueueCount(),
-                        "status" to "ACTIVE"
-                    )
-                    OutputStreamWriter(conn.outputStream).use { it.write(gson.toJson(payload)) }
-                    val code = conn.responseCode
+                    val code = postJson("$base/devices/heartbeat", jsonPayload)
                     Log.d(TAG, "Heartbeat sent to $base, response: $code")
                     if (code in 200..299) break
                 } catch (e: Exception) {

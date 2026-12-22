@@ -371,27 +371,30 @@ class _WebsiteHeaderFooterStudioTabState
           title: Text(existing == null ? 'Add Link' : 'Edit Link'),
           content: SizedBox(
             width: 420,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                    controller: lblCtrl,
-                    decoration: const InputDecoration(labelText: 'Link Label')),
-                const SizedBox(height: 10),
-                TextField(
-                    controller: routeCtrl,
-                    decoration: const InputDecoration(
-                        labelText: 'Route or URL (e.g. /shop or https://offcampuscareer.com)')),
-                if (allowExternalToggle) ...[
-                  const SizedBox(height: 8),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Open External Website in New Tab'),
-                    value: external,
-                    onChanged: (v) => setD(() => external = v),
-                  ),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.only(top: 10),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                      controller: lblCtrl,
+                      decoration: const InputDecoration(labelText: 'Link Label')),
+                  const SizedBox(height: 10),
+                  TextField(
+                      controller: routeCtrl,
+                      decoration: const InputDecoration(
+                          labelText: 'Route or URL (e.g. /shop or https://offcampuscareer.com)')),
+                  if (allowExternalToggle) ...[
+                    const SizedBox(height: 8),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Open External Website in New Tab'),
+                      value: external,
+                      onChanged: (v) => setD(() => external = v),
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
           actions: [
@@ -443,26 +446,29 @@ class _WebsiteHeaderFooterStudioTabState
           title: Text(existing == null ? 'Add Social Link' : 'Edit Social Link'),
           content: SizedBox(
             width: 420,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                    controller: nameCtrl,
-                    decoration: const InputDecoration(labelText: 'Platform Name')),
-                const SizedBox(height: 10),
-                DropdownButtonFormField<String>(
-                  initialValue: iconsList.contains(icon) ? icon : 'globe',
-                  decoration: const InputDecoration(labelText: 'Icon'),
-                  items: iconsList
-                      .map((e) => DropdownMenuItem(value: e, child: Text(e)))
-                      .toList(),
-                  onChanged: (v) => setD(() => icon = v ?? icon),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                    controller: hrefCtrl,
-                    decoration: const InputDecoration(labelText: 'Profile URL')),
-              ],
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.only(top: 10),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextField(
+                      controller: nameCtrl,
+                      decoration: const InputDecoration(labelText: 'Platform Name')),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    initialValue: iconsList.contains(icon) ? icon : 'globe',
+                    decoration: const InputDecoration(labelText: 'Icon'),
+                    items: iconsList
+                        .map((e) => DropdownMenuItem(value: e, child: Text(e)))
+                        .toList(),
+                    onChanged: (v) => setD(() => icon = v ?? icon),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                      controller: hrefCtrl,
+                      decoration: const InputDecoration(labelText: 'Profile URL')),
+                ],
+              ),
             ),
           ),
           actions: [

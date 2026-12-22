@@ -419,6 +419,7 @@ class _AddEditBuildingDialogState extends State<AddEditBuildingDialog> {
               child: Form(
                 key: _formKey,
                 child: SingleChildScrollView(
+                  padding: const EdgeInsets.only(top: 10),
                   child: LayoutBuilder(
                     builder: (context, constraints) {
                       final isCompact = constraints.maxWidth < 500;

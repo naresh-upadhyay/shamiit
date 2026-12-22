@@ -70,6 +70,9 @@ class SmsGatewayChannel(
                     result.success(SmsPermissionManager.getPermissionSnapshot(context))
                     return
                 }
+                pendingPermissionResult?.let { prev ->
+                    try { prev.success(SmsPermissionManager.getPermissionSnapshot(context, act)) } catch (_: Exception) {}
+                }
                 pendingPermissionResult = result
                 ActivityCompat.requestPermissions(
                     act,
@@ -83,6 +86,9 @@ class SmsGatewayChannel(
                 if (act == null) {
                     result.success(ContactsHelper.hasContactsPermission(context))
                     return
+                }
+                pendingPermissionResult?.let { prev ->
+                    try { prev.success(SmsPermissionManager.getPermissionSnapshot(context, act)) } catch (_: Exception) {}
                 }
                 pendingPermissionResult = result
                 ActivityCompat.requestPermissions(

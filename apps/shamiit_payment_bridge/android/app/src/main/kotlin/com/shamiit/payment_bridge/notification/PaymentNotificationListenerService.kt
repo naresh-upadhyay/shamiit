@@ -276,18 +276,28 @@ class PaymentNotificationListenerService : NotificationListenerService() {
         // Immediately offload all database and sync work to backgroundExecutor
         backgroundExecutor.execute {
             try {
-                // Privacy check FIRST: reject OTP/PIN/password notifications before logging or persisting!
-                val combinedLower = "$title $effectiveText".lowercase()
-                val isOtpPin = combinedLower.contains("otp") || combinedLower.contains("one-time password") ||
-                    combinedLower.contains("one time password") || combinedLower.contains("secret code") ||
-                    combinedLower.contains("verification code") || combinedLower.contains("password") ||
-                    combinedLower.contains("passcode") || Regex("\\bpin\\b").containsMatchIn(combinedLower) ||
-                    Regex("\\bcvv\\b").containsMatchIn(combinedLower)
-                val isExplicitCredit = (combinedLower.contains("credited to") || combinedLower.contains("credited with") ||
-                    combinedLower.contains("received rs") || combinedLower.contains("received ₹") ||
-                    combinedLower.contains("paid you")) && !combinedLower.contains("otp") && !combinedLower.contains("verification code")
-                if (isOtpPin && !isExplicitCredit) {
+                // Privacy check FIRST: reject actual OTP/PIN/password messages before logging or persisting,
+                // while preserving legitimate bank credit alerts that carry boilerplate "Never share OTP/PIN" disclaimers.
+                val combinedLower = "${title ?: ""} $effectiveText".lowercase()
+                val hasOtpDeliveryPhrase = Regex(
+                    "(?:your|login|verification|secret|one[\\s-]?time)\\s*(?:otp|passcode|password|code)|" +
+                    "\\botp\\s*(?:is|:|for|=|\\d)|\\d{4,8}\\s+is\\s+(?:your\\s+)?(?:otp|code|verification)|" +
+                    "\\b(?:reset|change|enter|set)\\s+(?:your\\s+)?(?:upi\\s+)?pin\\b|" +
+                    "\\b(?:one[\\s-]?time\\s+password|verification\\s+code|secret\\s+code|passcode)\\b|" +
+                    "\\bcvv\\b"
+                ).containsMatchIn(combinedLower)
+                val hasStandaloneOtpWord = Regex("\\botp\\b").containsMatchIn(combinedLower) &&
+                    !Regex("(?:never|do\\s+not|don't)\\s+share\\s+(?:your\\s+)?(?:otp|pin)").containsMatchIn(combinedLower)
+                val isExplicitCredit = Regex(
+                    "(?:credited\\s+(?:to|with|by)|received\\s+(?:rs\\.?|inr|₹)|paid\\s+you|has\\s+sent\\s+(?:rs\\.?|inr|₹)|deposited\\s+(?:rs\\.?|inr|₹))"
+                ).containsMatchIn(combinedLower) &&
+                    Regex("(?:rs\\.?|inr|₹)\\s*[0-9,]+(?:\\.[0-9]{1,2})?").containsMatchIn(combinedLower)
+                if ((hasOtpDeliveryPhrase || hasStandaloneOtpWord) && !isExplicitCredit) {
                     Log.w(TAG, "Ignoring notification from $packageName containing authentication keywords (redacted).")
+                    return@execute
+                }
+                if (hasOtpDeliveryPhrase && Regex("\\b\\d{4,8}\\s+is\\s+(?:your\\s+)?otp\\b|\\botp\\s*(?:is|:)\\s*\\d{4,8}").containsMatchIn(combinedLower)) {
+                    Log.w(TAG, "Ignoring OTP code notification from $packageName (redacted).")
                     return@execute
                 }
 
@@ -351,7 +361,12 @@ class PaymentNotificationListenerService : NotificationListenerService() {
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf(startId)
+        // Android 15 stops dataSync FGS after 6h; drop foreground status without killing a connected NotificationListenerService.
+        try {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } catch (_: Throwable) {}
+        if (!isServiceConnected) {
+            stopSelf(startId)
+        }
     }
 }

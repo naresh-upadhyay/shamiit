@@ -1062,11 +1062,20 @@ async def compat_work_items(
         (_safe_uuid(board_id), _safe_uuid(sprint_id), search, eff_status, eff_type, eff_prio, eff_limit, eff_offset),
     ) or {}
     items = res.get("items") or []
+    kpis = res.get("kpis") or {
+        "total": res.get("total", len(items)),
+        "new": 0,
+        "active": 0,
+        "resolved": 0,
+        "completed": 0,
+        "overdue": 0,
+        "open": len(items),
+    }
     return {
         "success": True,
         "items": items,
         "total": res.get("total", len(items)),
-        "kpis": {"total": res.get("total", len(items)), "open": len(items)},
+        "kpis": kpis,
     }
 
 
@@ -1251,10 +1260,50 @@ async def compat_work_active_sprint(
 
 
 @router.get("/v1-work/sprints/{sprint_id}")
-async def compat_work_get_sprint(sprint_id: str, _: dict = Depends(get_platform_user)):
+async def compat_work_get_sprint(
+    sprint_id: str,
+    team: Optional[str] = Query(None),
+    board_id: Optional[str] = Query(None),
+    search: Optional[str] = Query(None),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=200),
+    _: dict = Depends(get_platform_user),
+):
     sprints = await call_sp("fn_platform_compat_work_sprints", "%s::UUID", (None,)) or []
-    match = next((s for s in sprints if str(s.get("id") or "") == str(sprint_id)), None)
-    return {"success": True, "sprint": match, "data": match}
+    clean_sid = _safe_uuid(sprint_id)
+    match = next((s for s in sprints if clean_sid and str(s.get("id") or "") == clean_sid), None)
+    if not match:
+        match = next((s for s in sprints if str(s.get("status") or "").lower() == "active"), sprints[0] if sprints else None)
+    eff_sid = str((match or {}).get("id") or clean_sid or "") or None
+    items_res = await call_sp(
+        "fn_platform_compat_work_items",
+        "%s::UUID, %s::UUID, %s, %s, %s, %s, %s::INT, %s::INT",
+        (_safe_uuid(board_id), _safe_uuid(eff_sid), search, None, None, None, page_size, (page - 1) * page_size),
+    ) or {}
+    items = items_res.get("items") or []
+    kpis = items_res.get("kpis") or {}
+    upcoming = [
+        {"id": s.get("id"), "name": s.get("name"), "status": s.get("status"), "start_date": s.get("start_date"), "end_date": s.get("end_date")}
+        for s in sprints
+        if str(s.get("id") or "") != str(eff_sid or "")
+    ]
+    return {
+        "success": True,
+        "sprint": match,
+        "sprint_id": eff_sid,
+        "sprint_name": (match or {}).get("name") or "Active Sprint",
+        "goal": (match or {}).get("goal") or "",
+        "status": (match or {}).get("status") or "ACTIVE",
+        "start_date": (match or {}).get("start_date"),
+        "end_date": (match or {}).get("end_date"),
+        "items": items,
+        "total_items_count": items_res.get("total", len(items)),
+        "kpis": kpis,
+        "team_members": [],
+        "blockers": [],
+        "upcoming_sprints": upcoming,
+        "data": match,
+    }
 
 
 @router.post("/v1-work/sprints")
@@ -1283,7 +1332,20 @@ async def compat_work_sprint_action(sprint_id: str, action: str, actor: dict = D
 @router.get("/v1-work/capacity/teams")
 async def compat_work_teams(_: dict = Depends(get_platform_user)):
     teams = await call_sp("fn_platform_compat_work_teams") or []
-    return {"success": True, "teams": teams, "data": teams}
+    total_members = sum(int(t.get("member_count") or 0) for t in teams)
+    active_teams = sum(1 for t in teams if t.get("is_active", True))
+    return {
+        "success": True,
+        "teams": teams,
+        "data": teams,
+        "total_count": len(teams),
+        "kpis": {
+            "total_teams": len(teams),
+            "active_teams": active_teams,
+            "total_members": total_members,
+            "overloaded_teams": 0,
+        },
+    }
 
 
 @router.get("/v1-work/teams/{team_id}")
@@ -1303,8 +1365,19 @@ async def compat_admin_system_config_public():
 
 
 @router.get("/v1-work/users")
-async def compat_work_users(_: dict = Depends(get_platform_user)):
-    users = await call_sp("fn_platform_compat_msg_users_search", "%s, %s::UUID", ("", None)) or []
+async def compat_work_users(
+    q: Optional[str] = Query(None),
+    role: Optional[str] = Query(None),
+    department: Optional[str] = Query(None),
+    limit: int = Query(100, ge=1, le=500),
+    _: dict = Depends(get_platform_user),
+):
+    users = await call_sp("fn_platform_compat_msg_users_search", "%s, %s::UUID", (q or "", None)) or []
+    if role and role.lower() != "all":
+        users = [u for u in users if str(u.get("role") or "").lower() == role.lower()]
+    if department and department.lower() != "all":
+        users = [u for u in users if str(u.get("department") or "").lower() == department.lower()]
+    users = users[:limit]
     return {"success": True, "users": users, "data": users}
 
 
@@ -1350,32 +1423,150 @@ async def compat_work_xp_defaults(_: dict = Depends(get_platform_user)):
 
 
 @router.get("/v1-work/sprints/{sprint_id}/capacity")
-async def compat_work_sprint_capacity(sprint_id: str, _: dict = Depends(get_platform_user)):
-    clean_sid = _safe_uuid(sprint_id)
-    if not clean_sid:
-        return {"success": True, "sprint_id": sprint_id, "total_capacity_hours": 160, "allocated_hours": 0, "members": []}
+async def compat_work_sprint_capacity(
+    sprint_id: str,
+    team: Optional[str] = Query(None),
+    search: Optional[str] = Query(None),
+    page: int = Query(1, ge=1),
+    limit: int = Query(20, ge=1, le=200),
+    _: dict = Depends(get_platform_user),
+):
     from app.services.db_pool import exec_sql
-    rows = await exec_sql(
-        """
-        SELECT COALESCE(u.id::text, '') AS user_id,
-               COALESCE(u.full_name, 'Platform Staff') AS full_name,
-               COALESCE(SUM(w.estimated_hours), 0)::float AS allocated_hours,
-               COALESCE(SUM(w.remaining_hours), 0)::float AS remaining_hours,
-               COUNT(w.id)::int AS item_count
-        FROM public.platform_work_items w
-        LEFT JOIN public.platform_users u ON u.id = w.assignee_id
-        WHERE w.sprint_id = %s::uuid AND w.deleted_at IS NULL
-        GROUP BY u.id, u.full_name;
-        """,
-        (clean_sid,),
-    ) or []
-    total_alloc = sum(float(r.get("allocated_hours") or 0) for r in rows)
+    sprints = await call_sp("fn_platform_compat_work_sprints", "%s::UUID", (None,)) or []
+    clean_sid = _safe_uuid(sprint_id)
+    selected_sprint = next((s for s in sprints if clean_sid and str(s.get("id") or "") == clean_sid), None)
+    if not selected_sprint:
+        selected_sprint = next((s for s in sprints if str(s.get("status") or "").lower() == "active"), sprints[0] if sprints else None)
+    clean_sid = str((selected_sprint or {}).get("id") or "") or None
+    teams = await call_sp("fn_platform_compat_work_teams") or []
+
+    members_rows: List[Dict[str, Any]] = []
+    if clean_sid:
+        members_rows = await exec_sql(
+            """
+            SELECT u.id::text AS id,
+                   u.id::text AS user_id,
+                   u.full_name,
+                   u.email,
+                   u.avatar_url,
+                   COALESCE(NULLIF(TRIM(u.department), ''), 'Platform Operations') AS department,
+                   COALESCE(NULLIF(TRIM(sm.role), ''), NULLIF(TRIM(u.designation), ''), 'Platform Staff') AS role,
+                   COALESCE(sm.capacity_hours, 40.0)::float AS total_capacity_hours,
+                   COALESCE(SUM(w.estimated_hours), 0.0)::float AS planned_hours,
+                   COALESCE(SUM(w.actual_hours), 0.0)::float AS actual_hours,
+                   COALESCE(SUM(w.remaining_hours), 0.0)::float AS remaining_hours,
+                   COUNT(w.id)::int AS items_count
+            FROM public.platform_users u
+            LEFT JOIN public.platform_work_sprint_members sm
+                   ON sm.user_id = u.id AND sm.sprint_id = %s::uuid
+            LEFT JOIN public.platform_work_items w
+                   ON w.sprint_id = %s::uuid
+                  AND w.deleted_at IS NULL
+                  AND (w.assignee_id = u.id OR u.id = ANY(w.assignee_ids))
+            WHERE u.deleted_at IS NULL
+              AND u.status = 'active'
+              AND LOWER(u.email) NOT LIKE '%%@shamiit.test'
+              AND LOWER(u.email) NOT LIKE '%%@example.%%'
+              AND (sm.id IS NOT NULL OR w.id IS NOT NULL)
+            GROUP BY u.id, u.full_name, u.email, u.avatar_url, u.department, sm.role, u.designation, sm.capacity_hours
+            ORDER BY u.full_name ASC;
+            """,
+            (clean_sid, clean_sid),
+        ) or []
+
+    if search and search.strip():
+        sq = search.strip().lower()
+        members_rows = [
+            m for m in members_rows
+            if sq in str(m.get("full_name") or "").lower()
+            or sq in str(m.get("email") or "").lower()
+            or sq in str(m.get("role") or "").lower()
+        ]
+
+    formatted_members: List[Dict[str, Any]] = []
+    total_cap = 0.0
+    total_planned = 0.0
+    total_actual = 0.0
+    overloaded_count = 0
+    over_alloc = 0.0
+    for m in members_rows:
+        cap = float(m.get("total_capacity_hours") or 40.0)
+        planned = float(m.get("planned_hours") or 0.0)
+        actual = float(m.get("actual_hours") or 0.0)
+        avail = max(0.0, cap - planned)
+        util = round((planned / cap) * 100.0, 1) if cap > 0 else 0.0
+        if planned > cap:
+            overloaded_count += 1
+            over_alloc += (planned - cap)
+        total_cap += cap
+        total_planned += planned
+        total_actual += actual
+        formatted_members.append({
+            "id": m["id"],
+            "user_id": m["user_id"],
+            "full_name": m["full_name"],
+            "email": m.get("email"),
+            "role": m.get("role") or "Platform Staff",
+            "avatar_url": m.get("avatar_url"),
+            "department": m.get("department"),
+            "total_capacity_hours": cap,
+            "available_hours": avail,
+            "planned_hours": planned,
+            "allocated_hours": planned,
+            "actual_hours": actual,
+            "remaining_hours": float(m.get("remaining_hours") or 0.0),
+            "utilization_pct": util,
+            "assigned_items_count": int(m.get("items_count") or 0),
+        })
+
+    rem_cap = max(0.0, total_cap - total_planned)
+    util_pct = round((total_planned / total_cap) * 100.0, 1) if total_cap > 0 else 0.0
+    avail_pct = round(max(0.0, 100.0 - util_pct), 1) if total_cap > 0 else 0.0
+    start_idx = (page - 1) * limit
+    paged_members = formatted_members[start_idx:start_idx + limit]
+
     return {
         "success": True,
-        "sprint_id": clean_sid,
-        "total_capacity_hours": max(160.0, total_alloc),
-        "allocated_hours": total_alloc,
-        "members": rows,
+        "sprint_id": clean_sid or sprint_id,
+        "sprint_name": (selected_sprint or {}).get("name") or "Active Sprint",
+        "selected_team": team or "All Teams",
+        "kpis": {
+            "team_members": len(formatted_members),
+            "total_capacity_hours": total_cap,
+            "planned_work_hours": total_planned,
+            "actual_work_hours": total_actual,
+            "remaining_capacity_hours": rem_cap,
+            "utilization_pct": util_pct,
+            "over_allocation_hours": over_alloc,
+            "overloaded_members_count": overloaded_count,
+        },
+        "teams": teams,
+        "members": paged_members,
+        "daily_chart": [],
+        "burndown_chart": [],
+        "utilization": {
+            "planned_hours": total_planned,
+            "available_hours": rem_cap,
+            "total_capacity_hours": total_cap,
+            "planned_pct": util_pct,
+            "available_pct": avail_pct,
+        },
+        "summary": {
+            "total_team_capacity": f"{total_cap:g} h",
+            "planned_committed_work": f"{total_planned:g} h",
+            "actual_work_completed": f"{total_actual:g} h",
+            "remaining_capacity": f"{rem_cap:g} h",
+            "utilization": f"{util_pct:.1f}%",
+            "over_allocation": f"{over_alloc:g} h",
+        },
+        "insights": [],
+        "pagination": {
+            "page": page,
+            "limit": limit,
+            "total_members": len(formatted_members),
+            "total_pages": max(1, (len(formatted_members) + limit - 1) // limit),
+        },
+        "sprints": sprints,
     }
 
 

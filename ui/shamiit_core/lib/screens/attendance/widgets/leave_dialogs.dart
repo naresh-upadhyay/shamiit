@@ -4127,6 +4127,7 @@ class _LeaveTypeDialogState extends ConsumerState<LeaveTypeDialog> {
 
               Expanded(
                 child: SingleChildScrollView(
+                  padding: const EdgeInsets.only(top: 10),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [

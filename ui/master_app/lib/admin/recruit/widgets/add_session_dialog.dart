@@ -166,6 +166,7 @@ class _AddSessionDialogState extends State<AddSessionDialog> {
               // Fields
               Expanded(
                 child: SingleChildScrollView(
+                  padding: const EdgeInsets.only(top: 10),
                   child: Column(
                     children: [
                       TextFormField(

@@ -78,12 +78,18 @@ class SmsGatewayForegroundService : Service() {
         }
 
         val notification = buildNotification("Gateway Active • Monitoring SIM & SMS Queue")
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+            isRunning = true
+        } catch (_: Exception) {
+            isRunning = false
+            stopSelf(startId)
+            return START_NOT_STICKY
         }
-        isRunning = true
 
         simManager.registerSubscriptionListener {
             scope.launch {

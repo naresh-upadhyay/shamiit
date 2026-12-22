@@ -3510,6 +3510,7 @@ class _CreateEditScheduleDialogState extends State<_CreateEditScheduleDialog> {
                 // Scrollable Body
                 Expanded(
                   child: SingleChildScrollView(
+                    padding: const EdgeInsets.only(top: 10),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [

@@ -162,6 +162,7 @@ class _AddEditFloorDialogState extends State<AddEditFloorDialog> {
 
             Flexible(
               child: SingleChildScrollView(
+                padding: const EdgeInsets.only(top: 10),
                 child: Form(
                   key: _formKey,
                   child: LayoutBuilder(

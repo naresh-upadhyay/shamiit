@@ -43,24 +43,38 @@ object SmsPermissionManager {
         val sendSms = ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
         val receiveSms = ContextCompat.checkSelfPermission(context, Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED
         val readPhone = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
+        val readPhoneNumbers = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_NUMBERS) == PackageManager.PERMISSION_GRANTED
+        } else readPhone
         val readContacts = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
         val postNotif = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         } else true
 
+        val details = mutableMapOf(
+            "SEND_SMS" to statusOf(Manifest.permission.SEND_SMS),
+            "RECEIVE_SMS" to statusOf(Manifest.permission.RECEIVE_SMS),
+            "READ_PHONE_STATE" to statusOf(Manifest.permission.READ_PHONE_STATE),
+            "READ_CONTACTS" to statusOf(Manifest.permission.READ_CONTACTS)
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            details["READ_PHONE_NUMBERS"] = statusOf(Manifest.permission.READ_PHONE_NUMBERS)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            details["POST_NOTIFICATIONS"] = statusOf(Manifest.permission.POST_NOTIFICATIONS)
+        }
+
+        val smsPhoneGranted = sendSms && receiveSms && readPhone
         return mapOf(
             "send_sms" to sendSms,
             "receive_sms" to receiveSms,
             "read_phone_state" to readPhone,
+            "read_phone_numbers" to readPhoneNumbers,
             "read_contacts" to readContacts,
             "post_notifications" to postNotif,
-            "all_core_granted" to (sendSms && receiveSms && readPhone && postNotif),
-            "details" to mapOf(
-                "SEND_SMS" to statusOf(Manifest.permission.SEND_SMS),
-                "RECEIVE_SMS" to statusOf(Manifest.permission.RECEIVE_SMS),
-                "READ_PHONE_STATE" to statusOf(Manifest.permission.READ_PHONE_STATE),
-                "READ_CONTACTS" to statusOf(Manifest.permission.READ_CONTACTS)
-            )
+            "sms_phone_granted" to smsPhoneGranted,
+            "all_core_granted" to (smsPhoneGranted && postNotif),
+            "details" to details
         )
     }
 }

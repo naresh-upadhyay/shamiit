@@ -15,14 +15,24 @@ class WebSocketService {
   Timer? _reconnectTimer;
   StreamSubscription? _nativeSub;
   int _reconnectAttempts = 0;
+  bool _authRecoveryAttempted = false;
+  bool _haltedForAuth = false;
   bool isConnected = false;
 
   final _eventController = StreamController<Map<String, dynamic>>.broadcast();
   Stream<Map<String, dynamic>> get stream => _eventController.stream;
 
-  void connect() {
+  void connect({bool resetAuthGuard = true}) {
     disconnect();
+    if (resetAuthGuard) {
+      _authRecoveryAttempted = false;
+      _haltedForAuth = false;
+    }
+    if (_haltedForAuth) return;
     _nativeSub ??= PlatformBridge.nativeEvents.listen((event) {
+      if (event['type'] == 'AUTH_ERROR') {
+        unawaited(_handleAuthRejection());
+      }
       _eventController.add(event);
     });
 
@@ -47,6 +57,8 @@ class WebSocketService {
         (data) {
           isConnected = true;
           _reconnectAttempts = 0;
+          _authRecoveryAttempted = false;
+          _haltedForAuth = false;
           try {
             final parsed = json.decode(data.toString());
             if (parsed is Map) {
@@ -56,18 +68,27 @@ class WebSocketService {
             debugPrint('[SMS WS] parse error: $e');
           }
         },
-        onError: (_) {
+        onError: (err) {
           isConnected = false;
+          final msg = err.toString().toLowerCase();
+          if (msg.contains('403') || msg.contains('401') || msg.contains('not upgraded')) {
+            debugPrint('[SMS WS] Handshake auth rejected: $err');
+            unawaited(_handleAuthRejection());
+            return;
+          }
           _scheduleReconnect();
         },
         onDone: () {
           isConnected = false;
           final code = _channel?.closeCode;
           if (code == 1008 || code == 4401 || code == 4403) {
-            debugPrint('[SMS WS] Auth rejected (code=$code); halting reconnect.');
+            debugPrint('[SMS WS] Auth rejected (code=$code); attempting one-time recovery.');
+            unawaited(_handleAuthRejection());
             return;
           }
-          _scheduleReconnect();
+          if (!_haltedForAuth) {
+            _scheduleReconnect();
+          }
         },
         cancelOnError: false,
       );
@@ -77,13 +98,34 @@ class WebSocketService {
           _channel?.sink.add(json.encode({'type': 'PING'}));
         } catch (_) {}
       });
-    } catch (_) {
+    } catch (err) {
       isConnected = false;
-      _scheduleReconnect();
+      final msg = err.toString().toLowerCase();
+      if (msg.contains('403') || msg.contains('401')) {
+        unawaited(_handleAuthRejection());
+      } else {
+        _scheduleReconnect();
+      }
     }
   }
 
+  Future<void> _handleAuthRejection() async {
+    if (_haltedForAuth) return;
+    if (!_authRecoveryAttempted) {
+      _authRecoveryAttempted = true;
+      final ok = await ApiService().recoverDeviceAuth();
+      if (ok) {
+        connect(resetAuthGuard: false);
+        return;
+      }
+    }
+    _haltedForAuth = true;
+    _reconnectTimer?.cancel();
+    debugPrint('[SMS WS] Auth recovery failed; halting reconnect until manual refresh or re-login.');
+  }
+
   void _scheduleReconnect() {
+    if (_haltedForAuth) return;
     _reconnectTimer?.cancel();
     final exp = _reconnectAttempts.clamp(0, 6);
     var delay = 1 << exp;
@@ -91,7 +133,7 @@ class WebSocketService {
     final jitter = (delay * 0.25 * (DateTime.now().millisecond / 1000)).toInt();
     delay += jitter;
     _reconnectAttempts++;
-    _reconnectTimer = Timer(Duration(seconds: delay), connect);
+    _reconnectTimer = Timer(Duration(seconds: delay), () => connect(resetAuthGuard: false));
   }
 
   void disconnect() {

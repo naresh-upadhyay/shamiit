@@ -17,8 +17,13 @@ class WebSocketService {
   Stream<Map<String, dynamic>> get stream => _eventController.stream;
   Stream<Map<String, dynamic>> get notificationStream => _eventController.stream;
 
-  void connect() {
+  void connect({bool resetAuthGuard = true}) {
     disconnect();
+    if (resetAuthGuard) {
+      _authRecoveryAttempted = false;
+      _haltedForAuth = false;
+    }
+    if (_haltedForAuth) return;
     try {
       final tok = ApiService().authToken;
       final sid = ApiService().instituteId;
@@ -36,6 +41,8 @@ class WebSocketService {
       _channel?.stream.listen(
         (data) {
           _reconnectAttempts = 0; // Reset backoff ONLY after receiving valid frame from server
+          _authRecoveryAttempted = false;
+          _haltedForAuth = false;
           try {
             final parsed = json.decode(data.toString());
             _eventController.add(parsed);
@@ -45,16 +52,24 @@ class WebSocketService {
         },
         onError: (e) {
           debugPrint('[WS] stream error: $e');
+          final msg = e.toString().toLowerCase();
+          if (msg.contains('403') || msg.contains('401') || msg.contains('not upgraded')) {
+            unawaited(_handleAuthRejection());
+            return;
+          }
           _scheduleReconnect();
         },
         onDone: () {
           final code = _channel?.closeCode;
           if (code == 1008 || code == 4401 || code == 4403) {
-            debugPrint('[WS] Auth rejected (code=$code); halting reconnect.');
+            debugPrint('[WS] Auth rejected (code=$code); attempting one-time recovery.');
+            unawaited(_handleAuthRejection());
             return;
           }
           debugPrint('[WS] disconnected');
-          _scheduleReconnect();
+          if (!_haltedForAuth) {
+            _scheduleReconnect();
+          }
         },
         cancelOnError: false,
       );
@@ -66,14 +81,37 @@ class WebSocketService {
       });
     } catch (e) {
       debugPrint('[WS] Connection exception: $e');
-      _scheduleReconnect();
+      final msg = e.toString().toLowerCase();
+      if (msg.contains('403') || msg.contains('401')) {
+        unawaited(_handleAuthRejection());
+      } else {
+        _scheduleReconnect();
+      }
     }
   }
 
   int _reconnectAttempts = 0;
+  bool _authRecoveryAttempted = false;
+  bool _haltedForAuth = false;
   static const int _maxReconnectDelay = 60; // Max 60 seconds
 
+  Future<void> _handleAuthRejection() async {
+    if (_haltedForAuth) return;
+    if (!_authRecoveryAttempted) {
+      _authRecoveryAttempted = true;
+      final ok = await ApiService().recoverDeviceAuth();
+      if (ok) {
+        connect(resetAuthGuard: false);
+        return;
+      }
+    }
+    _haltedForAuth = true;
+    _reconnectTimer?.cancel();
+    debugPrint('[WS] Auth recovery failed; halting reconnect until manual refresh or re-login.');
+  }
+
   void _scheduleReconnect() {
+    if (_haltedForAuth) return;
     _reconnectTimer?.cancel();
     
     // Exponential backoff: 1, 2, 4, 8, 16, 32, 60s (clamped exponent to prevent int shift overflow!)
@@ -91,7 +129,7 @@ class WebSocketService {
     debugPrint('[WS] Scheduling reconnect in $delaySeconds seconds (attempt $_reconnectAttempts)');
 
     _reconnectTimer = Timer(Duration(seconds: delaySeconds), () {
-      connect();
+      connect(resetAuthGuard: false);
     });
   }
 

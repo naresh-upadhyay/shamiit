@@ -328,6 +328,7 @@ Future<bool> showAdjustQuotaDialog(
         content: SizedBox(
           width: 420,
           child: SingleChildScrollView(
+            padding: const EdgeInsets.only(top: 10),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -594,6 +595,7 @@ Future<String?> showLegalHoldReasonDialog(BuildContext context) async {
       content: SizedBox(
         width: 440,
         child: SingleChildScrollView(
+          padding: const EdgeInsets.only(top: 10),
           child: TextField(
             controller: reasonCtrl,
             maxLines: 3,
@@ -645,6 +647,7 @@ Future<bool> showConfirmExecuteErasureDialog(
         content: SizedBox(
           width: 450,
           child: SingleChildScrollView(
+            padding: const EdgeInsets.only(top: 10),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,

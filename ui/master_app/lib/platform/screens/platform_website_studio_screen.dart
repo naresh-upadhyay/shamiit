@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -5,6 +6,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:shamiit_core/shamiit_core.dart';
 
 import '../../screens/public/public_website_provider.dart';
+import 'platform_blog_studio_panel.dart';
 import 'platform_website_cms_editors.dart';
 
 /// Enterprise Website CMS, Header/Footer Studio, Store SKUs, Bookings,
@@ -23,6 +25,7 @@ class _PlatformWebsiteStudioScreenState
     extends ConsumerState<PlatformWebsiteStudioScreen>
     with SingleTickerProviderStateMixin {
   late final TabController _tabCtrl;
+  StreamSubscription<TabSyncEvent>? _tabSyncSub;
   bool _loading = true;
   bool _saving = false;
   String? _error;
@@ -41,6 +44,7 @@ class _PlatformWebsiteStudioScreenState
   List<Map<String, dynamic>> _enquiries = [];
   List<Map<String, dynamic>> _bookings = [];
   List<Map<String, dynamic>> _blogs = [];
+  Map<String, dynamic> _blogCommentsSummary = {};
   List<Map<String, dynamic>> _legalDocs = [];
   List<Map<String, dynamic>> _shopItems = [];
   List<Map<String, dynamic>> _shopOrders = [];
@@ -54,6 +58,13 @@ class _PlatformWebsiteStudioScreenState
       vsync: this,
       initialIndex: widget.initialTab.clamp(0, 9),
     );
+    _tabSyncSub = listenTabSyncForPath('/platform/website', (tab) {
+      if (!mounted) return;
+      final target = tab.clamp(0, 9);
+      if (_tabCtrl.index != target) {
+        _tabCtrl.animateTo(target);
+      }
+    });
     _load();
   }
 
@@ -70,6 +81,7 @@ class _PlatformWebsiteStudioScreenState
 
   @override
   void dispose() {
+    _tabSyncSub?.cancel();
     _tabCtrl.dispose();
     super.dispose();
   }
@@ -111,6 +123,8 @@ class _PlatformWebsiteStudioScreenState
         _enquiries = toList('project_enquiries');
         _bookings = toList('meeting_bookings');
         _blogs = toList('blogs');
+        _blogCommentsSummary = Map<String, dynamic>.from(
+            data['blog_comments_summary'] as Map? ?? {});
         _legalDocs = toList('legal_docs');
         _shopItems = toList('shop_items');
         _shopOrders = toList('shop_orders');
@@ -232,6 +246,7 @@ class _PlatformWebsiteStudioScreenState
           content: SizedBox(
             width: 680,
             child: SingleChildScrollView(
+              padding: const EdgeInsets.only(top: 10),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -541,6 +556,7 @@ class _PlatformWebsiteStudioScreenState
           content: SizedBox(
             width: 580,
             child: SingleChildScrollView(
+              padding: const EdgeInsets.only(top: 10),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -760,6 +776,7 @@ class _PlatformWebsiteStudioScreenState
           content: SizedBox(
             width: 620,
             child: SingleChildScrollView(
+              padding: const EdgeInsets.only(top: 10),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -935,6 +952,7 @@ class _PlatformWebsiteStudioScreenState
         content: SizedBox(
           width: 480,
           child: SingleChildScrollView(
+            padding: const EdgeInsets.only(top: 10),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -1095,6 +1113,7 @@ class _PlatformWebsiteStudioScreenState
         content: SizedBox(
           width: 480,
           child: SingleChildScrollView(
+            padding: const EdgeInsets.only(top: 10),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -1171,157 +1190,6 @@ class _PlatformWebsiteStudioScreenState
     }
   }
 
-  Future<void> _editBlogDialog([Map<String, dynamic>? existing]) async {
-    final keyCtrl =
-        TextEditingController(text: '${existing?['post_key'] ?? ''}');
-    final slugCtrl = TextEditingController(text: '${existing?['slug'] ?? ''}');
-    final titleCtrl =
-        TextEditingController(text: '${existing?['title'] ?? ''}');
-    final catCtrl = TextEditingController(
-        text: '${existing?['category'] ?? 'Engineering & AI'}');
-    final authorCtrl = TextEditingController(
-        text: '${existing?['author_name'] ?? 'SHAMIIT Engineering'}');
-    final pubLabelCtrl = TextEditingController(
-        text: '${existing?['published_label'] ?? '2026'}');
-    final readTimeCtrl =
-        TextEditingController(text: '${existing?['read_time'] ?? '6 min read'}');
-    final excerptCtrl =
-        TextEditingController(text: '${existing?['excerpt'] ?? ''}');
-    final mdCtrl =
-        TextEditingController(text: '${existing?['content_md'] ?? ''}');
-    bool featured = existing?['is_featured'] == true;
-    bool published = existing?['is_published'] != false;
-
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setD) => AlertDialog(
-          title: Text(existing == null ? 'Publish New Blog Post' : 'Edit Blog Post'),
-          content: SizedBox(
-            width: 640,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                          child: TextField(
-                              controller: keyCtrl,
-                              enabled: existing == null,
-                              decoration: const InputDecoration(
-                                  labelText: 'Post Key (slug id)'))),
-                      const SizedBox(width: 10),
-                      Expanded(
-                          child: TextField(
-                              controller: slugCtrl,
-                              decoration: const InputDecoration(
-                                  labelText: 'URL Slug'))),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                      controller: titleCtrl,
-                      decoration: const InputDecoration(labelText: 'Headline')),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      Expanded(
-                          child: TextField(
-                              controller: catCtrl,
-                              decoration: const InputDecoration(
-                                  labelText: 'Category'))),
-                      const SizedBox(width: 8),
-                      Expanded(
-                          child: TextField(
-                              controller: authorCtrl,
-                              decoration:
-                                  const InputDecoration(labelText: 'Author'))),
-                      const SizedBox(width: 8),
-                      Expanded(
-                          child: TextField(
-                              controller: readTimeCtrl,
-                              decoration: const InputDecoration(
-                                  labelText: 'Read Time'))),
-                      const SizedBox(width: 8),
-                      Expanded(
-                          child: TextField(
-                              controller: pubLabelCtrl,
-                              decoration: const InputDecoration(
-                                  labelText: 'Published Label'))),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                      controller: excerptCtrl,
-                      maxLines: 2,
-                      decoration:
-                          const InputDecoration(labelText: 'Excerpt / SEO Summary')),
-                  const SizedBox(height: 8),
-                  TextField(
-                      controller: mdCtrl,
-                      maxLines: 8,
-                      decoration: const InputDecoration(
-                          labelText: 'Article Content (Markdown)')),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Featured Post'),
-                    value: featured,
-                    onChanged: (v) => setD(() => featured = v),
-                  ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Published Live'),
-                    value: published,
-                    onChanged: (v) => setD(() => published = v),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('Cancel')),
-            FilledButton(
-                onPressed: () => Navigator.pop(ctx, true),
-                child: const Text('Save Post')),
-          ],
-        ),
-      ),
-    );
-    if (ok != true ||
-        keyCtrl.text.trim().isEmpty ||
-        titleCtrl.text.trim().isEmpty ||
-        mdCtrl.text.trim().length < 20) {
-      if (ok == true && mdCtrl.text.trim().length < 20 && mounted) {
-        showPlatformToast(context, 'Article content must be at least 20 characters.',
-            isError: true);
-      }
-      return;
-    }
-    try {
-      await ApiService().post('/platform/website/blogs', {
-        'post_key': keyCtrl.text.trim(),
-        'slug': slugCtrl.text.trim().isEmpty
-            ? keyCtrl.text.trim()
-            : slugCtrl.text.trim(),
-        'title': titleCtrl.text.trim(),
-        'category': catCtrl.text.trim(),
-        'author_name': authorCtrl.text.trim(),
-        'published_label': pubLabelCtrl.text.trim(),
-        'read_time': readTimeCtrl.text.trim(),
-        'excerpt': excerptCtrl.text.trim(),
-        'content_md': mdCtrl.text.trim(),
-        'is_featured': featured,
-        'is_published': published,
-      });
-      await _afterMutation('Blog post saved.');
-    } catch (e) {
-      if (mounted) showPlatformToast(context, e.toString(), isError: true);
-    }
-  }
-
   Future<void> _editLegalDocDialog(Map<String, dynamic> doc) async {
     final badgeCtrl = TextEditingController(text: '${doc['badge'] ?? ''}');
     final titleCtrl = TextEditingController(text: '${doc['title'] ?? ''}');
@@ -1339,6 +1207,7 @@ class _PlatformWebsiteStudioScreenState
           content: SizedBox(
             width: 640,
             child: SingleChildScrollView(
+              padding: const EdgeInsets.only(top: 10),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -1744,6 +1613,7 @@ class _PlatformWebsiteStudioScreenState
       ],
       tabBar: PlatformTabBar(
         controller: _tabCtrl,
+        onTap: (idx) => syncAdminTabUrl('/platform/website', idx),
         tabs: [
           const PlatformTabItem('Header & Footer', icon: Icons.view_quilt_rounded),
           PlatformTabItem('Pages (${_pages.length})', icon: Icons.web_asset_rounded),
@@ -1758,6 +1628,7 @@ class _PlatformWebsiteStudioScreenState
         ],
       ),
       body: TabBarView(
+        physics: const NeverScrollableScrollPhysics(),
         controller: _tabCtrl,
         children: [
           WebsiteHeaderFooterStudioTab(
@@ -2166,52 +2037,18 @@ class _PlatformWebsiteStudioScreenState
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text('Blog & Research Posts (${_blogs.length})',
-                style: GoogleFonts.outfit(
-                    fontSize: 18, fontWeight: FontWeight.w800)),
-            FilledButton.icon(
-              onPressed: () => _editBlogDialog(),
-              icon: const Icon(Icons.add_rounded, size: 17),
-              label: const Text('New Blog Post'),
-            ),
-          ],
+        PlatformBlogStudioPanel(
+          blogs: _blogs,
+          commentsSummary: _blogCommentsSummary,
+          onAfterMutation: _afterMutation,
+          onDeleteBlog: (endpoint, label) async {
+            await _deleteEndpoint(endpoint, label);
+            return true;
+          },
         ),
-        const SizedBox(height: 8),
-        ..._blogs.map((b) => Card(
-              child: ListTile(
-                title: Text('${b['title'] ?? ''}',
-                    style: const TextStyle(fontWeight: FontWeight.w700)),
-                subtitle: Text(
-                    '/blog/${b['slug'] ?? ''} • ${b['category'] ?? ''} • ${b['read_time'] ?? ''}'),
-                trailing: Wrap(
-                  spacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Chip(
-                        label: Text(b['is_published'] == false
-                            ? 'Draft'
-                            : 'Published')),
-                    IconButton(
-                      tooltip: 'Edit Post',
-                      icon: const Icon(Icons.edit_outlined, size: 19),
-                      onPressed: () => _editBlogDialog(b),
-                    ),
-                    IconButton(
-                      tooltip: 'Delete Post',
-                      icon: const Icon(Icons.delete_outline,
-                          size: 19, color: Colors.redAccent),
-                      onPressed: () => _deleteEndpoint(
-                          '/platform/website/blogs/${b['post_key']}',
-                          '${b['title']}'),
-                    ),
-                  ],
-                ),
-              ),
-            )),
-        const SizedBox(height: 22),
+        const SizedBox(height: 24),
+        const Divider(),
+        const SizedBox(height: 18),
         Text('Governance & Legal Documents (${_legalDocs.length})',
             style:
                 GoogleFonts.outfit(fontSize: 18, fontWeight: FontWeight.w800)),
@@ -2334,6 +2171,7 @@ class _PlatformWebsiteStudioScreenState
         content: SizedBox(
           width: 520,
           child: SingleChildScrollView(
+            padding: const EdgeInsets.only(top: 10),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -2663,6 +2501,7 @@ class _PlatformWebsiteStudioScreenState
         content: SizedBox(
           width: 600,
           child: SingleChildScrollView(
+            padding: const EdgeInsets.only(top: 10),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [

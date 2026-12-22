@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
+import com.shamiit.shamiit_sms_gateway.bridge.SmsEventBus
 import com.shamiit.shamiit_sms_gateway.security.SecureCredentialStore
 import com.shamiit.shamiit_sms_gateway.storage.SmsGatewayDatabaseHelper
 import com.shamiit.shamiit_sms_gateway.telephony.diagnostics.TelephonyDiagnostics
@@ -264,56 +265,82 @@ class GatewaySyncEngine(private val context: Context) {
         }
     }
 
-    private fun httpGet(urlStr: String): Pair<Int, String?> {
-        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            setRequestProperty("Accept", "application/json")
-            setRequestProperty("X-Device-ID", getDeviceId())
-            val oid = getOrgId()
-            if (oid.isNotEmpty()) {
-                setRequestProperty("X-Org-ID", oid)
-                setRequestProperty("X-Institute-ID", oid)
+    private fun httpGet(urlStr: String, bearerOnly: Boolean = false): Pair<Int, String?> {
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection)
+        try {
+            conn.apply {
+                requestMethod = "GET"
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("X-Device-ID", getDeviceId())
+                val oid = getOrgId()
+                if (oid.isNotEmpty()) {
+                    setRequestProperty("X-Org-ID", oid)
+                    setRequestProperty("X-Institute-ID", oid)
+                }
+                if (!bearerOnly) {
+                    creds.getDeviceToken()?.takeIf { it.isNotEmpty() }?.let {
+                        setRequestProperty("X-Device-Token", it)
+                    }
+                }
+                getAuthToken()?.takeIf { it.isNotEmpty() }?.let {
+                    setRequestProperty("Authorization", "Bearer $it")
+                }
+                connectTimeout = 12000
+                readTimeout = 12000
             }
-            creds.getDeviceToken()?.takeIf { it.isNotEmpty() }?.let {
-                setRequestProperty("X-Device-Token", it)
+            val code = conn.responseCode
+            val stream = if (code in 200..399) conn.inputStream else conn.errorStream
+            val text = stream?.let { BufferedReader(InputStreamReader(it)).use { br -> br.readText() } }
+            if (code == 401 && !bearerOnly && !getAuthToken().isNullOrEmpty()) {
+                return httpGet(urlStr, bearerOnly = true)
             }
-            getAuthToken()?.takeIf { it.isNotEmpty() }?.let {
-                setRequestProperty("Authorization", "Bearer $it")
+            if (code == 401) {
+                SmsEventBus.emit(mapOf("type" to "AUTH_ERROR", "code" to 401, "url" to urlStr))
             }
-            connectTimeout = 5000
-            readTimeout = 5000
+            return code to text
+        } finally {
+            conn.disconnect()
         }
-        val code = conn.responseCode
-        val stream = if (code in 200..399) conn.inputStream else conn.errorStream
-        val text = stream?.let { BufferedReader(InputStreamReader(it)).use { br -> br.readText() } }
-        return code to text
     }
 
-    private fun httpPost(urlStr: String, bodyJson: String): Pair<Int, String?> {
-        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            setRequestProperty("Content-Type", "application/json")
-            setRequestProperty("Accept", "application/json")
-            setRequestProperty("X-Device-ID", getDeviceId())
-            val oid = getOrgId()
-            if (oid.isNotEmpty()) {
-                setRequestProperty("X-Org-ID", oid)
-                setRequestProperty("X-Institute-ID", oid)
+    private fun httpPost(urlStr: String, bodyJson: String, bearerOnly: Boolean = false): Pair<Int, String?> {
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection)
+        try {
+            conn.apply {
+                requestMethod = "POST"
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("X-Device-ID", getDeviceId())
+                val oid = getOrgId()
+                if (oid.isNotEmpty()) {
+                    setRequestProperty("X-Org-ID", oid)
+                    setRequestProperty("X-Institute-ID", oid)
+                }
+                if (!bearerOnly) {
+                    creds.getDeviceToken()?.takeIf { it.isNotEmpty() }?.let {
+                        setRequestProperty("X-Device-Token", it)
+                    }
+                }
+                getAuthToken()?.takeIf { it.isNotEmpty() }?.let {
+                    setRequestProperty("Authorization", "Bearer $it")
+                }
+                connectTimeout = 12000
+                readTimeout = 12000
+                doOutput = true
             }
-            creds.getDeviceToken()?.takeIf { it.isNotEmpty() }?.let {
-                setRequestProperty("X-Device-Token", it)
+            OutputStreamWriter(conn.outputStream).use { it.write(bodyJson) }
+            val code = conn.responseCode
+            val stream = if (code in 200..399) conn.inputStream else conn.errorStream
+            val text = stream?.let { BufferedReader(InputStreamReader(it)).use { br -> br.readText() } }
+            if (code == 401 && !bearerOnly && !getAuthToken().isNullOrEmpty()) {
+                return httpPost(urlStr, bodyJson, bearerOnly = true)
             }
-            getAuthToken()?.takeIf { it.isNotEmpty() }?.let {
-                setRequestProperty("Authorization", "Bearer $it")
+            if (code == 401) {
+                SmsEventBus.emit(mapOf("type" to "AUTH_ERROR", "code" to 401, "url" to urlStr))
             }
-            connectTimeout = 5000
-            readTimeout = 5000
-            doOutput = true
+            return code to text
+        } finally {
+            conn.disconnect()
         }
-        OutputStreamWriter(conn.outputStream).use { it.write(bodyJson) }
-        val code = conn.responseCode
-        val stream = if (code in 200..399) conn.inputStream else conn.errorStream
-        val text = stream?.let { BufferedReader(InputStreamReader(it)).use { br -> br.readText() } }
-        return code to text
     }
 }

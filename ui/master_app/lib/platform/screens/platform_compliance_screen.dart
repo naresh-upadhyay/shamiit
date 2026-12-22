@@ -400,6 +400,7 @@ class _PlatformComplianceScreenState
         ],
       ),
       body: TabBarView(
+        physics: const NeverScrollableScrollPhysics(),
         controller: _tabCtrl,
         children: [
           _buildDocumentsTab(lookups, isDark, primary),

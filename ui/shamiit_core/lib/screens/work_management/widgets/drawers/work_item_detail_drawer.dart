@@ -207,6 +207,7 @@ class _WorkItemDetailDrawerState extends ConsumerState<WorkItemDetailDrawer>
   }
 
   void _refreshAllProviders() {
+    ref.read(workApiServiceProvider).invalidateCache();
     ref.read(workBoardProvider.notifier).loadBoard(forceRefresh: true);
     ref.read(workListProvider.notifier).loadPagedItems(forceRefresh: true);
     ref.read(workBacklogProvider.notifier).loadBacklog(forceRefresh: true);
@@ -214,7 +215,7 @@ class _WorkItemDetailDrawerState extends ConsumerState<WorkItemDetailDrawer>
         .read(workSprintDashboardProvider.notifier)
         .loadSprintDashboard(forceRefresh: true);
     ref.read(allSprintsProvider.notifier).loadSprints(forceRefresh: true);
-    ref.read(workOverviewProvider.notifier).loadOverview();
+    ref.read(workOverviewProvider.notifier).loadOverview(forceRefresh: true);
   }
 
   void _showSnack(String message, {bool isError = false}) {
@@ -712,7 +713,7 @@ class _WorkItemDetailDrawerState extends ConsumerState<WorkItemDetailDrawer>
     final currentUser = (savedName != null && savedName.isNotEmpty)
         ? savedName
         : (ref.read(authProvider).userData?['full_name'] as String? ??
-            'King Doe');
+            'Staff Member');
     final now = DateTime.now();
     final timeStr =
         '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')} ${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
@@ -1682,6 +1683,7 @@ class _WorkItemDetailDrawerState extends ConsumerState<WorkItemDetailDrawer>
               content: SizedBox(
                 width: math.min(480, MediaQuery.sizeOf(ctx).width - 80),
                 child: SingleChildScrollView(
+                  padding: const EdgeInsets.only(top: 10),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -2404,6 +2406,7 @@ class _WorkItemDetailDrawerState extends ConsumerState<WorkItemDetailDrawer>
                 ),
               Expanded(
                 child: TabBarView(
+                  physics: const NeverScrollableScrollPhysics(),
                   controller: _tabController,
                   children: [
                     _buildDetailsTab(

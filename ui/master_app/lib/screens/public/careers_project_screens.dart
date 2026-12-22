@@ -1105,7 +1105,8 @@ class _StartProjectScreenState extends ConsumerState<StartProjectScreen> {
             subtitle:
                 '${page['hero_subtitle'] ?? 'Have an idea, requirement or business challenge? Share your structured scope and we will turn it into a scalable solution.'}',
             primaryLabel: 'Discuss Your Idea',
-            onPrimary: () => context.go('/book-a-meeting'),
+            primaryRoute: '/book-a-meeting',
+            onPrimary: () => shamiitSmartNavigate(context, '/book-a-meeting'),
             secondaryLabel: 'How We Work',
             onSecondary: () {
               final ctx = _processKey.currentContext;

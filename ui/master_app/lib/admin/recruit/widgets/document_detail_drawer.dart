@@ -429,6 +429,7 @@ class _DocumentDetailDrawerState extends State<DocumentDetailDrawer>
                     // Content
                     Expanded(
                       child: TabBarView(
+                        physics: const NeverScrollableScrollPhysics(),
                         controller: _tabController,
                         children: [
                           _buildOverviewTab(isDark),

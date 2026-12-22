@@ -247,6 +247,7 @@ class _AddEditBuildingDocumentDialogState extends State<AddEditBuildingDocumentD
               child: Form(
                 key: _formKey,
                 child: SingleChildScrollView(
+                  padding: const EdgeInsets.only(top: 10),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [

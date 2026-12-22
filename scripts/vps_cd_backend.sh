@@ -44,6 +44,9 @@ for mf in $(ls /root/shamiit-master/database/migrations/*.sql | sort); do
   fi
 done
 
+# Invalidate SSR SEO cache in Redis on every deploy so DB migrations & content updates reflect immediately
+docker exec shamiit-master-redis sh -c 'redis-cli -a "$REDIS_PASSWORD" --no-auth-warning --scan --pattern "seo_ssr:*" | xargs -r redis-cli -a "$REDIS_PASSWORD" --no-auth-warning del' >/dev/null 2>&1 || true
+
 if [ -f /root/shamiit-master/deploy/shamiit_ssl_agent.py ]; then
   if ! cmp -s /root/shamiit-master/deploy/shamiit_ssl_agent.py /usr/local/bin/shamiit_ssl_agent.py 2>/dev/null; then
     install -m 0755 /root/shamiit-master/deploy/shamiit_ssl_agent.py /usr/local/bin/shamiit_ssl_agent.py

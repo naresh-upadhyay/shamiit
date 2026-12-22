@@ -326,6 +326,7 @@ class _ContactQueriesScreenState extends ConsumerState<ContactQueriesScreen> {
           child: SizedBox(
             width: double.maxFinite,
             child: SingleChildScrollView(
+              padding: const EdgeInsets.only(top: 10),
               child: TextField(
                 controller: ctrl,
                 maxLines: 5,
@@ -381,6 +382,7 @@ class _ContactQueriesScreenState extends ConsumerState<ContactQueriesScreen> {
             child: SizedBox(
               width: double.maxFinite,
               child: SingleChildScrollView(
+                padding: const EdgeInsets.only(top: 10),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -517,6 +519,7 @@ class _ContactQueriesScreenState extends ConsumerState<ContactQueriesScreen> {
           insetPadding: const ResponsiveInsetPadding(),
           title: const Text('Save Current Filter View'),
           content: SingleChildScrollView(
+            padding: const EdgeInsets.only(top: 10),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [

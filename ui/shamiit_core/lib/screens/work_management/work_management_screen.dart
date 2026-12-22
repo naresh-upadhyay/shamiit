@@ -238,7 +238,7 @@ class _WorkManagementScreenState extends ConsumerState<WorkManagementScreen> {
           .read(workSprintDashboardProvider.notifier)
           .loadSprintDashboard(forceRefresh: true);
       ref.read(allSprintsProvider.notifier).loadSprints(forceRefresh: true);
-      ref.read(workOverviewProvider.notifier).loadOverview();
+      ref.read(workOverviewProvider.notifier).loadOverview(forceRefresh: true);
       if (_loadedTabs.contains(4)) {
         final allSprints = ref.read(allSprintsProvider).sprints;
         final activeSprint = allSprints
@@ -320,16 +320,17 @@ class _WorkManagementScreenState extends ConsumerState<WorkManagementScreen> {
                 onTap: () {
                   Navigator.pop(ctx);
                   WorkApiService.instance.invalidateCache();
-                  ref.read(allSprintsProvider.notifier).loadSprints();
-                  ref.read(workBoardProvider.notifier).loadBoard();
+                  ref.read(allSprintsProvider.notifier).loadSprints(forceRefresh: true);
+                  ref.read(workBoardProvider.notifier).loadBoard(forceRefresh: true);
+                  ref.read(workOverviewProvider.notifier).loadOverview(forceRefresh: true);
                   if (_loadedTabs.contains(1))
-                    ref.read(workListProvider.notifier).loadPagedItems();
+                    ref.read(workListProvider.notifier).loadPagedItems(forceRefresh: true);
                   if (_loadedTabs.contains(2))
-                    ref.read(workBacklogProvider.notifier).loadBacklog();
+                    ref.read(workBacklogProvider.notifier).loadBacklog(forceRefresh: true);
                   if (_loadedTabs.contains(3))
                     ref
                         .read(workSprintDashboardProvider.notifier)
-                        .loadSprintDashboard();
+                        .loadSprintDashboard(forceRefresh: true);
                   if (_loadedTabs.contains(4)) {
                     final allSprints = ref.read(allSprintsProvider).sprints;
                     final activeSprint = allSprints

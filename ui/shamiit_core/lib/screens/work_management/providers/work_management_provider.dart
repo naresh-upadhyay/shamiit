@@ -127,6 +127,11 @@ class WorkBoardNotifier extends StateNotifier<WorkBoardState> {
       );
       if (!mounted) return;
       state = WorkBoardState(isLoading: false, columns: cols, boardId: _lastBoardId);
+      _ref?.read(workOverviewProvider.notifier).loadOverview(
+            boardId: _lastBoardId == 'all' ? null : _lastBoardId,
+            sprintId: _lastSprintId,
+            forceRefresh: true,
+          );
     } catch (_) {
       if (mounted) {
         state = state.copyWith(isLoading: false);
@@ -182,6 +187,11 @@ class WorkBoardNotifier extends StateNotifier<WorkBoardState> {
       _ref?.read(workSprintDashboardProvider.notifier).loadSprintDashboard(quiet: true, forceRefresh: true);
       _ref?.read(workListProvider.notifier).loadPagedItems(forceRefresh: true);
       _ref?.read(workBacklogProvider.notifier).loadBacklog(forceRefresh: true);
+      _ref?.read(workOverviewProvider.notifier).loadOverview(
+            boardId: _lastBoardId == 'all' ? null : _lastBoardId,
+            sprintId: _lastSprintId,
+            forceRefresh: true,
+          );
     }
     return success;
   }
@@ -224,6 +234,11 @@ class WorkBoardNotifier extends StateNotifier<WorkBoardState> {
       _ref?.read(workSprintDashboardProvider.notifier).loadSprintDashboard(quiet: true, forceRefresh: true);
       _ref?.read(workListProvider.notifier).loadPagedItems(forceRefresh: true);
       _ref?.read(workBacklogProvider.notifier).loadBacklog(forceRefresh: true);
+      _ref?.read(workOverviewProvider.notifier).loadOverview(
+            boardId: _lastBoardId == 'all' ? null : _lastBoardId,
+            sprintId: _lastSprintId,
+            forceRefresh: true,
+          );
     }
     return success;
   }
@@ -266,6 +281,11 @@ class WorkBoardNotifier extends StateNotifier<WorkBoardState> {
       _ref?.read(workSprintDashboardProvider.notifier).loadSprintDashboard(quiet: true, forceRefresh: true);
       _ref?.read(workListProvider.notifier).loadPagedItems(forceRefresh: true);
       _ref?.read(workBacklogProvider.notifier).loadBacklog(forceRefresh: true);
+      _ref?.read(workOverviewProvider.notifier).loadOverview(
+            boardId: _lastBoardId == 'all' ? null : _lastBoardId,
+            sprintId: _lastSprintId,
+            forceRefresh: true,
+          );
     }
     return success;
   }
@@ -282,12 +302,16 @@ class WorkOverviewNotifier extends StateNotifier<Map<String, dynamic>> {
   final WorkApiService _api = WorkApiService.instance;
 
   WorkOverviewNotifier() : super({}) {
-    loadOverview();
+    loadOverview(forceRefresh: true);
   }
 
-  Future<void> loadOverview({String? boardId, String? sprintId}) async {
+  Future<void> loadOverview({String? boardId, String? sprintId, bool forceRefresh = true}) async {
     try {
-      final res = await _api.getOverview(boardId: boardId, sprintId: sprintId);
+      final res = await _api.getOverview(
+        boardId: boardId,
+        sprintId: sprintId,
+        forceRefresh: forceRefresh,
+      );
       if (!mounted) return;
       state = res;
     } catch (_) {}
@@ -514,21 +538,40 @@ class WorkListNotifier extends StateNotifier<WorkListState> {
   }
 
   Future<bool> bulkDelete(List<String> itemIds) async {
-    bool allSuccess = true;
-    for (final id in itemIds) {
-      final ok = await _api.deleteItem(id);
-      if (!ok) allSuccess = false;
-    }
-    if (!mounted) return allSuccess;
+    if (itemIds.isEmpty) return true;
+    final ok = await _api.bulkDeleteWorkItems(itemIds);
+    _api.invalidateCache();
+    if (!mounted) return ok;
     final remaining = state.items.where((i) => !itemIds.contains(i.id)).toList();
-    state = state.copyWith(items: remaining, totalCount: remaining.length);
+    state = state.copyWith(
+      items: remaining,
+      totalCount: remaining.length,
+      kpis: {
+        'total': remaining.length,
+        'new': remaining.where((i) => i.status.toUpperCase() == 'NEW' || i.status.toUpperCase() == 'TODO').length,
+        'active': remaining.where((i) => i.status.toUpperCase() == 'ACTIVE' || i.status.toUpperCase() == 'IN_PROGRESS').length,
+        'resolved': remaining.where((i) => i.status.toUpperCase() == 'RESOLVED' || i.status.toUpperCase() == 'IN_REVIEW').length,
+        'completed': remaining.where((i) => i.status.toUpperCase() == 'COMPLETED' || i.status.toUpperCase() == 'DONE').length,
+        'overdue': remaining.where((i) => i.isOverdue).length,
+      },
+    );
+    await loadPagedItems(forceRefresh: true);
     if (mounted) {
+      _ref?.read(workOverviewProvider.notifier).loadOverview(
+            boardId: state.boardId,
+            sprintId: state.sprintId,
+            forceRefresh: true,
+          );
       _ref?.read(workSprintDashboardProvider.notifier).loadSprintDashboard(forceRefresh: true);
       _ref?.read(allSprintsProvider.notifier).loadSprints(forceRefresh: true);
       _ref?.read(workBacklogProvider.notifier).loadBacklog(forceRefresh: true);
       _ref?.read(workBoardProvider.notifier).loadBoard(forceRefresh: true);
     }
-    return allSuccess;
+    return ok;
+  }
+
+  Future<bool> deleteItem(String itemId) async {
+    return bulkDelete([itemId]);
   }
 
   void updateItemLocally(WorkItemModel updatedItem) {
@@ -728,6 +771,7 @@ class WorkBacklogNotifier extends StateNotifier<WorkBacklogState> {
     if (success) {
       await loadBacklog(forceRefresh: true);
       if (mounted) {
+        _ref?.read(workOverviewProvider.notifier).loadOverview(forceRefresh: true);
         _ref?.read(workSprintDashboardProvider.notifier).loadSprintDashboard(forceRefresh: true);
         _ref?.read(allSprintsProvider.notifier).loadSprints(forceRefresh: true);
         _ref?.read(workBoardProvider.notifier).loadBoard(forceRefresh: true);
@@ -1394,157 +1438,53 @@ class WorkSprintCapacityNotifier extends StateNotifier<WorkSprintCapacityState> 
 
   WorkSprintCapacityNotifier()
       : super(WorkSprintCapacityState(
-          isLoading: false,
-          dashboard: _buildDefaultDashboard('s8', 'Digital Campus Team'),
+          isLoading: true,
+          dashboard: _buildEmptyDashboard('active', 'All Teams'),
         )) {
     init();
   }
 
-  static SprintCapacityDashboardModel _buildDefaultDashboard(String sid, String teamName) {
+  static SprintCapacityDashboardModel _buildEmptyDashboard(String sid, String teamName) {
     return SprintCapacityDashboardModel(
       sprintId: sid,
-      sprintName: 'Sprint 8',
+      sprintName: 'Active Sprint',
       sprintDuration: WorkSprintDateHelper.currentSprintFullDurationRange,
-      boardName: 'Institute Work Board',
+      boardName: 'Work Board',
       selectedTeam: teamName,
       kpis: const SprintCapacityKpisModel(
-        teamMembers: 7,
-        totalCapacityHours: 280.0,
-        plannedWorkHours: 257.0,
-        actualWorkHours: 217.0,
-        remainingCapacityHours: 23.0,
-        utilizationPct: 91.8,
+        teamMembers: 0,
+        totalCapacityHours: 0.0,
+        plannedWorkHours: 0.0,
+        actualWorkHours: 0.0,
+        remainingCapacityHours: 0.0,
+        utilizationPct: 0.0,
         overAllocationHours: 0.0,
-        overloadedMembersCount: 1,
+        overloadedMembersCount: 0,
       ),
-      teams: const [
-        SprintCapacityTeamModel(id: '1', name: 'Digital Campus Team', icon: 'groups', isSelected: true),
-        SprintCapacityTeamModel(id: '2', name: 'Academic Systems Team', icon: 'institute'),
-        SprintCapacityTeamModel(id: '3', name: 'Examination Team', icon: 'assignment_turned_in'),
-        SprintCapacityTeamModel(id: '4', name: 'IT Operations Team', icon: 'computer'),
-        SprintCapacityTeamModel(id: '5', name: 'Infrastructure & Maintenance Team', icon: 'apartment'),
-        SprintCapacityTeamModel(id: '6', name: 'Library Systems Team', icon: 'menu_book'),
-      ],
-      members: const [
-        SprintCapacityMemberModel(
-          id: '1',
-          userId: '55555555-0001-0000-0000-000000000001',
-          fullName: 'Neha Sharma',
-          role: 'Team Lead',
-          capacityHours: 40.0,
-          plannedHours: 38.0,
-          actualHours: 32.0,
-          remainingHours: 8.0,
-          utilizationPct: 95.0,
-          workItemsCount: 8,
-          status: 'High',
-        ),
-        SprintCapacityMemberModel(
-          id: '2',
-          userId: '55555555-0002-0000-0000-000000000002',
-          fullName: 'Amit Kumar',
-          role: 'Senior Developer',
-          capacityHours: 40.0,
-          plannedHours: 36.0,
-          actualHours: 31.0,
-          remainingHours: 9.0,
-          utilizationPct: 90.0,
-          workItemsCount: 7,
-          status: 'Balanced',
-        ),
-        SprintCapacityMemberModel(
-          id: '3',
-          userId: '55555555-0003-0000-0000-000000000003',
-          fullName: 'Priya Singh',
-          role: 'UI/UX Designer',
-          capacityHours: 40.0,
-          plannedHours: 32.0,
-          actualHours: 28.0,
-          remainingHours: 12.0,
-          utilizationPct: 80.0,
-          workItemsCount: 6,
-          status: 'Balanced',
-        ),
-        SprintCapacityMemberModel(
-          id: '4',
-          userId: '55555555-0004-0000-0000-000000000004',
-          fullName: 'Rahul Mehta',
-          role: 'Backend Developer',
-          capacityHours: 40.0,
-          plannedHours: 40.0,
-          actualHours: 36.0,
-          remainingHours: 4.0,
-          utilizationPct: 100.0,
-          workItemsCount: 8,
-          status: 'High',
-        ),
-        SprintCapacityMemberModel(
-          id: '5',
-          userId: '55555555-0005-0000-0000-000000000005',
-          fullName: 'Sneha Verma',
-          role: 'QA Engineer',
-          capacityHours: 40.0,
-          plannedHours: 34.0,
-          actualHours: 28.0,
-          remainingHours: 12.0,
-          utilizationPct: 85.0,
-          workItemsCount: 6,
-          status: 'Balanced',
-        ),
-        SprintCapacityMemberModel(
-          id: '6',
-          userId: '55555555-0006-0000-0000-000000000006',
-          fullName: 'Vikas Gupta',
-          role: 'DevOps Engineer',
-          capacityHours: 40.0,
-          plannedHours: 36.0,
-          actualHours: 32.0,
-          remainingHours: 8.0,
-          utilizationPct: 90.0,
-          workItemsCount: 7,
-          status: 'Balanced',
-        ),
-        SprintCapacityMemberModel(
-          id: '7',
-          userId: '55555555-0007-0000-0000-000000000007',
-          fullName: 'Karan Jain',
-          role: 'System Analyst',
-          capacityHours: 40.0,
-          plannedHours: 41.0,
-          actualHours: 30.0,
-          remainingHours: 10.0,
-          utilizationPct: 102.5,
-          workItemsCount: 6,
-          status: 'Overloaded',
-        ),
-      ],
-      dailyChart: WorkSprintDateHelper.generateDailyCapacityPoints(),
+      teams: const [],
+      members: const [],
+      dailyChart: const [],
       utilization: const SprintCapacityUtilizationModel(
-        plannedHours: 257.0,
-        availableHours: 23.0,
-        totalCapacityHours: 280.0,
-        plannedPct: 91.8,
-        availablePct: 8.2,
+        plannedHours: 0.0,
+        availableHours: 0.0,
+        totalCapacityHours: 0.0,
+        plannedPct: 0.0,
+        availablePct: 0.0,
       ),
       summary: const SprintCapacitySummaryModel(
-        totalTeamCapacity: '280 h',
-        plannedCommittedWork: '257 h',
-        actualWorkCompleted: '217 h',
-        remainingCapacity: '23 h',
-        utilization: '91.80%',
+        totalTeamCapacity: '0 h',
+        plannedCommittedWork: '0 h',
+        actualWorkCompleted: '0 h',
+        remainingCapacity: '0 h',
+        utilization: '0%',
         overAllocation: '0 h',
       ),
-      insights: const [
-        SprintCapacityInsightModel(type: 'SUCCESS', icon: 'check_circle', text: 'Team is within capacity (91.8% utilization).'),
-        SprintCapacityInsightModel(type: 'WARNING', icon: 'warning', text: '1 member is over-allocated (Karan Jain – 102.5%).'),
-        SprintCapacityInsightModel(type: 'INFO', icon: 'info', text: '23 h capacity available for additional high-priority work.'),
-        SprintCapacityInsightModel(type: 'INFO', icon: 'info', text: 'Average capacity per member: 40 h (planned: 36.7 h).'),
-      ],
+      insights: const [],
     );
   }
 
-  Future<void> init({String sprintId = 's8', String? team}) async {
-    final effTeam = (team != null && team.isNotEmpty) ? team : 'Digital Campus Team';
+  Future<void> init({String sprintId = 'active', String? team}) async {
+    final effTeam = (team != null && team.isNotEmpty) ? team : 'All Teams';
     state = state.copyWith(sprintId: sprintId, selectedTeam: effTeam);
     await Future.wait([
       loadTeams(),
@@ -1596,7 +1536,7 @@ class WorkSprintCapacityNotifier extends StateNotifier<WorkSprintCapacityState> 
         limit: l,
         forceRefresh: forceRefresh,
       );
-      final finalDash = dash ?? _buildDefaultDashboard(sid, t);
+      final finalDash = dash ?? _buildEmptyDashboard(sid, t);
       state = state.copyWith(
         isLoading: false,
         dashboard: finalDash,
@@ -1615,7 +1555,7 @@ class WorkSprintCapacityNotifier extends StateNotifier<WorkSprintCapacityState> 
             : state.availableTeams.where((t) => !t.isArchived).toList(),
       );
     } catch (e) {
-      final defDash = _buildDefaultDashboard(sid, t);
+      final defDash = _buildEmptyDashboard(sid, t);
       state = state.copyWith(
         isLoading: false,
         dashboard: defDash,

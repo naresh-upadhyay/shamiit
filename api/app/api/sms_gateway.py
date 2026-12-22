@@ -228,9 +228,13 @@ async def resolve_institute_id(
                     "SELECT institute_id FROM public.sms_gateway_devices WHERE device_token_hash = %s AND COALESCE(status, 'ACTIVE') NOT IN ('EMERGENCY_DISABLED', 'REVOKED') LIMIT 1",
                     (tok_hash,),
                 )
-            if not tok_rows:
-                raise HTTPException(status_code=401, detail="Invalid or expired X-Device-Token")
-            return str(tok_rows[0]["institute_id"])
+            if tok_rows:
+                return str(tok_rows[0]["institute_id"])
+            # Fallback to verified Bearer JWT if the device token is stale (e.g. after org switch/rotation)
+            user = await get_current_user_optional(request)
+            if user:
+                return _auth_resolve_institute_id(user, explicit_institute_id=explicit_institute)
+            raise HTTPException(status_code=401, detail="Invalid or expired X-Device-Token")
 
         user = await get_current_user_optional(request)
         if user:
@@ -350,6 +354,7 @@ class DeviceRegisterRequest(BaseModel):
     manufacturer: Optional[str] = ""
     android_version: Optional[str] = "Android"
     app_version: Optional[str] = "1.0.0"
+    org_id: Optional[str] = None
     institute_id: Optional[str] = None
     metadata: Optional[Dict[str, Any]] = None
 
@@ -619,13 +624,41 @@ _ALLOWED_SMS_ADMIN_ROLES = (
 )
 
 
+async def _user_can_access_org(user: Dict[str, Any], target_org_id: str) -> bool:
+    if not target_org_id:
+        return False
+    if user.get("is_company_owner") or str(user.get("role") or "").lower() in ("platform_owner", "super_admin"):
+        return True
+    home = str(user.get("institute_id") or user.get("org_id") or "").lower()
+    if home and home == target_org_id.lower():
+        return True
+    email = str(user.get("email") or "").strip().lower()
+    if email:
+        mem_rows = await exec_sql(
+            """
+            SELECT 1
+            FROM public.central_identity_memberships m
+            JOIN public.central_identities ci ON ci.id = m.identity_id
+            WHERE LOWER(ci.email) = %s
+              AND m.org_id = %s::uuid
+              AND COALESCE(m.status, 'ACTIVE') = 'ACTIVE'
+            LIMIT 1
+            """,
+            (email, target_org_id),
+        )
+        if mem_rows:
+            return True
+    return False
+
+
 @router.post("/device/register")
 async def register_device(payload: DeviceRegisterRequest, request: Request):
     from app.middleware.auth import get_current_user, resolve_institute_id as _auth_resolve_institute_id
     user = await get_current_user(request)
     if not (user.get("is_company_owner") or user.get("is_partner_owner") or str(user.get("role") or "").lower() in _ALLOWED_SMS_ADMIN_ROLES):
         raise HTTPException(status_code=403, detail="Admin privileges required to register SMS gateway device")
-    institute_id = _auth_resolve_institute_id(user, explicit_institute_id=payload.institute_id)
+    explicit_org = payload.org_id or payload.institute_id
+    institute_id = _auth_resolve_institute_id(user, explicit_institute_id=explicit_org)
     raw_token = f"sms_{secrets.token_urlsafe(32)}"
     token_hash = hashlib.sha256(raw_token.encode()).hexdigest()
 
@@ -634,37 +667,44 @@ async def register_device(payload: DeviceRegisterRequest, request: Request):
         (payload.device_id,),
     )
     if existing:
-        if str(existing[0].get("institute_id") or "") != str(institute_id):
-            raise HTTPException(status_code=403, detail="Device ID is already registered to another institute")
+        existing_org = str(existing[0].get("institute_id") or "")
+        if existing_org and existing_org.lower() != str(institute_id).lower():
+            can_move = await _user_can_access_org(user, existing_org)
+            if not can_move:
+                raise HTTPException(status_code=403, detail="Device ID is already registered to another organization")
+        new_status = "ACTIVE" if str(existing[0].get("status") or "").upper() != "EMERGENCY_DISABLED" else "EMERGENCY_DISABLED"
         await exec_sql(
             """
             UPDATE public.sms_gateway_devices
-            SET institute_id = %s,
+            SET institute_id = %s::uuid,
+                org_id = %s::uuid,
                 device_name = %s,
                 model = %s,
                 manufacturer = %s,
                 android_version = %s,
                 app_version = %s,
+                status = %s,
                 is_online = TRUE,
-                device_token_hash = COALESCE(device_token_hash, %s),
-                token_issued_at = COALESCE(token_issued_at, NOW()),
+                device_token_hash = %s,
+                token_issued_at = NOW(),
                 last_heartbeat_at = NOW(),
                 last_sync_at = NOW(),
                 metadata = COALESCE(metadata, '{}'::jsonb) || %s::jsonb,
                 updated_at = NOW()
-            WHERE device_id = %s AND institute_id = %s::uuid
+            WHERE device_id = %s
             """,
             (
+                institute_id,
                 institute_id,
                 payload.device_name,
                 payload.model or "Android Device",
                 payload.manufacturer or "",
                 payload.android_version or "Android",
                 payload.app_version or "1.0.0",
+                new_status,
                 token_hash,
                 json.dumps(payload.metadata or {}),
                 payload.device_id,
-                institute_id,
             ),
             fetch=False,
         )
@@ -672,12 +712,13 @@ async def register_device(payload: DeviceRegisterRequest, request: Request):
         await exec_sql(
             """
             INSERT INTO public.sms_gateway_devices (
-                institute_id, device_id, device_name, model, manufacturer,
+                institute_id, org_id, device_id, device_name, model, manufacturer,
                 android_version, app_version, status, is_online,
                 device_token_hash, token_issued_at, last_heartbeat_at, last_sync_at, metadata
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s, 'ACTIVE', TRUE, %s, NOW(), NOW(), NOW(), %s::jsonb)
+            ) VALUES (%s::uuid, %s::uuid, %s, %s, %s, %s, %s, %s, 'ACTIVE', TRUE, %s, NOW(), NOW(), NOW(), %s::jsonb)
             """,
             (
+                institute_id,
                 institute_id,
                 payload.device_id,
                 payload.device_name,
@@ -712,6 +753,7 @@ async def register_device(payload: DeviceRegisterRequest, request: Request):
     return {
         "success": True,
         "device_id": payload.device_id,
+        "org_id": institute_id,
         "institute_id": institute_id,
         "device_token": raw_token,
         "status": "ACTIVE",
@@ -998,6 +1040,7 @@ async def sync_sim_configuration(payload: SimConfigurationUpdateRequest, request
                     %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, NOW()
                 )
                 ON CONFLICT (device_id, subscription_id) DO UPDATE SET
+                    institute_id = EXCLUDED.institute_id,
                     sim_slot_index = EXCLUDED.sim_slot_index,
                     carrier_name = EXCLUDED.carrier_name,
                     display_name = EXCLUDED.display_name,
@@ -1121,6 +1164,11 @@ async def sync_sim_configuration(payload: SimConfigurationUpdateRequest, request
         )
 
     updated = await _get_or_init_settings(institute_id, did)
+    await exec_sql(
+        "UPDATE public.sms_gateway_devices SET last_sync_at = NOW(), updated_at = NOW() WHERE device_id = %s AND institute_id = %s::uuid",
+        (did, institute_id),
+        fetch=False,
+    )
     sims_rows = await exec_sql(
         "SELECT * FROM public.sms_gateway_sims WHERE device_id = %s ORDER BY sim_slot_index ASC",
         (did,),
@@ -2390,13 +2438,23 @@ async def delete_template(template_id: str, request: Request):
 async def sms_gateway_websocket(
     websocket: WebSocket,
     institute_id: Optional[str] = Query(None),
+    org_id: Optional[str] = Query(None),
     token: Optional[str] = Query(None),
     device_token: Optional[str] = Query(None),
 ):
     from jose import jwt as jose_jwt, JWTError
 
+    target_org = org_id or institute_id
     resolved_sid = None
-    if token:
+    if device_token:
+        tok_hash = hashlib.sha256(device_token.strip().encode()).hexdigest()
+        rows = await exec_sql(
+            "SELECT institute_id FROM public.sms_gateway_devices WHERE device_token_hash = %s AND COALESCE(status, 'ACTIVE') NOT IN ('EMERGENCY_DISABLED', 'REVOKED') LIMIT 1",
+            (tok_hash,),
+        )
+        if rows:
+            resolved_sid = str(rows[0]["institute_id"])
+    if not resolved_sid and token:
         try:
             from app.services.central_identity_service import decode_central_token
             claims = decode_central_token(token)
@@ -2405,28 +2463,14 @@ async def sms_gateway_websocket(
                 return
             resolved_sid = claims.get("org_id") or claims.get("institute_id")
             if claims.get("is_company_owner") is True or str(claims.get("role") or "").lower() == "platform_owner":
-                if institute_id:
-                    resolved_sid = institute_id
-            elif institute_id and str(institute_id).lower() != str(resolved_sid or "").lower():
+                if target_org:
+                    resolved_sid = target_org
+            elif target_org and str(target_org).lower() != str(resolved_sid or "").lower():
                 await websocket.close(code=1008)
                 return
         except Exception:
             await websocket.close(code=1008)
             return
-    elif device_token:
-        tok_hash = hashlib.sha256(device_token.strip().encode()).hexdigest()
-        rows = await exec_sql(
-            "SELECT institute_id FROM public.sms_gateway_devices WHERE device_token_hash = %s AND COALESCE(status, 'ACTIVE') NOT IN ('EMERGENCY_DISABLED', 'REVOKED') LIMIT 1",
-            (tok_hash,),
-        )
-        if not rows:
-            await websocket.close(code=1008)
-            return
-        resolved_sid = str(rows[0]["institute_id"])
-    else:
-        await websocket.close(code=1008)
-        return
-
     if not resolved_sid:
         await websocket.close(code=1008)
         return

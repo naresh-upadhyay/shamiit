@@ -10,6 +10,7 @@ import '../widgets/common_components.dart';
 import 'automation_rules_screen.dart';
 import 'device_info_screen.dart';
 import 'diagnostics_screen.dart';
+import 'login_screen.dart';
 import 'message_details_screen.dart';
 import 'message_templates_screen.dart';
 import 'send_sms_screen.dart';
@@ -23,7 +24,7 @@ class DashboardScreen extends StatefulWidget {
   State<DashboardScreen> createState() => DashboardScreenState();
 }
 
-class DashboardScreenState extends State<DashboardScreen> {
+class DashboardScreenState extends State<DashboardScreen> with WidgetsBindingObserver {
   bool _isLoading = true;
   String? _error;
   SmsStatistics _stats = SmsStatistics();
@@ -36,6 +37,7 @@ class DashboardScreenState extends State<DashboardScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     refresh();
     _wsSub = WebSocketService().stream.listen((_) {
       if (mounted) refresh();
@@ -43,7 +45,15 @@ class DashboardScreenState extends State<DashboardScreen> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      refresh();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _wsSub?.cancel();
     super.dispose();
   }
@@ -88,6 +98,41 @@ class DashboardScreenState extends State<DashboardScreen> {
     return '${diff.inHours} hr ago';
   }
 
+  String _missingPermissionsLabel() {
+    final missing = <String>[];
+    if (_permissions['send_sms'] != true) missing.add('Send SMS');
+    if (_permissions['receive_sms'] != true) missing.add('Receive SMS');
+    if (_permissions['read_phone_state'] != true) missing.add('Phone State');
+    if (_permissions['post_notifications'] != true) missing.add('Notifications');
+    if (missing.isEmpty) return 'Core permissions are required.';
+    if (_permissions['sms_phone_granted'] == true && _permissions['post_notifications'] != true) {
+      return 'Notification permission is disabled. Enable it for background service status & SMS alerts.';
+    }
+    return 'Missing permissions: ${missing.join(', ')}. Required for full SMS Gateway operation.';
+  }
+
+  Future<void> _handleGrantPermissions() async {
+    final before = Map<String, dynamic>.from(_permissions);
+    final after = await PlatformBridge.requestCorePermissions();
+    if (!mounted) return;
+    if (after['all_core_granted'] != true) {
+      final details = (after['details'] as Map?) ?? {};
+      final anyPermDenied = details.values.any(
+        (v) => v is Map && v['granted'] != true && v['permanently_denied'] == true,
+      );
+      if (anyPermDenied || before['all_core_granted'] == after['all_core_granted']) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Please enable the missing permission(s) in App Settings.'),
+            backgroundColor: AppColors.warningOrange,
+          ),
+        );
+        await PlatformBridge.openAppSettings();
+      }
+    }
+    await refresh();
+  }
+
   @override
   Widget build(BuildContext context) {
     final connState = ApiService().connectionState;
@@ -126,10 +171,8 @@ class DashboardScreenState extends State<DashboardScreen> {
                           children: [
                             if (PlatformBridge.isAndroid && !corePermsOk) ...[
                               _PermissionWarningBanner(
-                                onGrant: () async {
-                                  await PlatformBridge.requestCorePermissions();
-                                  await refresh();
-                                },
+                                message: _missingPermissionsLabel(),
+                                onGrant: _handleGrantPermissions,
                               ),
                               const SizedBox(height: 12),
                             ],
@@ -232,14 +275,42 @@ class DashboardScreenState extends State<DashboardScreen> {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  'Server: ${ApiService().displayServerHost}',
-                  maxLines: 1,
+                  connState == GatewayConnectionState.authError && (ApiService().lastAuthErrorDetail?.isNotEmpty ?? false)
+                      ? '${ApiService().lastAuthErrorDetail} • ${ApiService().displayServerHost}'
+                      : 'Server: ${ApiService().displayServerHost}',
+                  maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 11,
                     color: isDark ? AppColors.darkSecondaryText : AppColors.secondaryText,
                   ),
                 ),
+                if (connState == GatewayConnectionState.authError) ...[
+                  const SizedBox(height: 6),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        backgroundColor: badgeColor.withValues(alpha: 0.14),
+                      ),
+                      icon: Icon(Icons.login_rounded, size: 14, color: badgeColor),
+                      label: Text('Sign In Again', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: badgeColor)),
+                      onPressed: () async {
+                        await ApiService().logout();
+                        if (mounted) {
+                          Navigator.pushAndRemoveUntil(
+                            context,
+                            MaterialPageRoute(builder: (_) => const LoginScreen()),
+                            (_) => false,
+                          );
+                        }
+                      },
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -247,7 +318,11 @@ class DashboardScreenState extends State<DashboardScreen> {
             tooltip: 'Sync Now',
             icon: Icon(Icons.refresh_rounded, color: badgeColor),
             onPressed: () async {
+              if (ApiService().connectionState == GatewayConnectionState.authError) {
+                await ApiService().recoverDeviceAuth();
+              }
               await ApiService().syncNow();
+              WebSocketService().connect();
               await refresh();
             },
           ),
@@ -742,8 +817,9 @@ class _QuickActionTile extends StatelessWidget {
 }
 
 class _PermissionWarningBanner extends StatelessWidget {
+  final String message;
   final VoidCallback onGrant;
-  const _PermissionWarningBanner({required this.onGrant});
+  const _PermissionWarningBanner({required this.message, required this.onGrant});
 
   @override
   Widget build(BuildContext context) {
@@ -755,10 +831,10 @@ class _PermissionWarningBanner extends StatelessWidget {
         children: [
           const Icon(Icons.security_rounded, color: AppColors.warningOrange),
           const SizedBox(width: 10),
-          const Expanded(
+          Expanded(
             child: Text(
-              'SMS & Phone permissions are required for SIM discovery and sending/receiving SMS.',
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+              message,
+              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
             ),
           ),
           const SizedBox(width: 8),

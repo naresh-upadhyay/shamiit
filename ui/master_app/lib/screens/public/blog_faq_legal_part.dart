@@ -50,9 +50,11 @@ class _BlogListScreenState extends ConsumerState<BlogListScreen> {
             subtitle:
                 '${blogPage['hero_subtitle'] ?? 'Technical papers, MSME architecture blueprints, AI ROI analyses, and product engineering stories from Shami Innovation and Technologies LLP.'}',
             primaryLabel: '${blogPage['primary_cta_label'] ?? 'Read Kisan Mitra MOAT'}',
-            onPrimary: () => context.go('${blogPage['primary_cta_href'] ?? '/kisan-mitra-moat'}'.replaceAll(RegExp(r'/$'), '')),
+            primaryRoute: '${blogPage['primary_cta_href'] ?? '/kisan-mitra-moat'}'.replaceAll(RegExp(r'/$'), ''),
+            onPrimary: () => shamiitSmartNavigate(context, '${blogPage['primary_cta_href'] ?? '/kisan-mitra-moat'}'.replaceAll(RegExp(r'/$'), '')),
             secondaryLabel: '${blogPage['secondary_cta_label'] ?? 'All Products'}',
-            onSecondary: () => context.go('${blogPage['secondary_cta_href'] ?? '/products'}'.replaceAll(RegExp(r'/$'), '')),
+            secondaryRoute: '${blogPage['secondary_cta_href'] ?? '/products'}'.replaceAll(RegExp(r'/$'), ''),
+            onSecondary: () => shamiitSmartNavigate(context, '${blogPage['secondary_cta_href'] ?? '/products'}'.replaceAll(RegExp(r'/$'), '')),
             heroImageAsset: 'assets/images/hero_solutions_3d.jpg',
             stripItems: const [
               (Icons.auto_awesome_rounded, 'AI & Agentic SDLC', 'Applied research on SME ROI & AgriTech.'),
@@ -247,6 +249,14 @@ class _BlogListScreenState extends ConsumerState<BlogListScreen> {
   }
 }
 
+String _stripLegacyBlogTail(String md) {
+  final re = RegExp(
+    r'(?:\r?\n)*\s*(?:Partner With SHAMIIT|Leave a Reply\s*Cancel reply)[\s\S]*$',
+    caseSensitive: false,
+  );
+  return md.replaceFirst(re, '').trim();
+}
+
 class BlogDetailScreen extends ConsumerWidget {
   final String slug;
   const BlogDetailScreen({super.key, required this.slug});
@@ -273,8 +283,10 @@ class BlogDetailScreen extends ConsumerWidget {
     }
 
     final tags = (post['tags'] as List<dynamic>? ?? []).map((e) => '$e').toList();
-    final contentMd = '${post['content_md'] ?? post['excerpt'] ?? ''}';
+    final contentMd = _stripLegacyBlogTail('${post['content_md'] ?? post['excerpt'] ?? ''}');
     final mdSections = _splitMarkdownH2Sections(contentMd);
+    final allowComments = post['allow_comments'] != false;
+    final commentCount = (post['comment_count'] as num?)?.toInt() ?? 0;
     final related = data.blogs
         .where((b) => '${b['slug'] ?? ''}' != '${post['slug'] ?? ''}')
         .take(3)
@@ -295,15 +307,17 @@ class BlogDetailScreen extends ConsumerWidget {
             highlight: '',
             subtitle: '${post['excerpt'] ?? ''}',
             primaryLabel: 'Start a Project',
-            onPrimary: () => context.go('/start-a-project'),
+            primaryRoute: '/start-a-project',
+            onPrimary: () => shamiitSmartNavigate(context, '/start-a-project'),
             secondaryLabel: 'All Articles',
-            onSecondary: () => context.go('/blog'),
+            secondaryRoute: '/blog',
+            onSecondary: () => shamiitSmartNavigate(context, '/blog'),
             heroImageAsset: 'assets/images/hero_solutions_3d.jpg',
             stripItems: [
               (Icons.person_outline_rounded, '${post['author_name'] ?? 'SHAMIIT Engineering'}', 'Author'),
               (Icons.calendar_today_outlined, '${post['published_label'] ?? '2026'}', 'Published'),
               (Icons.schedule_rounded, '${post['read_time'] ?? '6 min read'}', 'Reading Time'),
-              (Icons.category_outlined, '${post['category'] ?? 'Engineering'}', 'Topic'),
+              (Icons.forum_outlined, '$commentCount Comments', '${post['category'] ?? 'Engineering'}'),
             ],
           ),
           Container(
@@ -538,7 +552,14 @@ class BlogDetailScreen extends ConsumerWidget {
                         );
                       },
                     ),
-                    const SizedBox(height: 24),
+                    const SizedBox(height: 28),
+                    if (allowComments) ...[
+                      _BlogCommentsSection(
+                        slug: '${post['slug'] ?? slug}',
+                        articleTitle: '${post['title'] ?? ''}',
+                      ),
+                      const SizedBox(height: 32),
+                    ],
                     if (related.isNotEmpty) ...[
                       Text(
                         'Continue Reading',
@@ -619,6 +640,783 @@ class BlogDetailScreen extends ConsumerWidget {
   }
 }
 
+class _BlogCommentsSection extends ConsumerStatefulWidget {
+  final String slug;
+  final String articleTitle;
+
+  const _BlogCommentsSection({
+    required this.slug,
+    required this.articleTitle,
+  });
+
+  @override
+  ConsumerState<_BlogCommentsSection> createState() =>
+      _BlogCommentsSectionState();
+}
+
+class _BlogCommentsSectionState extends ConsumerState<_BlogCommentsSection> {
+  static const _kNameKey = 'shamiit_blog_comment_name';
+  static const _kEmailKey = 'shamiit_blog_comment_email';
+  static const _kWebKey = 'shamiit_blog_comment_website';
+  static const _kSaveKey = 'shamiit_blog_comment_save';
+
+  final _formKey = GlobalKey<FormState>();
+  final _commentCtrl = TextEditingController();
+  final _nameCtrl = TextEditingController();
+  final _emailCtrl = TextEditingController();
+  final _websiteCtrl = TextEditingController();
+  final _formScrollKey = GlobalKey();
+
+  bool _loading = true;
+  bool _submitting = false;
+  bool _saveDetails = true;
+  String _sort = 'newest';
+  int _total = 0;
+  List<Map<String, dynamic>> _comments = [];
+  Map<String, dynamic>? _replyingTo;
+  String? _statusMsg;
+  bool _statusIsError = false;
+  final Set<String> _likedIds = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSavedIdentity();
+    _loadComments();
+  }
+
+  @override
+  void didUpdateWidget(covariant _BlogCommentsSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.slug != widget.slug) {
+      _replyingTo = null;
+      _statusMsg = null;
+      _loadComments();
+    }
+  }
+
+  @override
+  void dispose() {
+    _commentCtrl.dispose();
+    _nameCtrl.dispose();
+    _emailCtrl.dispose();
+    _websiteCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadSavedIdentity() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final shouldSave = prefs.getBool(_kSaveKey) ?? true;
+      if (!mounted) return;
+      setState(() {
+        _saveDetails = shouldSave;
+        if (shouldSave) {
+          _nameCtrl.text = prefs.getString(_kNameKey) ?? '';
+          _emailCtrl.text = prefs.getString(_kEmailKey) ?? '';
+          _websiteCtrl.text = prefs.getString(_kWebKey) ?? '';
+        }
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _persistIdentity() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_kSaveKey, _saveDetails);
+      if (_saveDetails) {
+        await prefs.setString(_kNameKey, _nameCtrl.text.trim());
+        await prefs.setString(_kEmailKey, _emailCtrl.text.trim());
+        await prefs.setString(_kWebKey, _websiteCtrl.text.trim());
+      } else {
+        await prefs.remove(_kNameKey);
+        await prefs.remove(_kEmailKey);
+        await prefs.remove(_kWebKey);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _loadComments() async {
+    setState(() => _loading = true);
+    try {
+      final encoded = Uri.encodeComponent(widget.slug);
+      final res = await MasterApiService()
+          .get('/api/public/website/blogs/$encoded/comments?sort=$_sort');
+      final data = Map<String, dynamic>.from(res['data'] as Map? ?? {});
+      final list = (data['comments'] as List<dynamic>? ?? [])
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+      if (!mounted) return;
+      setState(() {
+        _comments = list;
+        _total = (data['total'] as num?)?.toInt() ?? list.length;
+        _loading = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _submitComment() async {
+    if (_submitting) return;
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+
+    setState(() {
+      _submitting = true;
+      _statusMsg = null;
+      _statusIsError = false;
+    });
+
+    try {
+      await _persistIdentity();
+      final encoded = Uri.encodeComponent(widget.slug);
+      final res = await MasterApiService().post(
+        '/api/public/website/blogs/$encoded/comments',
+        {
+          'author_name': _nameCtrl.text.trim(),
+          'author_email': _emailCtrl.text.trim(),
+          if (_websiteCtrl.text.trim().isNotEmpty)
+            'author_website': _websiteCtrl.text.trim(),
+          'comment_body': _commentCtrl.text.trim(),
+          if (_replyingTo != null) 'parent_id': '${_replyingTo!['id']}',
+        },
+      );
+      final d = Map<String, dynamic>.from(res['data'] as Map? ?? {});
+      if (!mounted) return;
+      setState(() {
+        _submitting = false;
+        _commentCtrl.clear();
+        _replyingTo = null;
+        _statusIsError = false;
+        _statusMsg =
+            '${d['message'] ?? 'Your comment has been posted successfully.'}';
+      });
+      await _loadComments();
+      ref.read(publicWebsiteProvider.notifier).refresh();
+    } on MasterApiException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _submitting = false;
+        _statusIsError = true;
+        _statusMsg = e.message;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _submitting = false;
+        _statusIsError = true;
+        _statusMsg = 'Could not submit your comment. Please try again.';
+      });
+    }
+  }
+
+  Future<void> _markHelpful(String commentId) async {
+    if (_likedIds.contains(commentId)) return;
+    setState(() => _likedIds.add(commentId));
+    try {
+      await MasterApiService()
+          .post('/api/public/website/blogs/comments/$commentId/helpful', {});
+      await _loadComments();
+    } catch (_) {
+      if (mounted) setState(() => _likedIds.remove(commentId));
+    }
+  }
+
+  void _startReply(Map<String, dynamic> target) {
+    setState(() {
+      _replyingTo = target;
+      _statusMsg = null;
+    });
+    final ctx = _formScrollKey.currentContext;
+    if (ctx != null) {
+      Scrollable.ensureVisible(
+        ctx,
+        duration: const Duration(milliseconds: 350),
+        alignment: 0.15,
+      );
+    }
+  }
+
+  String _formatDate(dynamic raw) {
+    final dt = DateTime.tryParse('${raw ?? ''}')?.toLocal();
+    if (dt == null) return 'Recently';
+    const months = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
+    ];
+    final h = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
+    final m = dt.minute.toString().padLeft(2, '0');
+    final ap = dt.hour >= 12 ? 'PM' : 'AM';
+    return '${months[dt.month - 1]} ${dt.day}, ${dt.year} · $h:$m $ap';
+  }
+
+  Widget _commentCard(Map<String, dynamic> c, {int depth = 0}) {
+    final id = '${c['id'] ?? ''}';
+    final name = '${c['author_name'] ?? 'Reader'}';
+    final role = '${c['author_role'] ?? 'Reader'}';
+    final isStaff = c['is_staff_reply'] == true;
+    final isPinned = c['is_pinned'] == true;
+    final body = '${c['comment_body'] ?? ''}';
+    final website = '${c['author_website'] ?? ''}'.trim();
+    final likes = (c['likes_count'] as num?)?.toInt() ?? 0;
+    final replies = (c['replies'] as List<dynamic>? ?? [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+    final initials = name
+        .split(RegExp(r'\s+'))
+        .where((s) => s.isNotEmpty)
+        .take(2)
+        .map((s) => s[0].toUpperCase())
+        .join();
+    final liked = _likedIds.contains(id);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          margin: EdgeInsets.only(left: depth > 0 ? (depth.clamp(1, 3) * 24.0) : 0, bottom: 12),
+          padding: const EdgeInsets.all(18),
+          decoration: BoxDecoration(
+            color: isStaff
+                ? ShamiitPalette.violet.withValues(alpha: 0.05)
+                : (depth > 0 ? ShamiitPalette.softBg : Colors.white),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: isStaff
+                  ? ShamiitPalette.violet.withValues(alpha: 0.35)
+                  : ShamiitPalette.borderLight,
+              width: isStaff ? 1.4 : 1,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      gradient: isStaff ? ShamiitPalette.ctaGradient : null,
+                      color: isStaff ? null : ShamiitPalette.navy.withValues(alpha: 0.08),
+                      shape: BoxShape.circle,
+                    ),
+                    alignment: Alignment.center,
+                    child: Text(
+                      initials.isEmpty ? 'R' : initials,
+                      style: ShamiitPalette.sans(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        color: isStaff ? Colors.white : ShamiitPalette.ink,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          name,
+                          style: ShamiitPalette.sans(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w800,
+                            color: ShamiitPalette.ink,
+                          ),
+                        ),
+                        if (isStaff)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 9, vertical: 3),
+                            decoration: BoxDecoration(
+                              gradient: ShamiitPalette.ctaGradient,
+                              borderRadius: BorderRadius.circular(99),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.verified_rounded,
+                                    size: 12, color: Colors.white),
+                                const SizedBox(width: 4),
+                                Text(
+                                  role.isNotEmpty ? role : 'SHAMIIT Official',
+                                  style: ShamiitPalette.sans(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        if (isPinned)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: Colors.amber.withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(99),
+                            ),
+                            child: Text(
+                              'Pinned',
+                              style: ShamiitPalette.sans(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.amber.shade900,
+                              ),
+                            ),
+                          ),
+                        Text(
+                          _formatDate(c['created_at']),
+                          style: ShamiitPalette.sans(
+                            fontSize: 12,
+                            color: ShamiitPalette.inkMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Text(
+                body,
+                style: ShamiitPalette.sans(
+                  fontSize: 14.2,
+                  color: ShamiitPalette.ink,
+                  height: 1.6,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 14,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  InkWell(
+                    onTap: () => _markHelpful(id),
+                    borderRadius: BorderRadius.circular(8),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 4),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            liked
+                                ? Icons.thumb_up_alt_rounded
+                                : Icons.thumb_up_alt_outlined,
+                            size: 14,
+                            color: liked
+                                ? ShamiitPalette.violet
+                                : ShamiitPalette.inkMuted,
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            'Helpful ($likes)',
+                            style: ShamiitPalette.sans(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: liked
+                                  ? ShamiitPalette.violet
+                                  : ShamiitPalette.inkMuted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  InkWell(
+                    onTap: () => _startReply(c),
+                    borderRadius: BorderRadius.circular(8),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 4),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.reply_rounded,
+                              size: 15, color: ShamiitPalette.violet),
+                          const SizedBox(width: 5),
+                          Text(
+                            'Reply',
+                            style: ShamiitPalette.sans(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: ShamiitPalette.violet,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (website.isNotEmpty)
+                    InkWell(
+                      onTap: () {
+                        final uri = Uri.tryParse(website);
+                        if (uri != null) {
+                          launchUrl(uri, mode: LaunchMode.externalApplication);
+                        }
+                      },
+                      child: Text(
+                        Uri.tryParse(website)?.host ?? website,
+                        style: ShamiitPalette.sans(
+                          fontSize: 11.8,
+                          color: ShamiitPalette.inkMuted,
+                          decoration: TextDecoration.underline,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        ...replies.map((r) => _commentCard(r, depth: depth + 1)),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final w = MediaQuery.sizeOf(context).width;
+    final isWide = w >= 800;
+
+    return Container(
+      padding: EdgeInsets.all(isWide ? 30 : 20),
+      decoration: BoxDecoration(
+        color: ShamiitPalette.softBg,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: ShamiitPalette.borderLight),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 14,
+            runSpacing: 12,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'COMMUNITY & EDITORIAL DISCUSSION',
+                    style: ShamiitPalette.sans(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 1.3,
+                      color: ShamiitPalette.violet,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Comments & Replies ($_total)',
+                    style: ShamiitPalette.serif(
+                      fontSize: isWide ? 28 : 22,
+                      color: ShamiitPalette.ink,
+                    ),
+                  ),
+                ],
+              ),
+              Wrap(
+                spacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  for (final opt in [
+                    ('newest', 'Newest'),
+                    ('top', 'Most Helpful'),
+                    ('oldest', 'Oldest'),
+                  ])
+                    ChoiceChip(
+                      label: Text(opt.$2),
+                      selected: _sort == opt.$1,
+                      selectedColor: ShamiitPalette.violet,
+                      backgroundColor: Colors.white,
+                      labelStyle: ShamiitPalette.sans(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: _sort == opt.$1
+                            ? Colors.white
+                            : ShamiitPalette.ink,
+                      ),
+                      onSelected: (_) {
+                        setState(() => _sort = opt.$1);
+                        _loadComments();
+                      },
+                    ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 20),
+
+          // Live Discussion List
+          if (_loading)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 28),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (_comments.isEmpty)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(22),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: ShamiitPalette.borderLight),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.forum_outlined,
+                      size: 22, color: ShamiitPalette.violet),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      'No comments yet. Be the first reader to share a question or perspective on this article.',
+                      style: ShamiitPalette.sans(
+                        fontSize: 13.5,
+                        color: ShamiitPalette.inkMuted,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: _comments.map((c) => _commentCard(c)).toList(),
+            ),
+
+          const SizedBox(height: 24),
+
+          // Real Working Leave a Reply / Comment Composer
+          Container(
+            key: _formScrollKey,
+            padding: EdgeInsets.all(isWide ? 24 : 18),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: ShamiitPalette.borderLight),
+            ),
+            child: Form(
+              key: _formKey,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          _replyingTo == null
+                              ? 'Leave a Comment'
+                              : 'Reply to ${_replyingTo!['author_name'] ?? 'Comment'}',
+                          style: ShamiitPalette.serif(
+                            fontSize: 22,
+                            color: ShamiitPalette.ink,
+                          ),
+                        ),
+                      ),
+                      if (_replyingTo != null)
+                        TextButton.icon(
+                          onPressed: () => setState(() => _replyingTo = null),
+                          icon: const Icon(Icons.close_rounded, size: 16),
+                          label: const Text('Cancel Reply'),
+                        ),
+                    ],
+                  ),
+                  if (_replyingTo != null) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: ShamiitPalette.violet.withValues(alpha: 0.06),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                            color: ShamiitPalette.violet.withValues(alpha: 0.25)),
+                      ),
+                      child: Text(
+                        '"${'${_replyingTo!['comment_body'] ?? ''}'.length > 140 ? '${'${_replyingTo!['comment_body']}'.substring(0, 140)}...' : '${_replyingTo!['comment_body'] ?? ''}'}',
+                        style: ShamiitPalette.sans(
+                          fontSize: 12.5,
+                          color: ShamiitPalette.inkMuted,
+                        ).copyWith(fontStyle: FontStyle.italic),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 6),
+                  Text(
+                    'Your email address will not be published. Required fields are marked *',
+                    style: ShamiitPalette.sans(
+                      fontSize: 12.5,
+                      color: ShamiitPalette.inkMuted,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  TextFormField(
+                    controller: _commentCtrl,
+                    maxLines: 4,
+                    decoration: _dec(
+                      'Comment *',
+                      _replyingTo == null
+                          ? 'Share your thoughts, technical question, or implementation experience...'
+                          : 'Write your reply...',
+                    ),
+                    validator: (v) => (v == null || v.trim().length < 2)
+                        ? 'Please enter at least 2 characters.'
+                        : null,
+                  ),
+                  const SizedBox(height: 14),
+                  LayoutBuilder(
+                    builder: (context, bc) {
+                      final cols = bc.maxWidth >= 680 ? 3 : 1;
+                      if (cols == 3) {
+                        return Row(
+                          children: [
+                            Expanded(child: _nameField()),
+                            const SizedBox(width: 12),
+                            Expanded(child: _emailField()),
+                            const SizedBox(width: 12),
+                            Expanded(child: _websiteField()),
+                          ],
+                        );
+                      }
+                      return Column(
+                        children: [
+                          _nameField(),
+                          const SizedBox(height: 12),
+                          _emailField(),
+                          const SizedBox(height: 12),
+                          _websiteField(),
+                        ],
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  InkWell(
+                    onTap: () => setState(() => _saveDetails = !_saveDetails),
+                    borderRadius: BorderRadius.circular(8),
+                    child: Row(
+                      children: [
+                        Checkbox(
+                          value: _saveDetails,
+                          activeColor: ShamiitPalette.violet,
+                          onChanged: (v) =>
+                              setState(() => _saveDetails = v ?? false),
+                        ),
+                        Expanded(
+                          child: Text(
+                            'Save my name, email, and website in this browser for the next time I comment.',
+                            style: ShamiitPalette.sans(
+                              fontSize: 12.8,
+                              color: ShamiitPalette.inkMuted,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (_statusMsg != null) ...[
+                    const SizedBox(height: 12),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: (_statusIsError
+                                ? Colors.red
+                                : const Color(0xFF10B981))
+                            .withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: (_statusIsError
+                                  ? Colors.red
+                                  : const Color(0xFF10B981))
+                              .withValues(alpha: 0.35),
+                        ),
+                      ),
+                      child: Text(
+                        _statusMsg!,
+                        style: ShamiitPalette.sans(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: _statusIsError
+                              ? Colors.red.shade800
+                              : const Color(0xFF065F46),
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 16),
+                  ShamiitGradientButton(
+                    label: _submitting
+                        ? 'Submitting...'
+                        : (_replyingTo == null ? 'Post Comment' : 'Post Reply'),
+                    icon: _replyingTo == null
+                        ? Icons.send_rounded
+                        : Icons.reply_rounded,
+                    onPressed: _submitting ? () {} : _submitComment,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _nameField() => TextFormField(
+        controller: _nameCtrl,
+        decoration: _dec('Name *', 'Your full name'),
+        validator: (v) => (v == null || v.trim().length < 2)
+            ? 'Please enter your name.'
+            : null,
+      );
+
+  Widget _emailField() => TextFormField(
+        controller: _emailCtrl,
+        keyboardType: TextInputType.emailAddress,
+        decoration: _dec('Email *', 'you@company.com'),
+        validator: (v) {
+          final val = (v ?? '').trim();
+          if (val.isEmpty || !val.contains('@') || !val.contains('.')) {
+            return 'Enter a valid email address.';
+          }
+          return null;
+        },
+      );
+
+  Widget _websiteField() => TextFormField(
+        controller: _websiteCtrl,
+        keyboardType: TextInputType.url,
+        decoration: _dec('Website', 'https://yoursite.com (optional)'),
+      );
+
+  InputDecoration _dec(String label, String hint) => InputDecoration(
+        labelText: label,
+        hintText: hint,
+        filled: true,
+        fillColor: ShamiitPalette.softBg,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: ShamiitPalette.borderLight),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: ShamiitPalette.borderLight),
+        ),
+      );
+}
+
 class FaqPageScreen extends ConsumerStatefulWidget {
   const FaqPageScreen({super.key});
 
@@ -668,9 +1466,11 @@ class _FaqPageScreenState extends ConsumerState<FaqPageScreen> {
             subtitle:
                 '${page['hero_subtitle'] ?? 'Answers on custom software source-code ownership, EduSHAMIIT ERP vs Apna School, 30-day trials, lifetime software licenses, AI solutions, and billing.'}',
             primaryLabel: '${page['primary_cta_label'] ?? 'Start a Project'}',
-            onPrimary: () => context.go('${page['primary_cta_href'] ?? '/start-a-project'}'.replaceAll(RegExp(r'/$'), '')),
+            primaryRoute: '${page['primary_cta_href'] ?? '/start-a-project'}'.replaceAll(RegExp(r'/$'), ''),
+            onPrimary: () => shamiitSmartNavigate(context, '${page['primary_cta_href'] ?? '/start-a-project'}'.replaceAll(RegExp(r'/$'), '')),
             secondaryLabel: '${page['secondary_cta_label'] ?? 'Software Store'}',
-            onSecondary: () => context.go('${page['secondary_cta_href'] ?? '/shop'}'.replaceAll(RegExp(r'/$'), '')),
+            secondaryRoute: '${page['secondary_cta_href'] ?? '/shop'}'.replaceAll(RegExp(r'/$'), ''),
+            onSecondary: () => shamiitSmartNavigate(context, '${page['secondary_cta_href'] ?? '/shop'}'.replaceAll(RegExp(r'/$'), '')),
             stripItems: const [
               (Icons.verified_user_outlined, 'LLPIN: ABZ-3395', 'Shami Innovation and Technologies LLP'),
               (Icons.code_rounded, 'Full IP Ownership', 'Clean code & transparent pricing.'),
@@ -1335,9 +2135,11 @@ class PublicInfoPageScreen extends ConsumerWidget {
             highlight: highlight,
             subtitle: subtitle,
             primaryLabel: 'Contact Legal Desk',
-            onPrimary: () => context.go('/contact'),
+            primaryRoute: '/contact',
+            onPrimary: () => shamiitSmartNavigate(context, '/contact'),
             secondaryLabel: 'Software Store',
-            onSecondary: () => context.go('/shop'),
+            secondaryRoute: '/shop',
+            onSecondary: () => shamiitSmartNavigate(context, '/shop'),
             stripItems: [
               (Icons.verified_user_outlined, legalName, 'LLPIN: ${g['llpin'] ?? 'ABZ-3395'} • MCA Registered'),
               (Icons.gavel_rounded, badge, 'Effective $effectiveDate'),

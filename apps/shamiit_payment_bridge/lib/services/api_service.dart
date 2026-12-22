@@ -176,6 +176,29 @@ class ApiService {
         if (_authToken.isNotEmpty) 'Authorization': 'Bearer $_authToken',
       };
 
+  Map<String, String> get _bearerOnlyHeaders => {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json',
+        if (_instituteId.isNotEmpty) 'X-Org-ID': _instituteId,
+        if (_instituteId.isNotEmpty) 'X-Institute-ID': _instituteId,
+        if (_deviceId.isNotEmpty) 'X-Device-ID': _deviceId,
+        if (_authToken.isNotEmpty) 'Authorization': 'Bearer $_authToken',
+      };
+
+  bool _isRecoveringAuth = false;
+
+  Future<bool> recoverDeviceAuth() async {
+    if (_isRecoveringAuth || _authToken.isEmpty) return false;
+    _isRecoveringAuth = true;
+    try {
+      final ok = await registerDeviceWithBackend();
+      if (ok) WebSocketService().connect();
+      return ok;
+    } finally {
+      _isRecoveringAuth = false;
+    }
+  }
+
   List<String> _getCandidateUrls(String pathAndQuery) {
     final cleanPath =
         pathAndQuery.startsWith('/') ? pathAndQuery : '/$pathAndQuery';
@@ -210,7 +233,7 @@ class ApiService {
   }
 
   Future<http.Response> _getWithFallback(String pathAndQuery,
-      {Duration timeout = const Duration(seconds: 4)}) async {
+      {Duration timeout = const Duration(seconds: 12), bool allowAuthRetry = true}) async {
     final candidates = _getCandidateUrls(pathAndQuery);
     dynamic lastError;
     http.Response? lastResponse;
@@ -218,6 +241,11 @@ class ApiService {
       try {
         final res =
             await http.get(Uri.parse(url), headers: _headers).timeout(timeout);
+        if (res.statusCode == 401 && allowAuthRetry && _authToken.isNotEmpty) {
+          if (await recoverDeviceAuth()) {
+            return await _getWithFallback(pathAndQuery, timeout: timeout, allowAuthRetry: false);
+          }
+        }
         if (res.statusCode >= 200 && res.statusCode < 400) {
           _onSuccessUrl(url);
           return res;
@@ -232,15 +260,21 @@ class ApiService {
   }
 
   Future<http.Response> _postWithFallback(String pathAndQuery,
-      {Object? body, Duration timeout = const Duration(seconds: 4)}) async {
+      {Object? body, Duration timeout = const Duration(seconds: 12), bool allowAuthRetry = true, bool bearerOnly = false}) async {
     final candidates = _getCandidateUrls(pathAndQuery);
     dynamic lastError;
     http.Response? lastResponse;
+    final hdrs = bearerOnly ? _bearerOnlyHeaders : _headers;
     for (final url in candidates) {
       try {
         final res = await http
-            .post(Uri.parse(url), headers: _headers, body: body)
+            .post(Uri.parse(url), headers: hdrs, body: body)
             .timeout(timeout);
+        if (res.statusCode == 401 && allowAuthRetry && !bearerOnly && _authToken.isNotEmpty && !pathAndQuery.contains('/devices/register')) {
+          if (await recoverDeviceAuth()) {
+            return await _postWithFallback(pathAndQuery, body: body, timeout: timeout, allowAuthRetry: false);
+          }
+        }
         if (res.statusCode >= 200 && res.statusCode < 400) {
           _onSuccessUrl(url);
           return res;
@@ -255,7 +289,7 @@ class ApiService {
   }
 
   Future<http.Response> _putWithFallback(String pathAndQuery,
-      {Object? body, Duration timeout = const Duration(seconds: 4)}) async {
+      {Object? body, Duration timeout = const Duration(seconds: 12), bool allowAuthRetry = true}) async {
     final candidates = _getCandidateUrls(pathAndQuery);
     dynamic lastError;
     http.Response? lastResponse;
@@ -264,6 +298,11 @@ class ApiService {
         final res = await http
             .put(Uri.parse(url), headers: _headers, body: body)
             .timeout(timeout);
+        if (res.statusCode == 401 && allowAuthRetry && _authToken.isNotEmpty) {
+          if (await recoverDeviceAuth()) {
+            return await _putWithFallback(pathAndQuery, body: body, timeout: timeout, allowAuthRetry: false);
+          }
+        }
         if (res.statusCode >= 200 && res.statusCode < 400) {
           _onSuccessUrl(url);
           return res;
@@ -278,7 +317,7 @@ class ApiService {
   }
 
   Future<http.Response> _deleteWithFallback(String pathAndQuery,
-      {Duration timeout = const Duration(seconds: 4)}) async {
+      {Duration timeout = const Duration(seconds: 12), bool allowAuthRetry = true}) async {
     final candidates = _getCandidateUrls(pathAndQuery);
     dynamic lastError;
     http.Response? lastResponse;
@@ -287,6 +326,11 @@ class ApiService {
         final res = await http
             .delete(Uri.parse(url), headers: _headers)
             .timeout(timeout);
+        if (res.statusCode == 401 && allowAuthRetry && _authToken.isNotEmpty) {
+          if (await recoverDeviceAuth()) {
+            return await _deleteWithFallback(pathAndQuery, timeout: timeout, allowAuthRetry: false);
+          }
+        }
         if (res.statusCode >= 200 && res.statusCode < 400) {
           _onSuccessUrl(url);
           return res;
@@ -562,15 +606,17 @@ class ApiService {
         final res = await http
             .post(
               Uri.parse(url),
-              headers: _headers,
+              headers: _bearerOnlyHeaders,
               body: json.encode({
                 'org_id': targetOrgId,
                 'app_code': 'shamiit_payment_bridge',
               }),
             )
-            .timeout(const Duration(seconds: 8));
+            .timeout(const Duration(seconds: 12));
         final data = json.decode(res.body);
         if (res.statusCode == 200 && data['success'] == true) {
+          WebSocketService().disconnect();
+          _deviceToken = '';
           await _processLoginSuccess(data);
           WebSocketService().connect();
           return {'success': true, 'data': data['data']};
@@ -612,6 +658,7 @@ class ApiService {
 
     // Cache token and org identity first so subsequent requests are authenticated
     _authToken = token;
+    _deviceToken = '';
     _instituteId = orgId;
     _orgType = orgType;
     _parentOrgName = parentOrgName;
@@ -632,6 +679,7 @@ class ApiService {
     _institutionName = institutionName;
 
     await prefs.setString(AppConstants.prefsUserTokenKey, token);
+    await prefs.remove(AppConstants.prefsDeviceTokenKey);
     await prefs.setString(AppConstants.prefsOrgIdKey, orgId);
     await prefs.setString(AppConstants.prefsInstituteIdKey, orgId);
     await prefs.setString(AppConstants.prefsOrgNameKey, institutionName);
@@ -647,7 +695,7 @@ class ApiService {
 
     await PlatformBridge.saveCredentials(
       authToken: token,
-      deviceToken: _deviceToken,
+      deviceToken: '',
       deviceId: _deviceId,
       orgId: orgId,
       instituteId: orgId,
@@ -692,7 +740,7 @@ class ApiService {
         'android_version': diag['android_version'] ?? 'Android',
         'app_version': diag['app_version'] ?? '1.0.0',
       });
-      final res = await _postWithFallback('/devices/register', body: body);
+      final res = await _postWithFallback('/devices/register', body: body, allowAuthRetry: false, bearerOnly: true);
       if (res.statusCode == 200) {
         try {
           final parsed = json.decode(res.body);

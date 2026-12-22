@@ -3806,6 +3806,7 @@ class _SprintRetrospectiveTabViewState
           content: SizedBox(
             width: math.min(460, MediaQuery.sizeOf(ctx).width - 80),
             child: SingleChildScrollView(
+              padding: const EdgeInsets.only(top: 10),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -5013,6 +5014,7 @@ class _SprintRetrospectiveTabViewState
           content: SizedBox(
             width: math.min(500, MediaQuery.sizeOf(ctx).width - 80),
             child: SingleChildScrollView(
+              padding: const EdgeInsets.only(top: 10),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,

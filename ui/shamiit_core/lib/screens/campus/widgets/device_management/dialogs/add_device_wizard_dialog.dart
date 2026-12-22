@@ -122,6 +122,7 @@ class _AddDeviceWizardDialogState extends State<AddDeviceWizardDialog> {
               // Fields
               Flexible(
                 child: SingleChildScrollView(
+                  padding: const EdgeInsets.only(top: 10),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [

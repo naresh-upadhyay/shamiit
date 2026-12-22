@@ -1426,6 +1426,7 @@ class _DeviceHealthDiagnosticsSubviewState
           content: SizedBox(
             width: math.min(480.0, MediaQuery.sizeOf(context).width - 80),
             child: SingleChildScrollView(
+              padding: const EdgeInsets.only(top: 10),
               child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,

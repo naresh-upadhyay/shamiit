@@ -83,6 +83,7 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
   }
 
   void _go(String route) {
+    if (!shamiitShouldHandleNormalTap()) return;
     if (_scrollCtrl.hasClients) _scrollCtrl.jumpTo(0);
     context.go(route);
   }
@@ -1062,22 +1063,37 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
                         fontSize: 13.5,
                         color: Colors.white.withValues(alpha: 0.85),
                         height: 1.5));
-                final btn = ElevatedButton.icon(
-                  onPressed: () => _navigateOrExternal(bRoute),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.white,
-                    foregroundColor: ShamiitPalette.ink,
+                final btn = ShamiitRouteLink(
+                  route: _cleanRoute(bRoute),
+                  onTapOverride: () => _navigateOrExternal(bRoute),
+                  child: Container(
                     padding: const EdgeInsets.symmetric(
                         horizontal: 22, vertical: 14),
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12)),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(12),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.14),
+                          blurRadius: 16,
+                          offset: const Offset(0, 6),
+                        ),
+                      ],
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.arrow_forward_rounded,
+                            size: 17, color: ShamiitPalette.ink),
+                        const SizedBox(width: 8),
+                        Text(bBtn,
+                            style: ShamiitPalette.sans(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                                color: ShamiitPalette.ink)),
+                      ],
+                    ),
                   ),
-                  icon: const Icon(Icons.arrow_forward_rounded, size: 17),
-                  label: Text(bBtn,
-                      style: ShamiitPalette.sans(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                          color: ShamiitPalette.ink)),
                 );
                 if (row) {
                   return Row(
@@ -1412,11 +1428,15 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
                         spacing: 8,
                         runSpacing: 8,
                         children: effectiveSocials
-                            .map((s) => _FSocial(
-                                  _socialIcon('${s['icon'] ?? s['name'] ?? ''}'),
-                                  '${s['name'] ?? 'Social'}',
-                                  () => _openExternal('${s['href'] ?? 'https://shamiit.com'}'),
-                                ))
+                            .map((s) {
+                              final href = '${s['href'] ?? 'https://shamiit.com'}';
+                              return _FSocial(
+                                _socialIcon('${s['icon'] ?? s['name'] ?? ''}'),
+                                '${s['name'] ?? 'Social'}',
+                                href,
+                                () => _openExternal(href),
+                              );
+                            })
                             .toList(),
                       ),
                     ],
@@ -1869,15 +1889,19 @@ class _NavMegaDropdown extends StatelessWidget {
           ),
         ));
       }
+      final linkTargetRoute = (e.externalUrl != null && e.externalUrl!.isNotEmpty)
+          ? e.externalUrl!
+          : e.route;
       menuItems.add(PopupMenuItem<int>(
         value: i,
         height: 54,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+        padding: EdgeInsets.zero,
         child: ShamiitRouteLink(
-          route: e.route,
+          route: linkTargetRoute,
           onTapOverride: () => Navigator.pop(context, i),
-          child: SizedBox(
-            width: 376,
+          child: Container(
+            width: 404,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
             child: Row(
               children: [
                 Container(
@@ -1979,9 +2003,20 @@ class _NavMegaDropdown extends StatelessWidget {
         side: BorderSide(color: Colors.white.withValues(alpha: 0.16)),
       ),
       onSelected: (idx) {
-        if (idx >= 0 && idx < entries.length) {
-          onSelect(entries[idx]);
+        if (idx < 0 || idx >= entries.length) return;
+        final e = entries[idx];
+        final target = (e.externalUrl != null && e.externalUrl!.isNotEmpty)
+            ? e.externalUrl!
+            : e.route;
+        if (shamiitIsNewTabModifierPressed()) {
+          if (!shamiitWasNewTabJustTriggered()) {
+            shamiitMarkNewTabTriggered();
+            shamiitOpenInNewTab(target);
+          }
+          return;
         }
+        if (shamiitWasNewTabJustTriggered()) return;
+        onSelect(e);
       },
       itemBuilder: (_) => menuItems,
       child: Container(
@@ -2064,16 +2099,17 @@ class _FMeta extends StatelessWidget {
 class _FSocial extends StatelessWidget {
   final IconData icon;
   final String tooltip;
+  final String route;
   final VoidCallback onTap;
-  const _FSocial(this.icon, this.tooltip, this.onTap);
+  const _FSocial(this.icon, this.tooltip, this.route, this.onTap);
 
   @override
   Widget build(BuildContext context) {
     return Tooltip(
       message: tooltip,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(10),
+      child: ShamiitRouteLink(
+        route: route,
+        onTapOverride: onTap,
         child: Container(
           width: 36,
           height: 36,
@@ -2097,8 +2133,10 @@ class ShamiitInnerHero extends StatelessWidget {
   final String subtitle;
   final String primaryLabel;
   final VoidCallback onPrimary;
+  final String? primaryRoute;
   final String secondaryLabel;
   final VoidCallback onSecondary;
+  final String? secondaryRoute;
   final List<(IconData, String, String)> stripItems;
   final String heroImageAsset;
 
@@ -2110,8 +2148,10 @@ class ShamiitInnerHero extends StatelessWidget {
     required this.subtitle,
     required this.primaryLabel,
     required this.onPrimary,
+    this.primaryRoute,
     required this.secondaryLabel,
     required this.onSecondary,
+    this.secondaryRoute,
     required this.stripItems,
     this.heroImageAsset = 'assets/images/hero_ecosystem_3d.jpg',
   });
@@ -2167,21 +2207,29 @@ class ShamiitInnerHero extends StatelessWidget {
                           children: [
                             Flexible(
                               fit: FlexFit.loose,
-                              child: InkWell(
-                                onTap: isLast ? null : () => context.go(b.$2),
-                                child: Text(
-                                  b.$1,
-                                  style: ShamiitPalette.sans(
-                                    fontSize: 12.2,
-                                    color: isLast
-                                        ? Colors.white
-                                        : Colors.white.withValues(alpha: 0.65),
-                                    fontWeight: isLast
-                                        ? FontWeight.w600
-                                        : FontWeight.w500,
-                                  ),
-                                ),
-                              ),
+                              child: isLast
+                                  ? Text(
+                                      b.$1,
+                                      style: ShamiitPalette.sans(
+                                        fontSize: 12.2,
+                                        color: Colors.white,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    )
+                                  : ShamiitRouteLink(
+                                      route: b.$2,
+                                      onTapOverride: () =>
+                                          shamiitSmartNavigate(context, b.$2),
+                                      child: Text(
+                                        b.$1,
+                                        style: ShamiitPalette.sans(
+                                          fontSize: 12.2,
+                                          color: Colors.white
+                                              .withValues(alpha: 0.65),
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      ),
+                                    ),
                             ),
                             if (!isLast) ...[
                               const SizedBox(width: 6),
@@ -2331,27 +2379,60 @@ class ShamiitInnerHero extends StatelessWidget {
           children: [
             ShamiitGradientButton(
                 label: primaryLabel,
+                route: primaryRoute,
                 gradient: const LinearGradient(
                     colors: [Color(0xFF7C3AED), Color(0xFF853BFF)]),
                 onPressed: onPrimary),
-            OutlinedButton.icon(
-              onPressed: onSecondary,
-              style: OutlinedButton.styleFrom(
-                foregroundColor: Colors.white,
-                side: BorderSide(color: Colors.white.withValues(alpha: 0.3)),
-                backgroundColor: Colors.white.withValues(alpha: 0.05),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12)),
+            if (secondaryRoute != null && secondaryRoute!.isNotEmpty)
+              ShamiitRouteLink(
+                route: secondaryRoute!,
+                onTapOverride: onSecondary,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.05),
+                    borderRadius: BorderRadius.circular(12),
+                    border:
+                        Border.all(color: Colors.white.withValues(alpha: 0.3)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.play_arrow_rounded,
+                          size: 17, color: Colors.white),
+                      const SizedBox(width: 8),
+                      Text(secondaryLabel,
+                          style: ShamiitPalette.sans(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.white)),
+                    ],
+                  ),
+                ),
+              )
+            else
+              OutlinedButton.icon(
+                onPressed: () {
+                  if (!shamiitShouldHandleNormalTap()) return;
+                  onSecondary();
+                },
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: Colors.white,
+                  side: BorderSide(color: Colors.white.withValues(alpha: 0.3)),
+                  backgroundColor: Colors.white.withValues(alpha: 0.05),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12)),
+                ),
+                icon: const Icon(Icons.play_arrow_rounded, size: 17),
+                label: Text(secondaryLabel,
+                    style: ShamiitPalette.sans(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white)),
               ),
-              icon: const Icon(Icons.play_arrow_rounded, size: 17),
-              label: Text(secondaryLabel,
-                  style: ShamiitPalette.sans(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.white)),
-            ),
           ],
         ),
       ],

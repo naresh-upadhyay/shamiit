@@ -117,6 +117,7 @@ class _OnboardingDocumentsDialogState extends State<OnboardingDocumentsDialog> {
         insetPadding: const ResponsiveInsetPadding(),
         title: Text('Verify Document: $docName'),
         content: SingleChildScrollView(
+          padding: const EdgeInsets.only(top: 10),
           child: TextField(
             controller: remarksCtrl,
             decoration: const InputDecoration(
@@ -166,6 +167,7 @@ class _OnboardingDocumentsDialogState extends State<OnboardingDocumentsDialog> {
         insetPadding: const ResponsiveInsetPadding(),
         title: Text('Reject Document: $docName'),
         content: SingleChildScrollView(
+          padding: const EdgeInsets.only(top: 10),
           child: TextField(
             controller: reasonCtrl,
             decoration: const InputDecoration(

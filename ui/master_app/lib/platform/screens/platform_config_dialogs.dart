@@ -199,6 +199,7 @@ Future<bool> showAddLookupOptionDialog(
         content: SizedBox(
           width: 420,
           child: SingleChildScrollView(
+            padding: const EdgeInsets.only(top: 10),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [

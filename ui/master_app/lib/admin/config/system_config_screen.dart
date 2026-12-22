@@ -293,6 +293,7 @@ class _AdminSystemConfigScreenState
           insetPadding: const ResponsiveInsetPadding(),
           title: const Text("Enter System Logo URL"),
           content: SingleChildScrollView(
+            padding: const EdgeInsets.only(top: 10),
             child: TextField(
               controller: controller,
               decoration: const InputDecoration(
@@ -330,6 +331,7 @@ class _AdminSystemConfigScreenState
           insetPadding: const ResponsiveInsetPadding(),
           title: const Text("Enter Favicon URL"),
           content: SingleChildScrollView(
+            padding: const EdgeInsets.only(top: 10),
             child: TextField(
               controller: controller,
               decoration: const InputDecoration(
@@ -856,6 +858,7 @@ class _AdminSystemConfigScreenState
           insetPadding: const ResponsiveInsetPadding(),
           title: Text("Set $label URL"),
           content: SingleChildScrollView(
+            padding: const EdgeInsets.only(top: 10),
             child: TextField(
               controller: textController,
               decoration: const InputDecoration(
@@ -2682,6 +2685,7 @@ class _AdminSystemConfigScreenState
           insetPadding: const ResponsiveInsetPadding(),
           title: const Text('Send Test Email'),
           content: SingleChildScrollView(
+            padding: const EdgeInsets.only(top: 10),
             child: TextField(
               controller: ctrl,
               decoration: const InputDecoration(
@@ -2749,6 +2753,7 @@ class _AdminSystemConfigScreenState
         insetPadding: const ResponsiveInsetPadding(),
         title: const Text('Send Test SMS via Message Queue'),
         content: SingleChildScrollView(
+          padding: const EdgeInsets.only(top: 10),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -3832,6 +3837,7 @@ class _AdminSystemConfigScreenState
           insetPadding: const ResponsiveInsetPadding(),
           title: Text("Edit Link in $columnTitle"),
           content: SingleChildScrollView(
+            padding: const EdgeInsets.only(top: 10),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -3883,6 +3889,7 @@ class _AdminSystemConfigScreenState
           insetPadding: const ResponsiveInsetPadding(),
           title: const Text("Edit Social Connection"),
           content: SingleChildScrollView(
+            padding: const EdgeInsets.only(top: 10),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [

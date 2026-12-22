@@ -178,6 +178,7 @@ class _BulkCreateRoomsDialogState extends State<BulkCreateRoomsDialog> {
 
             Flexible(
               child: SingleChildScrollView(
+                padding: const EdgeInsets.only(top: 10),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [

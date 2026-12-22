@@ -70,41 +70,7 @@ class BoardBottomWidgets extends StatelessWidget {
   }
 
   Widget _buildRecentActivityCard(BuildContext context, bool isDark) {
-    final rawLogs = overviewData['recent_activity'] as List<dynamic>? ?? [];
-
-    // Default fallback matching screenshot if API list is empty
-    final displayLogs = rawLogs.isNotEmpty
-        ? rawLogs
-        : [
-            {
-              'actor_name': 'Dr. Neha Sharma',
-              'action': 'moved WM-1041 to Resolved',
-              'time_ago': '5 min ago',
-              'avatar':
-                  'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=100'
-            },
-            {
-              'actor_name': 'Amit Kumar',
-              'action':
-                  'commented on WM-1049: "Wi-Fi installation is 80% complete."',
-              'time_ago': '12 min ago',
-              'avatar':
-                  'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=100'
-            },
-            {
-              'actor_name': 'Prof. R. Iyer',
-              'action': 'updated schedule and due date of WM-1038',
-              'time_ago': '25 min ago',
-              'avatar':
-                  'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=100'
-            },
-            {
-              'actor_name': 'System',
-              'action': 'auto-assigned WM-1056 to Sneha Patel',
-              'time_ago': '30 min ago',
-              'avatar': ''
-            },
-          ];
+    final displayLogs = overviewData['recent_activity'] as List<dynamic>? ?? [];
 
     return Container(
       padding: const EdgeInsets.all(18),
@@ -147,7 +113,23 @@ class BoardBottomWidgets extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 14),
-          ListView.separated(
+          if (displayLogs.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 20),
+              child: Center(
+                child: Text(
+                  'No recent activity recorded yet.',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: isDark
+                        ? const Color(0xFF94A3B8)
+                        : const Color(0xFF64748B),
+                  ),
+                ),
+              ),
+            )
+          else
+            ListView.separated(
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
             itemCount: displayLogs.length.clamp(0, 4),
@@ -236,54 +218,23 @@ class BoardBottomWidgets extends StatelessWidget {
 
   Widget _buildWorkByTypeCard(BuildContext context, bool isDark) {
     final rawTypes = overviewData['work_by_type'] as List<dynamic>? ?? [];
-
-    // Fallback matching screenshot
-    final typesList = rawTypes.isNotEmpty
-        ? rawTypes.map((e) => e as Map<String, dynamic>).toList()
-        : [
-            {
-              'type': 'Task',
-              'count': 38,
-              'percentage': 58,
-              'color': const Color(0xFF3B82F6)
-            },
-            {
-              'type': 'Story',
-              'count': 14,
-              'percentage': 21,
-              'color': const Color(0xFF38BDF8)
-            },
-            {
-              'type': 'Bug',
-              'count': 8,
-              'percentage': 12,
-              'color': const Color(0xFFEF4444)
-            },
-            {
-              'type': 'Epic',
-              'count': 3,
-              'percentage': 5,
-              'color': const Color(0xFF8B5CF6)
-            },
-            {
-              'type': 'Other',
-              'count': 3,
-              'percentage': 5,
-              'color': const Color(0xFF94A3B8)
-            },
-          ];
+    final typesList = rawTypes
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
 
     int totalCount = 0;
     for (var t in typesList) {
       totalCount += (t['count'] as num?)?.toInt() ?? 0;
     }
-    if (totalCount == 0) totalCount = 66;
 
     final colorMap = {
       'task': const Color(0xFF3B82F6),
       'story': const Color(0xFF38BDF8),
       'bug': const Color(0xFFEF4444),
       'epic': const Color(0xFF8B5CF6),
+      'incident': const Color(0xFFF59E0B),
+      'issue': const Color(0xFFF59E0B),
       'other': const Color(0xFF94A3B8),
     };
 
@@ -322,22 +273,35 @@ class BoardBottomWidgets extends StatelessWidget {
                         sectionsSpace: 2,
                         centerSpaceRadius: 38,
                         startDegreeOffset: -90,
-                        sections: typesList.map((item) {
-                          final count =
-                              (item['count'] as num?)?.toDouble() ?? 1.0;
-                          final typeName =
-                              item['type']?.toString().toLowerCase() ?? 'other';
-                          final fallbackCol =
-                              colorMap[typeName] ?? const Color(0xFF94A3B8);
-                          final col =
-                              _parseHexOrColor(item['color'], fallbackCol);
-                          return PieChartSectionData(
-                            color: col,
-                            value: count,
-                            showTitle: false,
-                            radius: 16,
-                          );
-                        }).toList(),
+                        sections: typesList.isEmpty
+                            ? [
+                                PieChartSectionData(
+                                  color: isDark
+                                      ? const Color(0xFF1F293D)
+                                      : const Color(0xFFE2E8F0),
+                                  value: 1,
+                                  showTitle: false,
+                                  radius: 16,
+                                ),
+                              ]
+                            : typesList.map((item) {
+                                final count =
+                                    (item['count'] as num?)?.toDouble() ?? 1.0;
+                                final typeName =
+                                    (item['type'] ?? item['name'] ?? 'other')
+                                        .toString()
+                                        .toLowerCase();
+                                final fallbackCol = colorMap[typeName] ??
+                                    const Color(0xFF94A3B8);
+                                final col = _parseHexOrColor(
+                                    item['color'], fallbackCol);
+                                return PieChartSectionData(
+                                  color: col,
+                                  value: count,
+                                  showTitle: false,
+                                  radius: 16,
+                                );
+                              }).toList(),
                       ),
                     ),
                     Column(
@@ -372,14 +336,31 @@ class BoardBottomWidgets extends StatelessWidget {
               Expanded(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
-                  children: typesList.map((item) {
-                    final typeName = item['type']?.toString() ?? 'Other';
-                    final count = (item['count'] as num?)?.toInt() ?? 0;
-                    final pct = (item['percentage'] as num?)?.toInt() ??
-                        ((count * 100) ~/ (totalCount > 0 ? totalCount : 1));
-                    final fallbackCol = colorMap[typeName.toLowerCase()] ??
-                        const Color(0xFF94A3B8);
-                    final col = _parseHexOrColor(item['color'], fallbackCol);
+                  children: typesList.isEmpty
+                      ? [
+                          Text(
+                            'No work items yet.',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: isDark
+                                  ? const Color(0xFF94A3B8)
+                                  : const Color(0xFF64748B),
+                            ),
+                          ),
+                        ]
+                      : typesList.map((item) {
+                          final typeName =
+                              (item['type'] ?? item['name'] ?? 'Other')
+                                  .toString();
+                          final count = (item['count'] as num?)?.toInt() ?? 0;
+                          final pct = (item['percentage'] as num?)?.toInt() ??
+                              ((count * 100) ~/
+                                  (totalCount > 0 ? totalCount : 1));
+                          final fallbackCol =
+                              colorMap[typeName.toLowerCase()] ??
+                                  const Color(0xFF94A3B8);
+                          final col =
+                              _parseHexOrColor(item['color'], fallbackCol);
 
                     return Padding(
                       padding: const EdgeInsets.symmetric(vertical: 2.5),
@@ -428,19 +409,10 @@ class BoardBottomWidgets extends StatelessWidget {
 
   Widget _buildWorkByCategoryCard(BuildContext context, bool isDark) {
     final rawCats = overviewData['work_by_category'] as List<dynamic>? ?? [];
-
-    final catList = rawCats.isNotEmpty
-        ? rawCats.map((e) => e as Map<String, dynamic>).toList()
-        : [
-            {'category': 'Academic', 'count': 18},
-            {'category': 'IT Services', 'count': 12},
-            {'category': 'Administration', 'count': 10},
-            {'category': 'Department', 'count': 8},
-            {'category': 'Student Activity', 'count': 6},
-            {'category': 'Examination', 'count': 5},
-            {'category': 'Facilities', 'count': 4},
-            {'category': 'Other', 'count': 3},
-          ];
+    final catList = rawCats
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
 
     int maxCount = 1;
     for (var c in catList) {
@@ -469,16 +441,31 @@ class BoardBottomWidgets extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 12),
-          ListView.separated(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            itemCount: catList.length,
-            separatorBuilder: (_, __) => const SizedBox(height: 6),
-            itemBuilder: (context, index) {
-              final c = catList[index];
-              final name = c['category']?.toString() ?? 'General';
-              final count = (c['count'] as num?)?.toInt() ?? 0;
-              final ratio = (count / maxCount).clamp(0.05, 1.0);
+          if (catList.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              child: Text(
+                'No category distribution yet.',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: isDark
+                      ? const Color(0xFF94A3B8)
+                      : const Color(0xFF64748B),
+                ),
+              ),
+            )
+          else
+            ListView.separated(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              itemCount: catList.length,
+              separatorBuilder: (_, __) => const SizedBox(height: 6),
+              itemBuilder: (context, index) {
+                final c = catList[index];
+                final name =
+                    (c['category'] ?? c['name'] ?? 'General').toString();
+                final count = (c['count'] as num?)?.toInt() ?? 0;
+                final ratio = (count / maxCount).clamp(0.05, 1.0);
 
               return Row(
                 children: [

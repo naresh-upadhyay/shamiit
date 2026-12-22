@@ -190,6 +190,7 @@ class _AssignAssessmentDialogState extends State<AssignAssessmentDialog> {
 
               Expanded(
                 child: SingleChildScrollView(
+                  padding: const EdgeInsets.only(top: 10),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [

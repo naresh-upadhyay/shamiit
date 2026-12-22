@@ -396,6 +396,7 @@ class _StudioContentLibraryV2ViewState
           content: SizedBox(
             width: math.min(500.0, MediaQuery.sizeOf(c).width - 80),
             child: SingleChildScrollView(
+              padding: const EdgeInsets.only(top: 10),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -547,6 +548,7 @@ class _StudioContentLibraryV2ViewState
           content: SizedBox(
             width: math.min(520.0, MediaQuery.sizeOf(c).width - 80),
             child: SingleChildScrollView(
+              padding: const EdgeInsets.only(top: 10),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -1597,6 +1599,7 @@ class _StudioContentLibraryV2ViewState
                                 builder: (_) => Padding(
                                     padding: const EdgeInsets.all(16),
                                     child: SingleChildScrollView(
+                                        padding: const EdgeInsets.only(top: 10),
                                         child: filterCard)),
                               ),
                               icon: const Icon(Icons.filter_list_rounded,

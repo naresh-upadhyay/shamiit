@@ -746,6 +746,7 @@ class LiveClassChatPanelState extends ConsumerState<LiveClassChatPanel>
           // Tab views
           Expanded(
             child: TabBarView(
+              physics: const NeverScrollableScrollPhysics(),
               controller: _tabController,
               children: [
                 _buildParticipantsTab(allParticipants, isDark, borderColor),

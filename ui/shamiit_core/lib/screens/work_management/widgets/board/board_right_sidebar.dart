@@ -30,10 +30,10 @@ class BoardRightSidebar extends StatelessWidget {
     final kpis = overviewData['kpis'] as Map<String, dynamic>? ?? {};
 
     final total = (kpis['total'] as num?)?.toInt() ?? 0;
-    final newCount = (kpis['new'] as num?)?.toInt() ?? 0;
-    final activeCount = (kpis['active'] as num?)?.toInt() ?? 0;
-    final resolvedCount = (kpis['resolved'] as num?)?.toInt() ?? 0;
-    final completedCount = (kpis['completed'] as num?)?.toInt() ?? 0;
+    final newCount = ((kpis['new'] ?? kpis['new_count']) as num?)?.toInt() ?? 0;
+    final activeCount = ((kpis['active'] ?? kpis['active_count']) as num?)?.toInt() ?? 0;
+    final resolvedCount = ((kpis['resolved'] ?? kpis['resolved_count']) as num?)?.toInt() ?? 0;
+    final completedCount = ((kpis['completed'] ?? kpis['completed_count']) as num?)?.toInt() ?? 0;
 
     final newPct = total > 0 ? (newCount * 100 / total).round() : 0;
     final activePct = total > 0 ? (activeCount * 100 / total).round() : 0;

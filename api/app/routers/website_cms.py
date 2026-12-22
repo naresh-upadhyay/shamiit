@@ -258,22 +258,161 @@ class TestimonialUpsertRequest(BaseModel):
 
 
 class BlogUpsertRequest(BaseModel):
-    post_key: str = Field(..., min_length=2, max_length=100)
-    slug: str = Field(..., min_length=2, max_length=160)
+    post_key: Optional[str] = Field(None, max_length=100)
+    slug: Optional[str] = Field(None, max_length=160)
     title: str = Field(..., min_length=4, max_length=260)
+    subtitle: Optional[str] = Field(None, max_length=320)
     category: str = Field("Engineering & AI", max_length=80)
     author_name: str = Field("SHAMIIT Engineering", max_length=120)
-    published_label: str = Field("2026", max_length=60)
-    read_time: str = Field("6 min read", max_length=40)
+    author_role: str = Field("SHAMIIT Engineering Desk", max_length=120)
+    author_bio: Optional[str] = Field(None, max_length=500)
+    published_label: Optional[str] = Field(None, max_length=60)
+    read_time: Optional[str] = Field(None, max_length=40)
     excerpt: str = Field(..., min_length=10, max_length=600)
     content_md: str = Field(..., min_length=20)
     tags: List[str] = Field(default_factory=list)
     cover_image_url: Optional[str] = None
     seo_title: Optional[str] = None
     seo_description: Optional[str] = None
+    canonical_url: Optional[str] = None
+    focus_keyword: Optional[str] = Field(None, max_length=120)
+    allow_comments: bool = True
+    moderation_mode: str = Field("auto_publish", max_length=24)
+    ping_search_engines: bool = True
     is_featured: bool = False
     is_published: bool = True
     sort_order: int = 0
+
+    @field_validator("moderation_mode")
+    @classmethod
+    def check_mod_mode(cls, v: str) -> str:
+        val = (v or "auto_publish").strip().lower()
+        return val if val in ("auto_publish", "pre_moderate") else "auto_publish"
+
+
+class BlogCommentCreateRequest(BaseModel):
+    author_name: str = Field(..., min_length=2, max_length=120)
+    author_email: str = Field(..., min_length=5, max_length=180)
+    author_website: Optional[str] = Field(None, max_length=300)
+    comment_body: str = Field(..., min_length=2, max_length=4000)
+    parent_id: Optional[str] = None
+    website_hp: Optional[str] = None  # Honeypot
+
+    @field_validator("author_email")
+    @classmethod
+    def check_comment_email(cls, v: str) -> str:
+        return _validate_email(v)
+
+    @field_validator("author_website")
+    @classmethod
+    def check_comment_website(cls, v: Optional[str]) -> Optional[str]:
+        val = (v or "").strip()
+        if not val:
+            return None
+        if not val.startswith(("http://", "https://")):
+            val = f"https://{val}"
+        if len(val) > 300 or " " in val:
+            raise ValueError("Please enter a valid website URL.")
+        return val
+
+
+class BlogCommentModerationRequest(BaseModel):
+    status: Optional[str] = Field(None, pattern="^(approved|pending|rejected|spam|hidden)$")
+    is_pinned: Optional[bool] = None
+    comment_body: Optional[str] = Field(None, min_length=2, max_length=4000)
+
+
+class BlogCommentStaffReplyRequest(BaseModel):
+    comment_body: str = Field(..., min_length=2, max_length=4000)
+    author_role: Optional[str] = Field("SHAMIIT Editorial", max_length=80)
+
+
+class BlogCommentBulkRequest(BaseModel):
+    comment_ids: List[str] = Field(..., min_length=1, max_length=100)
+    action: str = Field(..., pattern="^(approve|hide|spam|reject|delete)$")
+
+
+_LEGACY_REPLY_RE = re.compile(
+    r"(?:\r?\n)*\s*(?:Partner With SHAMIIT|Leave a Reply\s*Cancel reply)[\s\S]*$",
+    re.IGNORECASE,
+)
+
+
+def _strip_legacy_reply_tail(md: str) -> str:
+    return _LEGACY_REPLY_RE.sub("", md or "").strip()
+
+
+def _slugify_blog(raw: str) -> str:
+    s = re.sub(r"[^a-z0-9]+", "-", (raw or "").strip().lower()).strip("-")
+    return s[:140] or f"post-{secrets.token_hex(4)}"
+
+
+def _estimate_read_time(md: str) -> str:
+    words = len(re.findall(r"\b\w+\b", md or ""))
+    mins = max(1, (words + 199) // 200)
+    return f"{mins} min read"
+
+
+def _build_comment_tree(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    by_id: Dict[str, Dict[str, Any]] = {}
+    roots: List[Dict[str, Any]] = []
+    for raw in rows:
+        item = _serialize_row(raw)
+        item["id"] = str(item.get("id") or "")
+        item["parent_id"] = str(item["parent_id"]) if item.get("parent_id") else None
+        item["replies"] = []
+        by_id[item["id"]] = item
+    for item in by_id.values():
+        pid = item.get("parent_id")
+        if pid and pid in by_id:
+            by_id[pid]["replies"].append(item)
+        else:
+            roots.append(item)
+    return roots
+
+
+async def _ping_indexnow_urls(urls: List[str]) -> Dict[str, Any]:
+    """Notify Bing & IndexNow ecosystem immediately on publish/update (non-blocking)."""
+    clean_urls = [u for u in urls if isinstance(u, str) and u.startswith("https://")]
+    if not clean_urls:
+        return {"attempted": False, "status": "skipped_no_urls"}
+    if os.environ.get("TESTING") == "1":
+        return {"attempted": False, "status": "skipped_test_env", "urls": clean_urls}
+
+    cfg = await _get_setting(
+        "seo_indexing",
+        {"indexnow_key": "shamiit2026indexnow8f4c9a1e3b7d", "auto_ping_indexnow": True},
+    )
+    if not cfg.get("auto_ping_indexnow", True):
+        return {"attempted": False, "status": "disabled"}
+
+    key = str(cfg.get("indexnow_key") or "shamiit2026indexnow8f4c9a1e3b7d").strip()
+    payload = json.dumps({
+        "host": "shamiit.com",
+        "key": key,
+        "keyLocation": f"https://shamiit.com/{key}.txt",
+        "urlList": clean_urls,
+    }).encode("utf-8")
+
+    def _send() -> str:
+        import urllib.request
+        import urllib.error
+        req = urllib.request.Request(
+            "https://api.indexnow.org/indexnow",
+            data=payload,
+            headers={"Content-Type": "application/json; charset=utf-8"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                return f"HTTP {resp.status}"
+        except urllib.error.HTTPError as he:
+            return f"HTTP {he.code}"
+        except Exception as exc:
+            return f"Network ({type(exc).__name__})"
+
+    status = await asyncio.to_thread(_send)
+    return {"attempted": True, "status": status, "urls": clean_urls}
 
 
 class LegalDocUpdateRequest(BaseModel):
@@ -392,15 +531,21 @@ async def get_public_faqs():
 
 @router.get("/api/public/website/blogs", tags=["Public Website CMS"])
 async def get_public_blogs(category: Optional[str] = Query(None)):
+    sql = """
+        SELECT b.*,
+               COALESCE((
+                   SELECT COUNT(*) FROM public.website_blog_comments c
+                   WHERE c.post_id = b.id AND c.status = 'approved' AND c.deleted_at IS NULL
+               ), 0)::int AS comment_count
+        FROM public.website_blog_posts b
+        WHERE b.is_published = TRUE
+    """
+    params: List[Any] = []
     if category and category.lower() != "all":
-        rows = await exec_sql(
-            "SELECT * FROM public.website_blog_posts WHERE is_published = TRUE AND LOWER(category) = LOWER(%s) ORDER BY sort_order ASC;",
-            (category.strip(),),
-        )
-    else:
-        rows = await exec_sql(
-            "SELECT * FROM public.website_blog_posts WHERE is_published = TRUE ORDER BY sort_order ASC;"
-        )
+        sql += " AND LOWER(b.category) = LOWER(%s)"
+        params.append(category.strip())
+    sql += " ORDER BY b.sort_order ASC, b.published_at DESC;"
+    rows = await exec_sql(sql, tuple(params) if params else None)
     return {"success": True, "data": _serialize_rows(rows)}
 
 
@@ -408,11 +553,152 @@ async def get_public_blogs(category: Optional[str] = Query(None)):
 async def get_public_blog_detail(slug: str):
     clean = slug.strip().strip("/")
     row = await exec_one(
-        "SELECT * FROM public.website_blog_posts WHERE is_published = TRUE AND (slug = %s OR post_key = %s) LIMIT 1;",
+        """
+        UPDATE public.website_blog_posts b
+        SET view_count = b.view_count + 1
+        WHERE b.is_published = TRUE AND (LOWER(b.slug) = LOWER(%s) OR LOWER(b.post_key) = LOWER(%s))
+        RETURNING b.*,
+                  COALESCE((
+                      SELECT COUNT(*) FROM public.website_blog_comments c
+                      WHERE c.post_id = b.id AND c.status = 'approved' AND c.deleted_at IS NULL
+                  ), 0)::int AS comment_count;
+        """,
         (clean, clean),
     )
     if not row:
         raise HTTPException(status_code=404, detail="Blog post not found.")
+    data = _serialize_row(row)
+    data["content_md"] = _strip_legacy_reply_tail(data.get("content_md") or "")
+    return {"success": True, "data": data}
+
+
+@router.get("/api/public/website/blogs/{slug}/comments", tags=["Public Website CMS"])
+async def get_public_blog_comments(
+    slug: str,
+    sort: str = Query("newest", pattern="^(newest|oldest|top)$"),
+):
+    payload = await call_sp("fn_website_get_blog_comments", "%s, %s", (slug, sort)) or {}
+    if not payload.get("found"):
+        raise HTTPException(status_code=404, detail="Blog post not found.")
+    flat = list(payload.get("comments") or [])
+    tree = _build_comment_tree(flat)
+    return {
+        "success": True,
+        "data": {
+            "post_id": payload.get("post_id"),
+            "slug": payload.get("slug"),
+            "allow_comments": bool(payload.get("allow_comments", True)),
+            "moderation_mode": payload.get("moderation_mode") or "auto_publish",
+            "total": int(payload.get("total") or 0),
+            "comments": tree,
+            "flat_comments": flat,
+        },
+    }
+
+
+@router.post("/api/public/website/blogs/{slug}/comments", tags=["Public Website CMS"])
+async def post_public_blog_comment(slug: str, body: BlogCommentCreateRequest, request: Request):
+    if body.website_hp and body.website_hp.strip():
+        return {"success": True, "data": {"status": "approved", "message": "Comment received."}}
+
+    client_ip = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip() or (
+        request.client.host if request.client else "127.0.0.1"
+    )
+    if os.environ.get("TESTING") != "1":
+        await check_rate_limit_key(
+            f"blog_comment:{client_ip}",
+            limit=15,
+            window=600,
+            detail="Too many comments submitted in a short period. Please wait a few minutes.",
+        )
+
+    clean = slug.strip().strip("/")
+    post = await exec_one(
+        "SELECT id::text, slug, title, allow_comments, moderation_mode FROM public.website_blog_posts WHERE is_published = TRUE AND (LOWER(slug) = LOWER(%s) OR LOWER(post_key) = LOWER(%s)) LIMIT 1;",
+        (clean, clean),
+    )
+    if not post:
+        raise HTTPException(status_code=404, detail="Blog post not found.")
+    if not post.get("allow_comments", True):
+        raise HTTPException(status_code=403, detail="Comments are disabled for this article.")
+
+    parent_id = None
+    root_id = None
+    if body.parent_id and body.parent_id.strip():
+        parent_row = await exec_one(
+            "SELECT id::text, root_id::text FROM public.website_blog_comments WHERE id::text = %s AND post_id = %s::uuid AND status = 'approved' AND deleted_at IS NULL LIMIT 1;",
+            (body.parent_id.strip(), post["id"]),
+        )
+        if not parent_row:
+            raise HTTPException(status_code=404, detail="Parent comment not found.")
+        parent_id = parent_row["id"]
+        root_id = parent_row.get("root_id") or parent_row["id"]
+
+    # Basic URL-flood spam detection
+    url_hits = len(re.findall(r"https?://", body.comment_body, re.IGNORECASE))
+    if url_hits >= 4:
+        comment_status = "spam"
+    elif post.get("moderation_mode") == "pre_moderate":
+        comment_status = "pending"
+    else:
+        comment_status = "approved"
+
+    ua = (request.headers.get("user-agent") or "")[:300]
+    row = await exec_one(
+        """
+        INSERT INTO public.website_blog_comments (
+            post_id, parent_id, root_id, author_name, author_email, author_website,
+            author_role, is_staff_reply, comment_body, status, source_ip, user_agent
+        )
+        VALUES (%s::uuid, %s::uuid, %s::uuid, %s, %s, %s, 'Reader', FALSE, %s, %s, %s, %s)
+        RETURNING id::text, post_id::text, parent_id::text, root_id::text,
+                  author_name, author_website, author_role, is_staff_reply,
+                  comment_body, status, likes_count, is_pinned, created_at;
+        """,
+        (
+            post["id"],
+            parent_id,
+            root_id,
+            body.author_name.strip(),
+            body.author_email,
+            body.author_website,
+            body.comment_body.strip(),
+            comment_status,
+            client_ip,
+            ua,
+        ),
+    )
+    if comment_status == "approved":
+        await _invalidate_seo_ssr_cache()
+
+    out = _serialize_row(row) or {}
+    out["message"] = (
+        "Your comment has been published."
+        if comment_status == "approved"
+        else "Thank you! Your comment has been submitted for editorial moderation."
+    )
+    return {"success": True, "data": out}
+
+
+@router.post("/api/public/website/blogs/comments/{comment_id}/helpful", tags=["Public Website CMS"])
+async def upvote_public_blog_comment(comment_id: str, request: Request):
+    client_ip = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip() or (
+        request.client.host if request.client else "127.0.0.1"
+    )
+    if os.environ.get("TESTING") != "1":
+        await check_rate_limit_key(f"blog_helpful:{client_ip}:{comment_id}", limit=3, window=3600, detail="Already marked helpful.")
+
+    row = await exec_one(
+        """
+        UPDATE public.website_blog_comments
+        SET likes_count = likes_count + 1, updated_at = NOW()
+        WHERE id::text = %s AND status = 'approved' AND deleted_at IS NULL
+        RETURNING id::text, likes_count;
+        """,
+        (comment_id.strip(),),
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Comment not found.")
     return {"success": True, "data": _serialize_row(row)}
 
 
@@ -634,6 +920,36 @@ async def upload_project_attachment(request: Request, file: UploadFile = File(..
     }
 
 
+async def _create_urgent_lead_work_item(
+    *,
+    source: str,
+    ref_no: str,
+    title: str,
+    description: str,
+    category: str,
+    labels: List[str],
+    due_date: Optional[datetime] = None,
+) -> Optional[Dict[str, Any]]:
+    """Auto-create an URGENT + NEW work item in Platform Work Management for inbound leads."""
+    try:
+        res = await call_sp(
+            "fn_platform_create_lead_work_item",
+            "%s, %s, %s, %s, %s, %s::text[], %s::timestamptz",
+            (
+                source,
+                ref_no,
+                title[:240],
+                description,
+                category,
+                labels,
+                due_date,
+            ),
+        )
+        return res if isinstance(res, dict) else None
+    except Exception:
+        return None
+
+
 @router.post("/api/public/website/project-enquiry", tags=["Public Website CMS"])
 async def submit_project_enquiry(body: ProjectEnquiryCreate, request: Request):
     if body.website_url and body.website_url.strip():
@@ -665,7 +981,42 @@ async def submit_project_enquiry(body: ProjectEnquiryCreate, request: Request):
             client_ip,
         ),
     )
-    return {"success": True, "data": _serialize_row(row)}
+    att_names = [
+        str(a.get("original_name") or a.get("file_id") or "")
+        for a in (body.attachments or [])
+        if isinstance(a, dict)
+    ]
+    comp = (body.company_name or "").strip()
+    lead_title = f"[URGENT Project] {body.full_name.strip()}" + (f" ({comp})" if comp else "") + f" — {body.project_type.strip()}"
+    desc_lines = [
+        f"Reference: {ref_no}",
+        f"Source: Start a Project (/start-a-project)",
+        f"Client Name: {body.full_name.strip()}",
+        f"Email: {str(body.email).strip().lower()}",
+        f"Phone: {(body.phone or '').strip() or 'Not provided'}",
+        f"Company / Organization: {comp or 'Not provided'}",
+        f"Project Type: {body.project_type.strip()}",
+        f"Estimated Timeline: {(body.estimated_timeline or '').strip() or 'Not specified'}",
+        f"Budget Range: {(body.budget_range or '').strip() or 'Not specified'}",
+        f"Attachments ({len(att_names)}): {', '.join([n for n in att_names if n]) or 'None'}",
+        "",
+        "Project Requirements & Details:",
+        body.project_details.strip(),
+    ]
+    work_item = await _create_urgent_lead_work_item(
+        source="start-a-project",
+        ref_no=ref_no,
+        title=lead_title,
+        description="\n".join(desc_lines),
+        category="Project Enquiry",
+        labels=["start-project", body.project_type.strip().lower().replace(" ", "-")],
+        due_date=datetime.now(ZoneInfo("Asia/Kolkata")) + timedelta(hours=24),
+    )
+    out = _serialize_row(row) or {}
+    if work_item:
+        out["work_item_id"] = work_item.get("id")
+        out["work_item_code"] = work_item.get("item_code")
+    return {"success": True, "data": out}
 
 
 # ============================================================================
@@ -839,7 +1190,39 @@ async def book_meeting(body: MeetingBookingCreate):
             meeting_link,
         ),
     )
-    return {"success": True, "data": _serialize_row(row)}
+    comp = (body.company_name or "").strip()
+    tz_str = body.timezone or booking_cfg.get("timezone", "Asia/Kolkata")
+    platform_str = booking_cfg.get("platform", "Google Meet / Zoom")
+    lead_title = f"[URGENT Meeting] {body.full_name.strip()}" + (f" ({comp})" if comp else "") + f" — {body.meeting_purpose.strip()}"
+    desc_lines = [
+        f"Reference: {ref_no}",
+        f"Source: Book a Meeting (/book-a-meeting)",
+        f"Attendee Name: {body.full_name.strip()}",
+        f"Email: {str(body.email).strip().lower()}",
+        f"Phone: {(body.phone or '').strip() or 'Not provided'}",
+        f"Company / Organization: {comp or 'Not provided'}",
+        f"Meeting Purpose: {body.meeting_purpose.strip()}",
+        f"Scheduled Date & Slot: {bd.isoformat()} at {body.time_slot.strip()} ({tz_str})",
+        f"Platform: {platform_str}",
+        f"Meeting Link: {meeting_link or 'To be shared'}",
+        "",
+        "Discussion Topic / Notes:",
+        body.discussion_notes.strip(),
+    ]
+    work_item = await _create_urgent_lead_work_item(
+        source="book-a-meeting",
+        ref_no=ref_no,
+        title=lead_title,
+        description="\n".join(desc_lines),
+        category="Meeting Booking",
+        labels=["meeting-booking", body.meeting_purpose.strip().lower().replace(" ", "-")],
+        due_date=slot_dt,
+    )
+    out = _serialize_row(row) or {}
+    if work_item:
+        out["work_item_id"] = work_item.get("id")
+        out["work_item_code"] = work_item.get("item_code")
+    return {"success": True, "data": out}
 
 
 @router.post("/api/public/website/book-meeting/{reference_number}/cancel", tags=["Public Website CMS"])
@@ -877,7 +1260,33 @@ async def admin_website_overview(_: dict = Depends(require_platform_permission("
         "SELECT COUNT(*) FILTER (WHERE is_deleted = false AND is_public = true AND publishing_status = 'Active') AS active_public_jobs, "
         "COUNT(*) FILTER (WHERE is_deleted = false) AS total_jobs FROM public.recruitment_jobs;"
     )
-    blogs = await exec_sql("SELECT post_key, slug, legacy_path, title, category, author_name, published_label, read_time, excerpt, content_md, tags, cover_image_url, seo_title, seo_description, is_featured, is_published, sort_order FROM public.website_blog_posts ORDER BY sort_order ASC;")
+    blogs = await exec_sql(
+        """
+        SELECT b.id::text, b.post_key, b.slug, b.legacy_path, b.title, b.subtitle,
+               b.category, b.author_name, b.author_role, b.author_bio,
+               b.published_label, b.published_at, b.updated_at, b.read_time,
+               b.excerpt, b.content_md, b.tags, b.cover_image_url,
+               b.seo_title, b.seo_description, b.canonical_url, b.focus_keyword,
+               b.allow_comments, b.moderation_mode, b.view_count,
+               b.last_indexed_ping_at, b.last_indexed_status,
+               b.is_featured, b.is_published, b.sort_order,
+               COALESCE((SELECT COUNT(*) FROM public.website_blog_comments c WHERE c.post_id = b.id AND c.deleted_at IS NULL), 0)::int AS comment_count,
+               COALESCE((SELECT COUNT(*) FROM public.website_blog_comments c WHERE c.post_id = b.id AND c.status = 'pending' AND c.deleted_at IS NULL), 0)::int AS pending_comments_count
+        FROM public.website_blog_posts b
+        ORDER BY b.sort_order ASC, b.published_at DESC;
+        """
+    )
+    blog_comments_summary = await exec_one(
+        """
+        SELECT
+            COUNT(*) FILTER (WHERE deleted_at IS NULL)::int AS total_comments,
+            COUNT(*) FILTER (WHERE status = 'approved' AND deleted_at IS NULL)::int AS approved_comments,
+            COUNT(*) FILTER (WHERE status = 'pending' AND deleted_at IS NULL)::int AS pending_comments,
+            COUNT(*) FILTER (WHERE status IN ('spam', 'hidden', 'rejected') AND deleted_at IS NULL)::int AS flagged_comments,
+            COUNT(*) FILTER (WHERE is_staff_reply = TRUE AND deleted_at IS NULL)::int AS staff_replies
+        FROM public.website_blog_comments;
+        """
+    )
     legal_docs = await exec_sql("SELECT doc_key, slug, badge, title, subtitle, effective_date, content_md, seo_title, seo_description, is_published, sort_order FROM public.website_legal_docs ORDER BY sort_order ASC;")
     testimonials = await exec_sql("SELECT * FROM public.website_testimonials ORDER BY sort_order ASC;")
     shop_items = await exec_sql("SELECT * FROM public.website_shop_items ORDER BY sort_order ASC;")
@@ -896,6 +1305,7 @@ async def admin_website_overview(_: dict = Depends(require_platform_permission("
             "project_enquiries": _serialize_rows(enquiries),
             "meeting_bookings": _serialize_rows(bookings),
             "blogs": _serialize_rows(blogs),
+            "blog_comments_summary": blog_comments_summary or {"total_comments": 0, "approved_comments": 0, "pending_comments": 0, "flagged_comments": 0, "staff_replies": 0},
             "legal_docs": _serialize_rows(legal_docs),
             "testimonials": _serialize_rows(testimonials),
             "shop_items": _serialize_rows(shop_items),
@@ -1302,36 +1712,358 @@ async def admin_upsert_blog(
     request: Request,
     actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
 ):
+    clean_title = body.title.strip()
+    clean_slug = _slugify_blog(body.slug or body.post_key or clean_title)
+    clean_key = _slugify_blog(body.post_key or clean_slug)[:100]
+    clean_md = _strip_legacy_reply_tail(body.content_md)
+    eff_read_time = (body.read_time or "").strip() or _estimate_read_time(clean_md)
+    eff_pub_label = (body.published_label or "").strip() or datetime.now(ZoneInfo("Asia/Kolkata")).strftime("%b %d, %Y")
+    clean_seo_title = (body.seo_title or "").strip() or f"{clean_title} | SHAMIIT Insights"
+    clean_seo_desc = (body.seo_description or "").strip() or body.excerpt.strip()
+
     row = await exec_one(
         """
         INSERT INTO public.website_blog_posts (
-            post_key, slug, title, category, author_name, published_label, read_time,
-            excerpt, content_md, tags, cover_image_url, seo_title, seo_description,
-            is_featured, is_published, sort_order, updated_at
+            post_key, slug, title, subtitle, category, author_name, author_role, author_bio,
+            published_label, published_at, read_time, excerpt, content_md, tags, cover_image_url,
+            seo_title, seo_description, canonical_url, focus_keyword,
+            allow_comments, moderation_mode, is_featured, is_published, sort_order, updated_at
         )
-        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s,%s,%s,%s,%s,%s,NOW())
+        VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,NOW(),%s,%s,%s,%s::jsonb,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,NOW())
         ON CONFLICT (post_key) DO UPDATE SET
-            slug=EXCLUDED.slug, title=EXCLUDED.title, category=EXCLUDED.category,
-            author_name=EXCLUDED.author_name, published_label=EXCLUDED.published_label,
-            read_time=EXCLUDED.read_time, excerpt=EXCLUDED.excerpt, content_md=EXCLUDED.content_md,
-            tags=EXCLUDED.tags, cover_image_url=EXCLUDED.cover_image_url, seo_title=EXCLUDED.seo_title,
-            seo_description=EXCLUDED.seo_description, is_featured=EXCLUDED.is_featured,
+            slug=EXCLUDED.slug, title=EXCLUDED.title, subtitle=EXCLUDED.subtitle,
+            category=EXCLUDED.category, author_name=EXCLUDED.author_name,
+            author_role=EXCLUDED.author_role, author_bio=EXCLUDED.author_bio,
+            published_label=EXCLUDED.published_label, read_time=EXCLUDED.read_time,
+            excerpt=EXCLUDED.excerpt, content_md=EXCLUDED.content_md, tags=EXCLUDED.tags,
+            cover_image_url=EXCLUDED.cover_image_url, seo_title=EXCLUDED.seo_title,
+            seo_description=EXCLUDED.seo_description, canonical_url=EXCLUDED.canonical_url,
+            focus_keyword=EXCLUDED.focus_keyword, allow_comments=EXCLUDED.allow_comments,
+            moderation_mode=EXCLUDED.moderation_mode, is_featured=EXCLUDED.is_featured,
             is_published=EXCLUDED.is_published, sort_order=EXCLUDED.sort_order, updated_at=NOW()
         RETURNING *;
         """,
         (
-            body.post_key.strip(), body.slug.strip().strip("/"), body.title.strip(),
-            body.category.strip(), body.author_name.strip(), body.published_label.strip(),
-            body.read_time.strip(), body.excerpt.strip(), body.content_md.strip(),
-            json.dumps(body.tags or []), body.cover_image_url,
-            body.seo_title or f"{body.title.strip()} | SHAMIIT Insights",
-            body.seo_description or body.excerpt.strip(),
+            clean_key, clean_slug, clean_title, (body.subtitle or "").strip() or None,
+            body.category.strip(), body.author_name.strip(), body.author_role.strip(),
+            (body.author_bio or "").strip() or None, eff_pub_label, eff_read_time,
+            body.excerpt.strip(), clean_md, json.dumps(body.tags or []),
+            (body.cover_image_url or "").strip() or None,
+            clean_seo_title, clean_seo_desc,
+            (body.canonical_url or "").strip() or None,
+            (body.focus_keyword or "").strip() or None,
+            body.allow_comments, body.moderation_mode,
             body.is_featured, body.is_published, body.sort_order,
         ),
     )
     await _invalidate_seo_ssr_cache()
-    await record_platform_audit(actor, "WEBSITE_BLOG_SAVED", "website_blog_posts", body.post_key, request=request)
+
+    indexnow_res = None
+    if body.is_published and body.ping_search_engines:
+        indexnow_res = await _ping_indexnow_urls([
+            f"https://shamiit.com/blog/{clean_slug}/",
+            "https://shamiit.com/blog/",
+            "https://shamiit.com/sitemap.xml",
+            "https://shamiit.com/rss.xml",
+        ])
+        await exec_sql(
+            "UPDATE public.website_blog_posts SET last_indexed_ping_at = NOW(), last_indexed_status = %s WHERE post_key = %s;",
+            (str((indexnow_res or {}).get("status") or "queued"), clean_key),
+            fetch=False,
+        )
+
+    await record_platform_audit(actor, "WEBSITE_BLOG_SAVED", "website_blog_posts", clean_key, request=request)
+    out = _serialize_row(row) or {}
+    if indexnow_res is not None:
+        out["indexnow"] = indexnow_res
+    return {"success": True, "data": out}
+
+
+@router.post("/api/platform/website/blogs/{post_key}/ping-index", tags=["Website CMS Admin"])
+async def admin_ping_blog_index(
+    post_key: str,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+):
+    post = await exec_one("SELECT post_key, slug, is_published FROM public.website_blog_posts WHERE post_key = %s OR slug = %s LIMIT 1;", (post_key, post_key))
+    if not post:
+        raise HTTPException(status_code=404, detail="Blog post not found.")
+    if not post.get("is_published"):
+        raise HTTPException(status_code=400, detail="Publish the blog post before submitting it to search engines.")
+
+    target_url = f"https://shamiit.com/blog/{post['slug']}/"
+    res = await _ping_indexnow_urls([
+        target_url,
+        "https://shamiit.com/blog/",
+        "https://shamiit.com/sitemap.xml",
+        "https://shamiit.com/rss.xml",
+    ])
+    await exec_sql(
+        "UPDATE public.website_blog_posts SET last_indexed_ping_at = NOW(), last_indexed_status = %s WHERE post_key = %s;",
+        (str(res.get("status") or "pinged"), post["post_key"]),
+        fetch=False,
+    )
+    await _invalidate_seo_ssr_cache()
+    await record_platform_audit(actor, "WEBSITE_BLOG_INDEXNOW_PING", "website_blog_posts", post["post_key"], request=request)
+    return {
+        "success": True,
+        "data": {
+            "url": target_url,
+            "sitemap": "https://shamiit.com/sitemap.xml",
+            "rss": "https://shamiit.com/rss.xml",
+            "indexnow": res,
+        },
+    }
+
+
+@router.post("/api/platform/website/media/upload", tags=["Website CMS Admin"])
+async def admin_upload_website_media(
+    request: Request,
+    file: UploadFile = File(...),
+    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+):
+    orig_name = Path(file.filename or "cover.jpg").name
+    ext = Path(orig_name).suffix.lower()
+    if ext not in {".png", ".jpg", ".jpeg", ".webp"}:
+        raise HTTPException(status_code=400, detail="Only .png, .jpg, .jpeg, and .webp cover images are allowed.")
+
+    chunks: List[bytes] = []
+    total = 0
+    while True:
+        chunk = await file.read(65536)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > 5 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="Image exceeds 5 MB limit.")
+        chunks.append(chunk)
+    data = b"".join(chunks)
+    if not _verify_upload_magic(ext, data):
+        raise HTTPException(status_code=400, detail="Invalid image file content.")
+
+    media_dir = Path(os.environ.get("WEBSITE_MEDIA_DIR", "/app/volumes/uploads/website"))
+    media_dir.mkdir(parents=True, exist_ok=True)
+    safe_name = f"blog_{secrets.token_hex(10)}{ext}"
+    (media_dir / safe_name).write_bytes(data)
+    await record_platform_audit(actor, "WEBSITE_MEDIA_UPLOADED", "website_media", safe_name, request=request)
+    return {
+        "success": True,
+        "data": {
+            "url": f"/uploads/website/{safe_name}",
+            "filename": safe_name,
+            "original_name": orig_name,
+        },
+    }
+
+
+@router.get("/api/platform/website/blog-comments", tags=["Website CMS Admin"])
+async def admin_list_blog_comments(
+    post_key: Optional[str] = Query(None),
+    status: Optional[str] = Query(None),
+    search: Optional[str] = Query(None),
+    sort_by: str = Query("created_at"),
+    sort_dir: str = Query("DESC"),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(25, ge=1, le=200),
+    _: dict = Depends(require_platform_permission("platform.configuration.read")),
+):
+    where = ["c.deleted_at IS NULL"]
+    params: List[Any] = []
+    if post_key and post_key.lower() != "all":
+        where.append("(p.post_key = %s OR p.slug = %s)")
+        params.extend([post_key.strip(), post_key.strip()])
+    if status and status.lower() != "all":
+        where.append("c.status = %s")
+        params.append(status.strip().lower())
+    if search and search.strip():
+        sq = f"%{search.strip()}%"
+        where.append("(c.author_name ILIKE %s OR c.author_email ILIKE %s OR c.comment_body ILIKE %s OR p.title ILIKE %s)")
+        params.extend([sq, sq, sq, sq])
+
+    where_sql = " AND ".join(where)
+    allowed_cols = {
+        "created_at": "c.created_at",
+        "author_name": "c.author_name",
+        "status": "c.status",
+        "likes_count": "c.likes_count",
+        "post_title": "p.title",
+    }
+    order_col = allowed_cols.get(sort_by, "c.created_at")
+    order_dir = "ASC" if str(sort_dir).upper() == "ASC" else "DESC"
+
+    tot_row = await exec_one(
+        f"""
+        SELECT COUNT(*)::int AS total,
+               COUNT(*) FILTER (WHERE c.status = 'approved')::int AS approved,
+               COUNT(*) FILTER (WHERE c.status = 'pending')::int AS pending,
+               COUNT(*) FILTER (WHERE c.status IN ('spam', 'hidden', 'rejected'))::int AS flagged,
+               COUNT(*) FILTER (WHERE c.is_staff_reply = TRUE)::int AS staff_replies
+        FROM public.website_blog_comments c
+        JOIN public.website_blog_posts p ON p.id = c.post_id
+        WHERE {where_sql};
+        """,
+        tuple(params) if params else None,
+    ) or {}
+
+    offset = (page - 1) * page_size
+    rows = await exec_sql(
+        f"""
+        SELECT c.id::text, c.post_id::text, c.parent_id::text, c.root_id::text,
+               p.post_key, p.slug AS post_slug, p.title AS post_title,
+               pc.author_name AS parent_author_name,
+               LEFT(pc.comment_body, 120) AS parent_excerpt,
+               c.author_name, c.author_email, c.author_website, c.author_role,
+               c.is_staff_reply, c.comment_body, c.status, c.likes_count,
+               c.is_pinned, c.source_ip, c.created_at, c.updated_at
+        FROM public.website_blog_comments c
+        JOIN public.website_blog_posts p ON p.id = c.post_id
+        LEFT JOIN public.website_blog_comments pc ON pc.id = c.parent_id
+        WHERE {where_sql}
+        ORDER BY c.is_pinned DESC, {order_col} {order_dir}
+        LIMIT %s OFFSET %s;
+        """,
+        tuple([*params, page_size, offset]),
+    )
+    return {
+        "success": True,
+        "data": {
+            "items": _serialize_rows(rows),
+            "total": int(tot_row.get("total") or 0),
+            "page": page,
+            "page_size": page_size,
+            "kpis": {
+                "total": int(tot_row.get("total") or 0),
+                "approved": int(tot_row.get("approved") or 0),
+                "pending": int(tot_row.get("pending") or 0),
+                "flagged": int(tot_row.get("flagged") or 0),
+                "staff_replies": int(tot_row.get("staff_replies") or 0),
+            },
+        },
+    }
+
+
+@router.patch("/api/platform/website/blog-comments/{comment_id}", tags=["Website CMS Admin"])
+async def admin_moderate_blog_comment(
+    comment_id: str,
+    body: BlogCommentModerationRequest,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+):
+    sets: List[str] = []
+    vals: List[Any] = []
+    if body.status is not None:
+        sets.append("status = %s")
+        vals.append(body.status)
+    if body.is_pinned is not None:
+        sets.append("is_pinned = %s")
+        vals.append(body.is_pinned)
+    if body.comment_body is not None:
+        sets.append("comment_body = %s")
+        vals.append(body.comment_body.strip())
+    if not sets:
+        raise HTTPException(status_code=400, detail="No moderation fields supplied.")
+    sets.append("updated_at = NOW()")
+    vals.append(comment_id.strip())
+    row = await exec_one(
+        f"UPDATE public.website_blog_comments SET {', '.join(sets)} WHERE id::text = %s AND deleted_at IS NULL RETURNING id::text, status, is_pinned, comment_body, updated_at;",
+        tuple(vals),
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Comment not found.")
+    await _invalidate_seo_ssr_cache()
+    await record_platform_audit(actor, "WEBSITE_BLOG_COMMENT_MODERATED", "website_blog_comments", comment_id, request=request)
     return {"success": True, "data": _serialize_row(row)}
+
+
+@router.post("/api/platform/website/blog-comments/{comment_id}/reply", tags=["Website CMS Admin"])
+async def admin_staff_reply_blog_comment(
+    comment_id: str,
+    body: BlogCommentStaffReplyRequest,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+):
+    parent = await exec_one(
+        "SELECT id::text, post_id::text, root_id::text FROM public.website_blog_comments WHERE id::text = %s AND deleted_at IS NULL LIMIT 1;",
+        (comment_id.strip(),),
+    )
+    if not parent:
+        raise HTTPException(status_code=404, detail="Parent comment not found.")
+
+    # Auto-approve parent comment when staff replies to it cleanly
+    await exec_sql(
+        "UPDATE public.website_blog_comments SET status = 'approved', updated_at = NOW() WHERE id::text = %s AND status = 'pending';",
+        (comment_id.strip(),),
+        fetch=False,
+    )
+
+    staff_name = str(actor.get("full_name") or "SHAMIIT Editorial").strip()
+    staff_email = str(actor.get("email") or "info@shamiit.com").strip()
+    staff_id = str(actor.get("id") or "").strip() or None
+    root_id = parent.get("root_id") or parent["id"]
+
+    row = await exec_one(
+        """
+        INSERT INTO public.website_blog_comments (
+            post_id, parent_id, root_id, author_name, author_email, author_role,
+            is_staff_reply, staff_user_id, comment_body, status
+        )
+        VALUES (%s::uuid, %s::uuid, %s::uuid, %s, %s, %s, TRUE, %s::uuid, %s, 'approved')
+        RETURNING id::text, post_id::text, parent_id::text, root_id::text,
+                  author_name, author_role, is_staff_reply, comment_body, status, created_at;
+        """,
+        (
+            parent["post_id"],
+            parent["id"],
+            root_id,
+            staff_name,
+            staff_email,
+            (body.author_role or "SHAMIIT Editorial").strip(),
+            staff_id,
+            body.comment_body.strip(),
+        ),
+    )
+    await _invalidate_seo_ssr_cache()
+    await record_platform_audit(actor, "WEBSITE_BLOG_STAFF_REPLY", "website_blog_comments", comment_id, request=request)
+    return {"success": True, "data": _serialize_row(row)}
+
+
+@router.post("/api/platform/website/blog-comments/bulk-action", tags=["Website CMS Admin"])
+async def admin_bulk_blog_comments(
+    body: BlogCommentBulkRequest,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+):
+    ids = [cid.strip() for cid in body.comment_ids if cid.strip()]
+    if not ids:
+        return {"success": True, "affected": 0}
+    if body.action == "delete":
+        await exec_sql(
+            "DELETE FROM public.website_blog_comments WHERE id::text = ANY(%s);",
+            (ids,),
+            fetch=False,
+        )
+    else:
+        status_map = {"approve": "approved", "hide": "hidden", "spam": "spam", "reject": "rejected"}
+        await exec_sql(
+            "UPDATE public.website_blog_comments SET status = %s, updated_at = NOW() WHERE id::text = ANY(%s);",
+            (status_map[body.action], ids),
+            fetch=False,
+        )
+    await _invalidate_seo_ssr_cache()
+    await record_platform_audit(actor, f"WEBSITE_BLOG_COMMENTS_BULK_{body.action.upper()}", "website_blog_comments", ",".join(ids[:5]), request=request)
+    return {"success": True, "affected": len(ids)}
+
+
+@router.delete("/api/platform/website/blog-comments/{comment_id}", tags=["Website CMS Admin"])
+async def admin_delete_blog_comment(
+    comment_id: str,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+):
+    await exec_sql("DELETE FROM public.website_blog_comments WHERE id::text = %s;", (comment_id.strip(),), fetch=False)
+    await _invalidate_seo_ssr_cache()
+    await record_platform_audit(actor, "WEBSITE_BLOG_COMMENT_DELETED", "website_blog_comments", comment_id, request=request)
+    return {"success": True, "deleted": comment_id}
 
 
 @router.delete("/api/platform/website/blogs/{post_key}", tags=["Website CMS Admin"])
@@ -1470,6 +2202,58 @@ async def public_robots_txt():
         "Disallow: /meet/\n\n"
         "Sitemap: https://shamiit.com/sitemap.xml\n"
     )
+
+
+@router.get("/api/public/website/rss.xml", tags=["SEO"])
+async def public_rss_xml():
+    """Live RSS 2.0 feed of published SHAMIIT insights for Google, Bing & feed crawlers."""
+    import html as htmllib
+    from email.utils import format_datetime
+
+    blogs = await exec_sql(
+        """
+        SELECT slug, title, category, author_name, excerpt, published_at, updated_at
+        FROM public.website_blog_posts
+        WHERE is_published = TRUE
+        ORDER BY published_at DESC NULLS LAST, sort_order ASC
+        LIMIT 50;
+        """
+    ) or []
+    items_xml = []
+    for b in blogs:
+        link = f"https://shamiit.com/blog/{b['slug']}/"
+        pub_dt = b.get("published_at") or b.get("updated_at")
+        pub_rfc = format_datetime(pub_dt) if pub_dt else ""
+        items_xml.append(
+            f"  <item>\n"
+            f"    <title>{htmllib.escape(b.get('title') or '')}</title>\n"
+            f"    <link>{htmllib.escape(link)}</link>\n"
+            f"    <guid isPermaLink=\"true\">{htmllib.escape(link)}</guid>\n"
+            f"    <category>{htmllib.escape(b.get('category') or 'Engineering & AI')}</category>\n"
+            f"    <author>info@shamiit.com ({htmllib.escape(b.get('author_name') or 'SHAMIIT Engineering')})</author>\n"
+            f"    <description>{htmllib.escape(b.get('excerpt') or '')}</description>\n"
+            + (f"    <pubDate>{pub_rfc}</pubDate>\n" if pub_rfc else "")
+            + "  </item>"
+        )
+    rss = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">\n'
+        '<channel>\n'
+        '  <title>SHAMIIT — Engineering, AI &amp; Digital Innovation Insights</title>\n'
+        '  <link>https://shamiit.com/blog/</link>\n'
+        '  <atom:link href="https://shamiit.com/rss.xml" rel="self" type="application/rss+xml"/>\n'
+        '  <description>Technical insights, software architecture, AI automation, and EduSHAMIIT research from Shami Innovation and Technologies LLP.</description>\n'
+        '  <language>en-in</language>\n'
+        + "\n".join(items_xml)
+        + "\n</channel>\n</rss>\n"
+    )
+    return Response(content=rss, media_type="application/rss+xml")
+
+
+@router.get("/api/public/website/indexnow-key.txt", response_class=PlainTextResponse, tags=["SEO"])
+async def public_indexnow_key():
+    cfg = await _get_setting("seo_indexing", {"indexnow_key": "shamiit2026indexnow8f4c9a1e3b7d"})
+    return str(cfg.get("indexnow_key") or "shamiit2026indexnow8f4c9a1e3b7d").strip()
 
 
 def _md_to_semantic_html(md_text: str) -> str:
@@ -1727,8 +2511,8 @@ async def seo_crawler_render(path: str = Query("/")):
         ),
         exec_sql("SELECT category, question, answer FROM public.website_faqs WHERE is_active = TRUE ORDER BY sort_order;"),
         exec_sql(
-            "SELECT post_key, slug, title, category, author_name, published_label, read_time, excerpt, content_md, tags, seo_title, seo_description, updated_at "
-            "FROM public.website_blog_posts WHERE is_published = TRUE ORDER BY sort_order;"
+            "SELECT id::text, post_key, slug, legacy_path, title, subtitle, category, author_name, author_role, published_label, published_at, read_time, excerpt, content_md, tags, cover_image_url, seo_title, seo_description, canonical_url, focus_keyword, updated_at "
+            "FROM public.website_blog_posts WHERE is_published = TRUE ORDER BY sort_order ASC, published_at DESC;"
         ),
         exec_sql(
             "SELECT doc_key, slug, badge, title, subtitle, effective_date, content_md, seo_title, seo_description, updated_at "
@@ -1851,6 +2635,11 @@ async def seo_crawler_render(path: str = Query("/")):
             (b for b in blogs if b_slug in (b.get("slug", ""), b.get("post_key", ""))),
             None,
         )
+    elif bare and bare not in {"", "products", "solutions", "industries", "portfolio", "about", "careers", "contact", "book-a-meeting", "start-a-project", "service", "blog", "faq", "testimonial", "shop", "store"}:
+        matched_blog = next(
+            (b for b in blogs if bare in (b.get("slug", ""), b.get("post_key", ""), (b.get("legacy_path") or "").strip("/"))),
+            None,
+        )
 
     matched_sku = None
     if bare.startswith("product/"):
@@ -1939,12 +2728,38 @@ async def seo_crawler_render(path: str = Query("/")):
 
     elif matched_blog:
         og_type = "article"
-        canon = f"https://shamiit.com/blog/{matched_blog['slug']}/"
+        canon = matched_blog.get("canonical_url") or f"https://shamiit.com/blog/{matched_blog['slug']}/"
         title = matched_blog.get("seo_title") or f"{matched_blog['title']} — {org_name} Insights"
         desc = matched_blog.get("seo_description") or matched_blog.get("excerpt") or company_desc
         h1 = matched_blog["title"]
         sub = matched_blog.get("excerpt") or ""
-        body_html = _md_to_semantic_html(matched_blog.get("content_md") or "")
+        clean_blog_md = _strip_legacy_reply_tail(matched_blog.get("content_md") or "")
+        body_html = _md_to_semantic_html(clean_blog_md)
+        if matched_blog.get("cover_image_url"):
+            cov = str(matched_blog["cover_image_url"])
+            og_image_url = cov if cov.startswith("http") else f"https://shamiit.com{cov if cov.startswith('/') else '/' + cov}"
+
+        approved_comments = await exec_sql(
+            """
+            SELECT author_name, author_role, is_staff_reply, comment_body, created_at
+            FROM public.website_blog_comments
+            WHERE post_id = %s::uuid AND status = 'approved' AND deleted_at IS NULL
+            ORDER BY is_pinned DESC, created_at ASC
+            LIMIT 50;
+            """,
+            (str(matched_blog["id"]),),
+        ) if matched_blog.get("id") else []
+
+        comments_html = ""
+        if approved_comments:
+            c_items = "".join(
+                f'<li><article><p><strong>{e(c["author_name"])}</strong>'
+                + (' <em>(SHAMIIT Official)</em>' if c.get("is_staff_reply") else '')
+                + f'</p><p>{e(c["comment_body"])}</p></article></li>'
+                for c in approved_comments
+            )
+            comments_html = f'<section id="comments"><h2>Reader Discussion ({len(approved_comments)})</h2><ul>{c_items}</ul></section>'
+
         rel_html = "".join(
             f'<li><a href="/blog/{e(b["slug"])}/">{e(b["title"])}</a> ({e(b.get("category") or "Insights")})</li>'
             for b in blogs if b["slug"] != matched_blog["slug"]
@@ -1954,14 +2769,31 @@ async def seo_crawler_render(path: str = Query("/")):
             f'By {e(matched_blog.get("author_name") or "SHAMIIT Editorial")} · '
             f'{e(matched_blog.get("published_label") or "")} · {e(matched_blog.get("read_time") or "")}</p></header>'
             f'<section>{body_html}</section></article>'
+            f'{comments_html}'
             f'<section><h2>More SHAMIIT Insights</h2><ul>{rel_html}</ul></section>'
         )
+        pub_iso = matched_blog["published_at"].isoformat() if matched_blog.get("published_at") else "2026-12-20T00:00:00+05:30"
+        mod_iso = matched_blog["updated_at"].isoformat() if matched_blog.get("updated_at") else pub_iso
+        word_cnt = len(re.findall(r"\b\w+\b", clean_blog_md))
+        kw_list = [str(t) for t in (matched_blog.get("tags") or []) if t]
+        if matched_blog.get("focus_keyword"):
+            kw_list.insert(0, str(matched_blog["focus_keyword"]))
         graph.append({
             "@type": "BlogPosting",
-            "headline": h1,
+            "headline": h1[:110],
             "description": desc,
+            "image": [og_image_url],
+            "datePublished": pub_iso,
+            "dateModified": mod_iso,
+            "wordCount": word_cnt,
             "articleSection": matched_blog.get("category") or "Technology",
-            "author": {"@type": "Organization", "name": matched_blog.get("author_name") or legal_name},
+            "keywords": ", ".join(kw_list),
+            "commentCount": len(approved_comments),
+            "author": {
+                "@type": "Person" if matched_blog.get("author_name") and "SHAMIIT" not in str(matched_blog.get("author_name")) else "Organization",
+                "name": matched_blog.get("author_name") or legal_name,
+                "url": "https://shamiit.com/about/",
+            },
             "publisher": {"@id": "https://shamiit.com/#organization"},
             "mainEntityOfPage": {"@type": "WebPage", "@id": canon},
         })
@@ -2167,6 +2999,8 @@ async def seo_crawler_render(path: str = Query("/")):
 <title>{e(title)}</title><meta name="description" content="{e(desc)}"/>
 <meta name="robots" content="{robots_directive}"/>
 {verif_tags}<link rel="canonical" href="{e(canon)}"/>
+<link rel="alternate" type="application/rss+xml" title="SHAMIIT Engineering &amp; Insights RSS" href="https://shamiit.com/rss.xml"/>
+<link rel="sitemap" type="application/xml" title="SHAMIIT Sitemap" href="https://shamiit.com/sitemap.xml"/>
 <meta property="og:type" content="{og_type}"/><meta property="og:site_name" content="{e(org_name)}"/>
 <meta property="og:title" content="{e(title)}"/><meta property="og:description" content="{e(desc)}"/><meta property="og:url" content="{e(canon)}"/><meta property="og:image" content="{e(og_image_url)}"/>
 <meta name="twitter:card" content="summary_large_image"/><meta name="twitter:title" content="{e(title)}"/><meta name="twitter:description" content="{e(desc)}"/><meta name="twitter:image" content="{e(og_image_url)}"/>

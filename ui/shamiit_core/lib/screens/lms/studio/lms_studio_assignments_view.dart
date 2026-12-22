@@ -285,6 +285,7 @@ class _StudioAssignmentsViewState extends State<StudioAssignmentsView> {
                       ),
                     ),
                   SingleChildScrollView(
+                    padding: const EdgeInsets.only(top: 10),
                     scrollDirection: Axis.horizontal,
                     child: Row(
                       children: [

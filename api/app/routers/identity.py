@@ -363,8 +363,9 @@ async def _issue_central_session(
         fetch=False,
     )
 
-    # Mirror master_sessions if logging into Company HQ master scope so Master API dependencies accept sid immediately
-    master_sid = sess["id"]
+    # Mirror master_sessions ONLY when a corresponding master_users record exists in master scope;
+    # otherwise rely on central_sessions (jti) so partner/institute/mobile org switches never fail with 401.
+    master_sid = None
     if chosen.get("portal_scope") == "master":
         mu = await exec_one(
             "SELECT id::text, is_company_owner FROM public.master_users WHERE LOWER(email) = LOWER(%s) AND deleted_at IS NULL LIMIT 1;",
@@ -380,6 +381,7 @@ async def _issue_central_session(
                 (sess["id"], mu["id"], (request.headers.get("user-agent") or "")[:250], _client_ip(request), exp_dt),
                 fetch=False,
             )
+            master_sid = sess["id"]
 
     role_code = str(chosen.get("role_code") or "user").lower()
     is_hq = str(chosen["org_id"]).lower() == settings.SHAMIIT_HQ_INSTITUTE_ID.lower()
@@ -407,7 +409,7 @@ async def _issue_central_session(
         "is_company_owner": is_owner,
         "is_platform_owner": is_owner or (is_hq and chosen.get("portal_scope") == "platform"),
         "is_partner_owner": is_partner_owner,
-        "sid": master_sid,
+        **({"sid": master_sid} if master_sid else {}),
         "jti": sess["id"],
     }
 

@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shamiit_core/shamiit_core.dart';
+import '../screens/public/widgets/shamiit_design_tokens.dart';
 import 'global_search_palette.dart';
 import 'platform_providers.dart';
 
@@ -609,33 +610,41 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
           PopupMenuItem<String>(
             value: 'go:${sub.route}',
             height: 36,
-            child: Builder(
-              builder: (_) {
-                final active = _matchesRoute(fullUri, location, sub.route);
-                return Row(
-                  children: [
-                    Container(
-                      width: 6,
-                      height: 6,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: active ? primary : (isDark ? const Color(0xFF475569) : const Color(0xFFCBD5E1)),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        sub.label,
-                        style: GoogleFonts.dmSans(
-                          fontSize: 12.5,
-                          fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                          color: active ? primary : (isDark ? const Color(0xFFE2E8F0) : const Color(0xFF334155)),
+            padding: EdgeInsets.zero,
+            child: ShamiitRouteLink(
+              route: sub.route,
+              onTapOverride: () => Navigator.pop(context, 'go:${sub.route}'),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                child: Builder(
+                  builder: (_) {
+                    final active = _matchesRoute(fullUri, location, sub.route);
+                    return Row(
+                      children: [
+                        Container(
+                          width: 6,
+                          height: 6,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: active ? primary : (isDark ? const Color(0xFF475569) : const Color(0xFFCBD5E1)),
+                          ),
                         ),
-                      ),
-                    ),
-                  ],
-                );
-              },
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            sub.label,
+                            style: GoogleFonts.dmSans(
+                              fontSize: 12.5,
+                              fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                              color: active ? primary : (isDark ? const Color(0xFFE2E8F0) : const Color(0xFF334155)),
+                            ),
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ),
             ),
           ),
         const PopupMenuDivider(height: 6),
@@ -657,6 +666,20 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
     );
 
     if (!mounted || action == null) return;
+    if (action.startsWith('go:')) {
+      final targetRoute = action.substring('go:'.length);
+      if (shamiitIsNewTabModifierPressed()) {
+        if (!shamiitWasNewTabJustTriggered()) {
+          shamiitMarkNewTabTriggered();
+          shamiitOpenInNewTab(targetRoute);
+        }
+        return;
+      }
+      if (shamiitWasNewTabJustTriggered()) return;
+      _navigateSubRoute(item.label, targetRoute);
+      return;
+    }
+    if (!shamiitShouldHandleNormalTap()) return;
     if (action.startsWith('expand:')) {
       final lbl = action.substring('expand:'.length);
       setState(() {
@@ -664,13 +687,11 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
         _manuallyCollapsedGroups.remove(lbl);
         _expandedGroups.add(lbl);
       });
-    } else if (action.startsWith('go:')) {
-      final targetRoute = action.substring('go:'.length);
-      _navigateSubRoute(item.label, targetRoute);
     }
   }
 
   void _navigateSubRoute(String groupLabel, String route) {
+    if (!shamiitShouldHandleNormalTap()) return;
     setState(() {
       _manuallyCollapsedGroups.remove(groupLabel);
       _expandedGroups.add(groupLabel);
@@ -684,6 +705,11 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
   }
 
   void _navigateFromGlobalSearch(String route) {
+    if (shamiitIsNewTabModifierPressed()) {
+      shamiitMarkNewTabTriggered();
+      shamiitOpenInNewTab(route);
+      return;
+    }
     final parsed = Uri.tryParse(route);
     if (parsed != null && parsed.queryParameters['tab'] != null) {
       final tIdx = int.tryParse(parsed.queryParameters['tab']!) ?? 0;
@@ -1187,60 +1213,68 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
                                                         Builder(builder: (context) {
                                                           final subSelected =
                                                               _matchesRoute(fullUri, location, sub.route);
-                                                          return InkWell(
-                                                            onTap: () {
+                                                          return ShamiitRouteLink(
+                                                            route: sub.route,
+                                                            onTapOverride: () {
                                                               if (inDrawer) Navigator.pop(context);
                                                               _navigateSubRoute(item.label, sub.route);
                                                             },
-                                                            borderRadius: BorderRadius.circular(8),
-                                                            child: Container(
-                                                              width: double.infinity,
-                                                              margin: const EdgeInsets.symmetric(vertical: 1.5),
-                                                              padding: const EdgeInsets.symmetric(
-                                                                  horizontal: 10, vertical: 7),
-                                                              decoration: BoxDecoration(
-                                                                color: subSelected
-                                                                    ? primary.withValues(alpha: isDark ? 0.2 : 0.1)
-                                                                    : Colors.transparent,
-                                                                borderRadius: BorderRadius.circular(8),
-                                                              ),
-                                                              child: Row(
-                                                                children: [
-                                                                  Container(
-                                                                    width: 5,
-                                                                    height: 5,
-                                                                    decoration: BoxDecoration(
-                                                                      shape: BoxShape.circle,
-                                                                      color: subSelected
-                                                                          ? primary
-                                                                          : (isDark
-                                                                              ? const Color(0xFF475569)
-                                                                              : const Color(0xFFCBD5E1)),
-                                                                    ),
-                                                                  ),
-                                                                  const SizedBox(width: 8),
-                                                                  Expanded(
-                                                                    child: Text(
-                                                                      sub.label,
-                                                                      maxLines: 1,
-                                                                      overflow: TextOverflow.ellipsis,
-                                                                      style: GoogleFonts.dmSans(
-                                                                        fontSize: 12.2,
-                                                                        fontWeight: subSelected
-                                                                            ? FontWeight.w700
-                                                                            : FontWeight.w500,
+                                                            child: InkWell(
+                                                              onTap: () {
+                                                                if (!shamiitShouldHandleNormalTap()) return;
+                                                                if (inDrawer) Navigator.pop(context);
+                                                                _navigateSubRoute(item.label, sub.route);
+                                                              },
+                                                              borderRadius: BorderRadius.circular(8),
+                                                              child: Container(
+                                                                width: double.infinity,
+                                                                margin: const EdgeInsets.symmetric(vertical: 1.5),
+                                                                padding: const EdgeInsets.symmetric(
+                                                                    horizontal: 10, vertical: 7),
+                                                                decoration: BoxDecoration(
+                                                                  color: subSelected
+                                                                      ? primary.withValues(alpha: isDark ? 0.2 : 0.1)
+                                                                      : Colors.transparent,
+                                                                  borderRadius: BorderRadius.circular(8),
+                                                                ),
+                                                                child: Row(
+                                                                  children: [
+                                                                    Container(
+                                                                      width: 5,
+                                                                      height: 5,
+                                                                      decoration: BoxDecoration(
+                                                                        shape: BoxShape.circle,
                                                                         color: subSelected
-                                                                            ? (isDark
-                                                                                ? Colors.white
-                                                                                : Color.lerp(
-                                                                                    primary, Colors.black, 0.3))
+                                                                            ? primary
                                                                             : (isDark
-                                                                                ? const Color(0xFF94A3B8)
-                                                                                : const Color(0xFF475569)),
+                                                                                ? const Color(0xFF475569)
+                                                                                : const Color(0xFFCBD5E1)),
                                                                       ),
                                                                     ),
-                                                                  ),
-                                                                ],
+                                                                    const SizedBox(width: 8),
+                                                                    Expanded(
+                                                                      child: Text(
+                                                                        sub.label,
+                                                                        maxLines: 1,
+                                                                        overflow: TextOverflow.ellipsis,
+                                                                        style: GoogleFonts.dmSans(
+                                                                          fontSize: 12.2,
+                                                                          fontWeight: subSelected
+                                                                              ? FontWeight.w700
+                                                                              : FontWeight.w500,
+                                                                          color: subSelected
+                                                                              ? (isDark
+                                                                                  ? Colors.white
+                                                                                  : Color.lerp(
+                                                                                      primary, Colors.black, 0.3))
+                                                                              : (isDark
+                                                                                  ? const Color(0xFF94A3B8)
+                                                                                  : const Color(0xFF475569)),
+                                                                        ),
+                                                                      ),
+                                                                    ),
+                                                                  ],
+                                                                ),
                                                               ),
                                                             ),
                                                           );
@@ -1525,20 +1559,29 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
               const SizedBox(width: 12),
             ],
             if (isDesktop) ...[
-              IconButton(
-                tooltip: 'AI Intelligence Assistant',
-                onPressed: () => context.go('/platform/ai-chat'),
-                icon: Icon(Icons.smart_toy_outlined, size: 20, color: primary),
+              ShamiitRouteLink(
+                route: '/platform/ai-chat',
+                child: IconButton(
+                  tooltip: 'AI Intelligence Assistant',
+                  onPressed: () => shamiitSmartNavigate(context, '/platform/ai-chat'),
+                  icon: Icon(Icons.smart_toy_outlined, size: 20, color: primary),
+                ),
               ),
-              IconButton(
-                tooltip: 'Team Messages',
-                onPressed: () => context.go('/platform/messages'),
-                icon: const Icon(Icons.chat_bubble_outline_rounded, size: 19),
+              ShamiitRouteLink(
+                route: '/platform/messages',
+                child: IconButton(
+                  tooltip: 'Team Messages',
+                  onPressed: () => shamiitSmartNavigate(context, '/platform/messages'),
+                  icon: const Icon(Icons.chat_bubble_outline_rounded, size: 19),
+                ),
               ),
-              IconButton(
-                tooltip: 'Announcements & Notifications',
-                onPressed: () => context.go('/platform/announcements'),
-                icon: const Icon(Icons.notifications_none_rounded, size: 21),
+              ShamiitRouteLink(
+                route: '/platform/announcements',
+                child: IconButton(
+                  tooltip: 'Announcements & Notifications',
+                  onPressed: () => shamiitSmartNavigate(context, '/platform/announcements'),
+                  icon: const Icon(Icons.notifications_none_rounded, size: 21),
+                ),
               ),
             ],
             IconButton(
@@ -1556,43 +1599,46 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
               icon: Icon(isDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded, size: 20),
             ),
             const SizedBox(width: 6),
-            InkWell(
-              onTap: () => context.go('/platform/profile'),
-              borderRadius: BorderRadius.circular(999),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                decoration: BoxDecoration(
-                  color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9),
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    CircleAvatar(
-                      radius: 13,
-                      backgroundColor: primary,
-                      child: Text(initials, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 11)),
-                    ),
-                    if (isDesktop) ...[
-                      const SizedBox(width: 8),
-                      Text(
-                        pAuth.fullName,
-                        style: GoogleFonts.dmSans(fontSize: 12.5, fontWeight: FontWeight.w700),
+            ShamiitRouteLink(
+              route: '/platform/profile',
+              child: InkWell(
+                onTap: () => shamiitSmartNavigate(context, '/platform/profile'),
+                borderRadius: BorderRadius.circular(999),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      CircleAvatar(
+                        radius: 13,
+                        backgroundColor: primary,
+                        child: Text(initials, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 11)),
                       ),
-                      const SizedBox(width: 6),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: primary.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(6),
+                      if (isDesktop) ...[
+                        const SizedBox(width: 8),
+                        Text(
+                          pAuth.fullName,
+                          style: GoogleFonts.dmSans(fontSize: 12.5, fontWeight: FontWeight.w700),
                         ),
-                        child: Text(
-                          pAuth.primaryRoleName,
-                          style: GoogleFonts.dmSans(fontSize: 10, fontWeight: FontWeight.w700, color: primary),
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: primary.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            pAuth.primaryRoleName,
+                            style: GoogleFonts.dmSans(fontSize: 10, fontWeight: FontWeight.w700, color: primary),
+                          ),
                         ),
-                      ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
               ),
             ),
@@ -1735,62 +1781,69 @@ class _NavTile extends StatelessWidget {
     final primary = Theme.of(context).colorScheme.primary;
     return Tooltip(
       message: collapsed ? item.label : '',
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(10),
-        child: Container(
-          padding: EdgeInsets.symmetric(
-            horizontal: collapsed ? 0 : 10,
-            vertical: collapsed ? 10 : 8,
-          ),
-          decoration: BoxDecoration(
-            color: selected
-                ? primary.withValues(alpha: isDark ? 0.22 : 0.11)
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(10),
-            border: selected
-                ? Border.all(color: primary.withValues(alpha: 0.4))
-                : null,
-          ),
-          child: Row(
-            mainAxisAlignment: collapsed ? MainAxisAlignment.center : MainAxisAlignment.start,
-            children: [
-              if (!collapsed && selected)
-                Container(
-                  width: 3,
-                  height: 16,
-                  margin: const EdgeInsets.only(right: 8),
-                  decoration: BoxDecoration(
-                    color: primary,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-              Icon(
-                item.icon,
-                size: 18,
-                color: selected
-                    ? primary
-                    : (isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569)),
-              ),
-              if (!collapsed) ...[
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    item.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: GoogleFonts.dmSans(
-                      fontSize: 13,
-                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                      color: selected
-                          ? (isDark ? Colors.white : Color.lerp(primary, Colors.black, 0.35))
-                          : (isDark ? const Color(0xFFCBD5E1) : const Color(0xFF334155)),
+      child: ShamiitRouteLink(
+        route: item.route,
+        onTapOverride: onTap,
+        child: InkWell(
+          onTap: () {
+            if (!shamiitShouldHandleNormalTap()) return;
+            onTap();
+          },
+          borderRadius: BorderRadius.circular(10),
+          child: Container(
+            padding: EdgeInsets.symmetric(
+              horizontal: collapsed ? 0 : 10,
+              vertical: collapsed ? 10 : 8,
+            ),
+            decoration: BoxDecoration(
+              color: selected
+                  ? primary.withValues(alpha: isDark ? 0.22 : 0.11)
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(10),
+              border: selected
+                  ? Border.all(color: primary.withValues(alpha: 0.4))
+                  : null,
+            ),
+            child: Row(
+              mainAxisAlignment: collapsed ? MainAxisAlignment.center : MainAxisAlignment.start,
+              children: [
+                if (!collapsed && selected)
+                  Container(
+                    width: 3,
+                    height: 16,
+                    margin: const EdgeInsets.only(right: 8),
+                    decoration: BoxDecoration(
+                      color: primary,
+                      borderRadius: BorderRadius.circular(2),
                     ),
                   ),
+                Icon(
+                  item.icon,
+                  size: 18,
+                  color: selected
+                      ? primary
+                      : (isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569)),
                 ),
-                if (trailing != null) trailing!,
+                if (!collapsed) ...[
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      item.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.dmSans(
+                        fontSize: 13,
+                        fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                        color: selected
+                            ? (isDark ? Colors.white : Color.lerp(primary, Colors.black, 0.35))
+                            : (isDark ? const Color(0xFFCBD5E1) : const Color(0xFF334155)),
+                      ),
+                    ),
+                  ),
+                  if (trailing != null) trailing!,
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),

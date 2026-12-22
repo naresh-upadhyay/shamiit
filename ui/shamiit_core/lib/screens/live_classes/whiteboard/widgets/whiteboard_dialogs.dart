@@ -548,6 +548,7 @@ class _WhiteboardTemplatesDialogState
       content: SizedBox(
         width: math.min(580.0, MediaQuery.sizeOf(context).width - 80),
         child: SingleChildScrollView(
+          padding: const EdgeInsets.only(top: 10),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -2930,6 +2931,7 @@ class _WhiteboardAssetDialogState extends ConsumerState<WhiteboardAssetDialog>
               // Tab Views
               Expanded(
                 child: TabBarView(
+                  physics: const NeverScrollableScrollPhysics(),
                   controller: _tabController,
                   children: [
                     // Tab 1: Upload File

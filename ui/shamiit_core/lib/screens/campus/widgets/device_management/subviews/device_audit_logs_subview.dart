@@ -3522,6 +3522,7 @@ class _DeviceAuditLogsSubviewState extends State<DeviceAuditLogsSubview> {
           width: math.min(500.0, MediaQuery.sizeOf(ctx).width - 80),
           height: math.min(350.0, MediaQuery.sizeOf(ctx).height * 0.65),
           child: SingleChildScrollView(
+            padding: const EdgeInsets.only(top: 10),
             child: SelectableText(
               const JsonEncoder.withIndent('  ').convert(fullJson),
               style: const TextStyle(fontSize: 11, fontFamily: 'monospace'),

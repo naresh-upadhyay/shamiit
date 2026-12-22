@@ -38,35 +38,14 @@ class _SprintCapacityTabViewState extends ConsumerState<SprintCapacityTabView> {
       0; // 0: Sprint Burndown Trend, 1: Daily Capacity & Effort
   bool _isMoreFiltersOpen = false;
 
-  List<WorkAssigneeModel> _assignableUsers = const [
-    WorkAssigneeModel(
-        id: '1',
-        userId: '55555555-0001-0000-0000-000000000001',
-        fullName: 'Neha Sharma',
-        role: 'Teacher'),
-    WorkAssigneeModel(
-        id: '2',
-        userId: '55555555-0002-0000-0000-000000000002',
-        fullName: 'Amit Kumar',
-        role: 'Staff'),
-    WorkAssigneeModel(
-        id: '3',
-        userId: '55555555-0003-0000-0000-000000000003',
-        fullName: 'Priya Singh',
-        role: 'Staff'),
-    WorkAssigneeModel(
-        id: '4',
-        userId: '55555555-0004-0000-0000-000000000004',
-        fullName: 'Rahul Mehta',
-        role: 'Staff'),
-  ];
+  List<WorkAssigneeModel> _assignableUsers = const [];
 
   @override
   void initState() {
     super.initState();
     _loadAssignableUsers();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final team = widget.selectedTeam ?? 'Digital Campus Team';
+      final team = widget.selectedTeam ?? 'All Teams';
       ref.read(workSprintCapacityProvider.notifier).init(
             sprintId: widget.sprintId,
             team: team,
@@ -77,8 +56,8 @@ class _SprintCapacityTabViewState extends ConsumerState<SprintCapacityTabView> {
   Future<void> _loadAssignableUsers() async {
     try {
       final api = ref.read(workApiServiceProvider);
-      final users = await api.getAssignableUsers(limit: 60);
-      if (mounted && users.isNotEmpty) {
+      final users = await api.getAssignableUsers(limit: 100);
+      if (mounted) {
         setState(() => _assignableUsers = users);
       }
     } catch (_) {}
@@ -1562,16 +1541,6 @@ class _SprintCapacityTabViewState extends ConsumerState<SprintCapacityTabView> {
       if (t != 'All' && t != 'All Teams' && !teamItems.contains(t)) {
         teamItems.add(t);
       }
-    }
-    if (teamItems.length == 1) {
-      teamItems.addAll([
-        'Digital Campus Team',
-        'Academic Systems Team',
-        'Examination Team',
-        'IT Operations Team',
-        'Infrastructure & Maintenance Team',
-        'Library Systems Team',
-      ]);
     }
 
     String currentSprintId = capState.sprintId;

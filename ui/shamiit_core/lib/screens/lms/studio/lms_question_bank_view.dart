@@ -834,6 +834,7 @@ class _StudioQuestionBankV2ViewState extends State<StudioQuestionBankV2View> {
                                 builder: (_) => Padding(
                                     padding: const EdgeInsets.all(16),
                                     child: SingleChildScrollView(
+                                        padding: const EdgeInsets.only(top: 10),
                                         child: filterCard)),
                               ),
                               icon: const Icon(Icons.filter_list_rounded,
@@ -2003,6 +2004,7 @@ class _LmsQuestionEditorDialogState extends State<_LmsQuestionEditorDialog>
             ),
             Expanded(
               child: TabBarView(
+                physics: const NeverScrollableScrollPhysics(),
                 controller: _tabs,
                 children: [
                   // Tab A: Info & Curriculum

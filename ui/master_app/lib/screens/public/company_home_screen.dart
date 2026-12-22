@@ -105,6 +105,7 @@ class _CompanyHomeScreenState extends ConsumerState<CompanyHomeScreen> {
   ];
 
   void _goClean(String rawHref) {
+    if (!shamiitShouldHandleNormalTap()) return;
     var h = rawHref.trim();
     if (h.isEmpty) {
       context.go('/products');
@@ -406,10 +407,31 @@ class _CompanyHomeScreenState extends ConsumerState<CompanyHomeScreen> {
                               ),
                             ),
                             if (isWide)
-                              OutlinedButton.icon(
-                                onPressed: () => context.go('/shop'),
-                                icon: const Icon(Icons.storefront_outlined, size: 16),
-                                label: const Text('Software Store'),
+                              ShamiitRouteLink(
+                                route: '/shop',
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 16, vertical: 10),
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(
+                                        color: ShamiitPalette.ink
+                                            .withValues(alpha: 0.18)),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(Icons.storefront_outlined,
+                                          size: 16, color: ShamiitPalette.ink),
+                                      const SizedBox(width: 8),
+                                      Text('Software Store',
+                                          style: ShamiitPalette.sans(
+                                              fontSize: 13.2,
+                                              fontWeight: FontWeight.w600,
+                                              color: ShamiitPalette.ink)),
+                                    ],
+                                  ),
+                                ),
                               ),
                           ],
                         ),
@@ -678,10 +700,31 @@ class _CompanyHomeScreenState extends ConsumerState<CompanyHomeScreen> {
                           ),
                         ),
                         if (isWide)
-                          OutlinedButton.icon(
-                            onPressed: () => context.go('/solutions'),
-                            icon: const Icon(Icons.arrow_forward_rounded, size: 15),
-                            label: const Text('View All Solutions'),
+                          ShamiitRouteLink(
+                            route: '/solutions',
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 16, vertical: 10),
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                    color: ShamiitPalette.ink
+                                        .withValues(alpha: 0.18)),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.arrow_forward_rounded,
+                                      size: 15, color: ShamiitPalette.ink),
+                                  const SizedBox(width: 8),
+                                  Text('View All Solutions',
+                                      style: ShamiitPalette.sans(
+                                          fontSize: 13.2,
+                                          fontWeight: FontWeight.w600,
+                                          color: ShamiitPalette.ink)),
+                                ],
+                              ),
+                            ),
                           ),
                       ],
                     ),
@@ -798,10 +841,21 @@ class _CompanyHomeScreenState extends ConsumerState<CompanyHomeScreen> {
                                     fontStyle: FontStyle.italic)),
                           ],
                         ),
-                        TextButton.icon(
-                          onPressed: () => context.go('/industries'),
-                          icon: const Icon(Icons.arrow_forward_rounded, size: 16),
-                          label: const Text('Explore All Industries'),
+                        ShamiitRouteLink(
+                          route: '/industries',
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.arrow_forward_rounded,
+                                  size: 16, color: ShamiitPalette.violet),
+                              const SizedBox(width: 6),
+                              Text('Explore All Industries',
+                                  style: ShamiitPalette.sans(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: ShamiitPalette.violet)),
+                            ],
+                          ),
                         ),
                       ],
                     ),
@@ -1034,10 +1088,31 @@ class _CompanyHomeScreenState extends ConsumerState<CompanyHomeScreen> {
                               style: ShamiitPalette.serif(
                                   fontSize: isWide ? 34 : 25,
                                   color: ShamiitPalette.ink)),
-                          OutlinedButton.icon(
-                            onPressed: () => context.go('/portfolio'),
-                            icon: const Icon(Icons.arrow_forward_rounded, size: 15),
-                            label: const Text('Explore Full Portfolio'),
+                          ShamiitRouteLink(
+                            route: '/portfolio',
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 16, vertical: 10),
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                    color: ShamiitPalette.ink
+                                        .withValues(alpha: 0.18)),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.arrow_forward_rounded,
+                                      size: 15, color: ShamiitPalette.ink),
+                                  const SizedBox(width: 8),
+                                  Text('Explore Full Portfolio',
+                                      style: ShamiitPalette.sans(
+                                          fontSize: 13.2,
+                                          fontWeight: FontWeight.w600,
+                                          color: ShamiitPalette.ink)),
+                                ],
+                              ),
+                            ),
                           ),
                         ],
                       ),
@@ -1202,10 +1277,25 @@ class _CompanyHomeScreenState extends ConsumerState<CompanyHomeScreen> {
                                               fontSize: 13,
                                               color: ShamiitPalette.inkMuted)),
                                       const SizedBox(height: 14),
-                                      OutlinedButton(
-                                        onPressed: () =>
-                                            context.go('/activate-partner'),
-                                        child: const Text('Activate Partner ->'),
+                                      ShamiitRouteLink(
+                                        route: '/activate-partner',
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 16, vertical: 10),
+                                          decoration: BoxDecoration(
+                                            borderRadius:
+                                                BorderRadius.circular(10),
+                                            border: Border.all(
+                                                color: ShamiitPalette.violet
+                                                    .withValues(alpha: 0.4)),
+                                          ),
+                                          child: Text('Activate Partner ->',
+                                              style: ShamiitPalette.sans(
+                                                  fontSize: 13,
+                                                  fontWeight: FontWeight.w700,
+                                                  color:
+                                                      ShamiitPalette.violet)),
+                                        ),
                                       ),
                                     ],
                                   ),

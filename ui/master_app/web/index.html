@@ -9,6 +9,8 @@
   <meta name="description" content="Shami Innovation and Technologies LLP (SHAMIIT, MCA LLPIN: ABZ-3395) is a Greater Noida, India technology company engineering custom software, AI automation, EduSHAMIIT Cloud ERP, commercial Store licenses (Apna School, Meri Gym, Apni Coaching), Kisan Mitra AI, and operating Offcampuscareer.">
   <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1">
   <link rel="canonical" href="https://shamiit.com/">
+  <link rel="alternate" type="application/rss+xml" title="SHAMIIT Engineering &amp; Insights RSS" href="https://shamiit.com/rss.xml">
+  <link rel="sitemap" type="application/xml" title="SHAMIIT Sitemap" href="https://shamiit.com/sitemap.xml">
   <meta property="og:site_name" content="SHAMIIT — Shami Innovation and Technologies LLP">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://shamiit.com/">
@@ -106,6 +108,20 @@
       </nav>
     </main>
   </noscript>
+  <script>
+    (function() {
+      var sessionStamp = String(Date.now());
+      window.dartDeferredLibraryLoader = function(uri, successCallback, errorCallback, loadId, priority) {
+        var sep = uri.indexOf('?') === -1 ? '?' : '&';
+        var s = document.createElement('script');
+        s.type = 'application/javascript';
+        s.src = uri + sep + 'cb=' + sessionStamp;
+        s.addEventListener('load', function() { successCallback(); });
+        s.addEventListener('error', function(e) { errorCallback(e); });
+        document.head.appendChild(s);
+      };
+    })();
+  </script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>

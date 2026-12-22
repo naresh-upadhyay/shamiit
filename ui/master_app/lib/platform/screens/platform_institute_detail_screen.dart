@@ -486,6 +486,7 @@ class _PlatformInstituteDetailScreenState
         content: SizedBox(
           width: 440,
           child: SingleChildScrollView(
+            padding: const EdgeInsets.only(top: 10),
             child: TextField(
               controller: reasonCtrl,
               maxLines: 2,
@@ -566,6 +567,7 @@ class _PlatformInstituteDetailScreenState
         tabs: _tabs.map((t) => PlatformTabItem(t)).toList(),
       ),
       body: TabBarView(
+        physics: const NeverScrollableScrollPhysics(),
         controller: _tabCtrl,
         children: [
           _buildOverviewTab(institute, plan, sub, usage, tickets, invitations, auditLogs, dpdpSum, onboarding, primary, isDark),

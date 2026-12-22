@@ -1794,7 +1794,7 @@ class TeamActivityItemModel {
       id: json['id']?.toString() ?? '',
       activityType: json['activity_type']?.toString() ?? 'UPDATE',
       description: json['description']?.toString() ?? '',
-      actorName: json['actor_name']?.toString() ?? 'Dr. Rajesh Verma',
+      actorName: json['actor_name']?.toString() ?? 'System',
       createdAt: json['created_at']?.toString() ?? '',
     );
   }
@@ -2120,7 +2120,7 @@ class SprintRetroHeaderModel {
       status: json['status']?.toString().toUpperCase() ?? 'COMPLETED',
       sessionDateFormatted: json['session_date_formatted']?.toString() ?? '',
       facilitatorId: json['facilitator_id']?.toString(),
-      facilitatorName: json['facilitator_name']?.toString() ?? 'Neha Sharma',
+      facilitatorName: json['facilitator_name']?.toString() ?? 'Not Assigned',
       facilitatorAvatar: json['facilitator_avatar']?.toString(),
       participantCount: (json['participant_count'] as num?)?.toInt() ?? 7,
       totalParticipants: (json['total_participants'] as num?)?.toInt() ?? 7,

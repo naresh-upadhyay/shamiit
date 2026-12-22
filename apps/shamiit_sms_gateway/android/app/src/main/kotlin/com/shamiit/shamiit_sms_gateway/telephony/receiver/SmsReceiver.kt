@@ -137,6 +137,7 @@ class SmsReceiver : BroadcastReceiver() {
                 }
 
                 IncomingSmsUploadWorker.enqueue(context)
+            } catch (_: Exception) {
             } finally {
                 pendingResult.finish()
             }

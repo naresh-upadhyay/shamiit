@@ -96,6 +96,7 @@ class _DepartmentsSubjectsSubtabState extends State<DepartmentsSubjectsSubtab> {
           content: SizedBox(
             width: math.min(460.0, MediaQuery.sizeOf(ctx).width - 80),
             child: SingleChildScrollView(
+              padding: const EdgeInsets.only(top: 10),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -408,6 +409,7 @@ class _OfficeLocationsSubtabState extends State<OfficeLocationsSubtab> {
           content: SizedBox(
             width: math.min(440.0, MediaQuery.sizeOf(ctx).width - 80),
             child: SingleChildScrollView(
+              padding: const EdgeInsets.only(top: 10),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -592,6 +594,7 @@ class _AutoRepliesTemplatesSubtabState extends State<AutoRepliesTemplatesSubtab>
           content: SizedBox(
             width: math.min(520.0, MediaQuery.sizeOf(ctx).width - 80),
             child: SingleChildScrollView(
+              padding: const EdgeInsets.only(top: 10),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,

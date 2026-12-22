@@ -411,6 +411,7 @@ class _LiveChatSupportScreenState extends ConsumerState<LiveChatSupportScreen> {
           child: SizedBox(
             width: double.maxFinite,
             child: SingleChildScrollView(
+              padding: const EdgeInsets.only(top: 10),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -483,6 +484,7 @@ class _LiveChatSupportScreenState extends ConsumerState<LiveChatSupportScreen> {
           child: SizedBox(
             width: double.maxFinite,
             child: SingleChildScrollView(
+              padding: const EdgeInsets.only(top: 10),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
