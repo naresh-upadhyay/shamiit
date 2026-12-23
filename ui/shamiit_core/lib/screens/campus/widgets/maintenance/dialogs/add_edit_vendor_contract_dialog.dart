@@ -76,7 +76,7 @@ class _AddEditVendorContractDialogState extends ConsumerState<AddEditVendorContr
     _refNoController = TextEditingController(text: v?.contractRefNo ?? 'AMC-${DateTime.now().year}-${math.Random().nextInt(90) + 10}');
     _valueController = TextEditingController(text: v != null && v.contractValue > 0 ? v.contractValue.toStringAsFixed(0) : '150000');
     _docNameController = TextEditingController(text: v?.contractDocumentName ?? 'Service_Agreement_Contract.pdf');
-    _docUrlController = TextEditingController(text: v?.agreementUrl ?? 'https://assets.shamiit.com/contracts/Vendor_AMC_Agreement.pdf');
+    _docUrlController = TextEditingController(text: v?.agreementUrl ?? '');
     _notesController = TextEditingController(text: v?.notes ?? '');
     _addressController = TextEditingController(text: v?.address ?? '');
 
@@ -514,7 +514,7 @@ class _AddEditVendorContractDialogState extends ConsumerState<AddEditVendorContr
                                   onPressed: () {
                                     setState(() {
                                       _docNameController.text = 'Signed_${_category}_AMC_Agreement_${DateTime.now().year}.pdf';
-                                      _docUrlController.text = 'https://assets.shamiit.com/contracts/Signed_${_category}_Agreement.pdf';
+                                      _docUrlController.text = '/storage/contracts/Signed_${_category}_Agreement.pdf';
                                     });
                                   },
                                   icon: const Icon(Icons.upload_file, size: 15),

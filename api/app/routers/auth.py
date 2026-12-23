@@ -696,8 +696,10 @@ async def resend_partner_invite(body: PartnerResendInviteRequest):
 
     email_sent = False
     try:
+        from app.middleware.auth import get_public_base_url
         from app.services.email_service import get_email_service
-        activate_url = f"https://shamiit.com/activate-partner?token={raw_token}"
+        master_base = get_public_base_url(request)
+        activate_url = f"{master_base}/activate-partner?token={raw_token}" if master_base else f"/activate-partner?token={raw_token}"
         email_sent = bool(
             await asyncio.to_thread(
                 get_email_service().send_email,

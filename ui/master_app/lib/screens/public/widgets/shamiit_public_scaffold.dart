@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:shamiit_core/config/app_config.dart';
 import 'package:shamiit_core/services/master_api_service.dart';
 import 'package:shamiit_core/widgets/master_ui_kit.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -213,9 +214,7 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
   String _cleanRoute(String raw) {
     var r = raw.trim();
     if (r.isEmpty) return '/';
-    if (r.startsWith('https://shamiit.com')) {
-      r = r.replaceFirst('https://shamiit.com', '');
-    }
+    r = AppConfig.toRelativeIfSameOrigin(r);
     if (!r.startsWith('/')) r = '/$r';
     if (r.length > 1 && r.endsWith('/')) r = r.substring(0, r.length - 1);
     return r;
@@ -225,7 +224,7 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
     final clean = target.trim();
     if (external ||
         ((clean.startsWith('http://') || clean.startsWith('https://')) &&
-            !clean.startsWith('https://shamiit.com'))) {
+            !AppConfig.isSameOriginUrl(clean))) {
       _openExternal(clean);
       return;
     }
@@ -1387,7 +1386,8 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
                         children: effectiveProd.map((it) {
                           final route = '${it['route'] ?? '/products'}';
                           final ext = it['external'] == true ||
-                              (route.startsWith('http') && !route.startsWith('https://shamiit.com'));
+                              (route.startsWith('http') &&
+                                  !AppConfig.isSameOriginUrl(route));
                           return _FLink(
                             '${it['label'] ?? ''}',
                             route,
@@ -1429,7 +1429,7 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
                         runSpacing: 8,
                         children: effectiveSocials
                             .map((s) {
-                              final href = '${s['href'] ?? 'https://shamiit.com'}';
+                              final href = '${s['href'] ?? AppConfig.portalOrigin}';
                               return _FSocial(
                                 _socialIcon('${s['icon'] ?? s['name'] ?? ''}'),
                                 '${s['name'] ?? 'Social'}',
@@ -1489,7 +1489,8 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
                     children: effectiveLegal.map((it) {
                       final r = '${it['route'] ?? '/'}';
                       final ext = it['external'] == true ||
-                          (r.startsWith('http') && !r.startsWith('https://shamiit.com'));
+                          (r.startsWith('http') &&
+                              !AppConfig.isSameOriginUrl(r));
                       return _FLink(
                         '${it['label'] ?? ''}',
                         r,

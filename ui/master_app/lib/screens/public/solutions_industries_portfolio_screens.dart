@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import 'package:shamiit_core/config/app_config.dart';
 import 'public_website_provider.dart';
 import 'widgets/shamiit_design_tokens.dart';
 import 'widgets/shamiit_product_art.dart';
@@ -111,9 +112,7 @@ void _navigateSmart(BuildContext context, String href) {
     return;
   }
   var clean = target;
-  if (clean.startsWith('https://shamiit.com')) {
-    clean = clean.replaceFirst('https://shamiit.com', '');
-  }
+  clean = AppConfig.toRelativeIfSameOrigin(clean);
   if (!clean.startsWith('/')) clean = '/$clean';
   if (clean.length > 1 && clean.endsWith('/')) {
     clean = clean.substring(0, clean.length - 1);

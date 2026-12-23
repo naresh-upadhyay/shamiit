@@ -308,7 +308,7 @@ class _PlatformConfigScreenState extends ConsumerState<PlatformConfigScreen>
         content: TextField(
           controller: ctrl,
           decoration: const InputDecoration(
-            hintText: 'https://shamiit.com/logo.png',
+            hintText: 'https://your-domain.com/logo.png',
             border: OutlineInputBorder(),
           ),
         ),

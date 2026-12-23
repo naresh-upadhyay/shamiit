@@ -37,7 +37,8 @@ def _b64u_int(val: int) -> str:
 
 
 def _issuer_url(request: Optional[Request] = None) -> str:
-    return (os.environ.get("SITE_URL") or "https://shamiit.com").rstrip("/")
+    from app.middleware.auth import get_public_base_url
+    return get_public_base_url(request) or (os.environ.get("SITE_URL") or "").rstrip("/")
 
 
 def _ensure_signing_key_sync() -> Dict[str, Any]:

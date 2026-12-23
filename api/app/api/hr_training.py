@@ -1032,7 +1032,7 @@ async def add_program_material(
     if not prog_check:
         raise HTTPException(status_code=404, detail="Training program not found.")
 
-    file_url = payload.file_url or payload.external_link or f"https://shamiit.com/materials/{uuid.uuid4().hex[:8]}.pdf"
+    file_url = payload.file_url or payload.external_link or f"/materials/{uuid.uuid4().hex[:8]}.pdf"
     insert_sql = """
         INSERT INTO public.hr_training_materials (
             institute_id, program_id, title, material_type, file_url, external_link, file_size_display, uploaded_by, created_at

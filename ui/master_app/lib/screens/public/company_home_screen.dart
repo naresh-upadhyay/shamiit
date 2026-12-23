@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'package:shamiit_core/config/app_config.dart';
 import 'public_website_provider.dart';
 import '../../utils/currency_formatter.dart';
 import 'widgets/shamiit_3d_hero.dart';
@@ -111,9 +112,7 @@ class _CompanyHomeScreenState extends ConsumerState<CompanyHomeScreen> {
       context.go('/products');
       return;
     }
-    if (h.startsWith('https://shamiit.com')) {
-      h = h.replaceFirst('https://shamiit.com', '');
-    }
+    h = AppConfig.toRelativeIfSameOrigin(h);
     if (!h.startsWith('/')) h = '/$h';
     if (h.length > 1 && h.endsWith('/')) h = h.substring(0, h.length - 1);
     context.go(h);

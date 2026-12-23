@@ -1223,7 +1223,8 @@ class _EnterpriseBlogEditorDialogState
                                 tooltip: 'Copy live URL',
                                 onPressed: () {
                                   Clipboard.setData(ClipboardData(
-                                      text: 'https://shamiit.com/blog/$cleanSlug/'));
+                                      text: AppConfig.buildPortalUrl(
+                                          '/blog/$cleanSlug/')));
                                   showPlatformToast(
                                       context, 'Copied canonical URL');
                                 },
@@ -1316,7 +1317,7 @@ class _EnterpriseBlogEditorDialogState
                                 ('List', () => _insertMd('\n- ', '\n', 'List item')),
                                 ('Quote', () => _insertMd('\n> ', '\n', 'Key takeaway')),
                                 ('Code', () => _insertMd('`', '`', 'code')),
-                                ('Link', () => _insertMd('[', '](https://shamiit.com/)', 'anchor text')),
+                                ('Link', () => _insertMd('[', '](/)', 'anchor text')),
                               ])
                                 OutlinedButton(
                                   style: OutlinedButton.styleFrom(
@@ -1417,7 +1418,7 @@ class _EnterpriseBlogEditorDialogState
                                         letterSpacing: 1.1,
                                         color: Colors.grey)),
                                 const SizedBox(height: 6),
-                                Text('https://shamiit.com/blog/$cleanSlug/',
+                                Text(AppConfig.buildPortalUrl('/blog/$cleanSlug/'),
                                     style: const TextStyle(
                                         fontSize: 11.5,
                                         color: Color(0xFF006621))),

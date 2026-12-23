@@ -27,6 +27,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from app.cache.redis_client import get_redis
 from app.core.platform_security import record_platform_audit, require_platform_permission
+from app.middleware.auth import get_public_base_url
 from app.middleware.rate_limit import check_rate_limit_key
 from app.services.db_pool import call_sp, exec_one, exec_sql
 
@@ -371,7 +372,18 @@ def _build_comment_tree(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return roots
 
 
-async def _ping_indexnow_urls(urls: List[str]) -> Dict[str, Any]:
+def _site_origin(request: Optional[Request] = None, configured_url: Optional[str] = None) -> str:
+    """Resolve the active public website origin dynamically (request -> env -> DB setting)."""
+    origin = get_public_base_url(request)
+    if origin:
+        return origin.rstrip("/")
+    cfg = (configured_url or "").strip().rstrip("/")
+    if cfg.startswith(("http://", "https://")):
+        return cfg
+    return ""
+
+
+async def _ping_indexnow_urls(urls: List[str], request: Optional[Request] = None) -> Dict[str, Any]:
     """Notify Bing & IndexNow ecosystem immediately on publish/update (non-blocking)."""
     clean_urls = [u for u in urls if isinstance(u, str) and u.startswith("https://")]
     if not clean_urls:
@@ -386,11 +398,16 @@ async def _ping_indexnow_urls(urls: List[str]) -> Dict[str, Any]:
     if not cfg.get("auto_ping_indexnow", True):
         return {"attempted": False, "status": "disabled"}
 
+    from urllib.parse import urlparse
+    origin = _site_origin(request)
+    parsed_host = urlparse(origin or clean_urls[0]).netloc
+    if not parsed_host:
+        return {"attempted": False, "status": "skipped_no_host"}
     key = str(cfg.get("indexnow_key") or "shamiit2026indexnow8f4c9a1e3b7d").strip()
     payload = json.dumps({
-        "host": "shamiit.com",
+        "host": parsed_host,
         "key": key,
-        "keyLocation": f"https://shamiit.com/{key}.txt",
+        "keyLocation": f"{origin or ('https://' + parsed_host)}/{key}.txt",
         "urlList": clean_urls,
     }).encode("utf-8")
 
@@ -1760,12 +1777,14 @@ async def admin_upsert_blog(
 
     indexnow_res = None
     if body.is_published and body.ping_search_engines:
-        indexnow_res = await _ping_indexnow_urls([
-            f"https://shamiit.com/blog/{clean_slug}/",
-            "https://shamiit.com/blog/",
-            "https://shamiit.com/sitemap.xml",
-            "https://shamiit.com/rss.xml",
-        ])
+        _base = _site_origin(request)
+        if _base.startswith("https://"):
+            indexnow_res = await _ping_indexnow_urls([
+                f"{_base}/blog/{clean_slug}/",
+                f"{_base}/blog/",
+                f"{_base}/sitemap.xml",
+                f"{_base}/rss.xml",
+            ], request=request)
         await exec_sql(
             "UPDATE public.website_blog_posts SET last_indexed_ping_at = NOW(), last_indexed_status = %s WHERE post_key = %s;",
             (str((indexnow_res or {}).get("status") or "queued"), clean_key),
@@ -1791,13 +1810,14 @@ async def admin_ping_blog_index(
     if not post.get("is_published"):
         raise HTTPException(status_code=400, detail="Publish the blog post before submitting it to search engines.")
 
-    target_url = f"https://shamiit.com/blog/{post['slug']}/"
+    _base = _site_origin(request)
+    target_url = f"{_base}/blog/{post['slug']}/" if _base else f"/blog/{post['slug']}/"
     res = await _ping_indexnow_urls([
         target_url,
-        "https://shamiit.com/blog/",
-        "https://shamiit.com/sitemap.xml",
-        "https://shamiit.com/rss.xml",
-    ])
+        f"{_base}/blog/" if _base else "/blog/",
+        f"{_base}/sitemap.xml" if _base else "/sitemap.xml",
+        f"{_base}/rss.xml" if _base else "/rss.xml",
+    ], request=request)
     await exec_sql(
         "UPDATE public.website_blog_posts SET last_indexed_ping_at = NOW(), last_indexed_status = %s WHERE post_key = %s;",
         (str(res.get("status") or "pinged"), post["post_key"]),
@@ -1809,8 +1829,8 @@ async def admin_ping_blog_index(
         "success": True,
         "data": {
             "url": target_url,
-            "sitemap": "https://shamiit.com/sitemap.xml",
-            "rss": "https://shamiit.com/rss.xml",
+            "sitemap": f"{_base}/sitemap.xml" if _base else "/sitemap.xml",
+            "rss": f"{_base}/rss.xml" if _base else "/rss.xml",
             "indexnow": res,
         },
     }
@@ -2184,7 +2204,9 @@ async def admin_update_shop_order(
 # 5. SEARCH ENGINE CRAWLER & SEO INFRASTRUCTURE (robots.txt, sitemap.xml, SSR)
 # ============================================================================
 @router.get("/api/public/website/robots.txt", response_class=PlainTextResponse, tags=["SEO"])
-async def public_robots_txt():
+async def public_robots_txt(request: Request):
+    _base = _site_origin(request)
+    sitemap_line = f"Sitemap: {_base}/sitemap.xml\n" if _base else ""
     return (
         "User-agent: *\n"
         "Allow: /\n"
@@ -2200,16 +2222,17 @@ async def public_robots_txt():
         "Disallow: /reset-password\n"
         "Disallow: /password-reset-success\n"
         "Disallow: /meet/\n\n"
-        "Sitemap: https://shamiit.com/sitemap.xml\n"
+        + sitemap_line
     )
 
 
 @router.get("/api/public/website/rss.xml", tags=["SEO"])
-async def public_rss_xml():
+async def public_rss_xml(request: Request):
     """Live RSS 2.0 feed of published SHAMIIT insights for Google, Bing & feed crawlers."""
     import html as htmllib
     from email.utils import format_datetime
 
+    _base = _site_origin(request)
     blogs = await exec_sql(
         """
         SELECT slug, title, category, author_name, excerpt, published_at, updated_at
@@ -2221,7 +2244,7 @@ async def public_rss_xml():
     ) or []
     items_xml = []
     for b in blogs:
-        link = f"https://shamiit.com/blog/{b['slug']}/"
+        link = f"{_base}/blog/{b['slug']}/" if _base else f"/blog/{b['slug']}/"
         pub_dt = b.get("published_at") or b.get("updated_at")
         pub_rfc = format_datetime(pub_dt) if pub_dt else ""
         items_xml.append(
@@ -2240,8 +2263,8 @@ async def public_rss_xml():
         '<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">\n'
         '<channel>\n'
         '  <title>SHAMIIT — Engineering, AI &amp; Digital Innovation Insights</title>\n'
-        '  <link>https://shamiit.com/blog/</link>\n'
-        '  <atom:link href="https://shamiit.com/rss.xml" rel="self" type="application/rss+xml"/>\n'
+        f'  <link>{htmllib.escape(_base + "/blog/" if _base else "/blog/")}</link>\n'
+        f'  <atom:link href="{htmllib.escape(_base + "/rss.xml" if _base else "/rss.xml")}" rel="self" type="application/rss+xml"/>\n'
         '  <description>Technical insights, software architecture, AI automation, and EduSHAMIIT research from Shami Innovation and Technologies LLP.</description>\n'
         '  <language>en-in</language>\n'
         + "\n".join(items_xml)
@@ -2369,7 +2392,8 @@ def _norm_seo_path(raw: str) -> str:
 
 
 @router.get("/api/public/website/sitemap.xml", tags=["SEO"])
-async def public_sitemap_xml():
+async def public_sitemap_xml(request: Request):
+    _base = _site_origin(request)
     redirects = await exec_sql(
         "SELECT source_path FROM public.website_redirects WHERE is_active = TRUE;"
     )
@@ -2403,7 +2427,7 @@ async def public_sitemap_xml():
         if cp in redirect_sources or cp in seen:
             return
         seen.add(cp)
-        urls.append((f"https://shamiit.com{cp}", lm, prio))
+        urls.append((f"{_base}{cp}" if _base else cp, lm, prio))
 
     for p in (pages or []):
         lm = p["updated_at"].date().isoformat() if p.get("updated_at") else "2026-12-20"
@@ -2442,15 +2466,17 @@ async def public_sitemap_xml():
 
 
 @router.get("/api/public/website/seo-render", response_class=HTMLResponse, tags=["SEO"])
-async def seo_crawler_render(path: str = Query("/")):
+async def seo_crawler_render(request: Request, path: str = Query("/")):
     """Route-specific semantic HTML5 + Schema.org JSON-LD SSR snapshot for search & AI crawlers."""
     import html as htmllib
 
     def e(v: Any) -> str:
         return htmllib.escape(str(v) if v is not None else "", quote=True)
+    _req_origin = _site_origin(request)
+    _cache_host = (_req_origin.split("://", 1)[-1] if "://" in _req_origin else _req_origin) or "default"
     clean = _norm_seo_path(path)
     bare = clean.strip("/")
-    ssr_cache_key = f"seo_ssr:v1:{clean}"
+    ssr_cache_key = f"seo_ssr:v1:{_cache_host}:{clean}"
 
     redir = await exec_one(
         """
@@ -2597,13 +2623,15 @@ async def seo_crawler_render(path: str = Query("/")):
         "Web, Mobile & Enterprise API Engineering",
     ]
 
+    _base = _site_origin(request, seo_company.get("url"))
+
     org_node: Dict[str, Any] = {
         "@type": "Organization",
-        "@id": "https://shamiit.com/#organization",
+        "@id": f"{_base}/#organization",
         "name": org_name,
         "legalName": legal_name,
-        "url": seo_company.get("url") or "https://shamiit.com/",
-        "logo": seo_company.get("logo_url") or "https://shamiit.com/icons/Icon-512.png",
+        "url": seo_company.get("url") or f"{_base}/",
+        "logo": seo_company.get("logo_url") or f"{_base}/icons/Icon-512.png",
         "description": company_desc,
         "taxID": llpin,
         "identifier": {"@type": "PropertyValue", "propertyID": "MCA LLPIN", "value": llpin},
@@ -2617,10 +2645,10 @@ async def seo_crawler_render(path: str = Query("/")):
 
     website_node: Dict[str, Any] = {
         "@type": "WebSite",
-        "@id": "https://shamiit.com/#website",
+        "@id": f"{_base}/#website",
         "name": f"{org_name} — {legal_name}",
-        "url": "https://shamiit.com/",
-        "publisher": {"@id": "https://shamiit.com/#organization"},
+        "url": f"{_base}/",
+        "publisher": {"@id": f"{_base}/#organization"},
     }
 
     # Route matching: Legal Doc -> Blog Post -> Shop SKU / Product -> Store -> CMS Page
@@ -2687,7 +2715,7 @@ async def seo_crawler_render(path: str = Query("/")):
         }
 
     graph: List[Dict[str, Any]] = [org_node, website_node]
-    canon = f"https://shamiit.com{clean}"
+    canon = f"{_base}{clean}" if _base else clean
     title = f"{org_name} | Software Engineering, AI & Digital Products"
     desc = company_desc
     h1 = "We engineer what's next."
@@ -2697,10 +2725,10 @@ async def seo_crawler_render(path: str = Query("/")):
 
     status_code = 200
     robots_directive = "index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1"
-    og_image_url = seo_company.get("logo_url") or "https://shamiit.com/icons/Icon-512.png"
+    og_image_url = seo_company.get("logo_url") or f"{_base}/icons/Icon-512.png"
 
     if matched_legal:
-        canon = f"https://shamiit.com/{matched_legal['doc_key']}/"
+        canon = (f"{_base}/{matched_legal['doc_key']}/" if _base else f"/{matched_legal['doc_key']}/")
         title = matched_legal.get("seo_title") or f"{matched_legal['title']} — {org_name}"
         desc = matched_legal.get("seo_description") or matched_legal.get("subtitle") or company_desc
         h1 = matched_legal["title"]
@@ -2721,14 +2749,14 @@ async def seo_crawler_render(path: str = Query("/")):
             "url": canon,
             "name": h1,
             "description": desc,
-            "about": {"@id": "https://shamiit.com/#organization"},
-            "publisher": {"@id": "https://shamiit.com/#organization"},
+            "about": {"@id": f"{_base}/#organization"},
+            "publisher": {"@id": f"{_base}/#organization"},
         })
-        graph.append(_breadcrumb([("Home", "https://shamiit.com/"), (h1, canon)]))
+        graph.append(_breadcrumb([("Home", f"{_base}/"), (h1, canon)]))
 
     elif matched_blog:
         og_type = "article"
-        canon = matched_blog.get("canonical_url") or f"https://shamiit.com/blog/{matched_blog['slug']}/"
+        canon = matched_blog.get("canonical_url") or (f"{_base}/blog/{matched_blog['slug']}/" if _base else f"/blog/{matched_blog['slug']}/")
         title = matched_blog.get("seo_title") or f"{matched_blog['title']} — {org_name} Insights"
         desc = matched_blog.get("seo_description") or matched_blog.get("excerpt") or company_desc
         h1 = matched_blog["title"]
@@ -2737,7 +2765,7 @@ async def seo_crawler_render(path: str = Query("/")):
         body_html = _md_to_semantic_html(clean_blog_md)
         if matched_blog.get("cover_image_url"):
             cov = str(matched_blog["cover_image_url"])
-            og_image_url = cov if cov.startswith("http") else f"https://shamiit.com{cov if cov.startswith('/') else '/' + cov}"
+            og_image_url = cov if cov.startswith("http") else (f"{_base}{cov if cov.startswith('/') else '/' + cov}" if _base else (cov if cov.startswith('/') else '/' + cov))
 
         approved_comments = await exec_sql(
             """
@@ -2792,12 +2820,12 @@ async def seo_crawler_render(path: str = Query("/")):
             "author": {
                 "@type": "Person" if matched_blog.get("author_name") and "SHAMIIT" not in str(matched_blog.get("author_name")) else "Organization",
                 "name": matched_blog.get("author_name") or legal_name,
-                "url": "https://shamiit.com/about/",
+                "url": f"{_base}/about/",
             },
-            "publisher": {"@id": "https://shamiit.com/#organization"},
+            "publisher": {"@id": f"{_base}/#organization"},
             "mainEntityOfPage": {"@type": "WebPage", "@id": canon},
         })
-        graph.append(_breadcrumb([("Home", "https://shamiit.com/"), ("Blog", "https://shamiit.com/blog/"), (h1, canon)]))
+        graph.append(_breadcrumb([("Home", f"{_base}/"), ("Blog", f"{_base}/blog/"), (h1, canon)]))
 
     elif matched_sku or matched_product:
         p_name = (matched_sku.get("title") if matched_sku else None) or (matched_product.get("name") if matched_product else org_name)
@@ -2806,9 +2834,9 @@ async def seo_crawler_render(path: str = Query("/")):
         p_feats = (matched_sku.get("features") if matched_sku else None) or (matched_product.get("features") if matched_product else []) or []
         p_ext = (matched_product.get("external_url") if matched_product else None) or ""
         if matched_sku:
-            canon = f"https://shamiit.com/product/{matched_sku['slug']}/"
+            canon = (f"{_base}/product/{matched_sku['slug']}/" if _base else f"/product/{matched_sku['slug']}/")
         elif matched_product and (matched_product.get("href") or "").startswith("/"):
-            canon = f"https://shamiit.com{_norm_seo_path(matched_product['href'])}"
+            canon = (f"{_base}{_norm_seo_path(matched_product['href'])}" if _base else _norm_seo_path(matched_product['href']))
         title = f"{p_name} ({p_cat}) — {org_name}"
         desc = (matched_sku.get("short_desc") if matched_sku else None) or (matched_product.get("short_desc") if matched_product else company_desc)
         h1 = p_name
@@ -2838,7 +2866,7 @@ async def seo_crawler_render(path: str = Query("/")):
             "applicationCategory": p_cat,
             "operatingSystem": "Web, Android, Windows",
             "description": desc,
-            "publisher": {"@id": "https://shamiit.com/#organization"},
+            "publisher": {"@id": f"{_base}/#organization"},
             "url": canon,
         }
         if p_ext:
@@ -2850,13 +2878,13 @@ async def seo_crawler_render(path: str = Query("/")):
                 "price": str(int(float(first_sku["sale_price_inr"]))),
                 "priceCurrency": currency_code,
                 "availability": "https://schema.org/InStock",
-                "url": f"https://shamiit.com/product/{first_sku['slug']}/",
+                "url": (f"{_base}/product/{first_sku['slug']}/" if _base else f"/product/{first_sku['slug']}/"),
             }
         graph.append(app_ld)
-        graph.append(_breadcrumb([("Home", "https://shamiit.com/"), ("Products", "https://shamiit.com/products/"), (p_name, canon)]))
+        graph.append(_breadcrumb([("Home", f"{_base}/"), ("Products", f"{_base}/products/"), (p_name, canon)]))
 
     elif clean in ("/shop/", "/store/"):
-        canon = "https://shamiit.com/shop/"
+        canon = f"{_base}/shop/"
         title = store_cfg.get("seo_title") or f"Software License Store — {org_name}"
         desc = store_cfg.get("seo_description") or "Purchase official software licenses for EduSHAMIIT ERP, Apna School, Apni Coaching, and Meri Gym directly from SHAMIIT."
         h1 = store_cfg.get("headline") or "SHAMIIT Software License Store"
@@ -2868,8 +2896,8 @@ async def seo_crawler_render(path: str = Query("/")):
             for s in shop_items
         )
         main_sections_html = f'<section>{shop_cards}</section>'
-        graph.append({"@type": "CollectionPage", "name": h1, "description": desc, "url": canon, "publisher": {"@id": "https://shamiit.com/#organization"}})
-        graph.append(_breadcrumb([("Home", "https://shamiit.com/"), ("Software Store", canon)]))
+        graph.append({"@type": "CollectionPage", "name": h1, "description": desc, "url": canon, "publisher": {"@id": f"{_base}/#organization"}})
+        graph.append(_breadcrumb([("Home", f"{_base}/"), ("Software Store", canon)]))
 
     else:
         matched_page = next(
@@ -2887,7 +2915,7 @@ async def seo_crawler_render(path: str = Query("/")):
         if not matched_page:
             status_code = 404
             robots_directive = "noindex, nofollow"
-            canon = "https://shamiit.com/"
+            canon = f"{_base}/"
             title = f"Page Not Found (404) — {org_name}"
             desc = f"The requested page could not be found on {org_name} ({legal_name})."
             h1 = "404 — Page Not Found"
@@ -2904,7 +2932,7 @@ async def seo_crawler_render(path: str = Query("/")):
             )
         else:
             pk = matched_page.get("page_key") or "home"
-            canon = f"https://shamiit.com{_norm_seo_path(matched_page.get('canonical_path') or clean)}"
+            canon = (f"{_base}{_norm_seo_path(matched_page.get('canonical_path') or clean)}" if _base else _norm_seo_path(matched_page.get('canonical_path') or clean))
             title = matched_page.get("seo_title") or title
             desc = matched_page.get("seo_description") or desc
             h1 = f"{matched_page.get('hero_title', '')} {matched_page.get('hero_highlight', '')}".strip() or h1
@@ -2927,7 +2955,7 @@ async def seo_crawler_render(path: str = Query("/")):
             if pk in ("solutions", "service"):
                 main_sections_html = f'<section><h2>Engineering Services Catalogue ({len(services)} Capabilities)</h2><ul>{svc_html}</ul></section><section><h2>Industries We Engineer For</h2><ul>{ind_html}</ul></section>'
                 for sv in services[:12]:
-                    graph.append({"@type": "Service", "name": sv["name"], "serviceType": sv["category_title"], "description": sv["short_desc"], "provider": {"@id": "https://shamiit.com/#organization"}})
+                    graph.append({"@type": "Service", "name": sv["name"], "serviceType": sv["category_title"], "description": sv["short_desc"], "provider": {"@id": f"{_base}/#organization"}})
             elif pk == "products":
                 main_sections_html = f'<section><h2>SHAMIIT Products Ecosystem</h2><ul>{prod_html}</ul></section><section><h2>Software License Store</h2><ul>{shop_html}</ul></section>'
             elif pk == "industries":
@@ -2936,7 +2964,7 @@ async def seo_crawler_render(path: str = Query("/")):
                 main_sections_html = f'<section><h2>Verified Engineering Portfolio</h2><ul>{port_html}</ul></section>'
             elif pk in ("about", "testimonial"):
                 main_sections_html = f'<section><h2>About {e(legal_name)}</h2><p>{e(company_desc)} Registered MCA LLPIN: {e(llpin)} · {e(company_addr)}.</p></section><section><h2>Client &amp; Partner Testimonials</h2>{test_html}</section><section><h2>Governance Policies</h2><ul>{legal_html}</ul></section>'
-                graph.append({"@type": "AboutPage", "name": h1, "description": desc, "url": canon, "mainEntity": {"@id": "https://shamiit.com/#organization"}})
+                graph.append({"@type": "AboutPage", "name": h1, "description": desc, "url": canon, "mainEntity": {"@id": f"{_base}/#organization"}})
             elif pk == "careers":
                 main_sections_html = f'<section><h2>Open Engineering &amp; Product Roles</h2>{"<ul>" + jobs_html + "</ul>" if jobs_html else "<p>No active public openings right now. Submit general engineering profiles via /careers/.</p>"}</section>'
                 for j in open_jobs:
@@ -2946,7 +2974,7 @@ async def seo_crawler_render(path: str = Query("/")):
                         "description": j.get("description") or j["job_title"],
                         "employmentType": j.get("employment_type") or "FULL_TIME",
                         "datePosted": j["job_posting_date"].isoformat() if j.get("job_posting_date") else "2026-12-20",
-                        "hiringOrganization": {"@id": "https://shamiit.com/#organization"},
+                        "hiringOrganization": {"@id": f"{_base}/#organization"},
                         "jobLocation": {"@type": "Place", "address": {"@type": "PostalAddress", "addressLocality": j.get("location") or "Greater Noida", "addressCountry": "IN"}},
                     })
             elif pk in ("contact", "book-a-meeting", "start-a-project"):
@@ -2959,10 +2987,10 @@ async def seo_crawler_render(path: str = Query("/")):
                     f'</ul></section>'
                     f'<section><h2>Services &amp; Products We Discuss</h2><ul>{svc_html}</ul></section>'
                 )
-                graph.append({"@type": "ContactPage", "name": h1, "description": desc, "url": canon, "mainEntity": {"@id": "https://shamiit.com/#organization"}})
+                graph.append({"@type": "ContactPage", "name": h1, "description": desc, "url": canon, "mainEntity": {"@id": f"{_base}/#organization"}})
             elif pk == "blog":
                 main_sections_html = f'<section><h2>Research &amp; Engineering Articles</h2><ul>{blog_html}</ul></section>'
-                graph.append({"@type": "Blog", "name": h1, "description": desc, "url": canon, "publisher": {"@id": "https://shamiit.com/#organization"}})
+                graph.append({"@type": "Blog", "name": h1, "description": desc, "url": canon, "publisher": {"@id": f"{_base}/#organization"}})
             elif pk == "faq":
                 main_sections_html = f'<section><h2>Frequently Asked Questions</h2>{faq_html}</section>'
                 graph.append({
@@ -2985,7 +3013,7 @@ async def seo_crawler_render(path: str = Query("/")):
                 )
 
             if clean != "/":
-                graph.append(_breadcrumb([("Home", "https://shamiit.com/"), (matched_page.get("nav_label") or h1, canon)]))
+                graph.append(_breadcrumb([("Home", f"{_base}/"), (matched_page.get("nav_label") or h1, canon)]))
 
     ld_json = json.dumps({"@context": "https://schema.org", "@graph": graph}, ensure_ascii=False)
     verif_tags = ""
@@ -2999,8 +3027,8 @@ async def seo_crawler_render(path: str = Query("/")):
 <title>{e(title)}</title><meta name="description" content="{e(desc)}"/>
 <meta name="robots" content="{robots_directive}"/>
 {verif_tags}<link rel="canonical" href="{e(canon)}"/>
-<link rel="alternate" type="application/rss+xml" title="SHAMIIT Engineering &amp; Insights RSS" href="https://shamiit.com/rss.xml"/>
-<link rel="sitemap" type="application/xml" title="SHAMIIT Sitemap" href="https://shamiit.com/sitemap.xml"/>
+<link rel="alternate" type="application/rss+xml" title="SHAMIIT Engineering &amp; Insights RSS" href="{e((_base + '/rss.xml') if _base else '/rss.xml')}"/>
+<link rel="sitemap" type="application/xml" title="SHAMIIT Sitemap" href="{e((_base + '/sitemap.xml') if _base else '/sitemap.xml')}"/>
 <meta property="og:type" content="{og_type}"/><meta property="og:site_name" content="{e(org_name)}"/>
 <meta property="og:title" content="{e(title)}"/><meta property="og:description" content="{e(desc)}"/><meta property="og:url" content="{e(canon)}"/><meta property="og:image" content="{e(og_image_url)}"/>
 <meta name="twitter:card" content="summary_large_image"/><meta name="twitter:title" content="{e(title)}"/><meta name="twitter:description" content="{e(desc)}"/><meta name="twitter:image" content="{e(og_image_url)}"/>

@@ -286,7 +286,7 @@ class _AssignAssessmentDialogState extends State<AssignAssessmentDialog> {
                         controller: _testLinkController,
                         decoration: const InputDecoration(
                           labelText: 'Online Portal / Test URL (Optional)',
-                          hintText: 'https://assessments.shamiit.com/test-id',
+                          hintText: 'https://your-domain.com/assessments/test-id',
                           border: OutlineInputBorder(),
                           prefixIcon: Icon(Icons.link_rounded),
                         ),

@@ -19,6 +19,7 @@ from decimal import Decimal
 from typing import Any, Dict, List, Optional, Union
 
 import psycopg2
+from app.middleware.auth import get_public_base_url
 from fastapi import (
     APIRouter,
     BackgroundTasks,
@@ -2468,13 +2469,15 @@ async def get_settings(request: Request):
         (institute_id,),
     )
     if not rows:
+        from app.middleware.auth import get_public_base_url
+        _base = get_public_base_url(request)
         return {
             "institute_id": institute_id,
             "sync_interval_seconds": 30,
             "retry_interval_seconds": 60,
             "duplicate_detection_window_minutes": 5,
             "auto_start_on_boot": True,
-            "server_url": "https://shamiit.com/api/v1/payment-bridge",
+            "server_url": f"{_base}/api/v1/payment-bridge" if _base else "/api/v1/payment-bridge",
         }
     return serialize_rows(rows)[0]
 
@@ -2525,7 +2528,7 @@ async def update_settings(req: SettingsUpdateRequest, request: Request):
                 req.retry_interval_seconds or 60,
                 req.duplicate_detection_window_minutes or 5,
                 req.auto_start_on_boot if req.auto_start_on_boot is not None else True,
-                req.server_url or "https://shamiit.com/api/v1/payment-bridge",
+                req.server_url or (f"{get_public_base_url(request)}/api/v1/payment-bridge" if get_public_base_url(request) else "/api/v1/payment-bridge"),
             ),
             fetch=False,
         )

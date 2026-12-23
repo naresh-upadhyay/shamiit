@@ -514,12 +514,12 @@ async def register_institute_and_invite(
         except Exception:
             pass
 
-    portal_host = (body.custom_domain or "").strip() or "partners.shamiit.com"
-    if "://" in portal_host:
-        portal_host = portal_host.split("://", 1)[1].split("/", 1)[0]
-    portal_login_url = f"https://{portal_host}/login"
-    portal_reset_url = f"https://{portal_host}/forgot-password"
-    activate_url = f"https://shamiit.com/activate-partner?token={raw_token}"
+    from app.middleware.auth import get_public_base_url
+    portal_base = get_public_base_url(request, custom_domain=(body.custom_domain or "").strip())
+    master_base = get_public_base_url(request)
+    portal_login_url = f"{portal_base}/login" if portal_base else "/login"
+    portal_reset_url = f"{portal_base}/forgot-password" if portal_base else "/forgot-password"
+    activate_url = f"{master_base}/activate-partner?token={raw_token}" if master_base else f"/activate-partner?token={raw_token}"
 
     # Dispatch activation / onboarding email cleanly (never block if SMTP disabled locally)
     email_sent = False
@@ -774,7 +774,9 @@ async def issue_or_resend_institute_admin_invite(
     except Exception:
         pass
 
-    activate_url = f"https://shamiit.com/activate-partner?token={raw_token}"
+    from app.middleware.auth import get_public_base_url
+    master_base = get_public_base_url(request)
+    activate_url = f"{master_base}/activate-partner?token={raw_token}" if master_base else f"/activate-partner?token={raw_token}"
     email_sent = False
     try:
         email_svc = get_email_service()

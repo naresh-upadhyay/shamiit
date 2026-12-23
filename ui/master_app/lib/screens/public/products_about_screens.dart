@@ -3,6 +3,7 @@ import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shamiit_core/config/app_config.dart';
 import 'package:shamiit_core/services/master_api_service.dart';
 import 'package:shamiit_core/widgets/master_ui_kit.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -712,9 +713,7 @@ class _FocusedProductDetail extends ConsumerWidget {
           children: [
             ...related.whereType<Map>().map((l) {
               var href = '${l['href'] ?? '/contact'}';
-              if (href.startsWith('https://shamiit.com')) {
-                href = href.replaceFirst('https://shamiit.com', '');
-              }
+              href = AppConfig.toRelativeIfSameOrigin(href);
               if (href.length > 1 && href.endsWith('/')) {
                 href = href.substring(0, href.length - 1);
               }

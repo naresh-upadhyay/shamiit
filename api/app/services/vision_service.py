@@ -1,6 +1,7 @@
 import os
 import json
 import httpx
+from app.middleware.auth import get_public_base_url
 from typing import Optional
 from app.agents.router import (
     get_gemini_key,
@@ -67,7 +68,7 @@ async def analyze_image(image_b64: str, question: str = "Describe this image", u
                     headers = {
                         "Authorization": f"Bearer {openrouter_key}",
                         "Content-Type": "application/json",
-                        "HTTP-Referer": "https://shamiit.com",
+                        "HTTP-Referer": get_public_base_url() or "",
                         "X-Title": "SHAMIIT Vision"
                     }
                     payload = {

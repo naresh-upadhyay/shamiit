@@ -25,6 +25,7 @@ from typing import Any, Dict, List, Optional
 
 import httpx
 import psycopg2
+from app.middleware.auth import get_public_base_url
 from fastapi import (
     APIRouter,
     BackgroundTasks,
@@ -1239,7 +1240,7 @@ async def update_device_configuration(payload: GatewayConfigurationUpdateRequest
             payload.message_expiration_seconds if payload.message_expiration_seconds is not None else current.get("message_expiration_seconds", 86400),
             payload.retention_days if payload.retention_days is not None else current.get("retention_days", 90),
             payload.emergency_disabled if payload.emergency_disabled is not None else current.get("emergency_disabled", False),
-            payload.server_url or current.get("server_url", "https://shamiit.com/api/v1"),
+            payload.server_url or current.get("server_url") or (f"{get_public_base_url(request)}/api/v1" if get_public_base_url(request) else "/api/v1"),
         ),
         fetch=False,
     )
