@@ -9,6 +9,7 @@ import '../../../services/device_management_api_service.dart';
 import '../../common/campus_pagination_bar.dart';
 
 import 'package:shamiit_core/widgets/resizable_data_table.dart';
+import 'package:shamiit_core/widgets/resizable_table.dart';
 // ============================================================================
 // DATA MODELS FOR IMPORT / EXPORT OPERATIONS
 // ============================================================================
@@ -1792,7 +1793,7 @@ class _DeviceImportExportSubviewState extends State<DeviceImportExportSubview> {
               scrollDirection: Axis.horizontal,
               child: SizedBox(
                 width: 440,
-                child: Table(
+                child: ResizableTable(
                   columnWidths: const {
                     0: FixedColumnWidth(24),
                     1: FlexColumnWidth(3.2),
@@ -3437,7 +3438,7 @@ class _DeviceImportExportSubviewState extends State<DeviceImportExportSubview> {
                   ],
                 ),
                 const SizedBox(height: 12),
-                Table(
+                ResizableTable(
                   columnWidths: const {
                     0: FlexColumnWidth(1),
                     1: FixedColumnWidth(40),
