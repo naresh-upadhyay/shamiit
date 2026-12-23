@@ -121,14 +121,12 @@ class _DeferredScreenState extends State<DeferredScreen> {
         }
         return const Scaffold(
           backgroundColor: Color(0xFF080D22),
-          body: Center(
-            child: SizedBox(
-              width: 28,
-              height: 28,
-              child: CircularProgressIndicator(
-                strokeWidth: 2.5,
-                color: Color(0xFF853BFF),
-              ),
+          body: Align(
+            alignment: Alignment.topCenter,
+            child: LinearProgressIndicator(
+              minHeight: 2.5,
+              color: Color(0xFF19D5F2),
+              backgroundColor: Color(0x33853BFF),
             ),
           ),
         );

@@ -207,28 +207,28 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
       return null;
     },
     routes: [
-      GoRoute(path: '/', builder: (_, __) => const CompanyHomeScreen()),
+      GoRoute(path: '/', pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: const CompanyHomeScreen())),
       GoRoute(
         path: '/solutions',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_sol_1'),
           chunkId: 'd_pub_sol',
           loader: d_pub_sol.loadLibrary,
           builder: (_) => d_pub_sol.SolutionsScreen(mode: 'solutions'),
-        ),
+        )),
       ),
       GoRoute(
         path: '/service',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_sol_2'),
           chunkId: 'd_pub_sol',
           loader: d_pub_sol.loadLibrary,
           builder: (_) => d_pub_sol.SolutionsScreen(mode: 'service'),
-        ),
+        )),
       ),
       GoRoute(
         path: '/software-development',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_sol_3'),
           chunkId: 'd_pub_sol',
           loader: d_pub_sol.loadLibrary,
@@ -237,11 +237,11 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
             pageTitleOverride: 'Software',
             mode: 'software',
           ),
-        ),
+        )),
       ),
       GoRoute(
         path: '/game-development',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_sol_4'),
           chunkId: 'd_pub_sol',
           loader: d_pub_sol.loadLibrary,
@@ -250,253 +250,253 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
             pageTitleOverride: 'Game & Interactive',
             mode: 'gaming',
           ),
-        ),
+        )),
       ),
       GoRoute(
         path: '/products',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_prod_5'),
           chunkId: 'd_pub_prod',
           loader: d_pub_prod.loadLibrary,
           builder: (_) => d_pub_prod.ProductsScreen(),
-        ),
+        )),
       ),
       GoRoute(
         path: '/product/:slug',
-        builder: (_, state) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_prod_6'),
           chunkId: 'd_pub_prod',
           loader: d_pub_prod.loadLibrary,
           builder: (_) =>
               d_pub_prod.ProductsScreen(productSlug: state.pathParameters['slug']),
-        ),
+        )),
       ),
       GoRoute(
         path: '/apna-school',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_prod_7'),
           chunkId: 'd_pub_prod',
           loader: d_pub_prod.loadLibrary,
           builder: (_) => d_pub_prod.ProductsScreen(productSlug: 'apna-school'),
-        ),
+        )),
       ),
       GoRoute(
         path: '/meri-gym',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_prod_8'),
           chunkId: 'd_pub_prod',
           loader: d_pub_prod.loadLibrary,
           builder: (_) => d_pub_prod.ProductsScreen(productSlug: 'meri-gym'),
-        ),
+        )),
       ),
       GoRoute(
         path: '/apni-coaching',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_prod_9'),
           chunkId: 'd_pub_prod',
           loader: d_pub_prod.loadLibrary,
           builder: (_) => d_pub_prod.ProductsScreen(productSlug: 'apni-coaching'),
-        ),
+        )),
       ),
       GoRoute(
         path: '/school-erp',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_prod_10'),
           chunkId: 'd_pub_prod',
           loader: d_pub_prod.loadLibrary,
           builder: (_) => d_pub_prod.ProductsScreen(productSlug: 'school-erp'),
-        ),
+        )),
       ),
       GoRoute(
         path: '/kisan-mitra',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_prod_11'),
           chunkId: 'd_pub_prod',
           loader: d_pub_prod.loadLibrary,
           builder: (_) => d_pub_prod.ProductsScreen(productSlug: 'kisan-mitra'),
-        ),
+        )),
       ),
       GoRoute(
         path: '/offcampuscareer',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_prod_12'),
           chunkId: 'd_pub_prod',
           loader: d_pub_prod.loadLibrary,
           builder: (_) =>
               d_pub_prod.ProductsScreen(productSlug: 'offcampuscareer'),
-        ),
+        )),
       ),
       GoRoute(
         path: '/parth-ai',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_prod_13'),
           chunkId: 'd_pub_prod',
           loader: d_pub_prod.loadLibrary,
           builder: (_) => d_pub_prod.ProductsScreen(productSlug: 'parth-ai'),
-        ),
+        )),
       ),
       GoRoute(
         path: '/desktop-games',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_prod_14'),
           chunkId: 'd_pub_prod',
           loader: d_pub_prod.loadLibrary,
           builder: (_) => d_pub_prod.ProductsScreen(productSlug: 'desktop-games'),
-        ),
+        )),
       ),
       GoRoute(
         path: '/apni-coaching-product-key',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_prod_15'),
           chunkId: 'd_pub_prod',
           loader: d_pub_prod.loadLibrary,
           builder: (_) =>
               d_pub_prod.ProductsScreen(productSlug: 'apni-coaching-product-key'),
-        ),
+        )),
       ),
       GoRoute(
         path: '/apni-coaching-product-key-2',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_prod_16'),
           chunkId: 'd_pub_prod',
           loader: d_pub_prod.loadLibrary,
           builder: (_) =>
               d_pub_prod.ProductsScreen(productSlug: 'apni-coaching-product-key'),
-        ),
+        )),
       ),
       GoRoute(
         path: '/meri-gym-national-product-key',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_prod_17'),
           chunkId: 'd_pub_prod',
           loader: d_pub_prod.loadLibrary,
           builder: (_) => d_pub_prod.ProductsScreen(
               productSlug: 'meri-gym-india-lifetime-license-key'),
-        ),
+        )),
       ),
       GoRoute(
         path: '/meri-gym-global-activation-key',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_prod_18'),
           chunkId: 'd_pub_prod',
           loader: d_pub_prod.loadLibrary,
           builder: (_) => d_pub_prod.ProductsScreen(
               productSlug:
                   'meri-gym-global-lifetime-product-license-international-edition'),
-        ),
+        )),
       ),
       GoRoute(
         path: '/apna-school-lifetime-license-activation-key-official-product',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_prod_19'),
           chunkId: 'd_pub_prod',
           loader: d_pub_prod.loadLibrary,
           builder: (_) =>
               d_pub_prod.ProductsScreen(productSlug: 'apna-school-lifetime-license'),
-        ),
+        )),
       ),
       GoRoute(
         path: '/kisan-mitra-moat',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_prod_20'),
           chunkId: 'd_pub_prod',
           loader: d_pub_prod.loadLibrary,
           builder: (_) => d_pub_prod.BlogDetailScreen(slug: 'kisan-mitra-moat'),
-        ),
+        )),
       ),
       GoRoute(
         path: '/shop',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_shop_21'),
           chunkId: 'd_pub_shop',
           loader: d_pub_shop.loadLibrary,
           builder: (_) => d_pub_shop.ShopStoreScreen(),
-        ),
+        )),
       ),
       GoRoute(
         path: '/store',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_shop_22'),
           chunkId: 'd_pub_shop',
           loader: d_pub_shop.loadLibrary,
           builder: (_) => d_pub_shop.ShopStoreScreen(),
-        ),
+        )),
       ),
       GoRoute(
         path: '/cart',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_shop_23'),
           chunkId: 'd_pub_shop',
           loader: d_pub_shop.loadLibrary,
           builder: (_) => d_pub_shop.CartCheckoutScreen(),
-        ),
+        )),
       ),
       GoRoute(
         path: '/checkout',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_shop_24'),
           chunkId: 'd_pub_shop',
           loader: d_pub_shop.loadLibrary,
           builder: (_) => d_pub_shop.CartCheckoutScreen(),
-        ),
+        )),
       ),
       GoRoute(
         path: '/faq',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_prod_25'),
           chunkId: 'd_pub_prod',
           loader: d_pub_prod.loadLibrary,
           builder: (_) => d_pub_prod.FaqPageScreen(),
-        ),
+        )),
       ),
       GoRoute(
         path: '/industries',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_sol_26'),
           chunkId: 'd_pub_sol',
           loader: d_pub_sol.loadLibrary,
           builder: (_) => d_pub_sol.IndustriesScreen(),
-        ),
+        )),
       ),
       GoRoute(
         path: '/portfolio',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_sol_27'),
           chunkId: 'd_pub_sol',
           loader: d_pub_sol.loadLibrary,
           builder: (_) => d_pub_sol.PortfolioScreen(),
-        ),
+        )),
       ),
       GoRoute(
         path: '/about',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_prod_28'),
           chunkId: 'd_pub_prod',
           loader: d_pub_prod.loadLibrary,
           builder: (_) => d_pub_prod.AboutScreen(),
-        ),
+        )),
       ),
       GoRoute(
         path: '/testimonial',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_prod_29'),
           chunkId: 'd_pub_prod',
           loader: d_pub_prod.loadLibrary,
           builder: (_) => d_pub_prod.AboutScreen(highlightDifferentiators: true),
-        ),
+        )),
       ),
       GoRoute(
         path: '/contact',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_cnt_30'),
           chunkId: 'd_pub_cnt',
           loader: d_pub_cnt.loadLibrary,
           builder: (_) => d_pub_cnt.ContactScreen(),
-        ),
+        )),
       ),
       GoRoute(
         path: '/book-a-meeting',
-        builder: (_, state) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_cnt_31'),
           chunkId: 'd_pub_cnt',
           loader: d_pub_cnt.loadLibrary,
@@ -506,231 +506,231 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
             initialCategory: state.uri.queryParameters['category'],
             initialNotes: state.uri.queryParameters['notes'] ?? state.uri.queryParameters['topic'],
           ),
-        ),
+        )),
       ),
       GoRoute(
         path: '/careers',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_car_32'),
           chunkId: 'd_pub_car',
           loader: d_pub_car.loadLibrary,
           builder: (_) => d_pub_car.CareersScreen(),
-        ),
+        )),
       ),
       GoRoute(
         path: '/start-a-project',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_car_33'),
           chunkId: 'd_pub_car',
           loader: d_pub_car.loadLibrary,
           builder: (_) => d_pub_car.StartProjectScreen(),
-        ),
+        )),
       ),
       GoRoute(
         path: '/blog',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_prod_34'),
           chunkId: 'd_pub_prod',
           loader: d_pub_prod.loadLibrary,
           builder: (_) => d_pub_prod.BlogListScreen(),
-        ),
+        )),
       ),
       GoRoute(
         path: '/blog/:slug',
-        builder: (_, state) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_prod_35'),
           chunkId: 'd_pub_prod',
           loader: d_pub_prod.loadLibrary,
           builder: (_) =>
               d_pub_prod.BlogDetailScreen(slug: state.pathParameters['slug'] ?? ''),
-        ),
+        )),
       ),
       GoRoute(
         path: '/generative-ai-adoption-in-indian-smes-where-it-pays-back-and-where-it-does-not',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_prod_36'),
           chunkId: 'd_pub_prod',
           loader: d_pub_prod.loadLibrary,
           builder: (_) => d_pub_prod.BlogDetailScreen(
               slug: 'generative-ai-adoption-in-indian-smes-where-it-pays-back-and-where-it-does-not'),
-        ),
+        )),
       ),
       GoRoute(
         path: '/beyond-graphics-how-ai-is-changing-game-design-testing-and-player-retention',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_prod_37'),
           chunkId: 'd_pub_prod',
           loader: d_pub_prod.loadLibrary,
           builder: (_) => d_pub_prod.BlogDetailScreen(
               slug: 'beyond-graphics-how-ai-is-changing-game-design-testing-and-player-retention'),
-        ),
+        )),
       ),
       GoRoute(
         path: '/low-code-no-code-in-2026-faster-apps-without-losing-control',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_prod_38'),
           chunkId: 'd_pub_prod',
           loader: d_pub_prod.loadLibrary,
           builder: (_) => d_pub_prod.BlogDetailScreen(
               slug: 'low-code-no-code-in-2026-faster-apps-without-losing-control'),
-        ),
+        )),
       ),
       GoRoute(
         path: '/ai-native-development-why-ai-as-an-add-on-is-already-obsolete',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_prod_39'),
           chunkId: 'd_pub_prod',
           loader: d_pub_prod.loadLibrary,
           builder: (_) => d_pub_prod.BlogDetailScreen(
               slug: 'ai-native-development-why-ai-as-an-add-on-is-already-obsolete'),
-        ),
+        )),
       ),
       GoRoute(
         path: '/agentic-ai-how-autonomous-ai-agents-are-rewriting-the-software-development-lifecycle',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_prod_40'),
           chunkId: 'd_pub_prod',
           loader: d_pub_prod.loadLibrary,
           builder: (_) => d_pub_prod.BlogDetailScreen(
               slug: 'agentic-ai-how-autonomous-ai-agents-are-rewriting-the-software-development-lifecycle'),
-        ),
+        )),
       ),
       GoRoute(
         path: '/top-15-benefits-of-school-erp-software-in-2026',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_prod_41'),
           chunkId: 'd_pub_prod',
           loader: d_pub_prod.loadLibrary,
           builder: (_) => d_pub_prod.BlogDetailScreen(
               slug: 'top-15-benefits-of-school-erp-software-in-2026'),
-        ),
+        )),
       ),
       GoRoute(
         path: '/shamiit-at-lead-with-cloud-advancing-digital-transformation-together',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_prod_42'),
           chunkId: 'd_pub_prod',
           loader: d_pub_prod.loadLibrary,
           builder: (_) => d_pub_prod.BlogDetailScreen(
               slug: 'shamiit-at-lead-with-cloud-advancing-digital-transformation-together'),
-        ),
+        )),
       ),
       GoRoute(
         path: '/why-schools-need-erp-in-2026',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_prod_43'),
           chunkId: 'd_pub_prod',
           loader: d_pub_prod.loadLibrary,
           builder: (_) =>
               d_pub_prod.BlogDetailScreen(slug: 'why-schools-need-erp-in-2026'),
-        ),
+        )),
       ),
       GoRoute(
         path: '/the-ultimate-smart-erp-solution-for-schools-colleges-institutes-edushamiit',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_prod_44'),
           chunkId: 'd_pub_prod',
           loader: d_pub_prod.loadLibrary,
           builder: (_) => d_pub_prod.BlogDetailScreen(
               slug: 'the-ultimate-smart-erp-solution-for-schools-colleges-institutes-edushamiit'),
-        ),
+        )),
       ),
       GoRoute(
         path: '/10-leadership-qualities-that-define-vinay-prem-upadhyay-the-execution-driven-ceo-of-shamiit',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_prod_45'),
           chunkId: 'd_pub_prod',
           loader: d_pub_prod.loadLibrary,
           builder: (_) => d_pub_prod.BlogDetailScreen(
               slug: '10-leadership-qualities-that-define-vinay-prem-upadhyay-the-execution-driven-ceo-of-shamiit'),
-        ),
+        )),
       ),
       GoRoute(
         path: '/shamiit-leadership-team-founders-of-shami-innovation-and-technologies-llp',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_prod_46'),
           chunkId: 'd_pub_prod',
           loader: d_pub_prod.loadLibrary,
           builder: (_) => d_pub_prod.BlogDetailScreen(
               slug: 'shamiit-leadership-team-founders-of-shami-innovation-and-technologies-llp'),
-        ),
+        )),
       ),
       GoRoute(
         path: '/shamiit-story-how-shami-innovation-and-technologies-llp-built-a-self-funded-business-ecosystem-from-scratch',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_prod_47'),
           chunkId: 'd_pub_prod',
           loader: d_pub_prod.loadLibrary,
           builder: (_) => d_pub_prod.BlogDetailScreen(
               slug: 'shamiit-story-how-shami-innovation-and-technologies-llp-built-a-self-funded-business-ecosystem-from-scratch'),
-        ),
+        )),
       ),
       GoRoute(
         path: '/privacy-policy',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_prod_48'),
           chunkId: 'd_pub_prod',
           loader: d_pub_prod.loadLibrary,
           builder: (_) => d_pub_prod.PublicInfoPageScreen(pageKey: 'privacy-policy'),
-        ),
+        )),
       ),
       GoRoute(
         path: '/app-privacy-policy',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_prod_49'),
           chunkId: 'd_pub_prod',
           loader: d_pub_prod.loadLibrary,
           builder: (_) => d_pub_prod.PublicInfoPageScreen(pageKey: 'app-privacy-policy'),
-        ),
+        )),
       ),
       GoRoute(
         path: '/terms-of-service',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_prod_50'),
           chunkId: 'd_pub_prod',
           loader: d_pub_prod.loadLibrary,
           builder: (_) => d_pub_prod.PublicInfoPageScreen(pageKey: 'terms-of-service'),
-        ),
+        )),
       ),
       GoRoute(
         path: '/refund-policy',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_prod_51'),
           chunkId: 'd_pub_prod',
           loader: d_pub_prod.loadLibrary,
           builder: (_) => d_pub_prod.PublicInfoPageScreen(pageKey: 'refund-policy'),
-        ),
+        )),
       ),
       GoRoute(
         path: '/disclaimer',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_pub_prod_52'),
           chunkId: 'd_pub_prod',
           loader: d_pub_prod.loadLibrary,
           builder: (_) => d_pub_prod.PublicInfoPageScreen(pageKey: 'disclaimer'),
-        ),
+        )),
       ),
       GoRoute(
         path: '/login',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_login_53'),
           chunkId: 'd_login',
           loader: d_login.loadLibrary,
           builder: (_) => d_login.CompanyLoginScreen(),
-        ),
+        )),
       ),
       GoRoute(
         path: '/platform/login',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_plat_login_54'),
           chunkId: 'd_plat_login',
           loader: d_plat_login.loadLibrary,
           builder: (_) => d_plat_login.PlatformLoginScreen(),
-        ),
+        )),
       ),
       GoRoute(
         path: '/meet/:meetingRef',
-        builder: (context, state) {
+        pageBuilder: (context, state) => NoTransitionPage(key: state.pageKey, child: (() {
           final meetingRef = state.pathParameters['meetingRef'] ?? '';
           final token = state.uri.queryParameters['token'];
           final start = state.uri.queryParameters['start'] == '1';
@@ -744,11 +744,11 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
               startIfHost: start,
             ),
           );
-        },
+        })()),
       ),
       GoRoute(
         path: '/forgot-password',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_core_56'),
           chunkId: 'd_core',
           loader: d_core.loadLibrary,
@@ -760,11 +760,11 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
             loginRoute: '/login',
             resetPasswordRoute: '/reset-password',
           ),
-        ),
+        )),
       ),
       GoRoute(
         path: '/otp-verification',
-        builder: (_, state) {
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: (() {
           final args = state.extra as Map<String, dynamic>?;
           final email = args?['email'] as String? ?? '';
           final isLogin = args?['isLogin'] as bool? ?? false;
@@ -808,11 +808,11 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
               ),
             ),
           );
-        },
+        })()),
       ),
       GoRoute(
         path: '/reset-password',
-        builder: (_, state) {
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: (() {
           final args = state.extra as Map<String, dynamic>?;
           final email = args?['email'] as String? ?? '';
           final otp = args?['otp'] as String?;
@@ -832,11 +832,11 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
               enforceStrongPassword: true,
             ),
           );
-        },
+        })()),
       ),
       GoRoute(
         path: '/password-reset-success',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_core_59'),
           chunkId: 'd_core',
           loader: d_core.loadLibrary,
@@ -844,11 +844,11 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
             isAdmin: true,
             loginRoute: '/login',
           ),
-        ),
+        )),
       ),
       GoRoute(
         path: '/platform/forgot-password',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_core_60'),
           chunkId: 'd_core',
           loader: d_core.loadLibrary,
@@ -860,11 +860,11 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
             loginRoute: '/platform/login',
             resetPasswordRoute: '/platform/reset-password',
           ),
-        ),
+        )),
       ),
       GoRoute(
         path: '/platform/otp-verification',
-        builder: (_, state) {
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: (() {
           final args = state.extra as Map<String, dynamic>?;
           final email = args?['email'] as String? ?? '';
           final isLogin = args?['isLogin'] as bool? ?? false;
@@ -902,11 +902,11 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
               ),
             ),
           );
-        },
+        })()),
       ),
       GoRoute(
         path: '/platform/reset-password',
-        builder: (_, state) {
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: (() {
           final args = state.extra as Map<String, dynamic>?;
           final email = args?['email'] as String? ?? '';
           final otp = args?['otp'] as String?;
@@ -926,11 +926,11 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
               enforceStrongPassword: true,
             ),
           );
-        },
+        })()),
       ),
       GoRoute(
         path: '/platform/password-reset-success',
-        builder: (_, __) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_core_63'),
           chunkId: 'd_core',
           loader: d_core.loadLibrary,
@@ -938,18 +938,18 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
             isAdmin: true,
             loginRoute: '/platform/login',
           ),
-        ),
+        )),
       ),
       GoRoute(
         path: '/activate-partner',
-        builder: (_, state) => DeferredScreen(
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
           key: const ValueKey('def_d_activate_64'),
           chunkId: 'd_activate',
           loader: d_activate.loadLibrary,
           builder: (_) => d_activate.PartnerActivationScreen(
             initialToken: state.uri.queryParameters['token'],
           ),
-        ),
+        )),
       ),
       ShellRoute(
         navigatorKey: platformShellKey,
