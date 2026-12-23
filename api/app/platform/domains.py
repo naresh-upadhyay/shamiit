@@ -164,9 +164,13 @@ async def bind_institute_domain(
     except Exception:
         pass
 
-    # Immediately probe DNS/TLS non-blockingly so already-configured DNS goes green right away
+    # Immediately probe DNS/TLS and auto-issue SSL so already-configured DNS goes live right away
     try:
-        probe = await verify_domain_dns_and_tls(domain_row, hosting_info)
+        probe = await verify_domain_dns_and_tls(
+            domain_row,
+            hosting_info,
+            auto_ssl=bool(domain_row.get("enforce_https", True)),
+        )
         domain_row.update(probe)
     except Exception:
         pass
@@ -199,7 +203,8 @@ async def update_institute_domain(
     if not match:
         raise HTTPException(status_code=404, detail="Custom domain not found")
 
-    target_domain = normalize_hostname(body.domain) if body.domain else match["domain"]
+    old_domain = normalize_hostname(match.get("domain"))
+    target_domain = normalize_hostname(body.domain) if body.domain else old_domain
     if is_reserved_platform_host(target_domain):
         raise HTTPException(status_code=400, detail=f"Host '{target_domain}' is reserved.")
 
@@ -229,6 +234,12 @@ async def update_institute_domain(
     domain_row = dict(res.get("data") or {})
 
     try:
+        if old_domain and target_domain and old_domain != target_domain:
+            await exec_sql(
+                "DELETE FROM public.central_organization_domains WHERE LOWER(domain) = LOWER(%s);",
+                (old_domain,),
+                fetch=False,
+            )
         from app.services.central_identity_service import ensure_central_domain
         eff_pt = body.portal_type or match.get("portal_type") or "admin"
         await ensure_central_domain(
@@ -244,7 +255,11 @@ async def update_institute_domain(
         pass
 
     try:
-        probe = await verify_domain_dns_and_tls(domain_row, hosting_info, auto_ssl=True)
+        probe = await verify_domain_dns_and_tls(
+            domain_row,
+            hosting_info,
+            auto_ssl=bool(domain_row.get("enforce_https", True)),
+        )
         domain_row.update(probe)
     except Exception:
         pass
