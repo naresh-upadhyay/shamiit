@@ -1412,7 +1412,7 @@ void main() {
     useB.value = true;
     await tester.pump();
     expect(tester.takeException(), isNull);
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
 
     gateB.complete();
     await tester.pumpAndSettle();
