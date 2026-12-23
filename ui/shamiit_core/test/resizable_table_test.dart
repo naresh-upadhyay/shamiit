@@ -251,4 +251,88 @@ void main() {
       });
     }
   });
+
+  group('Regression: 9-column General Ledger FlexColumnWidth NEVER collapses to 0px', () {
+    for (final size in const [
+      Size(390, 844),  // Mobile
+      Size(768, 1024), // Tablet
+      Size(1440, 900), // Desktop
+    ]) {
+      testWidgets('all 9 columns keep non-zero readable widths inside horizontal ScrollView at ${size.width.toInt()}x${size.height.toInt()}', (tester) async {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+
+        await tester.pumpWidget(MaterialApp(
+          home: Scaffold(
+            body: LayoutBuilder(
+              builder: (context, tc) => SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    minWidth: math.max(960, tc.maxWidth),
+                  ),
+                  child: ResizableTable(
+                    storageKey: 'ledger_9col_regression_${size.width.toInt()}',
+                    columnWidths: const {
+                      0: FixedColumnWidth(120),
+                      1: FixedColumnWidth(120),
+                      2: FixedColumnWidth(84),
+                      3: FlexColumnWidth(1.2),
+                      4: FlexColumnWidth(1.4),
+                      5: FlexColumnWidth(1.6),
+                      6: FixedColumnWidth(116),
+                      7: FixedColumnWidth(100),
+                      8: FixedColumnWidth(96),
+                    },
+                    children: const [
+                      TableRow(children: [
+                        Padding(padding: EdgeInsets.all(10), child: Text('Ref No')),
+                        Padding(padding: EdgeInsets.all(10), child: Text('Date')),
+                        Padding(padding: EdgeInsets.all(10), child: Text('Type')),
+                        Padding(padding: EdgeInsets.all(10), child: Text('Source Module')),
+                        Padding(padding: EdgeInsets.all(10), child: Text('Party / Payee')),
+                        Padding(padding: EdgeInsets.all(10), child: Text('Description')),
+                        Padding(padding: EdgeInsets.all(10), child: Text('Amount')),
+                        Padding(padding: EdgeInsets.all(10), child: Text('Status')),
+                        Padding(padding: EdgeInsets.all(10), child: Text('Actions')),
+                      ]),
+                      TableRow(children: [
+                        Padding(padding: EdgeInsets.all(10), child: Text('VCH-B0A72D')),
+                        Padding(padding: EdgeInsets.all(10), child: Text('2026-12-21T00:00:00+00:00')),
+                        Padding(padding: EdgeInsets.all(10), child: Text('OUT')),
+                        Padding(padding: EdgeInsets.all(10), child: Text('Manual Vouchers • Vendor & Services')),
+                        Padding(padding: EdgeInsets.all(10), child: Text('Corporate')),
+                        Padding(padding: EdgeInsets.all(10), child: Text('DFBHDF')),
+                        Padding(padding: EdgeInsets.all(10), child: Text('-₹545')),
+                        Padding(padding: EdgeInsets.all(10), child: Text('Posted')),
+                        Padding(padding: EdgeInsets.all(10), child: Text('View')),
+                      ]),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+
+        // Verify ALL 3 FlexColumnWidth headers have real >= 110px widths (never 0px!)
+        final h2 = tester.getRect(find.byKey(const ValueKey('resizable_tbl_handle_2')));
+        final h3 = tester.getRect(find.byKey(const ValueKey('resizable_tbl_handle_3')));
+        final h4 = tester.getRect(find.byKey(const ValueKey('resizable_tbl_handle_4')));
+        final h5 = tester.getRect(find.byKey(const ValueKey('resizable_tbl_handle_5')));
+        expect(h3.left - h2.left, greaterThan(110.0), reason: 'Source Module must not collapse');
+        expect(h4.left - h3.left, greaterThan(110.0), reason: 'Party / Payee must not collapse');
+        expect(h5.left - h4.left, greaterThan(110.0), reason: 'Description must not collapse');
+
+        // Verify Amount does NOT overlap Description text
+        final descRect = tester.getRect(find.text('DFBHDF'));
+        final amtRect = tester.getRect(find.text('-₹545'));
+        expect(descRect.right <= amtRect.left + 1.0, isTrue,
+            reason: 'Description must never paint over Amount');
+      });
+    }
+  });
 }
