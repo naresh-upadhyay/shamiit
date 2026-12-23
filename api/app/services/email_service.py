@@ -150,6 +150,14 @@ class EmailService:
         self.retry_attempts = getattr(settings, 'EMAIL_RETRY_ATTEMPTS', 3)
         self.retry_delay = getattr(settings, 'EMAIL_RETRY_DELAY', 2)
 
+    def _get_central_login_url(self, path: str = "/login") -> str:
+        try:
+            from app.middleware.auth import get_central_login_url
+            return get_central_login_url(path)
+        except Exception:
+            normalized = path if path.startswith("/") else f"/{path}"
+            return f"https://shamiit.com{normalized}"
+
     def _get_portal_base_url(self) -> str:
         try:
             from app.middleware.auth import get_public_base_url
@@ -606,7 +614,7 @@ class EmailService:
                     </p>
                     
                     <div style="text-align: center;">
-                        <a href="{self._get_portal_base_url() or '/'}" class="button">Log In to SHAMIIT</a>
+                        <a href="{self._get_central_login_url('/login')}" class="button">Log In to SHAMIIT</a>
                     </div>
                     
                     <div class="warning">
@@ -961,7 +969,7 @@ class EmailService:
               <table width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:36px;">
                 <tr>
                   <td align="center">
-                    <a href="{(self._get_portal_base_url() + '/platform/institutes') if self._get_portal_base_url() else '/platform/institutes'}"
+                    <a href="{self._get_central_login_url('/platform/institutes')}"
                        style="display:inline-block;background:linear-gradient(135deg,#4f46e5,#312e81);color:#ffffff;text-decoration:none;padding:14px 40px;border-radius:8px;font-size:15px;font-weight:700;letter-spacing:0.5px;box-shadow:0 4px 14px rgba(79,70,229,0.35);">
                       Renew Subscription Now
                     </a>

@@ -69,6 +69,7 @@ class Settings(BaseSettings):
     OTP_LENGTH: int = int(os.getenv("OTP_LENGTH", "6") or 6)
     OTP_RATE_LIMIT_PER_HOUR: int = int(os.getenv("OTP_RATE_LIMIT_PER_HOUR", "5") or 5)
     PARTNER_PORTAL_HOSTS: str = os.getenv("PARTNER_PORTAL_HOSTS", "shamiit.com,www.shamiit.com,master.shamiit.com,localhost,127.0.0.1")
+    CENTRAL_LOGIN_URL: str = os.getenv("CENTRAL_LOGIN_URL", "https://shamiit.com")
     RAZORPAY_KEY_ID: str = os.getenv("RAZORPAY_KEY_ID", "")
     RAZORPAY_SECRET: str = os.getenv("RAZORPAY_SECRET", "")
     RAZORPAY_WEBHOOK_SECRET: str = os.getenv("RAZORPAY_WEBHOOK_SECRET", "")

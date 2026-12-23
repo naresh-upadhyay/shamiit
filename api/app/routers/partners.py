@@ -427,12 +427,10 @@ async def create_partner(
             fetch=False,
         )
         try:
-            from app.middleware.auth import get_public_base_url
+            from app.middleware.auth import get_central_login_url
             from app.services.email_service import get_email_service
-            master_base = get_public_base_url(request)
-            portal_base = get_public_base_url(request, custom_domain=domain_clean)
-            activate_url = f"{master_base}/activate-partner?token={invite_token}" if master_base else f"/activate-partner?token={invite_token}"
-            portal_url = f"{portal_base}/login" if portal_base else "/login"
+            activate_url = get_central_login_url(f"/activate-partner?token={invite_token}")
+            portal_url = get_central_login_url("/login")
             email_sent = bool(
                 await asyncio.to_thread(
                     get_email_service().send_email,

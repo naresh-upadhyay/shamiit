@@ -37,8 +37,8 @@ def _b64u_int(val: int) -> str:
 
 
 def _issuer_url(request: Optional[Request] = None) -> str:
-    from app.middleware.auth import get_public_base_url
-    return get_public_base_url(request) or (os.environ.get("SITE_URL") or "").rstrip("/")
+    from app.middleware.auth import get_central_login_base_url
+    return get_central_login_base_url()
 
 
 def _ensure_signing_key_sync() -> Dict[str, Any]:

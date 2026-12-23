@@ -696,10 +696,9 @@ async def resend_partner_invite(body: PartnerResendInviteRequest):
 
     email_sent = False
     try:
-        from app.middleware.auth import get_public_base_url
+        from app.middleware.auth import get_central_login_url
         from app.services.email_service import get_email_service
-        master_base = get_public_base_url(request)
-        activate_url = f"{master_base}/activate-partner?token={raw_token}" if master_base else f"/activate-partner?token={raw_token}"
+        activate_url = get_central_login_url(f"/activate-partner?token={raw_token}")
         email_sent = bool(
             await asyncio.to_thread(
                 get_email_service().send_email,
@@ -942,7 +941,8 @@ async def accept_partner_invite(body: PartnerAcceptInviteRequest):
     except Exception:
         pass
 
-    portal_url = f"https://{dom_to_bind}/login" if dom_to_bind else "/login"
+    from app.middleware.auth import get_central_login_url
+    portal_url = get_central_login_url("/login")
     return {
         "success": True,
         "message": "Partner account activated successfully",
