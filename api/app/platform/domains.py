@@ -16,6 +16,10 @@ from app.core.platform_security import (
     record_platform_audit,
     require_platform_permission,
 )
+from app.services.cloudflare_saas_service import (
+    delete_custom_hostname,
+    ensure_custom_hostname,
+)
 from app.services.db_pool import call_sp, exec_sql
 from app.services.domain_service import (
     build_dns_instructions,
@@ -164,7 +168,7 @@ async def bind_institute_domain(
     except Exception:
         pass
 
-    # Immediately probe DNS/TLS and auto-issue SSL so already-configured DNS goes live right away
+    # Immediately probe DNS/TLS, register on Cloudflare for SaaS, and auto-issue SSL
     try:
         probe = await verify_domain_dns_and_tls(
             domain_row,
@@ -172,6 +176,12 @@ async def bind_institute_domain(
             auto_ssl=bool(domain_row.get("enforce_https", True)),
         )
         domain_row.update(probe)
+    except Exception:
+        pass
+    try:
+        cf_saas_info = await ensure_custom_hostname(clean_dom)
+        if cf_saas_info.get("configured"):
+            domain_row["cloudflare_saas"] = cf_saas_info
     except Exception:
         pass
 
@@ -254,6 +264,12 @@ async def update_institute_domain(
     except Exception:
         pass
 
+    if old_domain and target_domain and old_domain != target_domain:
+        try:
+            await delete_custom_hostname(old_domain)
+        except Exception:
+            pass
+
     try:
         probe = await verify_domain_dns_and_tls(
             domain_row,
@@ -261,6 +277,12 @@ async def update_institute_domain(
             auto_ssl=bool(domain_row.get("enforce_https", True)),
         )
         domain_row.update(probe)
+    except Exception:
+        pass
+    try:
+        cf_saas_info = await ensure_custom_hostname(target_domain)
+        if cf_saas_info.get("configured"):
+            domain_row["cloudflare_saas"] = cf_saas_info
     except Exception:
         pass
 
@@ -390,6 +412,10 @@ async def remove_institute_domain(
             await exec_sql("DELETE FROM public.central_organization_domains WHERE LOWER(domain) = LOWER(%s);", (dom_name,), fetch=False)
         except Exception:
             pass
+        try:
+            await delete_custom_hostname(dom_name)
+        except Exception:
+            pass
     await record_platform_audit(
         actor,
         "INSTITUTE_DOMAIN_DELETED",
@@ -457,6 +483,11 @@ async def bulk_action_domains(
                     (did, d_name, d_name, d_name, d_name),
                     fetch=False,
                 )
+                if d_name:
+                    try:
+                        await delete_custom_hostname(d_name)
+                    except Exception:
+                        pass
                 if i_id:
                     rem = await exec_sql(
                         "SELECT domain FROM public.institute_domains WHERE institute_id = %s::uuid AND is_active = TRUE ORDER BY is_primary DESC, created_at ASC LIMIT 1;",
