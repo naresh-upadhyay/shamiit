@@ -228,7 +228,13 @@ def test_seo_crawler_render_handles_dict_address_and_legal_route(monkeypatch):
     monkeypatch.setattr(website_cms, "exec_one", fake_exec_one)
     monkeypatch.setattr(website_cms, "exec_sql", fake_exec_sql)
 
-    resp = asyncio.run(website_cms.seo_crawler_render("/app-privacy-policy/"))
+    from types import SimpleNamespace
+
+    fake_req = SimpleNamespace(
+        headers={"host": "shamiit.com", "x-forwarded-proto": "https"},
+        url=SimpleNamespace(scheme="https", netloc="shamiit.com"),
+    )
+    resp = asyncio.run(website_cms.seo_crawler_render(fake_req, "/app-privacy-policy/"))
     body = resp.body.decode("utf-8")
     assert resp.status_code == 200
     assert "<h1>Mobile Application Privacy Policy</h1>" in body
@@ -238,7 +244,7 @@ def test_seo_crawler_render_handles_dict_address_and_legal_route(monkeypatch):
     assert 'property="og:image"' in body
     assert 'name="twitter:image"' in body
 
-    resp_404 = asyncio.run(website_cms.seo_crawler_render("/nonexistent-soft404-slug"))
+    resp_404 = asyncio.run(website_cms.seo_crawler_render(fake_req, "/nonexistent-soft404-slug"))
     body_404 = resp_404.body.decode("utf-8")
     assert resp_404.status_code == 404
     assert "noindex, nofollow" in body_404
