@@ -6,6 +6,7 @@ import 'package:shamiit_core/widgets/platform_widgets.dart';
 import 'package:shamiit_core/services/api_service.dart';
 import 'onboarding_document_viewer_dialog.dart';
 
+import 'package:shamiit_core/widgets/resizable_data_table.dart';
 class OnboardingDocumentsDialog extends StatefulWidget {
   final VoidCallback onDataChanged;
   final String initialStatus;
@@ -468,7 +469,7 @@ class _OnboardingDocumentsDialogState extends State<OnboardingDocumentsDialog> {
                             scrollDirection: Axis.horizontal,
                             child: ConstrainedBox(
                               constraints: const BoxConstraints(minWidth: 750),
-                              child: DataTable(
+                              child: ResizableDataTable(
                                 columnSpacing: 16,
                                 horizontalMargin: 8,
                                 headingRowHeight: 40,

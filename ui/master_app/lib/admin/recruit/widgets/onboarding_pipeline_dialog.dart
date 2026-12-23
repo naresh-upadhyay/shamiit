@@ -9,6 +9,7 @@ import 'package:shamiit_core/utils/date_formatter.dart';
 import 'package:master_shamiit_com/admin/services/hr_lookup_helper.dart';
 import 'onboarding_detail_drawer.dart';
 
+import 'package:shamiit_core/widgets/resizable_data_table.dart';
 class OnboardingPipelineDialog extends StatefulWidget {
   final String initialStage;
   final String? initialDepartment;
@@ -607,7 +608,7 @@ class _OnboardingPipelineDialogState extends State<OnboardingPipelineDialog> {
                             scrollDirection: Axis.horizontal,
                             child: ConstrainedBox(
                               constraints: const BoxConstraints(minWidth: 850),
-                              child: DataTable(
+                              child: ResizableDataTable(
                               columnSpacing: 20,
                               horizontalMargin: 12,
                               headingRowHeight: 42,

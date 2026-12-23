@@ -2060,7 +2060,7 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
                     child: ConstrainedBox(
                       constraints:
                           BoxConstraints(minWidth: constraints.maxWidth),
-                      child: DataTable(
+                      child: ResizableDataTable(
                         showCheckboxColumn: false,
                         horizontalMargin: 12,
                         columnSpacing: 12,

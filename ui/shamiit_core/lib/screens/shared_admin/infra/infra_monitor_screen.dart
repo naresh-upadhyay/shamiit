@@ -1898,7 +1898,7 @@ class _AdminInfraMonitorScreenState extends State<AdminInfraMonitorScreen>
                       scrollDirection: Axis.horizontal,
                       child: ConstrainedBox(
                         constraints: BoxConstraints(minWidth: c.maxWidth),
-                        child: DataTable(
+                        child: ResizableDataTable(
                           sortColumnIndex: _cSortColIdx,
                           sortAscending: _cSortDir == 'ASC',
                           columns: [
@@ -2192,7 +2192,7 @@ class _AdminInfraMonitorScreenState extends State<AdminInfraMonitorScreen>
                     scrollDirection: Axis.horizontal,
                     child: ConstrainedBox(
                       constraints: BoxConstraints(minWidth: c.maxWidth),
-                      child: DataTable(
+                      child: ResizableDataTable(
                         sortColumnIndex: _epSortColIdx,
                         sortAscending: _epSortDir == 'ASC',
                         columns: [
@@ -2340,7 +2340,7 @@ class _AdminInfraMonitorScreenState extends State<AdminInfraMonitorScreen>
                     scrollDirection: Axis.horizontal,
                     child: ConstrainedBox(
                       constraints: BoxConstraints(minWidth: c.maxWidth),
-                      child: DataTable(
+                      child: ResizableDataTable(
                         sortColumnIndex: _instSortColIdx,
                         sortAscending: _instSortDir == 'ASC',
                         columns: [

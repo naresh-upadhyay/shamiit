@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../providers/leaderboard_xp_provider.dart';
 import '../widgets/xp_theme_and_header.dart';
 
+import 'package:shamiit_core/widgets/resizable_data_table.dart';
 class AppraisalsIncrementTab extends ConsumerStatefulWidget {
   final bool canManage;
   final VoidCallback onChanged;
@@ -569,7 +570,7 @@ class _AppraisalsIncrementTabState
                   )
                 : SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
-                    child: DataTable(
+                    child: ResizableDataTable(
                       headingRowColor: WidgetStatePropertyAll(c.paleSurface),
                       columns: const [
                         DataColumn(label: Text('Employee')),

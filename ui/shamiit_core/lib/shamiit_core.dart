@@ -216,6 +216,7 @@ export 'utils/file_download_helper.dart';
 
 // Shared Platform & Grid Design System
 export 'widgets/common_grid.dart';
+export 'widgets/resizable_data_table.dart';
 export 'widgets/platform_widgets.dart';
 
 // Shared Multi-Portal Auth / Onboarding & Operations Screens

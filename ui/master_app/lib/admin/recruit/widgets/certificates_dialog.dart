@@ -8,6 +8,7 @@ import 'package:shamiit_core/theme/responsive_dialog_padding.dart';
 import 'package:shamiit_core/config/app_config.dart';
 import 'package:master_shamiit_com/admin/core/file_download_helper.dart';
 
+import 'package:shamiit_core/widgets/resizable_data_table.dart';
 class CertificatesDialog extends StatefulWidget {
   final VoidCallback? onCertificateChanged;
 
@@ -262,7 +263,7 @@ class _CertificatesDialogState extends State<CertificatesDialog> {
                               scrollDirection: Axis.horizontal,
                               child: SingleChildScrollView(
                                 scrollDirection: Axis.vertical,
-                                child: DataTable(
+                                child: ResizableDataTable(
                                   headingRowColor: WidgetStateProperty.all(
                                     isDark ? const Color(0xFF1E293B) : const Color(0xFFF8FAFC),
                                   ),
