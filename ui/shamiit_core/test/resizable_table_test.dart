@@ -161,4 +161,94 @@ void main() {
       expect(find.byTooltip('Reset column widths'), findsNothing);
     });
   });
+
+  group('Responsive overflow safety (mobile / tablet / desktop)', () {
+    for (final size in const [
+      Size(390, 844),  // Mobile
+      Size(768, 1024), // Tablet
+      Size(1440, 900), // Desktop
+    ]) {
+      testWidgets('ResizableTable has zero overflow at ${size.width.toInt()}x${size.height.toInt()}', (tester) async {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+
+        await tester.pumpWidget(MaterialApp(
+          home: Scaffold(
+            body: ResizableTable(
+              storageKey: 'responsive_tbl_${size.width.toInt()}',
+              columnWidths: const {
+                0: FixedColumnWidth(120),
+                1: FixedColumnWidth(120),
+                2: FixedColumnWidth(180),
+                3: FixedColumnWidth(160),
+                4: FixedColumnWidth(120),
+                5: FixedColumnWidth(96),
+              },
+              children: [
+                const TableRow(children: [
+                  Padding(padding: EdgeInsets.all(10), child: Text('Ref No')),
+                  Padding(padding: EdgeInsets.all(10), child: Text('Date')),
+                  Padding(padding: EdgeInsets.all(10), child: Text('Source Module')),
+                  Padding(padding: EdgeInsets.all(10), child: Text('Description')),
+                  Padding(padding: EdgeInsets.all(10), child: Text('Status')),
+                  Padding(padding: EdgeInsets.all(10), child: Text('Actions')),
+                ]),
+                TableRow(children: [
+                  const Padding(padding: EdgeInsets.all(10), child: Text('VCH-B0A72D')),
+                  const Padding(padding: EdgeInsets.all(10), child: Text('2026-12-21')),
+                  const Padding(padding: EdgeInsets.all(10), child: Text('Manual Vouchers')),
+                  const Padding(padding: EdgeInsets.all(10), child: Text('Vendor Invoice Description')),
+                  const Padding(padding: EdgeInsets.all(10), child: Text('Posted')),
+                  Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          style: IconButton.styleFrom(
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            minimumSize: const Size(30, 30),
+                            maximumSize: const Size(30, 30),
+                            padding: EdgeInsets.zero,
+                          ),
+                          icon: const Icon(Icons.visibility_outlined, size: 16),
+                          onPressed: () {},
+                        ),
+                        IconButton(
+                          style: IconButton.styleFrom(
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            minimumSize: const Size(30, 30),
+                            maximumSize: const Size(30, 30),
+                            padding: EdgeInsets.zero,
+                          ),
+                          icon: const Icon(Icons.delete_outline, size: 16),
+                          onPressed: () {},
+                        ),
+                      ],
+                    ),
+                  ),
+                ]),
+              ],
+            ),
+          ),
+        ));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+
+        // Drag a column border and verify zero overflow + non-overlapping Reset bar
+        final handle = find.byKey(const ValueKey('resizable_tbl_handle_0'));
+        await tester.drag(handle, const Offset(80, 0));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+
+        final resetBtn = find.byTooltip('Reset column widths');
+        expect(resetBtn, findsOneWidget);
+        final resetRect = tester.getRect(resetBtn);
+        final actionsRect = tester.getRect(find.text('Actions'));
+        expect(resetRect.bottom <= actionsRect.top + 1.0, isTrue,
+            reason: 'Reset widths button must sit above the header, never over Actions');
+      });
+    }
+  });
 }
