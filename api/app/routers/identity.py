@@ -517,11 +517,17 @@ async def central_login(body: CentralLoginRequest, request: Request):
         requested_role=body.role,
     )
 
-    if ident.get("mfa_enabled") and ident.get("mfa_secret"):
+    from app.services.mfa_sync_service import (
+        resolve_effective_mfa_state,
+        verify_effective_mfa_code,
+    )
+    mfa_state = await resolve_effective_mfa_state(email)
+    if (ident.get("mfa_enabled") and ident.get("mfa_secret")) or mfa_state.get("enabled"):
         if not body.totp_code:
             mfa_token = create_central_access_token(
                 {
                     "sub": ident["id"],
+                    "email": email,
                     "mfa_pending": True,
                     "org_id": chosen["org_id"],
                     "app_code": body.app_code,
@@ -534,12 +540,14 @@ async def central_login(body: CentralLoginRequest, request: Request):
                 "success": True,
                 "mfa_required": True,
                 "mfa_token": mfa_token,
-                "data": {"mfa_required": True, "mfa_token": mfa_token},
+                "data": {"mfa_required": True, "mfa_token": mfa_token, "email": email},
             }
-        backups = list(ident.get("mfa_backup_codes") or [])
-        code = body.totp_code.strip()
-        if not verify_totp(ident["mfa_secret"], code):
-            if code in backups:
+        if not await verify_effective_mfa_code(email, body.totp_code):
+            backups = list(ident.get("mfa_backup_codes") or [])
+            code = body.totp_code.strip()
+            if ident.get("mfa_secret") and verify_totp(ident["mfa_secret"], code):
+                pass
+            elif code in backups:
                 backups.remove(code)
                 await exec_sql(
                     "UPDATE public.central_identities SET mfa_backup_codes = %s::jsonb WHERE id = %s::uuid;",
@@ -575,21 +583,28 @@ async def central_mfa_verify(body: CentralMfaVerifyRequest, request: Request):
         """,
         (claims["sub"],),
     )
-    if not ident or not ident.get("mfa_secret"):
-        raise HTTPException(status_code=401, detail="MFA not configured")
+    if not ident:
+        raise HTTPException(status_code=401, detail="Identity not found")
 
     code = body.code.strip()
-    backups = list(ident.get("mfa_backup_codes") or [])
-    if not verify_totp(ident["mfa_secret"], code):
-        if code in backups:
+    from app.services.mfa_sync_service import verify_effective_mfa_code
+    verified = bool(await verify_effective_mfa_code(ident["email"], code))
+    if not verified:
+        if not ident.get("mfa_secret"):
+            raise HTTPException(status_code=401, detail="MFA not configured")
+        backups = list(ident.get("mfa_backup_codes") or [])
+        if verify_totp(ident["mfa_secret"], code):
+            verified = True
+        elif code in backups:
             backups.remove(code)
             await exec_sql(
                 "UPDATE public.central_identities SET mfa_backup_codes = %s::jsonb WHERE id = %s::uuid;",
                 (json.dumps(backups), ident["id"]),
                 fetch=False,
             )
-        else:
-            raise HTTPException(status_code=401, detail="Invalid authenticator or backup code")
+            verified = True
+    if not verified:
+        raise HTTPException(status_code=401, detail="Invalid authenticator or backup code")
 
     memberships = await list_identity_memberships(ident["id"])
     chosen, domain_org = await _pick_membership_and_validate_domain(
@@ -732,12 +747,102 @@ async def central_verify_otp(body: CentralVerifyOtpRequest, request: Request):
         app_code=body.app_code,
         requested_role=body.role,
     )
+    from app.services.mfa_sync_service import resolve_effective_mfa_state
+    mfa_state = await resolve_effective_mfa_state(ident["email"])
+    if (ident.get("mfa_enabled") and ident.get("mfa_secret")) or mfa_state.get("enabled"):
+        mfa_token = create_central_access_token(
+            {
+                "sub": ident["id"],
+                "email": ident["email"],
+                "mfa_pending": True,
+                "org_id": chosen["org_id"],
+                "app_code": body.app_code,
+            },
+            expires_minutes=10,
+            algorithm="HS256",
+            request=request,
+        )
+        return {
+            "success": True,
+            "mfa_required": True,
+            "mfa_token": mfa_token,
+            "data": {"mfa_required": True, "mfa_token": mfa_token, "email": ident["email"]},
+        }
     return await _issue_central_session(
         ident=ident,
         chosen=chosen,
         memberships=memberships,
         domain_org=domain_org,
         app_code=body.app_code,
+        request=request,
+    )
+
+
+@router.post("/api/identity/oauth/google/exchange")
+async def central_google_oauth_exchange(request: Request, body: dict):
+    """Central SSO Google token exchange with same-email linking and mandatory 2FA."""
+    from app.services.mfa_sync_service import (
+        resolve_effective_mfa_state,
+        verify_google_oauth_token,
+    )
+    verified = await verify_google_oauth_token(
+        access_token=body.get("access_token"),
+        id_token=body.get("id_token"),
+    )
+    email = verified["email"]
+    ident = await exec_one(
+        """
+        SELECT id::text, auth_user_id::text, email, phone, full_name, avatar_url,
+               mfa_enabled, mfa_secret, mfa_backup_codes, status
+        FROM public.central_identities
+        WHERE LOWER(email) = %s AND deleted_at IS NULL
+        LIMIT 1;
+        """,
+        (email,),
+    )
+    if not ident:
+        raise HTTPException(status_code=403, detail=f"No active identity registered for '{email}'.")
+    if str(ident.get("status") or "").lower() != "active":
+        raise HTTPException(status_code=403, detail="Account is suspended or inactive")
+
+    app_code = str(body.get("app_code") or "master").strip()
+    memberships = await list_identity_memberships(ident["id"])
+    chosen, domain_org = await _pick_membership_and_validate_domain(
+        ident=ident,
+        memberships=memberships,
+        request=request,
+        explicit_host=body.get("host"),
+        requested_org_id=body.get("org_id"),
+        app_code=app_code,
+        requested_role=body.get("role"),
+    )
+    mfa_state = await resolve_effective_mfa_state(email)
+    if (ident.get("mfa_enabled") and ident.get("mfa_secret")) or mfa_state.get("enabled"):
+        mfa_token = create_central_access_token(
+            {
+                "sub": ident["id"],
+                "email": email,
+                "mfa_pending": True,
+                "org_id": chosen["org_id"],
+                "app_code": app_code,
+                "auth_provider": "google",
+            },
+            expires_minutes=10,
+            algorithm="HS256",
+            request=request,
+        )
+        return {
+            "success": True,
+            "mfa_required": True,
+            "mfa_token": mfa_token,
+            "data": {"mfa_required": True, "mfa_token": mfa_token, "email": email},
+        }
+    return await _issue_central_session(
+        ident=ident,
+        chosen=chosen,
+        memberships=memberships,
+        domain_org=domain_org,
+        app_code=app_code,
         request=request,
     )
 

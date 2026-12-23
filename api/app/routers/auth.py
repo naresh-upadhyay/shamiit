@@ -95,6 +95,11 @@ class MasterVerifyLoginOtpRequest(BaseModel):
     role: Optional[str] = None
 
 
+class GoogleOAuthExchangeRequest(BaseModel):
+    access_token: Optional[str] = None
+    id_token: Optional[str] = None
+
+
 def _client_ip(request: Request) -> str:
     from app.middleware.ddos_shield import get_true_client_ip
     return get_true_client_ip(request)
@@ -269,17 +274,26 @@ async def login(body: LoginRequest, request: Request):
         if not supabase_session and os.environ.get("TESTING") != "1":
             raise HTTPException(status_code=502, detail="Supabase Auth (GoTrue) verification failed")
 
-    if row.get("mfa_enabled") and row.get("mfa_secret"):
+    from app.services.mfa_sync_service import (
+        resolve_effective_mfa_state,
+        verify_effective_mfa_code,
+    )
+    mfa_state = await resolve_effective_mfa_state(email)
+    if mfa_state.get("enabled"):
         if not body.totp_code:
             mfa_token = create_access_token(
-                {"sub": row["id"], "mfa_pending": True}, expires_minutes=10
+                {"sub": row["id"], "email": email, "mfa_pending": True},
+                expires_minutes=10,
             )
             return {
                 "success": True,
-                "data": {"mfa_required": True, "mfa_token": mfa_token},
+                "mfa_required": True,
+                "mfa_token": mfa_token,
+                "data": {"mfa_required": True, "mfa_token": mfa_token, "email": email},
             }
-        if not verify_totp(row["mfa_secret"], body.totp_code):
-            raise HTTPException(status_code=401, detail="Invalid TOTP verification code")
+        mfa_kind = await verify_effective_mfa_code(email, body.totp_code)
+        if not mfa_kind:
+            raise HTTPException(status_code=401, detail="Invalid 6-digit authenticator or backup code")
 
     await exec_sql(
         "INSERT INTO public.master_login_history (user_id, email, success, ip_address, user_agent) VALUES (%s::uuid, %s, TRUE, %s, %s);",
@@ -310,22 +324,35 @@ async def mfa_verify(body: MfaVerifyRequest, request: Request):
         """,
         (claims["sub"],),
     )
-    if not row or not row.get("mfa_secret"):
-        raise HTTPException(status_code=401, detail="MFA not configured")
+    if not row:
+        raise HTTPException(status_code=401, detail="User not found")
 
+    from app.services.mfa_sync_service import verify_effective_mfa_code
     code = body.code.strip()
-    backups = list(row.get("mfa_backup_codes") or [])
-    if verify_totp(row["mfa_secret"], code):
-        return await _issue_session_response(row, request)
-    if code in backups:
-        backups.remove(code)
-        await exec_sql(
-            "UPDATE public.master_users SET mfa_backup_codes = %s::jsonb WHERE id = %s::uuid;",
-            (json.dumps(backups), row["id"]),
-            fetch=False,
-        )
-        return await _issue_session_response(row, request)
-    raise HTTPException(status_code=401, detail="Invalid authenticator or backup code")
+    mfa_kind = await verify_effective_mfa_code(row["email"], code)
+    if not mfa_kind:
+        # Backward compat fallback if caller only has local row secret
+        if row.get("mfa_secret") and verify_totp(str(row["mfa_secret"]), code):
+            mfa_kind = "totp"
+        else:
+            backups = list(row.get("mfa_backup_codes") or [])
+            if code.upper() in [str(b).strip().upper() for b in backups]:
+                norm = [str(b).strip().upper() for b in backups]
+                norm.remove(code.upper())
+                await exec_sql(
+                    "UPDATE public.master_users SET mfa_backup_codes = %s::jsonb WHERE id = %s::uuid;",
+                    (json.dumps(norm), row["id"]),
+                    fetch=False,
+                )
+                mfa_kind = "backup"
+    if not mfa_kind:
+        raise HTTPException(status_code=401, detail="Invalid authenticator or backup code")
+    await exec_sql(
+        "INSERT INTO public.master_login_history (user_id, email, success, ip_address, user_agent) VALUES (%s::uuid, %s, TRUE, %s, %s);",
+        (row["id"], row["email"], _client_ip(request), (request.headers.get("user-agent") or "")[:200]),
+        fetch=False,
+    )
+    return await _issue_session_response(row, request)
 
 
 @router.get("/me")
@@ -417,6 +444,13 @@ async def confirm_mfa(body: MfaConfirmRequest, user: dict = Depends(get_current_
         (server_secret, json.dumps(backups), user["id"]),
         fetch=False,
     )
+    from app.services.mfa_sync_service import sync_mfa_across_tables
+    await sync_mfa_across_tables(
+        user["email"],
+        enabled=True,
+        secret=str(server_secret),
+        backup_codes=backups,
+    )
     await record_audit_log(
         actor_id=user["id"],
         actor_email=user["email"],
@@ -456,6 +490,8 @@ async def disable_mfa(
         (user["id"],),
         fetch=False,
     )
+    from app.services.mfa_sync_service import sync_mfa_across_tables
+    await sync_mfa_across_tables(user["email"], enabled=False)
     return {"success": True}
 
 
@@ -511,15 +547,18 @@ async def verify_master_login_otp(body: MasterVerifyLoginOtpRequest, request: Re
         allow_verified=False,
         consume=True,
     )
-    if row.get("mfa_enabled") and row.get("mfa_secret"):
+    from app.services.mfa_sync_service import resolve_effective_mfa_state
+    mfa_state = await resolve_effective_mfa_state(row["email"])
+    if mfa_state.get("enabled"):
         mfa_token = create_access_token(
-            {"sub": row["id"], "mfa_pending": True}, expires_minutes=10
+            {"sub": row["id"], "email": row["email"], "mfa_pending": True},
+            expires_minutes=10,
         )
         return {
             "success": True,
             "mfa_required": True,
             "mfa_token": mfa_token,
-            "data": {"mfa_required": True, "mfa_token": mfa_token},
+            "data": {"mfa_required": True, "mfa_token": mfa_token, "email": row["email"]},
         }
     await exec_sql(
         "INSERT INTO public.master_login_history (user_id, email, success, ip_address, user_agent) VALUES (%s::uuid, %s, TRUE, %s, %s);",
@@ -586,6 +625,86 @@ async def list_oauth_providers():
             }
         },
     }
+
+
+@router.post("/oauth/google/exchange")
+async def google_oauth_exchange(body: GoogleOAuthExchangeRequest, request: Request):
+    """
+    Verify Google OAuth / GoTrue token server-side, match & link existing email/password
+    account in `master_users` by normalized email, and STRICTLY enforce 2FA if active.
+    """
+    from app.services.mfa_sync_service import (
+        resolve_effective_mfa_state,
+        verify_google_oauth_token,
+    )
+    verified = await verify_google_oauth_token(
+        access_token=body.access_token,
+        id_token=body.id_token,
+    )
+    email = verified["email"]
+    row = await exec_one(
+        """
+        SELECT u.id::text, u.employee_code, u.email, u.password_hash, u.full_name, u.phone,
+               u.avatar_url, u.department, u.designation, u.role_id::text, u.is_company_owner,
+               u.status, u.mfa_enabled, u.mfa_secret, u.mfa_backup_codes, u.auth_user_id::text,
+               u.bio, u.timezone, u.language, u.preferred_theme, u.preferred_primary_color,
+               COALESCE(u.preferred_zoom_scale, 1.00)::float8 AS preferred_zoom_scale,
+               COALESCE(u.preferred_hide_horizontal_scrollbar, FALSE) AS preferred_hide_horizontal_scrollbar,
+               r.name AS role_name, r.code AS role_code
+        FROM public.master_users u
+        LEFT JOIN public.master_roles r ON r.id = u.role_id
+        WHERE LOWER(u.email) = %s AND u.deleted_at IS NULL
+        LIMIT 1;
+        """,
+        (email,),
+    )
+    if not row:
+        raise HTTPException(
+            status_code=403,
+            detail=f"No active company account is registered for '{email}'. Contact your administrator.",
+        )
+    if row["status"] != "active":
+        raise HTTPException(status_code=403, detail="Account is suspended or inactive")
+
+    # Link auth_user_id seamlessly when signing in via Google with the same verified email
+    if verified.get("auth_user_id") and not row.get("auth_user_id"):
+        try:
+            await exec_sql(
+                "UPDATE public.master_users SET auth_user_id = %s::uuid, updated_at = NOW() WHERE id = %s::uuid;",
+                (verified["auth_user_id"], row["id"]),
+                fetch=False,
+            )
+            row["auth_user_id"] = verified["auth_user_id"]
+        except Exception:
+            pass
+
+    # STRICT 2FA ENFORCEMENT: Never bypass authenticator app for Google Sign-In
+    mfa_state = await resolve_effective_mfa_state(email)
+    if mfa_state.get("enabled"):
+        mfa_token = create_access_token(
+            {"sub": row["id"], "email": email, "mfa_pending": True, "auth_provider": "google"},
+            expires_minutes=10,
+        )
+        return {
+            "success": True,
+            "mfa_required": True,
+            "mfa_token": mfa_token,
+            "data": {"mfa_required": True, "mfa_token": mfa_token, "email": email},
+        }
+
+    await exec_sql(
+        "INSERT INTO public.master_login_history (user_id, email, success, ip_address, user_agent) VALUES (%s::uuid, %s, TRUE, %s, %s);",
+        (row["id"], email, _client_ip(request), (request.headers.get("user-agent") or "")[:200]),
+        fetch=False,
+    )
+    resp = await _issue_session_response(
+        row,
+        request,
+        supabase_session={"access_token": body.access_token} if body.access_token else None,
+    )
+    if isinstance(resp.get("data"), dict):
+        resp["data"]["auth_provider"] = "google"
+    return resp
 
 
 @router.get("/activate-partner/{token}")

@@ -28,6 +28,51 @@ class _CompanyLoginScreenState extends ConsumerState<CompanyLoginScreen> {
   String? _otpError;
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _consumeGoogleOAuthCallback());
+  }
+
+  Future<void> _consumeGoogleOAuthCallback() async {
+    final frag = Uri.base.fragment;
+    String? accessToken = Uri.base.queryParameters['access_token'];
+    if ((accessToken == null || accessToken.isEmpty) &&
+        frag.contains('access_token=')) {
+      final fragParams = Uri.splitQueryString(
+        frag.startsWith('?') ? frag.substring(1) : frag,
+      );
+      accessToken = fragParams['access_token'];
+    }
+    if (accessToken == null || accessToken.trim().isEmpty) return;
+
+    setState(() {
+      _checkingGoogle = true;
+      _otpError = null;
+    });
+    final ok = await ref
+        .read(masterAuthProvider.notifier)
+        .loginWithGoogleToken(accessToken);
+    if (!mounted) return;
+    setState(() => _checkingGoogle = false);
+
+    if (ok) {
+      final mState = ref.read(masterAuthProvider);
+      if (mState.token != null && mState.user != null) {
+        await ref
+            .read(platformAuthProvider.notifier)
+            .syncFromMasterLogin(mState.token!, mState.user!);
+      }
+      await ref.read(authProvider.notifier).initialize();
+      if (mounted) context.go('/platform/dashboard');
+    } else if (ref.read(masterAuthProvider).mfaRequired) {
+      showMasterToast(
+        context,
+        'Google account verified. Enter your 6-digit authenticator code to continue.',
+      );
+    }
+  }
+
+  @override
   void dispose() {
     _emailCtrl.dispose();
     _passCtrl.dispose();
@@ -119,7 +164,8 @@ class _CompanyLoginScreenState extends ConsumerState<CompanyLoginScreen> {
             '${MasterConfig.baseUrl}$authPath&redirect_to=${Uri.encodeComponent(Uri.base.origin)}/login';
         await launchUrl(
           Uri.parse(targetUrl),
-          mode: LaunchMode.externalApplication,
+          mode: LaunchMode.platformDefault,
+          webOnlyWindowName: '_self',
         );
       } else {
         setState(() {

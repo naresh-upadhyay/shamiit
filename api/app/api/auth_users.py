@@ -229,6 +229,10 @@ async def _verify_tenant_mfa_code(sb, user_id: str, profile_data: Dict[str, Any]
     code = (raw_code or "").strip()
     if not code:
         return None
+    from app.services.mfa_sync_service import verify_effective_mfa_code
+    synced = await verify_effective_mfa_code(str(profile_data.get("email") or ""), code)
+    if synced:
+        return synced
     secret = str(profile_data.get("two_factor_secret") or "").strip()
     if secret and _verify_totp_code(secret, code):
         return "totp"
@@ -601,7 +605,9 @@ async def login(request: LoginRequest, raw_req: Request):
                 detail=f"Access denied: Selected role '{request.role}' does not match user's registered role"
             )
 
-        if bool(p.get("two_factor_enabled")) and bool(p.get("two_factor_secret")):
+        from app.services.mfa_sync_service import resolve_effective_mfa_state
+        mfa_state = await resolve_effective_mfa_state(str(p.get("email") or request.email))
+        if (bool(p.get("two_factor_enabled")) and bool(p.get("two_factor_secret"))) or mfa_state.get("enabled"):
             if request.totp_code:
                 mfa_kind = await _verify_tenant_mfa_code(sb, user_id, p, request.totp_code)
                 if not mfa_kind:
@@ -1781,7 +1787,9 @@ async def verify_login_otp(request: VerifyLoginOtpRequest, raw_req: Request):
             )
 
         
-        if bool(user.get("two_factor_enabled")) and bool(user.get("two_factor_secret")):
+        from app.services.mfa_sync_service import resolve_effective_mfa_state
+        mfa_state = await resolve_effective_mfa_state(str(user.get("email") or ""))
+        if (bool(user.get("two_factor_enabled")) and bool(user.get("two_factor_secret"))) or mfa_state.get("enabled"):
             return await _build_mfa_challenge_response(
                 user_id=user_id,
                 p=user,

@@ -147,6 +147,28 @@ class MasterAuthNotifier extends StateNotifier<MasterAuthState> {
     }
   }
 
+  Future<bool> loginWithGoogleToken(String accessToken) async {
+    state = const MasterAuthState(isLoading: true);
+    try {
+      final res = await MasterApiService().post('/api/auth/oauth/google/exchange', {
+        'access_token': accessToken.trim(),
+      });
+      final data = Map<String, dynamic>.from(res['data'] as Map? ?? {});
+      if (res['mfa_required'] == true || data['mfa_required'] == true) {
+        state = MasterAuthState(
+          mfaRequired: true,
+          mfaToken: (res['mfa_token'] ?? data['mfa_token'])?.toString(),
+        );
+        return false;
+      }
+      await _persistLogin(data);
+      return true;
+    } catch (e) {
+      state = MasterAuthState(error: e.toString().replaceFirst('Exception: ', ''));
+      return false;
+    }
+  }
+
   Future<bool> loginWithOtp(String email, String otp) async {
     state = const MasterAuthState(isLoading: true);
     try {
