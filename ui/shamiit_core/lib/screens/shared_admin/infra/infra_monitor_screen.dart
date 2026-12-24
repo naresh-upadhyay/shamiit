@@ -848,7 +848,7 @@ class _AdminInfraMonitorScreenState extends State<AdminInfraMonitorScreen>
                     ),
                   ),
                   SizedBox(
-                    width: 150,
+                    width: 185,
                     child: AppSearchableDropdown<String>(
                       value: _selectedStack,
                       label: 'Stack',
@@ -1142,7 +1142,7 @@ class _AdminInfraMonitorScreenState extends State<AdminInfraMonitorScreen>
               return Wrap(
                 spacing: spacing,
                 runSpacing: spacing,
-                children: nodes.take(12).map((n) {
+                children: nodes.take(24).map((n) {
                   final name = '${n['name'] ?? 'node'}';
                   final health = '${n['status'] ?? n['health'] ?? 'healthy'}';
                   final color = _healthColor(health);
@@ -1243,11 +1243,19 @@ class _AdminInfraMonitorScreenState extends State<AdminInfraMonitorScreen>
     final diskDetail = _gauges['disk_detail']?.toString() ?? '${disk.toStringAsFixed(1)}%';
     final netDetail = _gauges['network_detail']?.toString() ?? '${net.toStringAsFixed(1)}%';
     final ncpu = _intVal(_dockerInfo['ncpu']);
+    final diskDf = (_dockerInfo['disk_df'] as Map?) ?? const {};
+    final imgGb = diskDf['images_gb'] ?? 0;
+    final volGb = diskDf['volumes_gb'] ?? 0;
+    final rxGb = _num(_gauges['total_rx_gb']);
+    final txGb = _num(_gauges['total_tx_gb']);
+    final netFullDetail = (rxGb > 0 || txGb > 0)
+        ? '$netDetail • Rx/Tx ${rxGb.toStringAsFixed(1)}/${txGb.toStringAsFixed(1)}GB'
+        : netDetail;
 
     return PlatformSectionCard(
       title: 'Host & Docker Resource Telemetry',
       subtitle: ncpu > 0
-          ? 'Live across $ncpu vCPUs • Docker v${_dockerInfo['server_version'] ?? ''}'
+          ? 'Live across $ncpu vCPUs • Docker v${_dockerInfo['server_version'] ?? ''} • Images ${imgGb}GB / Vols ${volGb}GB'
           : 'Live host & container engine gauges',
       child: LayoutBuilder(builder: (ctx, c) {
         final cols = c.maxWidth >= 340 ? 2 : 1;
@@ -1259,7 +1267,7 @@ class _AdminInfraMonitorScreenState extends State<AdminInfraMonitorScreen>
             SizedBox(width: itemW, child: _buildGaugeTile('CPU Load', cpu, ncpu > 0 ? '$ncpu vCPU pool' : 'Host CPU', Icons.memory, cs.primary, isDark)),
             SizedBox(width: itemW, child: _buildGaugeTile('Cluster RAM', mem, memDetail, Icons.storage_outlined, const Color(0xFF0284C7), isDark)),
             SizedBox(width: itemW, child: _buildGaugeTile('Storage / DF', disk, diskDetail, Icons.disc_full_outlined, const Color(0xFF8B5CF6), isDark)),
-            SizedBox(width: itemW, child: _buildGaugeTile('Network I/O', net, netDetail, Icons.wifi_tethering_rounded, const Color(0xFFF59E0B), isDark)),
+            SizedBox(width: itemW, child: _buildGaugeTile('Network I/O', net, netFullDetail, Icons.wifi_tethering_rounded, const Color(0xFFF59E0B), isDark)),
           ],
         );
       }),
@@ -2133,10 +2141,15 @@ class _AdminInfraMonitorScreenState extends State<AdminInfraMonitorScreen>
           );
 
           final redisConnected = _redisHealth['connected'] == true;
+          final supaHealth = (_data['supabase_health'] as Map?) ?? const {};
+          final uptimeSec = _intVal(_redisHealth['uptime_seconds']);
+          final uptimeLabel = uptimeSec >= 86400
+              ? '${(uptimeSec / 86400).toStringAsFixed(1)}d'
+              : (uptimeSec >= 3600 ? '${(uptimeSec / 3600).toStringAsFixed(1)}h' : '${uptimeSec}s');
           final rdCard = PlatformSectionCard(
             title: 'Redis Cache & Pub/Sub Store',
             subtitle: redisConnected
-                ? 'Redis v${_redisHealth['version']} • Latency ${_redisHealth['ping_ms']}ms'
+                ? 'Redis v${_redisHealth['version']} • Latency ${_redisHealth['ping_ms']}ms • Uptime $uptimeLabel'
                 : 'Redis telemetry probe',
             trailing: [
               PlatformStatusBadge(redisConnected ? 'CONNECTED' : 'DOWN'),
@@ -2148,18 +2161,31 @@ class _AdminInfraMonitorScreenState extends State<AdminInfraMonitorScreen>
                   spacing: 10,
                   runSpacing: 10,
                   children: [
-                    _miniMetric('Memory Used', '${_redisHealth['used_memory_human'] ?? '0B'}', cs.primary),
+                    _miniMetric('Memory Used', '${_redisHealth['used_memory_human'] ?? '0B'} (${_redisHealth['maxmemory_human'] ?? 'unlim'})', cs.primary),
                     _miniMetric('Keyspace Hit Rate', '${_num(_redisHealth['hit_rate_pct']).toStringAsFixed(1)}%', const Color(0xFF10B981)),
                     _miniMetric('Connected Clients', '${_intVal(_redisHealth['connected_clients'])}', const Color(0xFF0284C7)),
                     _miniMetric('Ops / Sec', '${_intVal(_redisHealth['ops_per_sec'])}', const Color(0xFFF59E0B)),
                     _miniMetric('Total Keys', '${_intVal(_redisHealth['dbsize_keys'])}', const Color(0xFF8B5CF6)),
+                    _miniMetric('Evicted Keys', '${_intVal(_redisHealth['evicted_keys'])}', const Color(0xFF64748B)),
                   ],
                 ),
+                if (supaHealth.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      _legendBadge('GoTrue Auth', supaHealth['auth_healthy'] == true ? 1 : 0, supaHealth['auth_healthy'] == true ? const Color(0xFF10B981) : const Color(0xFFEF4444)),
+                      _legendBadge('PostgREST', supaHealth['rest_healthy'] == true ? 1 : 0, supaHealth['rest_healthy'] == true ? const Color(0xFF10B981) : const Color(0xFFEF4444)),
+                      _legendBadge('Storage API', supaHealth['storage_healthy'] == true ? 1 : 0, supaHealth['storage_healthy'] == true ? const Color(0xFF10B981) : const Color(0xFFEF4444)),
+                    ],
+                  ),
+                ],
                 const SizedBox(height: 14),
                 const Divider(),
                 const SizedBox(height: 8),
                 Text(
-                  'Backup DR Status: ${'${_backupsHealth['last_status'] ?? 'none'}'.toUpperCase()} • Last Snapshot: ${_num(_backupsHealth['last_size_mb']).toStringAsFixed(1)} MB (${_intVal(_backupsHealth['total_backups'])} total)',
+                  'Backup DR Status: ${'${_backupsHealth['last_status'] ?? 'none'}'.toUpperCase()} • Verified: ${_intVal(_backupsHealth['verified_backups'])}/${_intVal(_backupsHealth['total_backups'])} • Last: ${_num(_backupsHealth['last_size_mb']).toStringAsFixed(1)} MB',
                   style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
                 ),
               ],
@@ -2434,6 +2460,7 @@ class _AdminInfraMonitorScreenState extends State<AdminInfraMonitorScreen>
                 runSpacing: 8,
                 children: [
                   for (final qcmd in const [
+                    'help',
                     'health',
                     'docker ps',
                     'docker stats',

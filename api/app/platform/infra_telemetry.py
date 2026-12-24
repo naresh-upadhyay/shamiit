@@ -24,7 +24,9 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import quote, urlparse
 
+from app.config import settings
 from app.services.db_pool import call_sp
+from app.services.supabase_service import probe_supabase_health
 
 DOCKER_PROXY_URL = (os.environ.get("DOCKER_PROXY_URL") or "").strip()
 DOCKER_SOCK_PATH = "/var/run/docker.sock"
@@ -37,7 +39,22 @@ _DF_CACHE: Optional[Tuple[float, Dict[str, Any]]] = None
 _OVERVIEW_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
 
 # Prevent admins from locking out the control plane itself or primary DB via "stop"
-_PROTECTED_STOP_CONTAINERS = {"shamiit-master-api", "shamiit-master-db"}
+_PROTECTED_STOP_CONTAINERS = {
+    "shamiit-master-api",
+    "shamiit-master-db",
+    "shamiit-master-auth",
+    "shamiit-master-kong",
+    "shamiit-master-redis",
+    "shamiit-master-nginx",
+    "shamiit-master-docker-proxy",
+    "shamiit-master-minio",
+    "shamiit-master-storage",
+    "shamiit-master-rest",
+}
+
+
+def _docker_proxy_url() -> str:
+    return (os.environ.get("DOCKER_PROXY_URL") or DOCKER_PROXY_URL or "").strip()
 
 
 class _UnixHTTPConnection(http.client.HTTPConnection):
@@ -156,9 +173,11 @@ def _collect_docker_snapshot_sync(force: bool = False) -> Dict[str, Any]:
     if not force and _DOCKER_CACHE and (now - _DOCKER_CACHE[0]) < 3.0:
         return _DOCKER_CACHE[1]
 
-    if not os.path.exists(DOCKER_SOCK_PATH):
+    proxy_url = _docker_proxy_url()
+    if not proxy_url and not os.path.exists(DOCKER_SOCK_PATH):
         return {
             "available": False,
+            "error": "Neither DOCKER_PROXY_URL nor /var/run/docker.sock is configured",
             "containers": [],
             "docker_info": {"available": False, "stacks": []},
         }
@@ -299,10 +318,16 @@ def _collect_docker_snapshot_sync(force: bool = False) -> Dict[str, Any]:
             "created_at": c.get("Created"),
         })
 
-    # Sort critical/warning first, then edushamiit stack, then alphabetical
+    # Sort critical/warning first, then Master stack, then EduSHAMIIT stack, then alphabetical
     def _sort_key(item: Dict[str, Any]) -> Tuple[int, int, str]:
         sev_rank = 0 if item["health"] == "critical" else (1 if item["health"] == "warning" else 2)
-        proj_rank = 0 if item["project"] == "edushamiit" else 1
+        proj = str(item.get("project") or "").lower()
+        if "master" in proj or proj == "shamiit":
+            proj_rank = 0
+        elif proj == "edushamiit":
+            proj_rank = 1
+        else:
+            proj_rank = 2
         return (sev_rank, proj_rank, item["name"])
 
     containers.sort(key=_sort_key)
@@ -318,8 +343,12 @@ def _collect_docker_snapshot_sync(force: bool = False) -> Dict[str, Any]:
         },
         "docker_info": {
             "available": True,
+            "transport": "tcp_proxy" if proxy_url else "unix_socket",
             "server_version": str(info.get("ServerVersion") or ""),
+            "os": str(info.get("OperatingSystem") or ""),
+            "architecture": str(info.get("Architecture") or ""),
             "ncpu": host_cpus,
+            "images_count": int(info.get("Images") or 0),
             "mem_total_gb": round(host_mem_total / (1024**3), 2),
             "mem_used_gb": round(total_mem_used_bytes / (1024**3), 2),
             "containers_total": len(containers),
@@ -336,7 +365,13 @@ def _collect_docker_snapshot_sync(force: bool = False) -> Dict[str, Any]:
 
 
 async def _get_redis_telemetry() -> Dict[str, Any]:
-    redis_url = os.getenv("REDIS_URL") or "redis://edushamiit-redis:6379"
+    redis_url = (os.getenv("REDIS_URL") or getattr(settings, "REDIS_URL", "") or "").strip()
+    if not redis_url:
+        host = os.getenv("REDIS_HOST") or getattr(settings, "REDIS_HOST", "master-redis") or "master-redis"
+        port = os.getenv("REDIS_PORT") or getattr(settings, "REDIS_PORT", 6379) or 6379
+        pwd = os.getenv("REDIS_PASSWORD") or getattr(settings, "REDIS_PASSWORD", "") or ""
+        auth = f":{pwd}@" if pwd else ""
+        redis_url = f"redis://{auth}{host}:{port}/0"
     try:
         import redis.asyncio as aioredis
 
@@ -435,6 +470,7 @@ def _sample_host_psutil(docker_snap: Dict[str, Any]) -> Dict[str, Any]:
             mem_used_gb = float(d_agg["total_mem_used_gb"])
             mem_pct = round(min(100.0, float(d_agg.get("host_mem_pct") or mem_pct)), 1)
 
+    docker_gb = (d_info.get("disk_df") or {}).get("total_gb", 0)
     return {
         "cpu": cpu_pct,
         "cpu_usage": cpu_pct,
@@ -443,7 +479,7 @@ def _sample_host_psutil(docker_snap: Dict[str, Any]) -> Dict[str, Any]:
         "memory_detail": f"{mem_used_gb:.2f} / {mem_total_gb:.2f} GB" if mem_total_gb > 0 else f"{mem_pct:.1f}%",
         "disk": disk_pct,
         "disk_usage": disk_pct,
-        "disk_detail": f"{(d_info.get('disk_df') or {}).get('total_gb', 0)} GB Docker" if (d_info.get("disk_df") or {}).get("total_gb") else f"{disk_pct:.1f}% RootFS",
+        "disk_detail": f"{disk_pct:.1f}% RootFS • {docker_gb} GB Docker" if docker_gb else f"{disk_pct:.1f}% RootFS",
         "network": net_gauge,
         "network_io": net_gauge,
         "network_mbps": net_mbps,
@@ -509,7 +545,18 @@ async def build_infra_payload(
 
     loop = asyncio.get_running_loop()
 
-    # Run SQL SP + Docker snapshot + Redis probe concurrently
+    # Run SQL SP + Docker snapshot + Redis + Supabase probes concurrently
+    async def _safe_supabase_probe() -> Dict[str, Any]:
+        try:
+            return await asyncio.wait_for(probe_supabase_health(), timeout=2.0)
+        except Exception as exc:
+            return {
+                "auth_healthy": False,
+                "rest_healthy": False,
+                "storage_healthy": False,
+                "error": str(exc),
+            }
+
     sp_task = call_sp(
         "fn_platform_get_infra_overview",
         "%s, %s, %s, %s, %s, %s, %s",
@@ -525,13 +572,17 @@ async def build_infra_payload(
     )
     docker_task = loop.run_in_executor(None, _collect_docker_snapshot_sync, force_refresh)
     redis_task = _get_redis_telemetry()
+    supa_task = _safe_supabase_probe()
 
-    data, docker_snap, redis_health = await asyncio.gather(sp_task, docker_task, redis_task)
+    data, docker_snap, redis_health, supabase_health = await asyncio.gather(
+        sp_task, docker_task, redis_task, supa_task
+    )
     data = data or {}
     gauges = _sample_host_psutil(docker_snap)
 
+    stack_filter_active = bool(stack and stack.lower() not in ("all", "all stacks", "all environments"))
     containers: List[Dict[str, Any]] = list(docker_snap.get("containers") or [])
-    if stack and stack.lower() not in ("all", "all stacks", "all environments"):
+    if stack_filter_active and stack:
         s_low = stack.lower()
         containers = [c for c in containers if c.get("project", "").lower() == s_low]
     if search:
@@ -572,6 +623,10 @@ async def build_infra_payload(
             "shamiit-master-minio",
             "shamiit-master-livekit",
             "shamiit-master-egress",
+            "shamiit-master-studio",
+            "shamiit-master-meta",
+            "shamiit-master-imgproxy",
+            "shamiit-master-docker-proxy",
         ]
         by_name = {c["name"]: c for c in containers}
         selected_cs: List[Dict[str, Any]] = []
@@ -579,14 +634,15 @@ async def build_infra_payload(
             if pname in by_name:
                 selected_cs.append(by_name[pname])
         for c in containers:
-            if c not in selected_cs and (c.get("health") != "healthy" or len(selected_cs) < 12):
+            if c not in selected_cs and (c.get("health") != "healthy" or len(selected_cs) < 20):
                 selected_cs.append(c)
 
         region_labels = {
-            "edushamiit": "Host Stack (edushamiit)",
+            "shamiit_master": "Master Control Plane (shamiit_master)",
+            "edushamiit": "EduSHAMIIT Stack (edushamiit)",
             "super-solar": "Sidecar Stack (super-solar)",
         }
-        for c in selected_cs[:14]:
+        for c in selected_cs[:24]:
             live_nodes.append({
                 "id": c["short_id"],
                 "container_id": c["id"],
@@ -619,9 +675,13 @@ async def build_infra_payload(
         ("GoTrue Authentication", "shamiit-master-auth", 9999),
         ("PostgREST Data API", "shamiit-master-rest", 3000),
         ("Supabase Object Storage", "shamiit-master-storage", 56325),
+        ("Supabase Studio", "shamiit-master-studio", 56323),
+        ("Postgres Meta Service", "shamiit-master-meta", 8080),
+        ("Image Transform Proxy", "shamiit-master-imgproxy", 5001),
         ("MinIO Egress Object Storage", "shamiit-master-minio", 9000),
         ("LiveKit WebRTC SFU", "shamiit-master-livekit", 7880),
         ("LiveKit Egress Service", "shamiit-master-egress", 7980),
+        ("Docker Socket Proxy", "shamiit-master-docker-proxy", 2375),
     ]
     all_by_name = {c["name"]: c for c in (docker_snap.get("containers") or [])}
     services: List[Dict[str, Any]] = []
@@ -642,16 +702,92 @@ async def build_infra_payload(
                 "host_server": cname,
                 "uptime": c["status_text"],
             })
-        elif cname == "edushamiit-redis":
+        elif cname in ("shamiit-master-redis", "master-redis", "edushamiit-redis"):
             services.append({
                 "name": label,
                 "container_name": cname,
                 "port": 6379,
                 "status": "operational" if redis_health.get("connected") else "critical",
                 "state": "running" if redis_health.get("connected") else "down",
-                "status_text": f"Ping {redis_health.get('ping_ms', 0)}ms",
-                "host_server": "edushamiit-redis",
+                "status_text": f"Ping {redis_health.get('ping_ms', 0)}ms" if redis_health.get("connected") else "Disconnected",
+                "host_server": cname,
                 "uptime": "Connected" if redis_health.get("connected") else "Disconnected",
+            })
+        elif cname == "shamiit-master-api":
+            services.append({
+                "name": label,
+                "container_name": cname,
+                "port": default_port,
+                "status": "operational",
+                "state": "running",
+                "status_text": "HTTP Probe Active",
+                "cpu_pct": gauges.get("cpu", 0.0),
+                "memory_mb": 0.0,
+                "host_server": cname,
+                "uptime": "Online",
+            })
+        elif cname == "shamiit-master-db" and pg_health:
+            services.append({
+                "name": label,
+                "container_name": cname,
+                "port": default_port,
+                "status": "operational",
+                "state": "running",
+                "status_text": f"{pg_health.get('numbackends', 0)} conns • {pg_health.get('cache_hit_ratio_pct', 100)}%",
+                "host_server": cname,
+                "uptime": "Connected",
+            })
+        elif cname == "shamiit-master-auth":
+            ok = bool(supabase_health.get("auth_healthy"))
+            services.append({
+                "name": label,
+                "container_name": cname,
+                "port": default_port,
+                "status": "operational" if ok else "critical",
+                "state": "running" if ok else "down",
+                "status_text": "GoTrue Healthy" if ok else "Probe Failed",
+                "host_server": cname,
+                "uptime": "Online" if ok else "Offline",
+            })
+        elif cname == "shamiit-master-rest":
+            ok = bool(supabase_health.get("rest_healthy"))
+            services.append({
+                "name": label,
+                "container_name": cname,
+                "port": default_port,
+                "status": "operational" if ok else "critical",
+                "state": "running" if ok else "down",
+                "status_text": "PostgREST Healthy" if ok else "Probe Failed",
+                "host_server": cname,
+                "uptime": "Online" if ok else "Offline",
+            })
+        elif cname == "shamiit-master-storage":
+            ok = bool(supabase_health.get("storage_healthy"))
+            services.append({
+                "name": label,
+                "container_name": cname,
+                "port": default_port,
+                "status": "operational" if ok else "critical",
+                "state": "running" if ok else "down",
+                "status_text": "Storage Healthy" if ok else "Probe Failed",
+                "host_server": cname,
+                "uptime": "Online" if ok else "Offline",
+            })
+
+    if not live_nodes and services:
+        for srv in services:
+            live_nodes.append({
+                "id": srv["container_name"],
+                "name": srv["container_name"],
+                "region": srv["name"],
+                "project": "shamiit_master",
+                "status": "healthy" if srv["status"] == "operational" else srv["status"],
+                "state": srv["state"],
+                "status_text": srv["status_text"],
+                "cpu_usage": srv.get("cpu_pct", 0.0),
+                "memory_usage": 0.0,
+                "memory_mb": srv.get("memory_mb", 0.0),
+                "disk_usage": gauges["disk"],
             })
 
     # Alerts: database alerts + real runtime anomalies (Docker restarts/exits, Redis down, PG locks)
@@ -767,11 +903,28 @@ async def build_infra_payload(
     rpm = float(http_tel.get("rpm") or 0.0)
     transfer_bytes = int(http_tel.get("est_transfer_bytes_24h") or 0)
 
-    d_info = docker_snap.get("docker_info") or {}
-    total_systems = int(d_info.get("containers_total") or len(services) or len(live_nodes))
-    healthy_systems = int(d_info.get("containers_healthy") or sum(1 for s in services if s.get("status") == "operational"))
-    warning_systems = int(d_info.get("containers_restarting") or 0) + (0 if redis_health.get("connected") else 0)
-    critical_systems = int(d_info.get("containers_stopped") or 0) + (0 if redis_health.get("connected") else 1)
+    d_info = dict(docker_snap.get("docker_info") or {})
+    if docker_snap.get("available") and stack_filter_active:
+        stack_healthy = sum(1 for c in containers if c.get("health") == "healthy")
+        stack_warn = sum(1 for c in containers if c.get("health") == "warning")
+        stack_crit = sum(1 for c in containers if c.get("health") == "critical")
+        stack_running = sum(1 for c in containers if c.get("state") == "running")
+        d_info.update({
+            "containers_total": len(containers),
+            "containers_running": stack_running,
+            "containers_healthy": stack_healthy,
+            "containers_restarting": stack_warn,
+            "containers_stopped": stack_crit,
+        })
+        total_systems = len(containers)
+        healthy_systems = stack_healthy
+        warning_systems = stack_warn
+        critical_systems = stack_crit + (0 if redis_health.get("connected") else 1)
+    else:
+        total_systems = int(d_info.get("containers_total") or len(services) or len(live_nodes))
+        healthy_systems = int(d_info.get("containers_healthy") or sum(1 for s in services if s.get("status") == "operational"))
+        warning_systems = int(d_info.get("containers_restarting") or 0)
+        critical_systems = int(d_info.get("containers_stopped") or 0) + (0 if redis_health.get("connected") else 1)
 
     # Real SLA / uptime computed from 5xx error ratio
     uptime_avg = round(max(95.0, min(100.0, 100.0 - err_rate)), 2) if req_24h > 0 else 100.0
@@ -831,6 +984,7 @@ async def build_infra_payload(
             "pg_health": pg_health,
             "active_queries": data.get("active_queries") or [],
             "redis_health": redis_health,
+            "supabase_health": supabase_health,
             "backups_health": data.get("backups_health") or {},
             "refreshed_at": datetime.now(timezone.utc).isoformat(),
         },
@@ -854,6 +1008,13 @@ def _resolve_container_name(target: str) -> str:
         "redis cache & broker": "shamiit-master-redis",
         "minio egress object storage": "shamiit-master-minio",
         "livekit webrtc sfu": "shamiit-master-livekit",
+        "livekit egress service": "shamiit-master-egress",
+        "supabase kong gateway": "shamiit-master-kong",
+        "gotrue authentication": "shamiit-master-auth",
+        "postgrest data api": "shamiit-master-rest",
+        "supabase object storage": "shamiit-master-storage",
+        "supabase studio": "shamiit-master-studio",
+        "docker socket proxy": "shamiit-master-docker-proxy",
     }
     return aliases.get(clean.lower(), clean)
 

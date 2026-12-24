@@ -89,3 +89,94 @@ def test_infra_terminal_blocks_arbitrary_shell_commands():
         assert "mem" in (ok_free.json().get("output") or "").lower()
     finally:
         app.dependency_overrides.pop(require_super_admin_or_director, None)
+
+
+def test_infra_monitor_uses_docker_proxy_without_unix_socket(monkeypatch):
+    import asyncio
+    from app.platform import infra_telemetry
+
+    monkeypatch.setenv("DOCKER_PROXY_URL", "http://master-docker-proxy:2375")
+    monkeypatch.setattr(infra_telemetry, "_DOCKER_CACHE", None)
+    monkeypatch.setattr(infra_telemetry, "_DF_CACHE", None)
+    monkeypatch.setattr(infra_telemetry, "_OVERVIEW_CACHE", {})
+    monkeypatch.setattr(infra_telemetry.os.path, "exists", lambda _p: False)
+
+    def _fake_docker_json(path: str, method: str = "GET", timeout: float = 3.0):
+        if path.startswith("/containers/json"):
+            return 200, [
+                {
+                    "Id": "abc123def4567890",
+                    "Names": ["/shamiit-master-api"],
+                    "Image": "shamiit-master-api:latest",
+                    "State": "running",
+                    "Status": "Up 2 hours (healthy)",
+                    "Labels": {
+                        "com.docker.compose.project": "shamiit_master",
+                        "com.docker.compose.service": "master-api",
+                    },
+                    "Ports": [{"PrivatePort": 8000, "PublicPort": 9000, "Type": "tcp"}],
+                    "Created": 1798000000,
+                },
+                {
+                    "Id": "def456abc1237890",
+                    "Names": ["/shamiit-master-nginx"],
+                    "Image": "nginx:alpine",
+                    "State": "running",
+                    "Status": "Up 2 hours",
+                    "Labels": {
+                        "com.docker.compose.project": "shamiit_master",
+                        "com.docker.compose.service": "master-nginx",
+                    },
+                    "Ports": [{"PrivatePort": 80, "PublicPort": 9080, "Type": "tcp"}],
+                    "Created": 1798000000,
+                },
+            ]
+        if path == "/info":
+            return 200, {"ServerVersion": "27.5.1", "NCPU": 8, "MemTotal": 16 * 1024**3, "Images": 12}
+        if path == "/system/df":
+            return 200, {"Images": [{"Size": 2 * 1024**3}], "Volumes": [{"UsageData": {"Size": 1024**3}}], "Containers": []}
+        if "/stats" in path:
+            return 200, {
+                "cpu_stats": {"cpu_usage": {"total_usage": 200}, "system_cpu_usage": 2000, "online_cpus": 8},
+                "precpu_stats": {"cpu_usage": {"total_usage": 100}, "system_cpu_usage": 1000},
+                "memory_stats": {"usage": 256 * 1024**2, "limit": 1024 * 1024**2, "stats": {}},
+                "networks": {"eth0": {"rx_bytes": 1048576, "tx_bytes": 2097152}},
+                "pids_stats": {"current": 14},
+            }
+        return 404, {}
+
+    monkeypatch.setattr(infra_telemetry, "_docker_json", _fake_docker_json)
+
+    snap = infra_telemetry._collect_docker_snapshot_sync(force=True)
+    assert snap["available"] is True
+    assert snap["docker_info"]["available"] is True
+    assert snap["docker_info"]["transport"] == "tcp_proxy"
+    assert snap["docker_info"]["containers_total"] == 2
+    assert snap["docker_info"]["containers_healthy"] == 2
+    assert len(snap["containers"]) == 2
+
+    async def _fake_call_sp(*_args, **_kwargs):
+        return {
+            "institutes_summary": {"total": 2, "active": 2},
+            "pg_health": {"db_name": "postgres", "numbackends": 10, "max_connections": 100, "cache_hit_ratio_pct": 99.9},
+            "http_telemetry": {"requests_24h": 500, "requests_7d": 3500, "err_5xx_24h": 0, "error_rate_pct": 0.0},
+        }
+
+    async def _fake_redis():
+        return {"connected": True, "version": "7.2", "ping_ms": 0.8, "used_memory_human": "2.4M", "hit_rate_pct": 98.5, "connected_clients": 4, "ops_per_sec": 12, "dbsize_keys": 42}
+
+    async def _fake_supa():
+        return {"auth_healthy": True, "rest_healthy": True, "storage_healthy": True}
+
+    monkeypatch.setattr(infra_telemetry, "call_sp", _fake_call_sp)
+    monkeypatch.setattr(infra_telemetry, "_get_redis_telemetry", _fake_redis)
+    monkeypatch.setattr(infra_telemetry, "probe_supabase_health", _fake_supa)
+
+    payload = asyncio.run(infra_telemetry.build_infra_payload(stack="shamiit_master", force_refresh=True))
+    d = payload["data"]
+    assert d["metrics"]["total_systems"] == 2
+    assert d["metrics"]["healthy_systems"] == 2
+    assert len(d["containers"]) == 2
+    assert len(d["servers"]) == 2
+    assert d["supabase_health"]["auth_healthy"] is True
+    assert d["redis_health"]["connected"] is True
