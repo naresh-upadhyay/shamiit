@@ -3825,7 +3825,7 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
                 : MediaQuery.of(context).size.width - 48,
             child: SingleChildScrollView(
               padding: const EdgeInsets.only(top: 10, bottom: 4),
-              clipBehavior: Clip.none,
+              clipBehavior: Clip.hardEdge,
               child: Form(
                 key: formKey,
                 child: Column(
@@ -4683,7 +4683,7 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
                   width: double.maxFinite,
                   child: SingleChildScrollView(
                   padding: const EdgeInsets.only(top: 10, bottom: 4),
-                  clipBehavior: Clip.none,
+                  clipBehavior: Clip.hardEdge,
                   child: Form(
                     key: formKey,
                     child: Column(
@@ -5076,7 +5076,7 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
                   width: double.maxFinite,
                   child: SingleChildScrollView(
                   padding: const EdgeInsets.only(top: 10, bottom: 4),
-                  clipBehavior: Clip.none,
+                  clipBehavior: Clip.hardEdge,
                   child: Form(
                     key: formKey,
                     child: Column(
