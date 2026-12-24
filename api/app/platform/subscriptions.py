@@ -451,17 +451,12 @@ async def bulk_action_invoices(
     action = str(payload.get("action") or "").strip().lower()
     if not invoice_ids or action not in ("mark_paid", "void", "remind", "delete"):
         raise HTTPException(status_code=400, detail="invoice_ids and valid action required")
-    results = []
-    for iid in invoice_ids:
-        if action in ("mark_paid", "void"):
-            st = "paid" if action == "mark_paid" else "void"
-            res = await call_sp("fn_platform_update_invoice_status", "%s::UUID, %s, %s", (iid, st, f"Bulk {st}")) or {}
-        elif action == "remind":
-            res = await call_sp("fn_platform_send_invoice_dunning_reminder", "%s::UUID, %s::UUID", (iid, actor["id"])) or {}
-        else:
-            await exec_sql("DELETE FROM public.subscription_invoices WHERE id = %s::UUID; DELETE FROM public.partner_invoices WHERE id = %s::UUID;", (iid, iid), fetch=False)
-            res = {"success": True}
-        results.append({"invoice_id": iid, **res})
+    bulk_res = await call_sp(
+        "fn_platform_bulk_action_invoices",
+        "%s::UUID[], %s, %s::UUID",
+        (invoice_ids, action, actor["id"]),
+    ) or {"results": []}
+    results = bulk_res.get("results") or []
     await record_platform_audit(actor, f"INVOICES_BULK_{action.upper()}", "subscription_invoices", None, request=request, metadata={"invoice_ids": invoice_ids})
     return {"success": True, "data": {"results": results}}
 

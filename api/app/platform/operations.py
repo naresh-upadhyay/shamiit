@@ -985,19 +985,14 @@ async def bulk_action_platform_tickets(
     elif action == "assign":
         raw_asg = payload.get("assigned_to_id")
         target_assignee = _validate_ticket_uuid(str(raw_asg), "assigned_to_id") if raw_asg else None
-    results = []
-    for tid in ids:
-        if action == "delete":
-            res = await call_sp("fn_platform_delete_ticket", "%s::UUID, %s::UUID", (tid, actor["id"])) or {}
-        elif action == "status":
-            res = await call_sp("fn_platform_update_ticket_full", "%s::UUID, %s, %s, %s, %s::UUID, %s::BOOLEAN, %s::UUID, %s::INT, %s, %s::UUID", (tid, target_status, None, None, None, False, None, None, None, actor["id"])) or {}
-        elif action == "priority":
-            res = await call_sp("fn_platform_update_ticket_full", "%s::UUID, %s, %s, %s, %s::UUID, %s::BOOLEAN, %s::UUID, %s::INT, %s, %s::UUID", (tid, None, target_priority, None, None, False, None, None, None, actor["id"])) or {}
-        else:
-            res = await call_sp("fn_platform_update_ticket_full", "%s::UUID, %s, %s, %s, %s::UUID, %s::BOOLEAN, %s::UUID, %s::INT, %s, %s::UUID", (tid, None, None, None, target_assignee, target_assignee is None, None, None, None, actor["id"])) or {}
-        results.append({"ticket_id": tid, **res})
+    bulk_res = await call_sp(
+        "fn_platform_bulk_action_tickets",
+        "%s::UUID[], %s, %s::UUID, %s, %s, %s::UUID",
+        (ids, action, actor["id"], target_status, target_priority, target_assignee),
+    ) or {"results": [], "processed": len(ids)}
+    results = bulk_res.get("results") or []
     await record_platform_audit(actor, f"TICKET_BULK_{action.upper()}", "it_support_tickets", None, request=request, metadata={"ticket_ids": ids})
-    return {"success": True, "data": {"results": results, "processed": len(ids)}}
+    return {"success": True, "data": {"results": results, "processed": int(bulk_res.get("processed") or len(ids))}}
 
 
 @router.get("/tickets/{ticket_id}/messages")
@@ -1656,6 +1651,44 @@ async def list_platform_notifications(
 ):
     data = await call_sp("fn_platform_list_notifications")
     return {"success": True, "data": data or {"notifications": [], "templates": []}}
+
+
+@router.post("/notifications/mark-all-read")
+async def mark_all_platform_notifications_read(
+    actor: dict = Depends(require_platform_permission("platform.notifications.read")),
+):
+    from app.services.db_pool import exec_sql
+
+    uid = str(actor.get("id") or "").strip()
+    marked = 0
+    try:
+        rows = await exec_sql(
+            """
+            UPDATE public.platform_notification_deliveries
+            SET delivery_status = 'read',
+                read_at = COALESCE(read_at, NOW())
+            WHERE delivery_status IN ('queued', 'sent', 'delivered')
+            RETURNING id::text;
+            """
+        )
+        marked += len(rows or [])
+    except Exception:
+        pass
+    try:
+        if uid:
+            urows = await exec_sql(
+                """
+                UPDATE public.notifications
+                SET is_read = TRUE, updated_at = NOW()
+                WHERE (user_id = %s::uuid OR user_id IS NULL) AND COALESCE(is_read, FALSE) = FALSE
+                RETURNING id::text;
+                """,
+                (uid,),
+            )
+            marked += len(urows or [])
+    except Exception:
+        pass
+    return {"success": True, "marked_read": marked}
 
 
 @router.post("/notifications")

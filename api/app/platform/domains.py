@@ -454,57 +454,48 @@ async def bulk_action_domains(
     all_doms = ((await call_sp("fn_platform_domains_list", "NULL, NULL, NULL", ())) or {}).get("domains", [])
     by_id = {str(d.get("id")): d for d in all_doms}
     results = []
-    for did in body.domain_ids:
-        if act in ("verify", "apply_ssl") and did in by_id:
-            target = dict(by_id[did])
-            if act == "apply_ssl" and not target.get("enforce_https", True):
-                await exec_sql(
-                    "UPDATE public.institute_domains SET enforce_https = TRUE, updated_at = NOW() WHERE id = %s::UUID; "
-                    "UPDATE public.partner_domains SET enforce_https = TRUE WHERE id = %s::UUID;",
-                    (did, did),
-                    fetch=False,
-                )
-                target["enforce_https"] = True
-            probe = await verify_domain_dns_and_tls(target, hosting_info, auto_ssl=True)
-            results.append({"domain_id": did, "success": True, "dns_status": probe.get("dns_status"), "tls_status": probe.get("tls_status")})
-        elif act in ("enable_https", "disable_https"):
-            val = act == "enable_https"
-            await exec_sql(
-                "UPDATE public.institute_domains SET enforce_https = %s, updated_at = NOW() WHERE id = %s::UUID; "
-                "UPDATE public.partner_domains SET enforce_https = %s WHERE id = %s::UUID;",
-                (val, did, val, did),
-                fetch=False,
-            )
-            results.append({"domain_id": did, "success": True, "enforce_https": val})
-        elif act == "delete":
-            res = await call_sp("fn_platform_domain_delete", "%s::UUID, %s::UUID", (did, actor["id"])) or {}
-            if res.get("success"):
-                d_name = str(res.get("domain") or "").strip().lower()
-                i_id = str(res.get("institute_id") or "").strip()
-                await exec_sql(
-                    "DELETE FROM public.partner_domains WHERE id = %s::uuid OR (%s <> '' AND LOWER(TRIM(domain)) = LOWER(%s)); "
-                    "DELETE FROM public.central_organization_domains WHERE (%s <> '' AND LOWER(domain) = LOWER(%s));",
-                    (did, d_name, d_name, d_name, d_name),
-                    fetch=False,
-                )
-                if d_name:
-                    try:
-                        await delete_custom_hostname(d_name)
-                    except Exception:
-                        pass
-                if i_id:
-                    rem = await exec_sql(
-                        "SELECT domain FROM public.institute_domains WHERE institute_id = %s::uuid AND is_active = TRUE ORDER BY is_primary DESC, created_at ASC LIMIT 1;",
-                        (i_id,),
-                    )
-                    nxt = rem[0]["domain"] if rem else None
+    if act in ("enable_https", "disable_https"):
+        val = act == "enable_https"
+        await call_sp("fn_platform_bulk_set_domains_https", "%s::UUID[], %s::BOOLEAN", (body.domain_ids, val))
+        results = [{"domain_id": did, "success": True, "enforce_https": val} for did in body.domain_ids]
+    else:
+        for did in body.domain_ids:
+            if act in ("verify", "apply_ssl") and did in by_id:
+                target = dict(by_id[did])
+                if act == "apply_ssl" and not target.get("enforce_https", True):
+                    await call_sp("fn_platform_bulk_set_domains_https", "%s::UUID[], %s::BOOLEAN", ([did], True))
+                    target["enforce_https"] = True
+                probe = await verify_domain_dns_and_tls(target, hosting_info, auto_ssl=True)
+                results.append({"domain_id": did, "success": True, "dns_status": probe.get("dns_status"), "tls_status": probe.get("tls_status")})
+            elif act == "delete":
+                res = await call_sp("fn_platform_domain_delete", "%s::UUID, %s::UUID", (did, actor["id"])) or {}
+                if res.get("success"):
+                    d_name = str(res.get("domain") or "").strip().lower()
+                    i_id = str(res.get("institute_id") or "").strip()
                     await exec_sql(
-                        "UPDATE public.institutes SET custom_domain = %s, updated_at = NOW() WHERE id = %s::uuid; "
-                        "UPDATE public.master_partners SET primary_domain = COALESCE(%s, ''), updated_at = NOW() WHERE id = %s::uuid;",
-                        (nxt, i_id, nxt, i_id),
+                        "DELETE FROM public.partner_domains WHERE id = %s::uuid OR (%s <> '' AND LOWER(TRIM(domain)) = LOWER(%s)); "
+                        "DELETE FROM public.central_organization_domains WHERE (%s <> '' AND LOWER(domain) = LOWER(%s));",
+                        (did, d_name, d_name, d_name, d_name),
                         fetch=False,
                     )
-            results.append({"domain_id": did, "success": bool(res.get("success"))})
+                    if d_name:
+                        try:
+                            await delete_custom_hostname(d_name)
+                        except Exception:
+                            pass
+                    if i_id:
+                        rem = await exec_sql(
+                            "SELECT domain FROM public.institute_domains WHERE institute_id = %s::uuid AND is_active = TRUE ORDER BY is_primary DESC, created_at ASC LIMIT 1;",
+                            (i_id,),
+                        )
+                        nxt = rem[0]["domain"] if rem else None
+                        await exec_sql(
+                            "UPDATE public.institutes SET custom_domain = %s, updated_at = NOW() WHERE id = %s::uuid; "
+                            "UPDATE public.master_partners SET primary_domain = COALESCE(%s, ''), updated_at = NOW() WHERE id = %s::uuid;",
+                            (nxt, i_id, nxt, i_id),
+                            fetch=False,
+                        )
+                results.append({"domain_id": did, "success": bool(res.get("success"))})
 
     invalidate_domain_cache()
     await sync_nginx_portal_map()

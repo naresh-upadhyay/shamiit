@@ -818,6 +818,126 @@ async def submit_shop_cart_order(body: ShopOrderCreateRequest, request: Request)
     }
 
 
+class ShopRazorpayOrderRequest(BaseModel):
+    order_ref: str = Field(..., min_length=4, max_length=64)
+    customer_email: str = Field(..., min_length=5, max_length=180)
+
+
+class ShopRazorpayVerifyRequest(BaseModel):
+    order_ref: str = Field(..., min_length=4, max_length=64)
+    razorpay_order_id: str = Field(..., min_length=4, max_length=120)
+    razorpay_payment_id: str = Field(..., min_length=4, max_length=120)
+    razorpay_signature: str = Field(..., min_length=16, max_length=256)
+
+
+@router.post("/api/public/website/shop-order/create-razorpay-order", tags=["Public Website CMS"])
+async def create_shop_razorpay_order(body: ShopRazorpayOrderRequest):
+    """Initialize a Razorpay checkout order for an existing verified website_cart_orders record."""
+    import httpx
+    from app.platform.subscriptions import _resolve_razorpay_credentials
+
+    order_row = await exec_one(
+        """
+        SELECT id::text, order_ref, customer_name, customer_email, customer_phone, subtotal_inr, status
+        FROM public.website_cart_orders
+        WHERE order_ref = %s AND LOWER(customer_email) = LOWER(%s)
+        LIMIT 1;
+        """,
+        (body.order_ref.strip(), body.customer_email.strip()),
+    )
+    if not order_row:
+        raise HTTPException(status_code=404, detail="Store order not found for that order reference & email.")
+    if str(order_row.get("status") or "").lower() in ("paid", "fulfilled", "completed"):
+        raise HTTPException(status_code=400, detail="Order is already paid.")
+
+    creds = _resolve_razorpay_credentials()
+    if not creds["key_id"] or not creds["key_secret"]:
+        raise HTTPException(
+            status_code=503,
+            detail="Razorpay API keys are not configured in Platform Vault yet.",
+        )
+
+    amount_inr = float(order_row.get("subtotal_inr") or 0)
+    if amount_inr <= 0:
+        raise HTTPException(status_code=400, detail="Order amount must be positive for online checkout.")
+    amount_paise = max(100, int(round(amount_inr * 100)))
+
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.post(
+                "https://api.razorpay.com/v1/orders",
+                auth=(creds["key_id"], creds["key_secret"]),
+                json={
+                    "amount": amount_paise,
+                    "currency": "INR",
+                    "receipt": order_row["order_ref"],
+                    "payment_capture": 1,
+                    "notes": {
+                        "order_ref": order_row["order_ref"],
+                        "customer_email": order_row["customer_email"],
+                    },
+                },
+            )
+        if resp.status_code not in (200, 201):
+            raise HTTPException(status_code=502, detail="Unable to initialize payment gateway order.")
+        gw = resp.json()
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=502, detail="Payment gateway temporarily unreachable.")
+
+    return {
+        "success": True,
+        "data": {
+            "key_id": creds["key_id"],
+            "order_id": gw.get("id"),
+            "amount_paise": gw.get("amount") or amount_paise,
+            "currency": gw.get("currency") or "INR",
+            "order_ref": order_row["order_ref"],
+            "prefill": {
+                "name": order_row.get("customer_name") or "",
+                "email": order_row.get("customer_email") or "",
+                "contact": order_row.get("customer_phone") or "",
+            },
+        },
+    }
+
+
+@router.post("/api/public/website/shop-order/verify-razorpay", tags=["Public Website CMS"])
+async def verify_shop_razorpay_payment(body: ShopRazorpayVerifyRequest):
+    """Verify HMAC-SHA256 Razorpay signature and mark website_cart_orders record as paid."""
+    import hashlib
+    import hmac
+    from app.platform.subscriptions import _resolve_razorpay_credentials
+
+    creds = _resolve_razorpay_credentials()
+    if not creds["key_secret"]:
+        raise HTTPException(status_code=503, detail="Razorpay secret is not configured.")
+
+    expected = hmac.new(
+        creds["key_secret"].encode("utf-8"),
+        f"{body.razorpay_order_id}|{body.razorpay_payment_id}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+    if not hmac.compare_digest(expected, body.razorpay_signature.strip()):
+        raise HTTPException(status_code=400, detail="Invalid payment signature.")
+
+    updated = await exec_one(
+        """
+        UPDATE public.website_cart_orders
+        SET status = 'paid',
+            payment_method_pref = CONCAT('Razorpay Paid (', %s, ')'),
+            updated_at = NOW()
+        WHERE order_ref = %s
+        RETURNING id::text, order_ref, customer_email, subtotal_inr, status;
+        """,
+        (body.razorpay_payment_id.strip(), body.order_ref.strip()),
+    )
+    if not updated:
+        raise HTTPException(status_code=404, detail="Store order not found.")
+    return {"success": True, "data": _serialize_row(updated)}
+
+
 # ============================================================================
 # 2. PUBLIC "START A PROJECT" ENQUIRY + SECURE ATTACHMENT UPLOAD
 # ============================================================================
@@ -1263,73 +1383,11 @@ async def cancel_meeting_booking(reference_number: str, body: MeetingCancelReque
 # ============================================================================
 @router.get("/api/platform/website/overview", tags=["Website CMS Admin"])
 async def admin_website_overview(_: dict = Depends(require_platform_permission("platform.configuration.read"))):
-    pages = await exec_sql("SELECT * FROM public.website_pages ORDER BY sort_order ASC;")
-    settings_rows = await exec_sql("SELECT * FROM public.website_settings ORDER BY setting_key ASC;")
-    products = await exec_sql("SELECT * FROM public.website_products ORDER BY sort_order ASC;")
-    services = await exec_sql("SELECT * FROM public.website_services ORDER BY sort_order ASC;")
-    industries = await exec_sql("SELECT * FROM public.website_industries ORDER BY sort_order ASC;")
-    portfolio = await exec_sql("SELECT * FROM public.website_portfolio ORDER BY sort_order ASC;")
-    faqs = await exec_sql("SELECT * FROM public.website_faqs ORDER BY sort_order ASC;")
-    redirects = await exec_sql("SELECT * FROM public.website_redirects ORDER BY created_at DESC;")
-    enquiries = await exec_sql("SELECT * FROM public.website_project_enquiries ORDER BY created_at DESC LIMIT 100;")
-    bookings = await exec_sql("SELECT * FROM public.website_meeting_bookings ORDER BY booking_date DESC, created_at DESC LIMIT 100;")
-    jobs_summary = await exec_one(
-        "SELECT COUNT(*) FILTER (WHERE is_deleted = false AND is_public = true AND publishing_status = 'Active') AS active_public_jobs, "
-        "COUNT(*) FILTER (WHERE is_deleted = false) AS total_jobs FROM public.recruitment_jobs;"
-    )
-    blogs = await exec_sql(
-        """
-        SELECT b.id::text, b.post_key, b.slug, b.legacy_path, b.title, b.subtitle,
-               b.category, b.author_name, b.author_role, b.author_bio,
-               b.published_label, b.published_at, b.updated_at, b.read_time,
-               b.excerpt, b.content_md, b.tags, b.cover_image_url,
-               b.seo_title, b.seo_description, b.canonical_url, b.focus_keyword,
-               b.allow_comments, b.moderation_mode, b.view_count,
-               b.last_indexed_ping_at, b.last_indexed_status,
-               b.is_featured, b.is_published, b.sort_order,
-               COALESCE((SELECT COUNT(*) FROM public.website_blog_comments c WHERE c.post_id = b.id AND c.deleted_at IS NULL), 0)::int AS comment_count,
-               COALESCE((SELECT COUNT(*) FROM public.website_blog_comments c WHERE c.post_id = b.id AND c.status = 'pending' AND c.deleted_at IS NULL), 0)::int AS pending_comments_count
-        FROM public.website_blog_posts b
-        ORDER BY b.sort_order ASC, b.published_at DESC;
-        """
-    )
-    blog_comments_summary = await exec_one(
-        """
-        SELECT
-            COUNT(*) FILTER (WHERE deleted_at IS NULL)::int AS total_comments,
-            COUNT(*) FILTER (WHERE status = 'approved' AND deleted_at IS NULL)::int AS approved_comments,
-            COUNT(*) FILTER (WHERE status = 'pending' AND deleted_at IS NULL)::int AS pending_comments,
-            COUNT(*) FILTER (WHERE status IN ('spam', 'hidden', 'rejected') AND deleted_at IS NULL)::int AS flagged_comments,
-            COUNT(*) FILTER (WHERE is_staff_reply = TRUE AND deleted_at IS NULL)::int AS staff_replies
-        FROM public.website_blog_comments;
-        """
-    )
-    legal_docs = await exec_sql("SELECT doc_key, slug, badge, title, subtitle, effective_date, content_md, seo_title, seo_description, is_published, sort_order FROM public.website_legal_docs ORDER BY sort_order ASC;")
-    testimonials = await exec_sql("SELECT * FROM public.website_testimonials ORDER BY sort_order ASC;")
-    shop_items = await exec_sql("SELECT * FROM public.website_shop_items ORDER BY sort_order ASC;")
-    shop_orders = await exec_sql("SELECT * FROM public.website_cart_orders ORDER BY created_at DESC LIMIT 100;")
-    return {
-        "success": True,
-        "data": {
-            "pages": _serialize_rows(pages),
-            "settings": _serialize_rows(settings_rows),
-            "products": _serialize_rows(products),
-            "services": _serialize_rows(services),
-            "industries": _serialize_rows(industries),
-            "portfolio": _serialize_rows(portfolio),
-            "faqs": _serialize_rows(faqs),
-            "redirects": _serialize_rows(redirects),
-            "project_enquiries": _serialize_rows(enquiries),
-            "meeting_bookings": _serialize_rows(bookings),
-            "blogs": _serialize_rows(blogs),
-            "blog_comments_summary": blog_comments_summary or {"total_comments": 0, "approved_comments": 0, "pending_comments": 0, "flagged_comments": 0, "staff_replies": 0},
-            "legal_docs": _serialize_rows(legal_docs),
-            "testimonials": _serialize_rows(testimonials),
-            "shop_items": _serialize_rows(shop_items),
-            "shop_orders": _serialize_rows(shop_orders),
-            "careers_summary": jobs_summary or {"active_public_jobs": 0, "total_jobs": 0},
-        },
-    }
+    from app.services.db_pool import call_sp
+    data = await call_sp("fn_website_admin_overview")
+    if isinstance(data, dict):
+        return {"success": True, "data": data}
+    return {"success": True, "data": {}}
 
 
 @router.put("/api/platform/website/pages/{page_key}", tags=["Website CMS Admin"])
