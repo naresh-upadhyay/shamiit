@@ -46,7 +46,7 @@ class PaytmNotificationParser(private val context: Context? = null) : Notificati
         val eventType = if (isOutgoing) "PAYMENT_SENT" else "PAYMENT_RECEIVED"
 
         var amountPaise = 0L
-        val amountMatcher = getPattern("amount", "(?:Rs\\.?|₹)\\s*([0-9,]+(?:\\.[0-9]{1,2})?)").matcher(fullContent)
+        val amountMatcher = getPattern("amount", "(?:Rs\\.?|INR|\\u20B9|₹)\\s*([0-9,]+(?:\\.[0-9]{1,2})?)").matcher(fullContent)
         if (amountMatcher.find()) {
             val rawAmt = amountMatcher.group(1)?.replace(",", "") ?: "0"
             try {

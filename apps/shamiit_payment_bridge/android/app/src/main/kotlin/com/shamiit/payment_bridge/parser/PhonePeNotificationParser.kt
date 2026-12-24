@@ -46,7 +46,9 @@ class PhonePeNotificationParser(private val context: Context? = null) : Notifica
         // Distinguish outgoing vs incoming:
         // 'has sent' is an incoming payment ('NEHA has sent ₹1 to your account')
         val isOutgoing = fullContent.contains("paid to", ignoreCase = true) ||
-                         fullContent.contains("payment sent to", ignoreCase = true) ||
+                         fullContent.contains("you paid", ignoreCase = true) ||
+                         fullContent.contains("money sent", ignoreCase = true) ||
+                         fullContent.contains("payment sent", ignoreCase = true) ||
                          fullContent.contains("you have sent", ignoreCase = true) ||
                          fullContent.contains("transferred to", ignoreCase = true) ||
                          fullContent.contains("debited from", ignoreCase = true) ||

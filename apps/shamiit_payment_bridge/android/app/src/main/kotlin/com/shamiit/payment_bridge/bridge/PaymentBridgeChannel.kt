@@ -361,7 +361,7 @@ class PaymentBridgeChannel(private val context: Context) : MethodChannel.MethodC
             "simulateNotification" -> {
                 if (!com.shamiit.payment_bridge.BuildConfig.DEBUG) {
                     result.error("FORBIDDEN", "simulateNotification is disabled in release builds", null)
-                    return@setMethodCallHandler
+                    return
                 }
                 val packageName = call.argument<String>("package") ?: "com.phonepe.app"
                 val title = call.argument<String>("title") ?: "Payment Received"
