@@ -130,6 +130,8 @@ async def bind_institute_domain(
     target_id = body.partner_id or body.institute_id
     if not target_id:
         raise HTTPException(status_code=400, detail="partner_id (or institute_id) is required")
+    from app.services.domain_service import validate_domain_available_globally
+    await validate_domain_available_globally(clean_dom, exclude_org_id=target_id, raise_http=True)
     res = await call_sp(
         "fn_platform_domain_upsert",
         "%s::UUID, %s, %s, %s::BOOLEAN, %s::BOOLEAN, %s::BOOLEAN, %s::UUID, NULL",
@@ -217,6 +219,8 @@ async def update_institute_domain(
     target_domain = normalize_hostname(body.domain) if body.domain else old_domain
     if is_reserved_platform_host(target_domain):
         raise HTTPException(status_code=400, detail=f"Host '{target_domain}' is reserved.")
+    from app.services.domain_service import validate_domain_available_globally
+    await validate_domain_available_globally(target_domain, exclude_org_id=str(match["institute_id"]), raise_http=True)
 
     res = await call_sp(
         "fn_platform_domain_upsert",

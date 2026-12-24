@@ -300,17 +300,16 @@ async def create_partner(
 
     domain_clean = _normalize_domain(body.primary_domain or "")
     if domain_clean:
-        if not _DOMAIN_RE.match(domain_clean):
-            raise HTTPException(status_code=400, detail="Invalid primary_domain format")
+        from app.services.domain_service import validate_domain_available_globally
+        await validate_domain_available_globally(domain_clean, raise_http=True)
         dom_dup = await exec_one(
             """
             SELECT pd.id
             FROM public.partner_domains pd
             JOIN public.master_partners mp ON mp.id = pd.partner_id
             WHERE LOWER(pd.domain) = %s
-              AND pd.is_active = TRUE
               AND mp.deleted_at IS NULL
-              AND LOWER(COALESCE(mp.status, 'active')) NOT IN ('terminated', 'cancelled', 'archived');
+              AND LOWER(COALESCE(mp.status, 'active')) <> 'archived';
             """,
             (domain_clean,),
         )
@@ -535,6 +534,9 @@ async def update_partner(
     body: PartnerUpdateRequest,
     user: dict = Depends(require_permission("master.partners.write")),
 ):
+    if body.primary_domain is not None and _normalize_domain(body.primary_domain):
+        from app.services.domain_service import validate_domain_available_globally
+        await validate_domain_available_globally(body.primary_domain, exclude_org_id=partner_id, raise_http=True)
     updated = await exec_one(
         """
         UPDATE public.master_partners
@@ -617,41 +619,60 @@ async def delete_partner(
     partner_id: str,
     user: dict = Depends(require_permission("master.partners.write")),
 ):
-    deleted = await exec_one(
-        """
-        UPDATE public.master_partners
-        SET deleted_at = NOW(),
-            status = 'terminated',
-            updated_at = NOW()
-        WHERE id = %s::uuid AND deleted_at IS NULL
-        RETURNING id::text, company_name, primary_domain;
-        """,
-        (partner_id,),
-    )
-    if not deleted:
-        raise HTTPException(status_code=404, detail="Partner not found")
+    from app.services.db_pool import call_sp
+    res = await call_sp("fn_platform_soft_delete_institute", "%s::UUID, %s::UUID", (partner_id, user["id"])) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=404, detail=res.get("error") or "Partner not found")
 
     try:
-        await exec_sql(
-            "UPDATE public.partner_domains SET is_active = FALSE, is_primary = FALSE WHERE partner_id = %s::uuid; "
-            "UPDATE public.institute_domains SET is_active = FALSE, is_primary = FALSE, updated_at = NOW() WHERE institute_id = %s::uuid;",
-            (partner_id, partner_id),
-            fetch=False,
-        )
         from app.services.domain_service import invalidate_domain_cache, sync_nginx_portal_map
         invalidate_domain_cache()
         await sync_nginx_portal_map()
+        from app.platform.institutes import _push_partner_lifecycle_to_edge
+        await _push_partner_lifecycle_to_edge(partner_id, deleted=True, status="archived")
     except Exception:
         pass
 
     await record_audit_log(
         actor_id=user["id"],
         actor_email=user["email"],
-        action="partner_deleted",
+        action="partner_archived",
         resource_type="partner",
         resource_id=partner_id,
     )
-    return {"success": True, "message": "Partner deleted", "data": deleted}
+    return {"success": True, "message": "Partner archived", "data": res}
+
+
+@router.post("/partners/{partner_id}/restore")
+async def restore_partner(
+    partner_id: str,
+    user: dict = Depends(require_permission("master.partners.write")),
+):
+    from app.services.db_pool import call_sp
+    res = await call_sp("fn_platform_restore_institute", "%s::UUID, %s::UUID", (partner_id, user["id"])) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Partner not found or cannot be restored")
+    try:
+        from app.services.domain_service import invalidate_domain_cache, sync_nginx_portal_map
+        invalidate_domain_cache()
+        await sync_nginx_portal_map()
+        from app.platform.institutes import _push_partner_lifecycle_to_edge
+        await _push_partner_lifecycle_to_edge(
+            partner_id,
+            deleted=False,
+            status=res.get("status") or "active",
+            custom_domain=res.get("restored_domain") or "",
+        )
+    except Exception:
+        pass
+    await record_audit_log(
+        actor_id=user["id"],
+        actor_email=user["email"],
+        action="partner_restored",
+        resource_type="partner",
+        resource_id=partner_id,
+    )
+    return {"success": True, "message": "Partner restored", "data": res}
 
 
 @router.post("/partners/{partner_id}/status")

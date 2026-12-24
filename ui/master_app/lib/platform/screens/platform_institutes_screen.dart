@@ -422,15 +422,68 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
   Future<void> _deletePartner(Map<String, dynamic> partner) async {
     final confirm = await showPlatformConfirmDialog(
       context,
-      title: 'Delete Partner Organization?',
-      message: 'Soft-delete "${partner['company_name'] ?? partner['name']}" and deactivate its custom domain mappings?',
-      confirmLabel: 'Delete Partner',
+      title: 'Archive Partner Organization?',
+      message: 'Archive "${partner['company_name'] ?? partner['name']}" and release its active custom domain bindings? All partner data is preserved and can be restored later from the Archived filter.',
+      confirmLabel: 'Archive Partner',
       confirmColor: const Color(0xFFEF4444),
     );
     if (!confirm) return;
     try {
       await ApiService().delete('/platform/partners/${partner['id']}');
-      if (mounted) showPlatformToast(context, 'Partner deleted.');
+      if (mounted) showPlatformToast(context, 'Partner archived. You can restore it anytime from Status: Archived.');
+      setState(() => _gridSelectionReset++);
+      _load();
+    } catch (e) {
+      if (mounted) showPlatformToast(context, e.toString(), isError: true);
+    }
+  }
+
+  Future<void> _restorePartner(Map<String, dynamic> partner) async {
+    final prevDom = '${partner['archived_domain'] ?? partner['archived_primary_domain'] ?? ''}'.trim();
+    final confirm = await showPlatformConfirmDialog(
+      context,
+      title: 'Restore Archived Partner?',
+      message: prevDom.isNotEmpty
+          ? 'Recover "${partner['company_name'] ?? partner['name']}" and restore its access? Previous domain "$prevDom" will be re-bound automatically if still available.'
+          : 'Recover "${partner['company_name'] ?? partner['name']}" from archive and reactivate access?',
+      confirmLabel: 'Restore Partner',
+      confirmColor: const Color(0xFF10B981),
+    );
+    if (!confirm) return;
+    try {
+      final res = await ApiService().post('/platform/partners/${partner['id']}/restore', {});
+      final skipped = res['data']?['domain_conflict_skipped'] == true;
+      if (mounted) {
+        showPlatformToast(
+          context,
+          skipped
+              ? 'Partner restored without previous domain (now assigned elsewhere).'
+              : 'Partner restored successfully.',
+        );
+      }
+      setState(() => _gridSelectionReset++);
+      _load();
+    } catch (e) {
+      if (mounted) showPlatformToast(context, e.toString(), isError: true);
+    }
+  }
+
+  Future<void> _bulkRestore(List<Map<String, dynamic>> selected) async {
+    final confirm = await showPlatformConfirmDialog(
+      context,
+      title: 'Restore ${selected.length} Archived Partner(s)?',
+      message: 'This will recover the selected partners from archive and re-attach their previous domains if still unclaimed.',
+      confirmLabel: 'Restore Selected',
+      confirmColor: const Color(0xFF10B981),
+    );
+    if (!confirm) return;
+    try {
+      final res = await ApiService().post('/platform/partners/bulk-restore', {
+        'institute_ids': selected.map((e) => e['id']).toList(),
+        'reason': 'Bulk restore from Partner Directory',
+      });
+      final cnt = res['data']?['restored_count'] ?? selected.length;
+      if (mounted) showPlatformToast(context, 'Restored $cnt partner(s).');
       setState(() => _gridSelectionReset++);
       _load();
     } catch (e) {
@@ -443,7 +496,9 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
     final lookups = ref.watch(platformLookupsProvider);
     final statusOpts = ['All', ...lookups.optionsFor('INSTITUTE_STATUS').map((e) => e.code)];
     if (statusOpts.length == 1) {
-      statusOpts.addAll(['active', 'trial', 'grace_period', 'suspended', 'inactive']);
+      statusOpts.addAll(['active', 'trial', 'grace_period', 'suspended', 'inactive', 'archived']);
+    } else if (!statusOpts.any((s) => s.toLowerCase() == 'archived')) {
+      statusOpts.add('archived');
     }
     final regionOpts = ['All', ...lookups.optionsFor('PARTNER_REGION').map((e) => e.code)];
     if (regionOpts.length == 1) {
@@ -610,32 +665,45 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
                   ),
                 ),
               ],
-              bulkActions: (ctx, selected) => [
-                PlatformPageHeader.secondaryButton(
-                  context: ctx,
-                  onPressed: () => _bulkStatus(selected, 'activate'),
-                  icon: Icons.check_circle_outline,
-                  label: 'Activate (${selected.length})',
-                ),
-                PlatformPageHeader.secondaryButton(
-                  context: ctx,
-                  onPressed: () => _bulkAssignPlan(selected),
-                  icon: Icons.workspace_premium_outlined,
-                  label: 'Assign Plan',
-                ),
-                PlatformPageHeader.primaryButton(
-                  onPressed: () => _bulkStatus(selected, 'suspend'),
-                  icon: Icons.pause_circle_outline,
-                  label: 'Suspend (${selected.length})',
-                  color: const Color(0xFFF59E0B),
-                ),
-                PlatformPageHeader.primaryButton(
-                  onPressed: () => _bulkDelete(selected),
-                  icon: Icons.delete_outline,
-                  label: 'Delete (${selected.length})',
-                  color: const Color(0xFFEF4444),
-                ),
-              ],
+              bulkActions: (ctx, selected) {
+                final hasArchived = selected.any((s) => s['is_archived'] == true || '${s['status']}'.toLowerCase() == 'archived');
+                if (hasArchived || _statusFilter.toLowerCase() == 'archived') {
+                  return [
+                    PlatformPageHeader.primaryButton(
+                      onPressed: () => _bulkRestore(selected),
+                      icon: Icons.restore_from_trash_rounded,
+                      label: 'Restore (${selected.length})',
+                      color: const Color(0xFF10B981),
+                    ),
+                  ];
+                }
+                return [
+                  PlatformPageHeader.secondaryButton(
+                    context: ctx,
+                    onPressed: () => _bulkStatus(selected, 'activate'),
+                    icon: Icons.check_circle_outline,
+                    label: 'Activate (${selected.length})',
+                  ),
+                  PlatformPageHeader.secondaryButton(
+                    context: ctx,
+                    onPressed: () => _bulkAssignPlan(selected),
+                    icon: Icons.workspace_premium_outlined,
+                    label: 'Assign Plan',
+                  ),
+                  PlatformPageHeader.primaryButton(
+                    onPressed: () => _bulkStatus(selected, 'suspend'),
+                    icon: Icons.pause_circle_outline,
+                    label: 'Suspend (${selected.length})',
+                    color: const Color(0xFFF59E0B),
+                  ),
+                  PlatformPageHeader.primaryButton(
+                    onPressed: () => _bulkDelete(selected),
+                    icon: Icons.archive_outlined,
+                    label: 'Archive (${selected.length})',
+                    color: const Color(0xFFEF4444),
+                  ),
+                ];
+              },
               columns: [
                 CommonGridColumn(
                   label: 'Partner Organization',
@@ -702,59 +770,70 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
                 CommonGridColumn(
                   label: 'Actions',
                   width: 320,
-                  cellBuilder: (s) => Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      IconButton(
-                        tooltip: 'Open Partner 360',
-                        icon: const Icon(Icons.visibility_outlined, size: 18),
-                        onPressed: () => context.go('/platform/institutes/${s['id']}'),
-                      ),
-                      IconButton(
-                        tooltip: 'Quick Edit Partner',
-                        icon: const Icon(Icons.edit_outlined, size: 18),
-                        onPressed: () => _quickEditPartner(s),
-                      ),
-                      IconButton(
-                        tooltip: 'Change Partner License',
-                        icon: Icon(Icons.workspace_premium_outlined, size: 18, color: Theme.of(context).colorScheme.primary),
-                        onPressed: () async {
-                          if (await showChangeSubscriptionPlanDialog(
-                            context,
-                            instituteId: '${s['id']}',
-                            currentPlanCode: '${s['plan_code'] ?? 'growth_partner'}',
-                            currentCycle: '${s['billing_cycle'] ?? 'monthly'}',
-                          )) {
-                            await _load();
-                          }
-                        },
-                      ),
-                      IconButton(
-                        tooltip: 'Custom Domain Setup',
-                        icon: const Icon(Icons.language_rounded, size: 18, color: Color(0xFF06B6D4)),
-                        onPressed: () => context.go('/platform/domains?institute_id=${s['id']}'),
-                      ),
-                      IconButton(
-                        tooltip: 'Start Support Session',
-                        icon: const Icon(Icons.admin_panel_settings_outlined, size: 18, color: Color(0xFFF59E0B)),
-                        onPressed: () => context.go('/platform/support-sessions?institute_id=${s['id']}'),
-                      ),
-                      IconButton(
-                        tooltip: '${s['status']}'.toLowerCase() == 'suspended' ? 'Reactivate Partner' : 'Suspend Partner',
-                        icon: Icon(
-                          '${s['status']}'.toLowerCase() == 'suspended' ? Icons.play_circle_outline : Icons.pause_circle_outline,
-                          size: 18,
-                          color: '${s['status']}'.toLowerCase() == 'suspended' ? const Color(0xFF10B981) : const Color(0xFFF59E0B),
+                  cellBuilder: (s) {
+                    final isArchived = s['is_archived'] == true || '${s['status']}'.toLowerCase() == 'archived';
+                    return Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: 'Open Partner 360',
+                          icon: const Icon(Icons.visibility_outlined, size: 18),
+                          onPressed: () => context.go('/platform/institutes/${s['id']}'),
                         ),
-                        onPressed: () => _suspendOrReactivate(s),
-                      ),
-                      IconButton(
-                        tooltip: 'Delete Partner',
-                        icon: const Icon(Icons.delete_outline, size: 18, color: Color(0xFFEF4444)),
-                        onPressed: () => _deletePartner(s),
-                      ),
-                    ],
-                  ),
+                        if (isArchived)
+                          IconButton(
+                            tooltip: 'Restore Archived Partner',
+                            icon: const Icon(Icons.restore_from_trash_rounded, size: 19, color: Color(0xFF10B981)),
+                            onPressed: () => _restorePartner(s),
+                          )
+                        else ...[
+                          IconButton(
+                            tooltip: 'Quick Edit Partner',
+                            icon: const Icon(Icons.edit_outlined, size: 18),
+                            onPressed: () => _quickEditPartner(s),
+                          ),
+                          IconButton(
+                            tooltip: 'Change Partner License',
+                            icon: Icon(Icons.workspace_premium_outlined, size: 18, color: Theme.of(context).colorScheme.primary),
+                            onPressed: () async {
+                              if (await showChangeSubscriptionPlanDialog(
+                                context,
+                                instituteId: '${s['id']}',
+                                currentPlanCode: '${s['plan_code'] ?? 'growth_partner'}',
+                                currentCycle: '${s['billing_cycle'] ?? 'monthly'}',
+                              )) {
+                                await _load();
+                              }
+                            },
+                          ),
+                          IconButton(
+                            tooltip: 'Custom Domain Setup',
+                            icon: const Icon(Icons.language_rounded, size: 18, color: Color(0xFF06B6D4)),
+                            onPressed: () => context.go('/platform/domains?institute_id=${s['id']}'),
+                          ),
+                          IconButton(
+                            tooltip: 'Start Support Session',
+                            icon: const Icon(Icons.admin_panel_settings_outlined, size: 18, color: Color(0xFFF59E0B)),
+                            onPressed: () => context.go('/platform/support-sessions?institute_id=${s['id']}'),
+                          ),
+                          IconButton(
+                            tooltip: '${s['status']}'.toLowerCase() == 'suspended' ? 'Reactivate Partner' : 'Suspend Partner',
+                            icon: Icon(
+                              '${s['status']}'.toLowerCase() == 'suspended' ? Icons.play_circle_outline : Icons.pause_circle_outline,
+                              size: 18,
+                              color: '${s['status']}'.toLowerCase() == 'suspended' ? const Color(0xFF10B981) : const Color(0xFFF59E0B),
+                            ),
+                            onPressed: () => _suspendOrReactivate(s),
+                          ),
+                          IconButton(
+                            tooltip: 'Archive Partner',
+                            icon: const Icon(Icons.archive_outlined, size: 18, color: Color(0xFFEF4444)),
+                            onPressed: () => _deletePartner(s),
+                          ),
+                        ],
+                      ],
+                    );
+                  },
                 ),
               ],
               mobileCardBuilder: (ctx, s) => Card(

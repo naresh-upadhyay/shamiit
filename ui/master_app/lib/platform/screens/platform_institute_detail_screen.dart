@@ -522,6 +522,16 @@ class _PlatformInstituteDetailScreenState
     return fallback;
   }
 
+  Future<void> _restorePartner() async {
+    try {
+      await ApiService().post('/platform/partners/${widget.instituteId}/restore', {});
+      if (mounted) showPlatformToast(context, 'Partner restored from archive.');
+      await _load();
+    } catch (e) {
+      if (mounted) showPlatformToast(context, e.toString(), isError: true);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final lookups = ref.watch(platformLookupsProvider);
@@ -695,12 +705,20 @@ class _PlatformInstituteDetailScreenState
                 icon: Icons.admin_panel_settings_outlined,
                 label: 'Support Session',
               ),
-              PlatformPageHeader.primaryButton(
-                onPressed: () => _transitionStatus(isSuspended ? 'reactivate' : 'suspend'),
-                icon: isSuspended ? Icons.play_arrow_rounded : Icons.pause_rounded,
-                label: isSuspended ? 'Reactivate' : 'Suspend',
-                color: isSuspended ? const Color(0xFF10B981) : const Color(0xFFEF4444),
-              ),
+              if (_detail['is_archived'] == true || status.toLowerCase() == 'archived')
+                PlatformPageHeader.primaryButton(
+                  onPressed: _restorePartner,
+                  icon: Icons.restore_from_trash_rounded,
+                  label: 'Restore Partner',
+                  color: const Color(0xFF10B981),
+                )
+              else
+                PlatformPageHeader.primaryButton(
+                  onPressed: () => _transitionStatus(isSuspended ? 'reactivate' : 'suspend'),
+                  icon: isSuspended ? Icons.play_arrow_rounded : Icons.pause_rounded,
+                  label: isSuspended ? 'Reactivate' : 'Suspend',
+                  color: isSuspended ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                ),
               IconButton(
                 tooltip: 'Refresh Partner 360',
                 onPressed: _loading ? null : _load,

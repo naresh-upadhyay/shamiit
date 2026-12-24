@@ -326,6 +326,79 @@ async def _sync_partner_owner_and_federated_edge(
     return {"local_action": local_action, "federated": federated_res}
 
 
+async def _push_partner_lifecycle_to_edge(
+    partner_id: str,
+    *,
+    deleted: bool = False,
+    status: Optional[str] = None,
+    custom_domain: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Push Partner archive/restore/suspend/reactivate lifecycle + manifest update to EduSHAMIIT Edge API."""
+    edge_sync_url = (os.environ.get("EDUSHAMIIT_EDGE_SYNC_URL") or "").strip()
+    if not edge_sync_url or os.environ.get("TESTING") == "1":
+        return {"synced": False, "reason": "edge_sync_disabled"}
+    from app.services.db_pool import exec_one
+
+    parsed = urllib.parse.urlparse(edge_sync_url)
+    edge_base = f"{parsed.scheme}://{parsed.netloc}"
+    sync_secret = (os.environ.get("MASTER_SYNC_SECRET") or os.environ.get("JWT_SECRET") or "").strip()
+    mp_row = await exec_one(
+        """
+        SELECT COALESCE(mp.company_name, s.name) AS company_name,
+               COALESCE(mp.partner_code, s.institute_code, '') AS partner_code,
+               COALESCE(mp.status, s.subscription_status, 'active') AS status,
+               COALESCE(NULLIF(mp.primary_domain, ''), NULLIF(s.custom_domain, ''), '') AS custom_domain,
+               COALESCE(mp.owner_email, s.owner_email, '') AS owner_email,
+               COALESCE(mp.owner_name, s.owner_name, '') AS owner_name,
+               COALESCE(mp.branding_json, s.branding, '{}'::jsonb) AS branding
+        FROM public.institutes s
+        LEFT JOIN public.master_partners mp ON mp.id = s.id
+        WHERE s.id = %s::uuid
+        LIMIT 1;
+        """,
+        (partner_id,),
+    )
+    manifest_rows = await call_sp("fn_platform_domains_list", "NULL, NULL, NULL", ()) or {}
+    active_manifest = [
+        {
+            "domain": d.get("domain"),
+            "portal_type": d.get("portal_type") or "partner",
+            "partner_id": d.get("partner_id") or d.get("institute_id"),
+            "partner_name": d.get("company_name") or d.get("institute_name"),
+            "enforce_https": bool(d.get("enforce_https", True)),
+        }
+        for d in (manifest_rows.get("domains") or [])
+        if d.get("is_active", True)
+        and str(d.get("subscription_status") or "active").lower() not in ("terminated", "cancelled", "archived", "suspended")
+        and d.get("domain")
+    ]
+    eff_status = (status or ("archived" if deleted else (mp_row or {}).get("status") or "active")).strip().lower()
+    eff_domain = custom_domain if custom_domain is not None else ((mp_row or {}).get("custom_domain") or "")
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            r = await client.post(
+                f"{edge_base}/api/public/sync-partner-tenant",
+                json={
+                    "partner_id": str(partner_id),
+                    "company_name": (mp_row or {}).get("company_name") or "Partner Portal",
+                    "partner_code": (mp_row or {}).get("partner_code") or "",
+                    "status": eff_status,
+                    "deleted": bool(deleted),
+                    "custom_domain": "" if deleted else eff_domain,
+                    "owner_email": (mp_row or {}).get("owner_email") or "",
+                    "owner_name": (mp_row or {}).get("owner_name") or "",
+                    "branding": (mp_row or {}).get("branding") or {},
+                    "domains": active_manifest,
+                },
+                headers={"X-Master-Sync-Secret": sync_secret},
+            )
+        if r.status_code == 200 and r.headers.get("content-type", "").startswith("application/json"):
+            return {"synced": True, **r.json()}
+        return {"synced": False, "status_code": r.status_code}
+    except Exception as exc:
+        return {"synced": False, "error": str(exc)}
+
+
 class InstituteStatusRequest(BaseModel):
     action: str  # activate | suspend | reactivate
     reason: Optional[str] = None
@@ -374,6 +447,12 @@ async def check_institute_availability(
         (name, institute_code, custom_domain),
     )
     out = dict(data or {})
+    if custom_domain and custom_domain.strip() and out.get("domain_available", True):
+        from app.services.domain_service import validate_domain_available_globally
+        g_chk = await validate_domain_available_globally(custom_domain, raise_http=False)
+        if not g_chk.get("available", True):
+            out["domain_available"] = False
+            out["domain_conflict_message"] = g_chk.get("error")
     clean_email = (owner_email or "").strip().lower()
     out["owner_email_available"] = True
     if clean_email:
@@ -470,6 +549,10 @@ async def register_institute_and_invite(
     initial_pw = (body.owner_password or body.admin_password or "").strip()
     if initial_pw and len(initial_pw) < 8:
         raise HTTPException(status_code=400, detail="Initial owner password must be at least 8 characters long")
+
+    if body.custom_domain and body.custom_domain.strip():
+        from app.services.domain_service import validate_domain_available_globally
+        await validate_domain_available_globally(body.custom_domain, raise_http=True)
 
     raw_token = secrets.token_urlsafe(32)
     token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
@@ -658,6 +741,10 @@ async def update_institute_profile(
         (institute_id,),
     ) or {}
     old_owner_email = str(prev_row.get("owner_email") or "").strip().lower()
+
+    if body.custom_domain is not None and body.custom_domain.strip():
+        from app.services.domain_service import validate_domain_available_globally
+        await validate_domain_available_globally(body.custom_domain, exclude_org_id=institute_id, raise_http=True)
 
     res = await call_sp(
         "fn_platform_update_institute_profile",
@@ -949,6 +1036,11 @@ async def transition_institute_status(
             )
         invalidate_domain_cache()
         await sync_nginx_portal_map()
+        await _push_partner_lifecycle_to_edge(
+            institute_id,
+            deleted=False,
+            status="suspended" if act_l == "suspend" else ("archived" if act_l == "terminate" else "active"),
+        )
     except Exception:
         pass
 
@@ -998,6 +1090,9 @@ async def bulk_transition_institute_status(
             )
         invalidate_domain_cache()
         await sync_nginx_portal_map()
+        act_st = "suspended" if act_l == "suspend" else ("archived" if is_dis else "active")
+        for sid in body.institute_ids:
+            await _push_partner_lifecycle_to_edge(sid, deleted=False, status=act_st)
     except Exception:
         pass
     await record_platform_audit(
@@ -1031,6 +1126,9 @@ async def bulk_delete_partners(
         from app.services.domain_service import invalidate_domain_cache, sync_nginx_portal_map
         invalidate_domain_cache()
         await sync_nginx_portal_map()
+        for r in results:
+            if r.get("success") and r.get("institute_id"):
+                await _push_partner_lifecycle_to_edge(str(r["institute_id"]), deleted=True, status="archived")
     except Exception:
         pass
     await record_platform_audit(
@@ -1038,11 +1136,52 @@ async def bulk_delete_partners(
         "PARTNER_BULK_DELETED",
         "institutes",
         None,
-        reason=str(payload.get("reason") or "Bulk partner offboarding"),
+        reason=str(payload.get("reason") or "Bulk partner archiving"),
         request=request,
         metadata={"institute_ids": institute_ids},
     )
     return {"success": True, "data": {"results": results, "deleted_count": sum(1 for r in results if r.get("success"))}}
+
+
+@router.post("/partners/bulk-restore")
+@router.post("/institutes/bulk-restore")
+async def bulk_restore_partners(
+    payload: Dict[str, Any],
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.institutes.suspend")),
+):
+    institute_ids = [str(s) for s in (payload.get("institute_ids") or payload.get("partner_ids") or []) if s]
+    if not institute_ids:
+        raise HTTPException(status_code=400, detail="Select at least one archived partner")
+    results = []
+    for sid in institute_ids:
+        enforce_platform_institute_scope(actor, sid)
+        res = await call_sp("fn_platform_restore_institute", "%s::UUID, %s::UUID", (sid, actor["id"])) or {}
+        results.append({"institute_id": sid, **res})
+    try:
+        from app.services.domain_service import invalidate_domain_cache, sync_nginx_portal_map
+        invalidate_domain_cache()
+        await sync_nginx_portal_map()
+        for r in results:
+            if r.get("success"):
+                await _push_partner_lifecycle_to_edge(
+                    str(r["institute_id"]),
+                    deleted=False,
+                    status=r.get("status") or "active",
+                    custom_domain=r.get("restored_domain") or "",
+                )
+    except Exception:
+        pass
+    await record_platform_audit(
+        actor,
+        "PARTNER_BULK_RESTORED",
+        "institutes",
+        None,
+        reason=str(payload.get("reason") or "Bulk partner recovery from archive"),
+        request=request,
+        metadata={"institute_ids": institute_ids},
+    )
+    return {"success": True, "data": {"results": results, "restored_count": sum(1 for r in results if r.get("success"))}}
 
 
 @router.post("/partners/bulk-plan")
@@ -1081,14 +1220,63 @@ async def soft_delete_partner(
     enforce_platform_institute_scope(actor, institute_id)
     res = await call_sp("fn_platform_soft_delete_institute", "%s::UUID, %s::UUID", (institute_id, actor["id"])) or {}
     if not res.get("success"):
-        raise HTTPException(status_code=400, detail=res.get("error") or "Failed to delete partner")
+        raise HTTPException(status_code=400, detail=res.get("error") or "Failed to archive partner")
     try:
         from app.services.domain_service import invalidate_domain_cache, sync_nginx_portal_map
         invalidate_domain_cache()
         await sync_nginx_portal_map()
+        await _push_partner_lifecycle_to_edge(institute_id, deleted=True, status="archived")
     except Exception:
         pass
-    await record_platform_audit(actor, "PARTNER_DELETED", "institutes", institute_id, target_institute_id=institute_id, request=request)
+    await record_platform_audit(actor, "PARTNER_ARCHIVED", "institutes", institute_id, target_institute_id=institute_id, request=request)
+    return {"success": True, "data": res}
+
+
+@router.post("/partners/{institute_id}/restore")
+@router.post("/institutes/{institute_id}/restore")
+async def restore_archived_partner(
+    institute_id: str,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.institutes.suspend")),
+):
+    enforce_platform_institute_scope(actor, institute_id)
+    res = await call_sp("fn_platform_restore_institute", "%s::UUID, %s::UUID", (institute_id, actor["id"])) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Failed to restore partner")
+
+    if res.get("restored_domain"):
+        try:
+            from app.services.domain_service import validate_domain_available_globally
+            g_chk = await validate_domain_available_globally(res["restored_domain"], exclude_org_id=institute_id, raise_http=False)
+            if not g_chk.get("available", True):
+                from app.services.db_pool import exec_sql as _exec_sql
+                await _exec_sql(
+                    "DELETE FROM public.institute_domains WHERE institute_id = %s::uuid; "
+                    "DELETE FROM public.partner_domains WHERE partner_id = %s::uuid; "
+                    "UPDATE public.institutes SET custom_domain = NULL WHERE id = %s::uuid; "
+                    "UPDATE public.master_partners SET primary_domain = '' WHERE id = %s::uuid;",
+                    (institute_id, institute_id, institute_id, institute_id),
+                    fetch=False,
+                )
+                res["restored_domain"] = None
+                res["domain_conflict_skipped"] = True
+                res["domain_conflict_reason"] = g_chk.get("error")
+        except Exception:
+            pass
+
+    try:
+        from app.services.domain_service import invalidate_domain_cache, sync_nginx_portal_map
+        invalidate_domain_cache()
+        await sync_nginx_portal_map()
+        await _push_partner_lifecycle_to_edge(
+            institute_id,
+            deleted=False,
+            status=res.get("status") or "active",
+            custom_domain=res.get("restored_domain") or "",
+        )
+    except Exception:
+        pass
+    await record_platform_audit(actor, "PARTNER_RESTORED", "institutes", institute_id, target_institute_id=institute_id, request=request, metadata=res)
     return {"success": True, "data": res}
 
 

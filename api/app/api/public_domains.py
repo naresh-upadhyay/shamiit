@@ -140,9 +140,6 @@ async def caddy_tls_ask(domain: str = Query(...)):
         "shamiit.com",
         "www.shamiit.com",
         "master.shamiit.com",
-        "partners.shamiit.com",
-        "edu.shamiit.com",
-        "academic.shamiit.com",
         "eduapi.shamiit.com",
     ):
         return PlainTextResponse("OK", status_code=200)
