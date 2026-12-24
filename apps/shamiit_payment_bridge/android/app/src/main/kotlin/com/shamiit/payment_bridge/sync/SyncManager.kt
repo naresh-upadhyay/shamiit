@@ -221,6 +221,9 @@ class SyncManager(private val context: Context) {
                 }
             }
 
+            if (!syncSuccess && pending.isNotEmpty()) {
+                PaymentSyncWorker.enqueueOneTime(context)
+            }
             onComplete?.invoke(syncSuccess, syncedCount)
           } finally {
             isSyncRunning.set(false)

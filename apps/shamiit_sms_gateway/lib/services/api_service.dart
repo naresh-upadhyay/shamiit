@@ -841,8 +841,21 @@ class ApiService {
         lastSuccessfulSync = DateTime.now();
         return json.decode(res.body) as Map<String, dynamic>;
       }
-    } catch (_) {}
-    return {'success': true, 'offline_saved': true, 'conflicts': []};
+      return {
+        'success': false,
+        'offline_saved': true,
+        'status_code': res.statusCode,
+        'error': 'Server rejected configuration (HTTP ${res.statusCode})',
+        'conflicts': [],
+      };
+    } catch (e) {
+      return {
+        'success': false,
+        'offline_saved': true,
+        'error': e.toString(),
+        'conflicts': [],
+      };
+    }
   }
 
   Future<Map<String, dynamic>> getDeviceConfiguration() async {

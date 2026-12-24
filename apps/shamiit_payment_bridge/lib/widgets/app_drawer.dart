@@ -19,10 +19,10 @@ class AppDrawer extends StatefulWidget {
 
 class _AppDrawerState extends State<AppDrawer> {
   Map<String, String> _userProfile = {
-    'name': 'Naresh King',
-    'email': 'admin@shamiit.com',
-    'role': 'Enterprise Admin',
-    'institution': 'Shami Innovation & Technologies LLP',
+    'name': 'Account User',
+    'email': '',
+    'role': 'Operator',
+    'institution': 'SHAMIIT',
   };
   DrawerTotals _drawerTotals = DrawerTotals.fallback();
   bool _isLoading = true;

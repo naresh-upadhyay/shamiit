@@ -1276,10 +1276,15 @@ class ApiService {
       if (res.statusCode == 200) {
         return json.decode(res.body);
       }
+      return {
+        'success': false,
+        'synced_count': 0,
+        'error': 'Server returned HTTP ${res.statusCode}',
+      };
     } catch (e) {
       debugPrint('[ApiService] syncNow error: $e');
+      return {'success': false, 'synced_count': 0, 'error': e.toString()};
     }
-    return {'success': true, 'synced_count': 0};
   }
 
   Future<bool> triggerSync() async {

@@ -10,7 +10,8 @@ import com.shamiit.shamiit_sms_gateway.worker.SmsSyncWorker
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == Intent.ACTION_BOOT_COMPLETED ||
-            intent.action == "android.intent.action.QUICKBOOT_POWERON"
+            intent.action == "android.intent.action.QUICKBOOT_POWERON" ||
+            intent.action == Intent.ACTION_MY_PACKAGE_REPLACED
         ) {
             SmsSyncWorker.schedulePeriodic(context)
             GatewayHeartbeatWorker.schedulePeriodic(context)

@@ -630,8 +630,8 @@ class PaymentBridgeChannel(private val context: Context) : MethodChannel.MethodC
             textPaint.color = Color.parseColor("#94A3B8")
             textPaint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
             textPaint.textSize = 10f
-            canvas.drawText("This is an official, computer-generated receipt digitally signed via SHAMIIT Payment Bridge.", 40f, 700f, textPaint)
-            canvas.drawText("Reconciliation ID: ${UUID.randomUUID()} • Immutable System Audit Trail Enforced", 40f, 718f, textPaint)
+            canvas.drawText("This is a computer-generated receipt issued via SHAMIIT Payment Bridge.", 40f, 700f, textPaint)
+            canvas.drawText("Receipt Ref: $receiptNo • Verify against bank statement / UTR record", 40f, 718f, textPaint)
 
             doc.finishPage(page)
 

@@ -146,7 +146,30 @@ class SmsDeliveredReceiver : BroadcastReceiver() {
         val totalParts = intent.getIntExtra(SmsSender.EXTRA_TOTAL_PARTS, 1)
         val subId = intent.getIntExtra(SmsSender.EXTRA_SUBSCRIPTION_ID, -1)
         val slot = intent.getIntExtra(SmsSender.EXTRA_SIM_SLOT, 0)
-        val resCode = resultCode
+        var resCode = resultCode
+
+        // Inspect GSM delivery report PDU tp-status byte when available (Indian carriers can send RESULT_OK for failed/pending)
+        val pdu = intent.getByteArrayExtra("pdu")
+        if (pdu != null && pdu.isNotEmpty()) {
+            try {
+                val format = intent.getStringExtra("format")
+                val sms = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M && !format.isNullOrBlank()) {
+                    android.telephony.SmsMessage.createFromPdu(pdu, format)
+                } else {
+                    @Suppress("DEPRECATION")
+                    android.telephony.SmsMessage.createFromPdu(pdu)
+                }
+                if (sms != null) {
+                    val tpStatus = sms.status
+                    // GSM 03.40: 0 = delivered, 32-63 = temporary error (pending), >= 64 = permanent failure
+                    if (tpStatus >= 64) {
+                        resCode = Activity.RESULT_CANCELED
+                    }
+                }
+            } catch (_: Exception) {
+                // Fall back to BroadcastReceiver resultCode
+            }
+        }
 
         val db = SmsGatewayDatabaseHelper.getInstance(context)
         val gson = Gson()

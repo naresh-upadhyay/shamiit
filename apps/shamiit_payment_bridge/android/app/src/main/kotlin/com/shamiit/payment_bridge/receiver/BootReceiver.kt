@@ -5,8 +5,11 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
+import android.service.notification.NotificationListenerService
 import android.util.Log
 import com.shamiit.payment_bridge.notification.PaymentNotificationListenerService
+import com.shamiit.payment_bridge.sync.PaymentSyncWorker
 import com.shamiit.payment_bridge.sync.SyncManager
 
 class BootReceiver : BroadcastReceiver() {
@@ -20,8 +23,11 @@ class BootReceiver : BroadcastReceiver() {
         val action = intent.action
         Log.i(TAG, "Received broadcast action: $action")
 
-        if (Intent.ACTION_BOOT_COMPLETED == action || "android.intent.action.QUICKBOOT_POWERON" == action) {
-            // Auto-recovery of NotificationListenerService on device boot
+        if (Intent.ACTION_BOOT_COMPLETED == action ||
+            "android.intent.action.QUICKBOOT_POWERON" == action ||
+            Intent.ACTION_MY_PACKAGE_REPLACED == action
+        ) {
+            val pendingResult = goAsync()
             try {
                 val componentName = ComponentName(context, PaymentNotificationListenerService::class.java)
                 val pm = context.packageManager
@@ -30,12 +36,17 @@ class BootReceiver : BroadcastReceiver() {
                     PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
                     PackageManager.DONT_KILL_APP
                 )
-                Log.i(TAG, "Re-enabled NotificationListenerService after boot")
-
-                // Trigger background sync to send any pending stored notifications
-                SyncManager.getInstance(context).triggerSync()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    NotificationListenerService.requestRebind(componentName)
+                }
+                PaymentSyncWorker.schedulePeriodic(context)
+                PaymentSyncWorker.enqueueOneTime(context)
+                SyncManager.getInstance(context).triggerSync { _, _ ->
+                    pendingResult.finish()
+                }
             } catch (e: Exception) {
-                Log.e(TAG, "Error handling boot broadcast: ${e.message}", e)
+                Log.e(TAG, "Error handling boot/update broadcast: ${e.message}", e)
+                pendingResult.finish()
             }
         }
     }
