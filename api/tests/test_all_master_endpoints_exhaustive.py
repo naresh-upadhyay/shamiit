@@ -262,12 +262,15 @@ def test_02_all_get_endpoints_authenticated_no_500(master_env):
             continue
         url, _ = _resolve_path(path, ids)
         try:
-            r = client.get(url, headers=owner_hdr)
+            r = client.get(url, headers=owner_hdr, follow_redirects=False)
         except Exception as exc:
             failures_5xx.append((path, mod, "EXC", repr(exc)[:200]))
             continue
+        if r.status_code == 503 and path == "/api/auth/oauth/google/start" and "not configured" in r.text.lower():
+            # Optional external Vault OAuth integration is legitimately 503 until configured in Vault Secrets
+            continue
         if r.status_code >= 500:
-            # 503 allowed ONLY when checking external infra/docker unavailability or unconfigured webhook
+            # 503 allowed ONLY when checking external infra/docker unavailability or unconfigured webhook/OAuth
             failures_5xx.append((path, mod, r.status_code, r.text[:200]))
 
     if failures_5xx:
