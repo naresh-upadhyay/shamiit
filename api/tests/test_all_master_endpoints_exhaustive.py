@@ -354,63 +354,82 @@ def test_05_master_domain_modules_e2e_crud_and_edge_cases(master_env):
     suffix = secrets.token_hex(3)
 
     # 1. Partner Lookups CRUD + invalid code 404 edge case
-    lk = client.post(
-        "/api/lookups",
-        headers=hdr,
-        json={"key_name": f"Sweep Key {suffix}", "key_code": f"SWP_{suffix.upper()}", "initial_values": [{"value_name": "One", "value_code": "ONE"}]},
-    )
-    assert lk.status_code == 200, lk.text
-    lk_id = lk.json().get("id") or (lk.json().get("data") or {}).get("id")
-    assert lk_id
-    assert client.get(f"/api/lookups/{lk_id}/values", headers=hdr).status_code == 200
-    assert client.delete(f"/api/lookups/{lk_id}", headers=hdr).status_code == 200
+    lk_id = None
+    nt_id = None
+    wi_id = None
+    lc_conv_id = None
+    try:
+        lk = client.post(
+            "/api/lookups",
+            headers=hdr,
+            json={"key_name": f"Sweep Key {suffix}", "key_code": f"SWP_{suffix.upper()}", "initial_values": [{"value_name": "One", "value_code": "ONE"}]},
+        )
+        assert lk.status_code == 200, lk.text
+        lk_id = lk.json().get("id") or (lk.json().get("data") or {}).get("id")
+        assert lk_id
+        assert client.get(f"/api/lookups/{lk_id}/values", headers=hdr).status_code == 200
+        assert client.delete(f"/api/lookups/{lk_id}", headers=hdr).status_code == 200
+        lk_id = None
 
-    # 2. Notices CRUD + edge case empty delete 404
-    nt = client.post(
-        "/api/notices",
-        headers=hdr,
-        json={"title": f"Sweep Notice {suffix}", "content": "All endpoints green", "category": "General", "priority": "Normal"},
-    )
-    assert nt.status_code in (200, 201), nt.text
-    nt_data = nt.json().get("data") or nt.json()
-    nt_id = nt_data.get("id")
-    if nt_id:
-        assert client.get(f"/api/notices/{nt_id}", headers=hdr).status_code == 200
-        assert client.delete(f"/api/notices/{nt_id}", headers=hdr).status_code == 200
+        # 2. Notices CRUD + edge case empty delete 404
+        nt = client.post(
+            "/api/notices",
+            headers=hdr,
+            json={"title": f"Sweep Notice {suffix}", "content": "All endpoints green", "category": "General", "priority": "Normal"},
+        )
+        assert nt.status_code in (200, 201), nt.text
+        nt_data = nt.json().get("data") or nt.json()
+        nt_id = nt_data.get("id")
+        if nt_id:
+            assert client.get(f"/api/notices/{nt_id}", headers=hdr).status_code == 200
+            assert client.delete(f"/api/notices/{nt_id}", headers=hdr).status_code == 200
+            nt_id = None
 
-    # 3. Work item full CRUD + Backlog Tree + Missing Retro Feedback edge case
-    wi = client.post(
-        "/api/v1/work/items",
-        headers=hdr,
-        json={"title": f"Sweep Task {suffix}", "work_type": "TASK", "priority": "HIGH", "status": "NEW"},
-    )
-    assert wi.status_code == 200, wi.text
-    wi_id = wi.json().get("id") or (wi.json().get("data") or {}).get("id")
-    if wi_id:
-        assert client.get(f"/api/v1/work/items/{wi_id}", headers=hdr).status_code == 200
-        assert client.delete(f"/api/v1/work/items/{wi_id}", headers=hdr).status_code == 200
-    assert client.get("/api/work/backlog", headers=hdr).status_code == 200
+        # 3. Work item full CRUD + Backlog Tree + Missing Retro Feedback edge case
+        wi = client.post(
+            "/api/v1/work/items",
+            headers=hdr,
+            json={"title": f"Sweep Task {suffix}", "work_type": "TASK", "priority": "HIGH", "status": "NEW"},
+        )
+        assert wi.status_code == 200, wi.text
+        wi_id = wi.json().get("id") or (wi.json().get("data") or {}).get("id")
+        if wi_id:
+            assert client.get(f"/api/v1/work/items/{wi_id}", headers=hdr).status_code == 200
+            assert client.delete(f"/api/v1/work/items/{wi_id}", headers=hdr).status_code == 200
+            wi_id = None
+        assert client.get("/api/work/backlog", headers=hdr).status_code == 200
 
-    # 4. Broadcasts settings GET/PUT roundtrip & Live Chat public start (seq_live_chat_ref)
-    b_get = client.get("/api/broadcasts/settings", headers=hdr)
-    assert b_get.status_code == 200, b_get.text
-    b_put = client.put(
-        "/api/broadcasts/settings",
-        headers=hdr,
-        json={"defaultQuality": "720p (HD)", "autoRecord": True},
-    )
-    assert b_put.status_code == 200, b_put.text
+        # 4. Broadcasts settings GET/PUT roundtrip & Live Chat public start (seq_live_chat_ref)
+        b_get = client.get("/api/broadcasts/settings", headers=hdr)
+        assert b_get.status_code == 200, b_get.text
+        b_put = client.put(
+            "/api/broadcasts/settings",
+            headers=hdr,
+            json={"defaultQuality": "720p (HD)", "autoRecord": True},
+        )
+        assert b_put.status_code == 200, b_put.text
 
-    lc = client.post(
-        "/api/live-chat/public/conversations",
-        json={
-            "institute_id": master_env["ids"]["institute_id"],
-            "session_token": f"swp_{suffix}",
-            "full_name": "Sweep Visitor",
-            "email": f"vis_{suffix}@example.com",
-        },
-    )
-    assert lc.status_code == 200, lc.text
+        lc = client.post(
+            "/api/live-chat/public/conversations",
+            json={
+                "institute_id": master_env["ids"]["institute_id"],
+                "session_token": f"swp_{suffix}",
+                "full_name": "Sweep Visitor",
+                "email": f"vis_{suffix}@example.com",
+            },
+        )
+        assert lc.status_code == 200, lc.text
+        lc_conv_id = ((lc.json() or {}).get("data") or {}).get("conversation_id") or (lc.json() or {}).get("conversation_id")
+    finally:
+        if lk_id:
+            client.delete(f"/api/lookups/{lk_id}", headers=hdr)
+        if nt_id:
+            client.delete(f"/api/notices/{nt_id}", headers=hdr)
+        if wi_id:
+            client.delete(f"/api/v1/work/items/{wi_id}", headers=hdr)
+        if lc_conv_id:
+            client.delete(f"/api/live-chat/admin/conversations/{lc_conv_id}", headers=hdr)
+        exec_sql_sync("DELETE FROM public.live_chat_visitors WHERE email = %s;", (f"vis_{suffix}@example.com",), fetch=False)
 
     # 5. Sub-second double Bulk Device Health Diagnostics + Automation 404 edge checks
     d1 = client.post("/api/devices/health-diagnostics/bulk-action", headers=hdr, json={"action": "diagnostics"})
@@ -484,9 +503,11 @@ def test_06_zero_skip_crud_upload_webhook_maintenance_schedule_and_compliance_li
     mp_js = mp_post.json() or {}
     mp_id = mp_js.get("id") or (mp_js.get("data") or {}).get("id")
     if mp_id:
-        assert client.get("/api/maintenance/plans", headers=hdr).status_code == 200
-        assert client.put(f"/api/maintenance/plans/{mp_id}", headers=hdr, json={"title": f"RegPlanUpd {suffix}"}).status_code == 200
-        assert client.delete(f"/api/maintenance/plans/{mp_id}", headers=hdr).status_code == 200
+        try:
+            assert client.get("/api/maintenance/plans", headers=hdr).status_code == 200
+            assert client.put(f"/api/maintenance/plans/{mp_id}", headers=hdr, json={"title": f"RegPlanUpd {suffix}"}).status_code == 200
+        finally:
+            assert client.delete(f"/api/maintenance/plans/{mp_id}", headers=hdr).status_code == 200
 
     # 4. Device schedule details query (scheduled_at column fix)
     assert client.get(f"/api/devices/schedules/{uuid.uuid4()}", headers=hdr).status_code == 404
@@ -526,5 +547,9 @@ def test_06_zero_skip_crud_upload_webhook_maintenance_schedule_and_compliance_li
         c_js = c_post.json() or {}
         c_id = c_js.get("id") or (c_js.get("data") or {}).get("id")
         assert c_id, (base, c_js)
-        c_del = client.delete(f"{base}/{c_id}", headers=hdr)
-        assert c_del.status_code == 200, (base, c_del.text)
+        try:
+            comp_get = client.get("/api/platform/compliance", headers=hdr)
+            assert comp_get.status_code == 200, (base, comp_get.text)
+        finally:
+            c_del = client.delete(f"{base}/{c_id}", headers=hdr)
+            assert c_del.status_code == 200, (base, c_del.text)

@@ -290,3 +290,116 @@ def owner_creds() -> tuple[str, str]:
 def ops_creds() -> tuple[str, str]:
     st = _ensure_accounts()
     return st.ops_email, st.ops_password
+
+
+def purge_test_org_tree_sync(
+    *,
+    org_ids: Optional[list[str]] = None,
+    emails: Optional[list[str]] = None,
+    domains: Optional[list[str]] = None,
+) -> None:
+    """FK-safe teardown for ephemeral partner/institute/central-org test fixtures."""
+    hq = "00000000-0000-0000-0000-000000000001"
+    clean_orgs = [str(o).strip() for o in (org_ids or []) if o and str(o).strip() != hq]
+    clean_emails = [
+        str(e).strip().lower()
+        for e in (emails or [])
+        if e and str(e).strip().lower() not in ("owner@shamiit.com", "ops@shamiit.com")
+    ]
+    clean_domains = [str(d).strip().lower() for d in (domains or []) if d]
+
+    if not clean_orgs and not clean_emails and not clean_domains:
+        return
+
+    try:
+        if clean_orgs:
+            # Resolve any synced/shadow org IDs sharing domains or partner IDs
+            extra = exec_sql_sync(
+                """
+                SELECT DISTINCT id::text AS id FROM public.central_organizations
+                WHERE id <> %s::uuid
+                  AND (id = ANY(%s::uuid[]) OR external_org_id = ANY(%s::uuid[]) OR parent_org_id = ANY(%s::uuid[]) OR root_partner_id = ANY(%s::uuid[]));
+                """,
+                (hq, clean_orgs, clean_orgs, clean_orgs, clean_orgs),
+            ) or []
+            for r in extra:
+                if r["id"] and r["id"] not in clean_orgs and r["id"] != hq:
+                    clean_orgs.append(r["id"])
+
+            statements = [
+                ("DELETE FROM public.central_webhook_outbox WHERE org_id = ANY(%s::uuid[]);", (clean_orgs,)),
+                ("DELETE FROM public.central_sessions WHERE active_org_id = ANY(%s::uuid[]);", (clean_orgs,)),
+                ("DELETE FROM public.central_identity_memberships WHERE org_id = ANY(%s::uuid[]);", (clean_orgs,)),
+                ("DELETE FROM public.central_organization_domains WHERE org_id = ANY(%s::uuid[]);", (clean_orgs,)),
+                ("DELETE FROM public.payment_notification_events WHERE org_id = ANY(%s::uuid[]) OR institute_id = ANY(%s::uuid[]);", (clean_orgs, clean_orgs)),
+                ("DELETE FROM public.payment_intents WHERE org_id = ANY(%s::uuid[]) OR institute_id = ANY(%s::uuid[]);", (clean_orgs, clean_orgs)),
+                ("DELETE FROM public.payment_bridge_device_credentials WHERE device_pk IN (SELECT id FROM public.payment_bridge_devices WHERE institute_id = ANY(%s::uuid[]));", (clean_orgs,)),
+                ("DELETE FROM public.payment_bridge_devices WHERE institute_id = ANY(%s::uuid[]);", (clean_orgs,)),
+                ("DELETE FROM public.payment_audit_logs WHERE institute_id = ANY(%s::uuid[]);", (clean_orgs,)),
+                ("DELETE FROM public.payment_transactions WHERE institute_id = ANY(%s::uuid[]) OR org_id = ANY(%s::uuid[]);", (clean_orgs, clean_orgs)),
+                ("DELETE FROM public.sms_gateway_events WHERE institute_id = ANY(%s::uuid[]);", (clean_orgs,)),
+                ("DELETE FROM public.sms_gateway_messages WHERE org_id = ANY(%s::uuid[]) OR institute_id = ANY(%s::uuid[]);", (clean_orgs, clean_orgs)),
+                ("DELETE FROM public.sms_gateway_sims WHERE institute_id = ANY(%s::uuid[]);", (clean_orgs,)),
+                ("DELETE FROM public.sms_gateway_devices WHERE institute_id = ANY(%s::uuid[]);", (clean_orgs,)),
+                ("DELETE FROM public.partner_telemetry_logs WHERE partner_id = ANY(%s::uuid[]);", (clean_orgs,)),
+                ("DELETE FROM public.partner_invoices WHERE partner_id = ANY(%s::uuid[]);", (clean_orgs,)),
+                ("DELETE FROM public.partner_invitations WHERE partner_id = ANY(%s::uuid[]);", (clean_orgs,)),
+                ("DELETE FROM public.partner_domains WHERE partner_id = ANY(%s::uuid[]);", (clean_orgs,)),
+                ("DELETE FROM public.partner_subscriptions WHERE partner_id = ANY(%s::uuid[]);", (clean_orgs,)),
+                ("DELETE FROM public.partner_module_entitlements WHERE partner_id = ANY(%s::uuid[]);", (clean_orgs,)),
+                ("DELETE FROM public.partner_support_sessions WHERE partner_id = ANY(%s::uuid[]);", (clean_orgs,)),
+                ("DELETE FROM public.support_tickets WHERE partner_id = ANY(%s::uuid[]);", (clean_orgs,)),
+                ("DELETE FROM public.subscription_payments WHERE institute_id = ANY(%s::uuid[]);", (clean_orgs,)),
+                ("DELETE FROM public.subscription_invoices WHERE institute_id = ANY(%s::uuid[]);", (clean_orgs,)),
+                ("DELETE FROM public.subscription_events WHERE institute_id = ANY(%s::uuid[]);", (clean_orgs,)),
+                ("DELETE FROM public.institute_admin_invitations WHERE institute_id = ANY(%s::uuid[]);", (clean_orgs,)),
+                ("DELETE FROM public.institute_domains WHERE institute_id = ANY(%s::uuid[]);", (clean_orgs,)),
+                ("DELETE FROM public.institute_subscriptions WHERE institute_id = ANY(%s::uuid[]);", (clean_orgs,)),
+                ("DELETE FROM public.institute_storage_usage WHERE institute_id = ANY(%s::uuid[]);", (clean_orgs,)),
+                ("DELETE FROM public.platform_user_institute_scopes WHERE institute_id = ANY(%s::uuid[]);", (clean_orgs,)),
+                ("DELETE FROM public.profiles WHERE institute_id = ANY(%s::uuid[]) AND LOWER(COALESCE(email,'')) NOT IN ('owner@shamiit.com','ops@shamiit.com');", (clean_orgs,)),
+                ("DELETE FROM public.audit_logs WHERE institute_id = ANY(%s::uuid[]);", (clean_orgs,)),
+                ("DELETE FROM public.master_partners WHERE id = ANY(%s::uuid[]);", (clean_orgs,)),
+                ("DELETE FROM public.institutes WHERE id = ANY(%s::uuid[]);", (clean_orgs,)),
+                ("DELETE FROM public.central_organizations WHERE id = ANY(%s::uuid[]);", (clean_orgs,)),
+            ]
+            for sql, params in statements:
+                try:
+                    exec_sql_sync(sql, params, fetch=False)
+                except Exception:
+                    pass
+
+        if clean_domains:
+            for sql, params in [
+                ("DELETE FROM public.central_organization_domains WHERE LOWER(domain) = ANY(%s);", (clean_domains,)),
+                ("DELETE FROM public.partner_domains WHERE LOWER(domain) = ANY(%s);", (clean_domains,)),
+                ("DELETE FROM public.institute_domains WHERE LOWER(domain) = ANY(%s);", (clean_domains,)),
+            ]:
+                try:
+                    exec_sql_sync(sql, params, fetch=False)
+                except Exception:
+                    pass
+
+        if clean_emails:
+            for sql, params in [
+                ("DELETE FROM public.platform_auth_otps WHERE LOWER(email) = ANY(%s);", (clean_emails,)),
+                ("DELETE FROM public.master_auth_otps WHERE LOWER(email) = ANY(%s);", (clean_emails,)),
+                ("DELETE FROM public.master_sessions WHERE user_id IN (SELECT id FROM public.master_users WHERE LOWER(email) = ANY(%s));", (clean_emails,)),
+                ("DELETE FROM public.master_login_history WHERE LOWER(email) = ANY(%s);", (clean_emails,)),
+                ("DELETE FROM public.platform_admin_sessions WHERE platform_user_id IN (SELECT id FROM public.platform_users WHERE LOWER(email) = ANY(%s));", (clean_emails,)),
+                ("DELETE FROM public.platform_user_roles WHERE platform_user_id IN (SELECT id FROM public.platform_users WHERE LOWER(email) = ANY(%s));", (clean_emails,)),
+                ("DELETE FROM public.central_sessions WHERE identity_id IN (SELECT id FROM public.central_identities WHERE LOWER(email) = ANY(%s));", (clean_emails,)),
+                ("DELETE FROM public.central_identity_memberships WHERE identity_id IN (SELECT id FROM public.central_identities WHERE LOWER(email) = ANY(%s));", (clean_emails,)),
+                ("DELETE FROM public.central_identities WHERE LOWER(email) = ANY(%s);", (clean_emails,)),
+                ("DELETE FROM public.master_users WHERE LOWER(email) = ANY(%s);", (clean_emails,)),
+                ("DELETE FROM public.platform_users WHERE LOWER(email) = ANY(%s);", (clean_emails,)),
+                ("DELETE FROM public.profiles WHERE LOWER(email) = ANY(%s);", (clean_emails,)),
+                ("DELETE FROM auth.identities WHERE user_id IN (SELECT id FROM auth.users WHERE LOWER(email) = ANY(%s));", (clean_emails,)),
+                ("DELETE FROM auth.users WHERE LOWER(email) = ANY(%s);", (clean_emails,)),
+            ]:
+                try:
+                    exec_sql_sync(sql, params, fetch=False)
+                except Exception:
+                    pass
+    except Exception:
+        pass

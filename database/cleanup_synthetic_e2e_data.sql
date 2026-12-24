@@ -128,10 +128,11 @@ SELECT id
 FROM public.institutes
 WHERE id <> '00000000-0000-0000-0000-000000000001'
   AND (
-    COALESCE(name, '') ~* '^(Deletable Partner|Zenith Test|Shared Partner|Bulk Test|Flex P[0-9]|QA |Reclaim |Hub Partner|Hub Institute|E2E |Sweep |Horizon Academy|scan_|Compat|AuditTest|Smoke|Test |CRUD_|Stranger Org|Org [0-9a-f]{8}$|Dup$|EduSHAMIIT International Institute|Apex |Verify|Activated Owner|CI E2E|Reg[A-Z])'
-    OR COALESCE(institute_code, '') ~* '^(CHI-|STR-|SW[AB]-?|SCH-[0-9A-F]{6}|QA[0-9A-F]{6}|RX|RY|OB|FP[1-4]|DEL-|BULK-|CRUD|ORG-[A-F0-9]{6}|PAR-[0-9A-F]{8}|HPA-[0-9A-F]{8}|HIB-[0-9A-F]{8})'
-    OR COALESCE(owner_email, '') ~* '(@example\.|@zenith-test\.|@partner-e2e\.|@shamiit\.test|@shamiit\.internal|@bot-qa\.test|@shamiit-qa\.local|@bot\.local|@zenithcampus\.org|@shamiitpartners\.in|^crud_|^scan_|^bulk\.|^inq_|^shared-plat-|^ci-e2e-|^ci-smoke-|^del\.|^owner\.[0-9a-f]+@|^priya\.[0-9a-f]+@|^qa-)'
-    OR COALESCE(custom_domain, '') ~* '(\.example\.org|\.edushamiit\.in|^partners\.[0-9a-f]{4,}\.org$|^del-[0-9a-f]+\.)'
+    COALESCE(name, '') ~* '^(Deletable Partner|Zenith Test|Shared Partner|Bulk Test|Flex P[0-9]|QA |Reclaim |Self Recover|Archive Alpha|Horizon Academy|Hub Partner|Hub Institute|Hub Parent|Hub Child|E2E |Sweep |scan_|Compat|AuditTest|Smoke|Test |CRUD_|Stranger Org|Org [0-9a-f]{8}$|Dup$|Iso Partner|Iso Academy|EduSHAMIIT International Institute|Edu Arch |Edu Conflict|Edu Reclaim|Edu Recover|Apex |Verify|Activated Owner|CI E2E|Reg[A-Z])'
+    OR COALESCE(institute_code, '') ~* '^(CHI-|STR-|SW[AB]-?|SCH-[0-9A-F]{6}|QA[0-9A-F]{6}|ISO-|RX|RY|OB|FP[1-4]|DEL-|BULK-|CRUD|ORG-[A-F0-9]{6}|PAR-[0-9A-F]{8}|HPA-[0-9A-F]{8}|HIB-[0-9A-F]{8}|ZTA-|PRT-DEL-)'
+    OR COALESCE(owner_email, '') ~* '(@example\.|@zenith-test\.|@partner-e2e\.|@reader-qa\.test|@shamiit\.test|@shamiit\.internal|@shamiit-test\.example|@bot-qa\.test|@shamiit-qa\.local|@bot\.local|@test\.local|@zenithcampus\.org|@shamiitpartners\.in|^crud_|^scan_|^bulk\.|^inq_|^shared-plat-|^ci-e2e-|^ci-smoke-|^del\.|^owner\.[0-9a-f]+@|^priya\.[0-9a-f]+@|^alpha-[0-9a-f]+@|^beta[0-9]*-[0-9a-f]+@|^gamma-[0-9a-f]+@|^partner_|^e2e_admin_|^qa-)'
+    OR COALESCE(institute_email, '') ~* '(@example\.|@zenith-test\.|@partner-e2e\.|@shamiit\.test|@shamiit\.internal|@shamiit-test\.example|@test\.local|^crud_|^scan_|^bulk\.|^shared-plat-|^ci-e2e-|^del\.|^owner\.[0-9a-f]+@|^priya\.[0-9a-f]+@|^partner_|^e2e_admin_|^hubuser_)'
+    OR COALESCE(custom_domain, '') ~* '(\.example\.org|\.shamiit-test\.example|\.edushamiit\.in|^partners\.[0-9a-f]{4,}(-campus)?\.org$|^del-[0-9a-f]+\.|^(par|chi|stranger|tenant-[ab])-[0-9a-f]+\.)'
   );
 
 CREATE TEMP TABLE _tmp_synth_partners ON COMMIT DROP AS
@@ -140,10 +141,10 @@ FROM public.master_partners
 WHERE id <> '00000000-0000-0000-0000-000000000001'
   AND (
     id IN (SELECT id FROM _tmp_synth_institutes)
-    OR COALESCE(company_name, '') ~* '^(Deletable Partner|Zenith Test|Shared Partner|Bulk Test|Flex P[0-9]|QA |Reclaim |Hub Partner|Hub Institute|E2E |Sweep |Horizon Academy|scan_|Compat|AuditTest|Smoke|Test |CRUD_|Stranger Org|Org [0-9a-f]{8}$|Dup$|EduSHAMIIT International Institute|Apex |Verify|Activated Owner|CI E2E|Reg[A-Z])'
-    OR COALESCE(partner_code, '') ~* '^(CHI-|STR-|SW[AB]-?|SCH-[0-9A-F]{6}|QA[0-9A-F]{6}|RX|RY|OB|FP[1-4]|DEL-|BULK-|CRUD|ORG-[A-F0-9]{6}|PAR-[0-9A-F]{8}|HPA-[0-9A-F]{8}|HIB-[0-9A-F]{8})'
-    OR COALESCE(owner_email, '') ~* '(@example\.|@zenith-test\.|@partner-e2e\.|@shamiit\.test|@shamiit\.internal|@bot-qa\.test|@shamiit-qa\.local|@bot\.local|@zenithcampus\.org|@shamiitpartners\.in|^crud_|^scan_|^bulk\.|^inq_|^shared-plat-|^ci-e2e-|^ci-smoke-|^del\.|^owner\.[0-9a-f]+@|^priya\.[0-9a-f]+@|^qa-)'
-    OR COALESCE(primary_domain, '') ~* '(\.example\.org|\.edushamiit\.in|^partners\.[0-9a-f]{4,}\.org$|^del-[0-9a-f]+\.)'
+    OR COALESCE(company_name, '') ~* '^(Deletable Partner|Zenith Test|Shared Partner|Bulk Test|Flex P[0-9]|QA |Reclaim |Self Recover|Archive Alpha|Horizon Academy|Hub Partner|Hub Institute|Hub Parent|Hub Child|E2E |Sweep |scan_|Compat|AuditTest|Smoke|Test |CRUD_|Stranger Org|Org [0-9a-f]{8}$|Dup$|Iso Partner|Iso Academy|EduSHAMIIT International Institute|Edu Arch |Edu Conflict|Edu Reclaim|Edu Recover|Apex |Verify|Activated Owner|CI E2E|Reg[A-Z])'
+    OR COALESCE(partner_code, '') ~* '^(CHI-|STR-|SW[AB]-?|SCH-[0-9A-F]{6}|QA[0-9A-F]{6}|ISO-|RX|RY|OB|FP[1-4]|DEL-|BULK-|CRUD|ORG-[A-F0-9]{6}|PAR-[0-9A-F]{8}|HPA-[0-9A-F]{8}|HIB-[0-9A-F]{8}|ZTA-|PRT-DEL-)'
+    OR COALESCE(owner_email, '') ~* '(@example\.|@zenith-test\.|@partner-e2e\.|@reader-qa\.test|@shamiit\.test|@shamiit\.internal|@shamiit-test\.example|@bot-qa\.test|@shamiit-qa\.local|@bot\.local|@test\.local|@zenithcampus\.org|@shamiitpartners\.in|^crud_|^scan_|^bulk\.|^inq_|^shared-plat-|^ci-e2e-|^ci-smoke-|^del\.|^owner\.[0-9a-f]+@|^priya\.[0-9a-f]+@|^alpha-[0-9a-f]+@|^beta[0-9]*-[0-9a-f]+@|^gamma-[0-9a-f]+@|^partner_|^e2e_admin_|^qa-)'
+    OR COALESCE(primary_domain, '') ~* '(\.example\.org|\.shamiit-test\.example|\.edushamiit\.in|^partners\.[0-9a-f]{4,}(-campus)?\.org$|^del-[0-9a-f]+\.|^(par|chi|stranger|tenant-[ab])-[0-9a-f]+\.)'
   );
 
 CREATE TEMP TABLE _tmp_synth_central_orgs ON COMMIT DROP AS
@@ -153,9 +154,10 @@ WHERE id <> '00000000-0000-0000-0000-000000000001'
   AND (
     id IN (SELECT id FROM _tmp_synth_institutes)
     OR id IN (SELECT id FROM _tmp_synth_partners)
-    OR COALESCE(name, '') ~* '^(Deletable Partner|Zenith Test|Shared Partner|Bulk Test|Flex P[0-9]|QA |Reclaim |Hub Partner|Hub Institute|E2E |Sweep |Horizon Academy|scan_|Compat|AuditTest|Smoke|Test |CRUD_|Stranger Org|Org [0-9a-f]{8}$|Dup$|EduSHAMIIT International Institute|Apex |Verify|Activated Owner|CI E2E|Reg[A-Z])'
-    OR COALESCE(code, '') ~* '^(CHI-|STR-|SW[AB]-?|SCH-[0-9A-F]{6}|QA[0-9A-F]{6}|RX|RY|OB|FP[1-4]|DEL-|BULK-|CRUD|ORG-[A-F0-9]{6}|PAR-[0-9A-F]{8}|HPA-[0-9A-F]{8}|HIB-[0-9A-F]{8})'
-    OR COALESCE(owner_email, '') ~* '(@example\.|@zenith-test\.|@partner-e2e\.|@shamiit\.test|@shamiit\.internal|@bot-qa\.test|@shamiit-qa\.local|@bot\.local|@zenithcampus\.org|@shamiitpartners\.in|^crud_|^scan_|^bulk\.|^inq_|^shared-plat-|^ci-e2e-|^ci-smoke-|^del\.|^owner\.[0-9a-f]+@|^priya\.[0-9a-f]+@|^qa-)'
+    OR COALESCE(name, '') ~* '^(Deletable Partner|Zenith Test|Shared Partner|Bulk Test|Flex P[0-9]|QA |Reclaim |Self Recover|Archive Alpha|Horizon Academy|Hub Partner|Hub Institute|Hub Parent|Hub Child|E2E |Sweep |scan_|Compat|AuditTest|Smoke|Test |CRUD_|Stranger Org|Org [0-9a-f]{8}$|Dup$|Iso Partner|Iso Academy|EduSHAMIIT International Institute|Apex |Verify|Activated Owner|CI E2E|Reg[A-Z])'
+    OR COALESCE(code, '') ~* '^(CHI-|STR-|SW[AB]-?|SCH-[0-9A-F]{6}|QA[0-9A-F]{6}|ISO-|RX|RY|OB|FP[1-4]|DEL-|BULK-|CRUD|ORG-[A-F0-9]{6}|PAR-[0-9A-F]{8}|HPA-[0-9A-F]{8}|HIB-[0-9A-F]{8}|ZTA-|PRT-DEL-)'
+    OR COALESCE(owner_email, '') ~* '(@example\.|@zenith-test\.|@partner-e2e\.|@reader-qa\.test|@shamiit\.test|@shamiit\.internal|@shamiit-test\.example|@bot-qa\.test|@shamiit-qa\.local|@bot\.local|@test\.local|@zenithcampus\.org|@shamiitpartners\.in|^crud_|^scan_|^bulk\.|^inq_|^shared-plat-|^ci-e2e-|^ci-smoke-|^del\.|^owner\.[0-9a-f]+@|^priya\.[0-9a-f]+@|^alpha-[0-9a-f]+@|^beta[0-9]*-[0-9a-f]+@|^gamma-[0-9a-f]+@|^partner_|^e2e_admin_|^qa-)'
+    OR COALESCE(primary_domain, '') ~* '(\.example\.org|\.shamiit-test\.example|\.edushamiit\.in|^partners\.[0-9a-f]{4,}(-campus)?\.org$|^del-[0-9a-f]+\.|^(par|chi|stranger|tenant-[ab])-[0-9a-f]+\.)'
   );
 
 CREATE TEMP TABLE _tmp_synth_auth_users ON COMMIT DROP AS
@@ -163,7 +165,7 @@ SELECT id
 FROM auth.users
 WHERE COALESCE(email, '') NOT IN ('owner@shamiit.com', 'ops@shamiit.com')
   AND (
-    COALESCE(email, '') ~* '(@example\.|@zenith-test\.|@partner-e2e\.|@shamiit\.test|@shamiit\.internal|@bot-qa\.test|@shamiit-qa\.local|@bot\.local|@zenithcampus\.org|@shamiitpartners\.in|^crud_|^scan_|^bulk\.|^hubuser_|^partner_|^shared-plat-|^ci-e2e-|^ci-smoke-|^qa-)'
+    COALESCE(email, '') ~* '(@example\.|@zenith-test\.|@partner-e2e\.|@reader-qa\.test|@shamiit\.test|@shamiit\.internal|@shamiit-test\.example|@bot-qa\.test|@shamiit-qa\.local|@bot\.local|@test\.local|@zenithcampus\.org|@shamiitpartners\.in|^crud_|^scan_|^bulk\.|^hubuser_|^partner_|^shared-plat-|^ci-e2e-|^ci-smoke-|^e2e_admin_|^alpha-[0-9a-f]+@|^beta[0-9]*-[0-9a-f]+@|^gamma-[0-9a-f]+@|^priya\.[0-9a-f]+@|^owner\.[0-9a-f]+@|^del\.|^qa-)'
     OR email = 'shamiitltd@gmail.com'
   );
 
@@ -173,8 +175,8 @@ FROM public.platform_users
 WHERE COALESCE(email, '') NOT IN ('owner@shamiit.com', 'ops@shamiit.com')
   AND (
     id IN (SELECT id FROM _tmp_synth_auth_users)
-    OR COALESCE(email, '') ~* '(@example\.|@zenith-test\.|@partner-e2e\.|@shamiit\.test|@shamiit\.internal|@bot-qa\.test|@shamiit-qa\.local|@bot\.local|@zenithcampus\.org|@shamiitpartners\.in|^crud_|^scan_|^bulk\.|^hubuser_|^partner_|^shared-plat-|^ci-e2e-|^ci-smoke-|^qa-)'
-    OR COALESCE(full_name, '') ~* '^(CRUD_|scan_|CI E2E|Activated Owner|QA Blog Owner)'
+    OR COALESCE(email, '') ~* '(@example\.|@zenith-test\.|@partner-e2e\.|@reader-qa\.test|@shamiit\.test|@shamiit\.internal|@shamiit-test\.example|@bot-qa\.test|@shamiit-qa\.local|@bot\.local|@test\.local|@zenithcampus\.org|@shamiitpartners\.in|^crud_|^scan_|^bulk\.|^hubuser_|^partner_|^shared-plat-|^ci-e2e-|^ci-smoke-|^e2e_admin_|^alpha-[0-9a-f]+@|^beta[0-9]*-[0-9a-f]+@|^gamma-[0-9a-f]+@|^priya\.[0-9a-f]+@|^owner\.[0-9a-f]+@|^del\.|^qa-)'
+    OR COALESCE(full_name, '') ~* '^(CRUD_|scan_|CI E2E|Activated Owner|QA Blog Owner|Test Platform|Test Auditor|Test Support|Test Billing|Disabled Staff|MFA Staff|Revoke Test|Iso Owner|Bulk Tester|Del Owner)'
   );
 
 CREATE TEMP TABLE _tmp_synth_master_users ON COMMIT DROP AS
@@ -183,8 +185,8 @@ FROM public.master_users
 WHERE COALESCE(email, '') NOT IN ('owner@shamiit.com', 'ops@shamiit.com')
   AND (
     id IN (SELECT id FROM _tmp_synth_auth_users)
-    OR COALESCE(email, '') ~* '(@example\.|@zenith-test\.|@partner-e2e\.|@shamiit\.test|@shamiit\.internal|@bot-qa\.test|@shamiit-qa\.local|@bot\.local|@zenithcampus\.org|@shamiitpartners\.in|^crud_|^scan_|^bulk\.|^hubuser_|^partner_|^shared-plat-|^ci-e2e-|^ci-smoke-|^qa-)'
-    OR COALESCE(full_name, '') ~* '^(CRUD_|scan_|CI E2E|Activated Owner|QA Blog Owner)'
+    OR COALESCE(email, '') ~* '(@example\.|@zenith-test\.|@partner-e2e\.|@reader-qa\.test|@shamiit\.test|@shamiit\.internal|@shamiit-test\.example|@bot-qa\.test|@shamiit-qa\.local|@bot\.local|@test\.local|@zenithcampus\.org|@shamiitpartners\.in|^crud_|^scan_|^bulk\.|^hubuser_|^partner_|^shared-plat-|^ci-e2e-|^ci-smoke-|^e2e_admin_|^alpha-[0-9a-f]+@|^beta[0-9]*-[0-9a-f]+@|^gamma-[0-9a-f]+@|^priya\.[0-9a-f]+@|^owner\.[0-9a-f]+@|^del\.|^qa-)'
+    OR COALESCE(full_name, '') ~* '^(CRUD_|scan_|CI E2E|Activated Owner|QA Blog Owner|Iso Owner|Bulk Tester|Del Owner)'
   );
 
 CREATE TEMP TABLE _tmp_synth_profiles ON COMMIT DROP AS
@@ -193,8 +195,8 @@ FROM public.profiles
 WHERE COALESCE(email, '') NOT IN ('owner@shamiit.com', 'ops@shamiit.com')
   AND (
     institute_id IN (SELECT id FROM _tmp_synth_institutes)
-    OR COALESCE(email, '') ~* '(@example\.|@zenith-test\.|@partner-e2e\.|@shamiit\.test|@shamiit\.internal|@bot-qa\.test|@shamiit-qa\.local|@bot\.local|@zenithcampus\.org|@shamiitpartners\.in|^crud_|^scan_|^bulk\.|^hubuser_|^partner_|^shared-plat-|^ci-e2e-|^ci-smoke-|^qa-)'
-    OR COALESCE(full_name, '') ~* '^(CRUD_|scan_|CI E2E|Activated Owner|QA Blog Owner)'
+    OR COALESCE(email, '') ~* '(@example\.|@zenith-test\.|@partner-e2e\.|@reader-qa\.test|@shamiit\.test|@shamiit\.internal|@shamiit-test\.example|@bot-qa\.test|@shamiit-qa\.local|@bot\.local|@test\.local|@zenithcampus\.org|@shamiitpartners\.in|^crud_|^scan_|^bulk\.|^hubuser_|^partner_|^shared-plat-|^ci-e2e-|^ci-smoke-|^e2e_admin_|^alpha-[0-9a-f]+@|^beta[0-9]*-[0-9a-f]+@|^gamma-[0-9a-f]+@|^priya\.[0-9a-f]+@|^owner\.[0-9a-f]+@|^del\.|^qa-)'
+    OR COALESCE(full_name, '') ~* '^(CRUD_|scan_|CI E2E|Activated Owner|QA Blog Owner|Bulk Tester|Del Owner)'
   );
 
 CREATE TEMP TABLE _tmp_synth_identities ON COMMIT DROP AS
@@ -205,9 +207,9 @@ WHERE COALESCE(email, '') NOT IN ('owner@shamiit.com', 'ops@shamiit.com')
     id IN (SELECT id FROM _tmp_synth_profiles)
     OR id IN (SELECT id FROM _tmp_synth_platform_users)
     OR id IN (SELECT id FROM _tmp_synth_master_users)
-    OR COALESCE(email, '') ~* '(@example\.|@zenith-test\.|@partner-e2e\.|@shamiit\.test|@shamiit\.internal|@bot-qa\.test|@shamiit-qa\.local|@bot\.local|@zenithcampus\.org|@shamiitpartners\.in|^crud_|^scan_|^bulk\.|^hubuser_|^partner_|^shared-plat-|^ci-e2e-|^ci-smoke-|^qa-)'
+    OR COALESCE(email, '') ~* '(@example\.|@zenith-test\.|@partner-e2e\.|@reader-qa\.test|@shamiit\.test|@shamiit\.internal|@shamiit-test\.example|@bot-qa\.test|@shamiit-qa\.local|@bot\.local|@test\.local|@zenithcampus\.org|@shamiitpartners\.in|^crud_|^scan_|^bulk\.|^hubuser_|^partner_|^shared-plat-|^ci-e2e-|^ci-smoke-|^e2e_admin_|^alpha-[0-9a-f]+@|^beta[0-9]*-[0-9a-f]+@|^gamma-[0-9a-f]+@|^priya\.[0-9a-f]+@|^owner\.[0-9a-f]+@|^del\.|^qa-)'
     OR email = 'shamiitltd@gmail.com'
-    OR COALESCE(full_name, '') ~* '^(CRUD_|scan_|CI E2E|Activated Owner|QA Blog Owner|Dr\. Rajesh Shami)'
+    OR COALESCE(full_name, '') ~* '^(CRUD_|scan_|CI E2E|Activated Owner|QA Blog Owner|Dr\. Rajesh Shami|Hub Dual User)'
   );
 
 CREATE TEMP TABLE _tmp_synth_platform_roles ON COMMIT DROP AS
@@ -225,7 +227,7 @@ WHERE COALESCE(is_system_role, FALSE) = FALSE
 -- -----------------------------------------------------------------------------
 DELETE FROM public.central_webhook_outbox
 WHERE org_id IN (SELECT id FROM _tmp_synth_central_orgs)
-   OR to_jsonb(central_webhook_outbox)::text ~* '(@example\.|@zenith-test\.|@partner-e2e\.|@shamiit\.test|@shamiit\.internal|scan_|crud_|hubuser_|Bulk Test|Flex P|Zenith|Horizon Academy|Stranger Org|shamiitltd@gmail\.com)';
+   OR to_jsonb(central_webhook_outbox)::text ~* '(@example\.|@zenith-test\.|@partner-e2e\.|@shamiit\.test|@shamiit\.internal|@shamiit-test\.example|scan_|crud_|hubuser_|Bulk Test|Flex P|Zenith|Horizon Academy|Stranger Org|Hub Partner|Hub Institute|Hub Parent|Hub Child|E2E Partner|Deletable Partner|Shared Partner|shamiitltd@gmail\.com)';
 
 DELETE FROM public.central_sessions
 WHERE identity_id IN (SELECT id FROM _tmp_synth_identities)
@@ -306,9 +308,37 @@ WHERE institute_id IN (SELECT id FROM _tmp_synth_institutes)
    OR COALESCE(bank_name, '') ~* '^(scan_|crud_|e2e)'
    OR COALESCE(account_holder_name, '') ~* '^(scan_|crud_|e2e)';
 
+DELETE FROM public.payment_notification_events
+WHERE device_id ~* '^(PB-HUB-|scan_|CRUD_|E2E)'
+   OR org_id IN (SELECT id FROM _tmp_synth_central_orgs)
+   OR org_id IN (SELECT id FROM _tmp_synth_institutes);
+
+DELETE FROM public.payment_intents
+WHERE org_id IN (SELECT id FROM _tmp_synth_central_orgs)
+   OR org_id IN (SELECT id FROM _tmp_synth_institutes)
+   OR institute_id IN (SELECT id FROM _tmp_synth_institutes)
+   OR COALESCE(intent_reference, '') ~* '^(INV-HUB-|scan_|CRUD_|E2E)';
+
+DELETE FROM public.payment_bridge_device_credentials
+WHERE device_pk IN (
+    SELECT id FROM public.payment_bridge_devices
+    WHERE institute_id IN (SELECT id FROM _tmp_synth_institutes)
+       OR COALESCE(device_id, '') ~* '^(PB-HUB-|scan_|CRUD_|E2E)'
+       OR COALESCE(device_name, '') ~* '^(scan_|crud_|e2e)'
+);
+
 DELETE FROM public.payment_bridge_devices
 WHERE institute_id IN (SELECT id FROM _tmp_synth_institutes)
+   OR COALESCE(device_id, '') ~* '^(PB-HUB-|scan_|CRUD_|E2E)'
    OR COALESCE(device_name, '') ~* '^(scan_|crud_|e2e)';
+
+DELETE FROM public.subscription_payments
+WHERE institute_id IN (SELECT id FROM _tmp_synth_institutes)
+   OR COALESCE(gateway_order_id, '') LIKE 'order_e2e_test_%'
+   OR COALESCE(gateway_payment_id, '') LIKE 'pay_e2e_%';
+
+DELETE FROM public.subscription_invoices
+WHERE institute_id IN (SELECT id FROM _tmp_synth_institutes);
 
 DELETE FROM public.sms_gateway_events
 WHERE institute_id IN (SELECT id FROM _tmp_synth_institutes)
@@ -332,6 +362,7 @@ WHERE institute_id IN (SELECT id FROM _tmp_synth_institutes)
 
 DELETE FROM public.sms_gateway_devices
 WHERE institute_id IN (SELECT id FROM _tmp_synth_institutes)
+   OR COALESCE(device_id, '') ~* '^(SMS-HUB-|scan_|CRUD_|E2E)'
    OR COALESCE(device_name, '') ~* '^(scan_|CRUD_|E2E)'
    OR (model = 'Android Device' AND COALESCE(manufacturer, '') = '' AND device_name = device_id::text);
 
@@ -422,9 +453,13 @@ WHERE COALESCE(full_name, '') ~* '^(E2E|scan_|CRUD_|Sweep|Test)'
    OR COALESCE(subject, '') ~* '^(E2E|scan_|CRUD_|Sweep)';
 
 DELETE FROM public.website_blog_comments
-WHERE COALESCE(author_email, '') ~* '(@example\.|@bot-qa\.test|@shamiit-qa\.local|@bot\.local|@shamiit\.test|^scan_|^crud_|^e2e|rajesh@school\.in)'
+WHERE COALESCE(author_email, '') ~* '(@example\.|@reader-qa\.test|@bot-qa\.test|@shamiit-qa\.local|@bot\.local|@shamiit\.test|^scan_|^crud_|^e2e|rajesh@school\.in)'
    OR COALESCE(author_name, '') ~* '^(scan_|CRUD_|E2E |QA |Flood |Spam )'
    OR staff_user_id IN (SELECT id FROM _tmp_synth_platform_users);
+
+DELETE FROM public.website_blog_posts
+WHERE COALESCE(slug, '') ~* '^(qa-enterprise-ai-seo-indexing-|qa-premod-blog-|scan_|crud_|e2e-)'
+   OR COALESCE(post_key, '') ~* '^(qa-seo-blog-|qa-premod-blog-|scan_|crud_|e2e-)';
 
 DELETE FROM public.website_project_enquiries
 WHERE COALESCE(email, '') ~* '(@example\.|@bot-qa\.test|@shamiit-qa\.local|@bot\.local|@shamiit\.test|^scan_|^crud_|^e2e|rajesh@school\.in)'
@@ -462,10 +497,27 @@ DELETE FROM public.work_items
 WHERE institute_id IN (SELECT id FROM _tmp_synth_institutes)
    OR COALESCE(title, '') ~* '^(Verify SSL|Sweep Task|scan_|CRUD_|E2E)';
 
+DELETE FROM public.platform_compliance_ropa
+WHERE COALESCE(activity_code, '') ~* '^(ROPA_|SCN_|CRUD_|SCAN_)'
+   OR COALESCE(activity_name, '') ~* '^(Reg Ropa |scan_|CRUD_|E2E)';
+
+DELETE FROM public.platform_compliance_subprocessors
+WHERE COALESCE(vendor_name, '') ~* '^(RegVendor_|scan_|CRUD_|E2E)'
+   OR COALESCE(contact_email, '') ~* '(@example\.|^scan_|^crud_)';
+
 DELETE FROM public.platform_work_items
 WHERE target_institute_id IN (SELECT id FROM _tmp_synth_institutes)
-   OR COALESCE(title, '') ~* '^(Untitled Task|Sweep Task|scan_|CRUD_|E2E|HGERGGE)'
+   OR COALESCE(title, '') ~* '^(Untitled Task|Sweep Task|E2E |Verify SSL|scan_|CRUD_|HGERGGE)'
    OR COALESCE(description, '') ~* '(@example\.|@bot-qa\.test|@shamiit-qa\.local|@bot\.local|@shamiit\.test)';
+
+DELETE FROM public.platform_work_teams
+WHERE COALESCE(name, '') ~* '^(E2E Squad|scan_|CRUD_)';
+
+DELETE FROM public.platform_announcements
+WHERE COALESCE(title, '') ~* '^(E2E Notice|scan_|CRUD_)';
+
+DELETE FROM public.platform_vault_secrets
+WHERE COALESCE(secret_name, '') ~* '^(E2E_SEC_|RESEND_KEY_[0-9a-f]{4}$|scan_|CRUD_|E2E)';
 
 DELETE FROM public.platform_calendar_event_comments
 WHERE schedule_id IN (
@@ -1154,6 +1206,42 @@ WHERE institute_id IN (SELECT id FROM _tmp_synth_institutes)
 
 DELETE FROM public.institute_storage_usage
 WHERE institute_id IN (SELECT id FROM _tmp_synth_institutes);
+
+-- Dynamic FK safety net: remove any remaining child rows pointing at synthetic
+-- institutes, master_partners, or central_organizations before deleting parents.
+DO $$
+DECLARE
+    rec RECORD;
+BEGIN
+    FOR rec IN
+        SELECT
+            conrelid::regclass AS child_tbl,
+            a.attname AS col_name,
+            confrelid::regclass AS parent_tbl
+        FROM pg_constraint c
+        JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY(c.conkey)
+        WHERE c.contype = 'f'
+          AND array_length(c.conkey, 1) = 1
+          AND c.confrelid IN (
+              'public.institutes'::regclass,
+              'public.master_partners'::regclass,
+              'public.central_organizations'::regclass
+          )
+          AND c.conrelid NOT IN (
+              'public.institutes'::regclass,
+              'public.master_partners'::regclass,
+              'public.central_organizations'::regclass
+          )
+    LOOP
+        IF rec.parent_tbl = 'public.institutes'::regclass THEN
+            EXECUTE format('DELETE FROM %s WHERE %I IN (SELECT id FROM _tmp_synth_institutes);', rec.child_tbl, rec.col_name);
+        ELSIF rec.parent_tbl = 'public.master_partners'::regclass THEN
+            EXECUTE format('DELETE FROM %s WHERE %I IN (SELECT id FROM _tmp_synth_partners);', rec.child_tbl, rec.col_name);
+        ELSIF rec.parent_tbl = 'public.central_organizations'::regclass THEN
+            EXECUTE format('DELETE FROM %s WHERE %I IN (SELECT id FROM _tmp_synth_central_orgs);', rec.child_tbl, rec.col_name);
+        END IF;
+    END LOOP;
+END $$;
 
 DELETE FROM public.master_partners
 WHERE id IN (SELECT id FROM _tmp_synth_partners);

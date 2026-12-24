@@ -23,7 +23,7 @@ os.environ["TESTING"] = "1"
 from app.main import app  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.services.db_pool import exec_sql_sync  # noqa: E402
-from tests.e2e_auth_helper import owner_creds  # noqa: E402
+from tests.e2e_auth_helper import owner_creds, purge_test_org_tree_sync  # noqa: E402
 
 
 def _master_owner_login(client: TestClient) -> dict:
@@ -98,6 +98,7 @@ def test_central_identity_multi_org_isolation_switch_otp_and_admin_governance():
         intro = client.post("/api/identity/introspect", json={"token": owner_data["token"]}, headers=sync_hdr)
         assert intro.status_code == 200 and intro.json()["active"] is True
 
+        org_a_created_id = None
         try:
             # 1. Create two isolated tenant organizations via Identity Admin API + Sync API
             c_org_a = client.post(
@@ -299,11 +300,11 @@ def test_central_identity_multi_org_isolation_switch_otp_and_admin_governance():
             lo = client.post("/api/identity/logout", headers={"Authorization": f"Bearer {sw_data['token']}"})
             assert lo.status_code == 200
         finally:
-            exec_sql_sync("DELETE FROM public.central_sessions WHERE identity_id IN (SELECT id FROM public.central_identities WHERE LOWER(email) = LOWER(%s));", (user_email,), fetch=False)
-            exec_sql_sync("DELETE FROM public.platform_auth_otps WHERE LOWER(email) = LOWER(%s);", (user_email,), fetch=False)
-            exec_sql_sync("DELETE FROM public.central_identity_memberships WHERE identity_id IN (SELECT id FROM public.central_identities WHERE LOWER(email) = LOWER(%s));", (user_email,), fetch=False)
-            exec_sql_sync("DELETE FROM public.central_identities WHERE LOWER(email) = LOWER(%s);", (user_email,), fetch=False)
-            exec_sql_sync("DELETE FROM public.central_organization_domains WHERE domain IN (%s, %s, %s);", (dom_a, dom_b, stranger_dom), fetch=False)
+            purge_test_org_tree_sync(
+                org_ids=[x for x in (org_a_created_id, org_b_id, org_stranger_id) if x],
+                emails=[user_email],
+                domains=[dom_a, dom_b, stranger_dom],
+            )
             exec_sql_sync("DELETE FROM public.central_organizations WHERE code LIKE %s;", (f"%{suffix.upper()}%",), fetch=False)
 
 
@@ -568,7 +569,6 @@ def test_generic_payment_bridge_and_sms_gateway_hubs_end_to_end():
             sms_wh = client.get("/api/master/sms-gateway/webhooks", headers=owner_hdr).json()["data"]
             assert len(sms_wh) >= 1
         finally:
-            exec_sql_sync("DELETE FROM public.central_webhook_outbox WHERE org_id IN (%s::uuid, %s::uuid);", (parent_org_id, child_org_id), fetch=False)
             exec_sql_sync("DELETE FROM public.payment_notification_events WHERE device_id = %s;", (pb_dev_id,), fetch=False)
             exec_sql_sync("DELETE FROM public.payment_intents WHERE org_id = %s::uuid;", (child_org_id,), fetch=False)
             exec_sql_sync("DELETE FROM public.payment_bridge_device_credentials WHERE device_pk IN (SELECT id FROM public.payment_bridge_devices WHERE device_id = %s);", (pb_dev_id,), fetch=False)
@@ -577,8 +577,10 @@ def test_generic_payment_bridge_and_sms_gateway_hubs_end_to_end():
             exec_sql_sync("DELETE FROM public.sms_gateway_messages WHERE org_id IN (%s::uuid, %s::uuid) OR device_id = %s;", (parent_org_id, child_org_id, sms_dev_id), fetch=False)
             exec_sql_sync("DELETE FROM public.sms_gateway_sims WHERE device_id = %s;", (sms_dev_id,), fetch=False)
             exec_sql_sync("DELETE FROM public.sms_gateway_devices WHERE device_id = %s;", (sms_dev_id,), fetch=False)
-            exec_sql_sync("DELETE FROM public.central_organization_domains WHERE org_id IN (%s::uuid, %s::uuid);", (parent_org_id, child_org_id), fetch=False)
-            exec_sql_sync("DELETE FROM public.central_organizations WHERE id IN (%s::uuid, %s::uuid);", (parent_org_id, child_org_id), fetch=False)
+            purge_test_org_tree_sync(
+                org_ids=[parent_org_id, child_org_id],
+                domains=[f"par-{suffix}.example.org", f"chi-{suffix}.example.org"],
+            )
 
 
 def test_platform_login_token_accesses_identity_payment_and_sms_hubs():

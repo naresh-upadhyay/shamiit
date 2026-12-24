@@ -78,14 +78,23 @@ def test_master_soft_delete_archive_restore_and_domain_isolation():
         hdrs = {"Authorization": f"Bearer {token}"}
 
         try:
-            # 1. edu.shamiit.com & academic.shamiit.com MUST NOT be hardcoded reserved hosts anymore
-            assert is_reserved_platform_host("edu.shamiit.com") is False
-            assert is_reserved_platform_host("academic.shamiit.com") is False
-            assert is_reserved_platform_host("shamiit.com") is True
-            assert is_reserved_platform_host("eduapi.shamiit.com") is True
+            # 1. edu.shamiit.com & academic.shamiit.com MUST NOT be reserved hosts even if set in legacy env vars
+            prev_ph = os.environ.get("PLATFORM_HOSTNAMES")
+            os.environ["PLATFORM_HOSTNAMES"] = "edu.shamiit.com,academic.shamiit.com,partners.shamiit.com"
+            try:
+                assert is_reserved_platform_host("edu.shamiit.com") is False
+                assert is_reserved_platform_host("academic.shamiit.com") is False
+                assert is_reserved_platform_host("partners.shamiit.com") is False
+                assert is_reserved_platform_host("shamiit.com") is True
+                assert is_reserved_platform_host("eduapi.shamiit.com") is True
 
-            assert client.get("/api/public/tls-check?domain=edu.shamiit.com").status_code in (403, 404)
-            assert client.get("/api/public/tls-check?domain=shamiit.com").status_code == 200
+                assert client.get("/api/public/tls-check?domain=edu.shamiit.com").status_code in (403, 404)
+                assert client.get("/api/public/tls-check?domain=shamiit.com").status_code == 200
+            finally:
+                if prev_ph is None:
+                    os.environ.pop("PLATFORM_HOSTNAMES", None)
+                else:
+                    os.environ["PLATFORM_HOSTNAMES"] = prev_ph
 
             # 2. Register Partner A with dom_shared
             r1 = client.post(
@@ -225,6 +234,23 @@ def test_master_soft_delete_archive_restore_and_domain_isolation():
             assert rest3.json()["data"]["domain_conflict_skipped"] is False
             assert rest3.json()["data"]["restored_domain"] == dom_reclaimed
 
+            # 7b. Verify full lifecycle status transitions via /status (trial -> grace_period -> inactive -> suspended -> archived -> active)
+            for st_action, exp_st in [
+                ("trial", "trial"),
+                ("grace_period", "grace_period"),
+                ("inactive", "inactive"),
+                ("suspended", "suspended"),
+                ("archived", "archived"),
+                ("active", "active"),
+            ]:
+                st_res = client.post(
+                    f"/api/platform/institutes/{p3_id}/status",
+                    headers=hdrs,
+                    json={"action": st_action, "reason": f"E2E status test -> {st_action}"},
+                )
+                assert st_res.status_code == 200, f"Status transition {st_action} failed: {st_res.text}"
+                assert st_res.json()["data"]["new_status"] == exp_st
+
             # 8. portal_map.conf does NOT hardcode edu.shamiit.com or ~^(partners|platform)\. wildcard
             invalidate_domain_cache()
             sync_nginx_portal_map_sync()
@@ -235,12 +261,8 @@ def test_master_soft_delete_archive_restore_and_domain_isolation():
         finally:
             if jti:
                 exec_sql_sync("DELETE FROM public.platform_admin_sessions WHERE token_jti = %s;", (jti,), fetch=False)
-            # Clean up synthetic test records from test run (test teardown only)
-            for pid in created_ids:
-                exec_sql_sync("DELETE FROM public.institute_domains WHERE institute_id = %s::uuid;", (pid,), fetch=False)
-                exec_sql_sync("DELETE FROM public.partner_domains WHERE partner_id = %s::uuid;", (pid,), fetch=False)
-                exec_sql_sync("DELETE FROM public.central_organizations WHERE id = %s::uuid OR external_org_id = %s::uuid;", (pid, pid), fetch=False)
-                exec_sql_sync("DELETE FROM public.master_partners WHERE id = %s::uuid;", (pid,), fetch=False)
-                exec_sql_sync("DELETE FROM public.institutes WHERE id = %s::uuid;", (pid,), fetch=False)
+            # Clean up synthetic test records completely across all child tables (test teardown only)
+            from tests.e2e_auth_helper import purge_test_org_tree_sync
+            purge_test_org_tree_sync(org_ids=created_ids, domains=[dom_shared, dom_reclaimed])
             invalidate_domain_cache()
             sync_nginx_portal_map_sync()

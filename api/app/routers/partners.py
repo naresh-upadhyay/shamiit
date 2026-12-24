@@ -681,46 +681,50 @@ async def transition_partner_status(
     body: PartnerStatusRequest,
     user: dict = Depends(require_permission("master.partners.write")),
 ):
+    from app.services.db_pool import call_sp
     act = body.action.strip().lower()
-    if act not in ("activate", "suspend", "reactivate"):
-        raise HTTPException(status_code=400, detail="Unsupported action; expected activate, suspend, or reactivate")
-    new_status = "suspended" if act == "suspend" else "active"
-    updated = await exec_one(
-        """
-        UPDATE public.master_partners
-        SET status = %s,
-            suspension_reason = CASE WHEN %s = 'suspended' THEN %s ELSE NULL END,
-            updated_at = NOW()
-        WHERE id = %s::uuid AND deleted_at IS NULL
-        RETURNING id::text, company_name, status, suspension_reason;
-        """,
-        (new_status, new_status, body.reason or "Suspended by SHAMIIT Owner", partner_id),
+    res = await call_sp(
+        "fn_platform_update_institute_status",
+        "%s::UUID, %s, %s, %s::UUID",
+        (partner_id, act, body.reason, user["id"]),
     )
-    if not updated:
-        raise HTTPException(status_code=404, detail="Partner not found")
+    if not isinstance(res, dict) or not res.get("success"):
+        err = (res or {}).get("error") or "Status update failed"
+        raise HTTPException(status_code=404 if "not found" in err.lower() else 400, detail=err)
+
+    new_status = str(res.get("new_status") or act).strip().lower()
+    is_archived = bool(res.get("archived")) or new_status in ("archived", "terminated")
     try:
-        is_susp = new_status == "suspended"
-        await exec_sql(
-            "UPDATE public.partner_domains SET is_active = %s WHERE partner_id = %s::uuid AND (%s OR is_primary = TRUE); "
-            "UPDATE public.institute_domains SET is_active = %s, updated_at = NOW() WHERE institute_id = %s::uuid AND (%s OR is_primary = TRUE);",
-            (not is_susp, partner_id, is_susp, not is_susp, partner_id, is_susp),
-            fetch=False,
-        )
+        if not is_archived:
+            is_dis = new_status in ("suspended", "inactive", "expired")
+            await exec_sql(
+                "UPDATE public.partner_domains SET is_active = %s WHERE partner_id = %s::uuid AND (%s OR is_primary = TRUE); "
+                "UPDATE public.institute_domains SET is_active = %s, updated_at = NOW() WHERE institute_id = %s::uuid AND (%s OR is_primary = TRUE);",
+                (not is_dis, partner_id, is_dis, not is_dis, partner_id, is_dis),
+                fetch=False,
+            )
         from app.services.domain_service import invalidate_domain_cache, sync_nginx_portal_map
         invalidate_domain_cache()
         await sync_nginx_portal_map()
+        from app.platform.institutes import _push_partner_lifecycle_to_edge
+        await _push_partner_lifecycle_to_edge(
+            partner_id,
+            deleted=is_archived,
+            status="archived" if is_archived else new_status,
+            custom_domain=str(res.get("restored_domain") or ""),
+        )
     except Exception:
         pass
     await record_audit_log(
         actor_id=user["id"],
         actor_email=user["email"],
-        action=f"partner_{act}",
+        action=f"partner_{new_status}",
         resource_type="partner",
         resource_id=partner_id,
-        severity="warning" if act == "suspend" else "info",
-        metadata={"reason": body.reason},
+        severity="warning" if new_status in ("suspended", "inactive", "archived") else "info",
+        metadata={"reason": body.reason, **res},
     )
-    return {"success": True, "data": updated}
+    return {"success": True, "data": {**res, "status": new_status}}
 
 
 @router.post("/partners/{partner_id}/rotate-key")

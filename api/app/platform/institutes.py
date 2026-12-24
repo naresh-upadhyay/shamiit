@@ -1017,30 +1017,37 @@ async def transition_institute_status(
     try:
         from app.services.db_pool import exec_sql as _exec_sql
         from app.services.domain_service import invalidate_domain_cache, sync_nginx_portal_map
-        act_l = body.action.strip().lower()
-        if act_l in ("suspend", "terminate"):
+        new_status = str(res.get("new_status") or body.action).strip().lower()
+        is_archived = bool(res.get("archived")) or new_status in ("archived", "terminated")
+        if is_archived:
+            invalidate_domain_cache()
+            await sync_nginx_portal_map()
+            await _push_partner_lifecycle_to_edge(institute_id, deleted=True, status="archived")
+        elif new_status in ("suspended", "inactive", "expired"):
             await _exec_sql(
-                "UPDATE public.master_partners SET status = %s, updated_at = NOW() WHERE id = %s::uuid; "
                 "UPDATE public.institute_domains SET is_active = FALSE, updated_at = NOW() WHERE institute_id = %s::uuid; "
                 "UPDATE public.partner_domains SET is_active = FALSE WHERE partner_id = %s::uuid;",
-                ("suspended" if act_l == "suspend" else "terminated", institute_id, institute_id, institute_id),
+                (institute_id, institute_id),
                 fetch=False,
             )
+            invalidate_domain_cache()
+            await sync_nginx_portal_map()
+            await _push_partner_lifecycle_to_edge(institute_id, deleted=False, status=new_status)
         else:
             await _exec_sql(
-                "UPDATE public.master_partners SET status = 'active', updated_at = NOW() WHERE id = %s::uuid; "
                 "UPDATE public.institute_domains SET is_active = TRUE, updated_at = NOW() WHERE institute_id = %s::uuid AND is_primary = TRUE; "
                 "UPDATE public.partner_domains SET is_active = TRUE WHERE partner_id = %s::uuid AND is_primary = TRUE;",
-                (institute_id, institute_id, institute_id),
+                (institute_id, institute_id),
                 fetch=False,
             )
-        invalidate_domain_cache()
-        await sync_nginx_portal_map()
-        await _push_partner_lifecycle_to_edge(
-            institute_id,
-            deleted=False,
-            status="suspended" if act_l == "suspend" else ("archived" if act_l == "terminate" else "active"),
-        )
+            invalidate_domain_cache()
+            await sync_nginx_portal_map()
+            await _push_partner_lifecycle_to_edge(
+                institute_id,
+                deleted=False,
+                status=new_status,
+                custom_domain=str(res.get("restored_domain") or ""),
+            )
     except Exception:
         pass
 
@@ -1078,21 +1085,35 @@ async def bulk_transition_institute_status(
     try:
         from app.services.db_pool import exec_sql as _exec_sql
         from app.services.domain_service import invalidate_domain_cache, sync_nginx_portal_map
-        act_l = body.action.strip().lower()
-        is_dis = act_l in ("suspend", "terminate")
-        for sid in body.institute_ids:
+        for r in results:
+            if not r.get("success"):
+                continue
+            sid = str(r["institute_id"])
+            st = str(r.get("new_status") or body.action).strip().lower()
+            is_arch = bool(r.get("archived")) or st in ("archived", "terminated")
+            if is_arch:
+                continue
+            is_dis = st in ("suspended", "inactive", "expired")
             await _exec_sql(
-                "UPDATE public.master_partners SET status = %s, updated_at = NOW() WHERE id = %s::uuid; "
                 "UPDATE public.institute_domains SET is_active = %s, updated_at = NOW() WHERE institute_id = %s::uuid AND (%s OR is_primary = TRUE); "
                 "UPDATE public.partner_domains SET is_active = %s WHERE partner_id = %s::uuid AND (%s OR is_primary = TRUE);",
-                ("suspended" if act_l == "suspend" else ("terminated" if is_dis else "active"), sid, not is_dis, sid, is_dis, not is_dis, sid, is_dis),
+                (not is_dis, sid, is_dis, not is_dis, sid, is_dis),
                 fetch=False,
             )
         invalidate_domain_cache()
         await sync_nginx_portal_map()
-        act_st = "suspended" if act_l == "suspend" else ("archived" if is_dis else "active")
-        for sid in body.institute_ids:
-            await _push_partner_lifecycle_to_edge(sid, deleted=False, status=act_st)
+        for r in results:
+            if not r.get("success"):
+                continue
+            sid = str(r["institute_id"])
+            st = str(r.get("new_status") or body.action).strip().lower()
+            is_arch = bool(r.get("archived")) or st in ("archived", "terminated")
+            await _push_partner_lifecycle_to_edge(
+                sid,
+                deleted=is_arch,
+                status="archived" if is_arch else st,
+                custom_domain=str(r.get("restored_domain") or ""),
+            )
     except Exception:
         pass
     await record_platform_audit(

@@ -122,43 +122,87 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
     }
   }
 
-  Future<void> _suspendOrReactivate(Map<String, dynamic> institute) async {
-    final isSuspended = '${institute['status']}'.toLowerCase() == 'suspended';
-    final reasonCtrl = TextEditingController();
-    final lookups = ref.read(platformLookupsProvider).optionsFor('SUSPENSION_REASON');
-    String selectedPreset = lookups.isNotEmpty ? lookups.first.label : 'Subscription Non-Payment';
+  static const List<Map<String, String>> _lifecycleStatuses = [
+    {'code': 'active', 'label': 'Active', 'desc': 'Full partner portal & custom domain access'},
+    {'code': 'trial', 'label': 'Trial', 'desc': 'Active evaluation period with trial quota'},
+    {'code': 'grace_period', 'label': 'Grace Period', 'desc': 'Temporary billing grace access before suspension'},
+    {'code': 'suspended', 'label': 'Suspended', 'desc': 'Block portal logins & disable active domains (requires reason)'},
+    {'code': 'inactive', 'label': 'Inactive', 'desc': 'Pause partner operations without archiving data'},
+    {'code': 'archived', 'label': 'Archived', 'desc': 'Soft-delete partner & release custom domains (recoverable)'},
+  ];
 
-    final ok = await showDialog<bool>(
+  Future<void> _changeStatusDialog(Map<String, dynamic> partner) async {
+    final currentStatus = (partner['is_archived'] == true)
+        ? 'archived'
+        : '${partner['status'] ?? 'active'}'.toLowerCase();
+    String selectedStatus = _lifecycleStatuses.any((s) => s['code'] == currentStatus)
+        ? currentStatus
+        : 'active';
+    final reasonCtrl = TextEditingController();
+    final suspPresets = ref.read(platformLookupsProvider).optionsFor('SUSPENSION_REASON');
+    String selectedPreset = suspPresets.isNotEmpty ? suspPresets.first.label : 'Subscription Non-Payment';
+
+    final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setS) => AlertDialog(
-          insetPadding: const ResponsiveInsetPadding(),
-          title: Text(isSuspended ? 'Reactivate Partner' : 'Suspend Partner'),
+          insetPadding: const ResponsiveInsetPadding(maxWidth: 480),
+          title: Text('Change Partner Status', style: GoogleFonts.outfit(fontWeight: FontWeight.w700)),
           content: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 440),
+            constraints: const BoxConstraints(maxWidth: 460),
             child: SingleChildScrollView(
+              padding: const EdgeInsets.only(top: 6),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('${institute['name']} (${institute['institute_code'] ?? ''})'),
+                  Text(
+                    '${partner['company_name'] ?? partner['name']} (${partner['partner_code'] ?? partner['institute_code'] ?? ''})',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
                   const SizedBox(height: 12),
-                  if (!isSuspended && lookups.isNotEmpty) ...[
+                  AppSearchableDropdownFormField<String>(
+                    value: selectedStatus,
+                    labelText: 'Target Lifecycle Status',
+                    items: _lifecycleStatuses.map((e) => e['code']!).toList(),
+                    itemLabel: (code) {
+                      final entry = _lifecycleStatuses.firstWhere((e) => e['code'] == code, orElse: () => {'label': code});
+                      return entry['label']!;
+                    },
+                    onChanged: (v) {
+                      if (v != null) setS(() => selectedStatus = v);
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    _lifecycleStatuses.firstWhere((e) => e['code'] == selectedStatus, orElse: () => {'desc': ''})['desc'] ?? '',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: (selectedStatus == 'archived' || selectedStatus == 'suspended')
+                          ? const Color(0xFFEF4444)
+                          : const Color(0xFF64748B),
+                    ),
+                  ),
+                  if (selectedStatus == 'suspended' && suspPresets.isNotEmpty) ...[
+                    const SizedBox(height: 12),
                     AppSearchableDropdownFormField<String>(
                       value: selectedPreset,
                       labelText: 'Suspension Reason Category',
-                      items: lookups.map((e) => e.label).toList(),
+                      items: suspPresets.map((e) => e.label).toList(),
                       onChanged: (v) {
                         if (v != null) setS(() => selectedPreset = v);
                       },
                     ),
-                    const SizedBox(height: 10),
                   ],
+                  const SizedBox(height: 12),
                   TextField(
                     controller: reasonCtrl,
                     maxLines: 2,
                     decoration: InputDecoration(
-                      labelText: isSuspended ? 'Reactivation Note' : 'Detailed Reason *',
-                      hintText: isSuspended ? 'Payment cleared / verified' : 'Specify reason for suspension...',
+                      labelText: selectedStatus == 'suspended' ? 'Audit / Suspension Reason *' : 'Audit Note / Reason',
+                      hintText: selectedStatus == 'suspended'
+                          ? 'Specify mandatory reason for suspension...'
+                          : 'Reason for status transition (recorded in audit log)',
                     ),
                   ),
                 ],
@@ -168,29 +212,41 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
             ElevatedButton(
-              onPressed: () => Navigator.pop(ctx, true),
+              onPressed: () {
+                if (selectedStatus == 'suspended' && reasonCtrl.text.trim().isEmpty && selectedPreset.isEmpty) return;
+                Navigator.pop(ctx, true);
+              },
               style: ElevatedButton.styleFrom(
-                backgroundColor: isSuspended ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                backgroundColor: (selectedStatus == 'archived' || selectedStatus == 'suspended')
+                    ? const Color(0xFFEF4444)
+                    : Theme.of(ctx).colorScheme.primary,
                 foregroundColor: Colors.white,
               ),
-              child: Text(isSuspended ? 'Reactivate' : 'Suspend'),
+              child: Text(selectedStatus == 'archived' ? 'Archive Partner' : 'Apply Status'),
             ),
           ],
         ),
       ),
     );
-    if (ok != true) return;
+    if (confirmed != true) return;
 
-    final reason = isSuspended
-        ? (reasonCtrl.text.trim().isEmpty ? 'Reactivated by Platform Admin' : reasonCtrl.text.trim())
-        : '$selectedPreset${reasonCtrl.text.trim().isNotEmpty ? " - ${reasonCtrl.text.trim()}" : ""}';
+    final reason = selectedStatus == 'suspended'
+        ? '$selectedPreset${reasonCtrl.text.trim().isNotEmpty ? " - ${reasonCtrl.text.trim()}" : ""}'
+        : (reasonCtrl.text.trim().isEmpty ? 'Status changed to $selectedStatus' : reasonCtrl.text.trim());
 
     try {
-      await ApiService().post('/platform/institutes/${institute['id']}/status', {
-        'action': isSuspended ? 'reactivate' : 'suspend',
+      await ApiService().post('/platform/institutes/${partner['id']}/status', {
+        'action': selectedStatus,
         'reason': reason,
       });
-      if (mounted) showPlatformToast(context, isSuspended ? 'Partner reactivated.' : 'Partner suspended.');
+      if (mounted) {
+        showPlatformToast(
+          context,
+          selectedStatus == 'archived'
+              ? 'Partner archived cleanly & domains released.'
+              : 'Partner status updated to $selectedStatus.',
+        );
+      }
       setState(() => _gridSelectionReset++);
       _load();
     } catch (e) {
@@ -198,22 +254,65 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
     }
   }
 
-  Future<void> _bulkStatus(List<Map<String, dynamic>> selected, String action) async {
-    final confirm = await showPlatformConfirmDialog(
-      context,
-      title: '${action == 'suspend' ? 'Suspend' : 'Activate'} ${selected.length} Partners?',
-      message: 'This will update partner portal access for all selected partners and record an audit entry.',
-      confirmLabel: action == 'suspend' ? 'Suspend Selected' : 'Activate Selected',
-      confirmColor: action == 'suspend' ? const Color(0xFFEF4444) : const Color(0xFF10B981),
+  Future<void> _bulkChangeStatusDialog(List<Map<String, dynamic>> selected) async {
+    String selectedStatus = 'active';
+    final reasonCtrl = TextEditingController();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          insetPadding: const ResponsiveInsetPadding(maxWidth: 440),
+          title: Text('Change Status (${selected.length} Partners)', style: GoogleFonts.outfit(fontWeight: FontWeight.w700)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AppSearchableDropdownFormField<String>(
+                value: selectedStatus,
+                labelText: 'New Status for Selected',
+                items: _lifecycleStatuses.map((e) => e['code']!).toList(),
+                itemLabel: (code) => _lifecycleStatuses.firstWhere((e) => e['code'] == code)['label']!,
+                onChanged: (v) {
+                  if (v != null) setS(() => selectedStatus = v);
+                },
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: reasonCtrl,
+                maxLines: 2,
+                decoration: InputDecoration(
+                  labelText: selectedStatus == 'suspended' ? 'Audit Reason *' : 'Audit Reason (optional)',
+                  hintText: 'Reason for bulk update...',
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: (selectedStatus == 'archived' || selectedStatus == 'suspended')
+                    ? const Color(0xFFEF4444)
+                    : Theme.of(ctx).colorScheme.primary,
+                foregroundColor: Colors.white,
+              ),
+              child: const Text('Apply Bulk Status'),
+            ),
+          ],
+        ),
+      ),
     );
-    if (!confirm) return;
+    if (confirmed != true) return;
+    final reason = reasonCtrl.text.trim().isEmpty
+        ? 'Bulk status change to $selectedStatus from Partner Directory'
+        : reasonCtrl.text.trim();
     try {
       await ApiService().post('/platform/institutes/bulk-status', {
         'institute_ids': selected.map((e) => e['id']).toList(),
-        'action': action,
-        'reason': 'Bulk $action from Partner Directory',
+        'action': selectedStatus,
+        'reason': reason,
       });
-      if (mounted) showPlatformToast(context, 'Updated ${selected.length} partners.');
+      if (mounted) showPlatformToast(context, 'Updated ${selected.length} partner(s) to $selectedStatus.');
       setState(() => _gridSelectionReset++);
       _load();
     } catch (e) {
@@ -495,10 +594,10 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
   Widget build(BuildContext context) {
     final lookups = ref.watch(platformLookupsProvider);
     final statusOpts = ['All', ...lookups.optionsFor('INSTITUTE_STATUS').map((e) => e.code)];
-    if (statusOpts.length == 1) {
-      statusOpts.addAll(['active', 'trial', 'grace_period', 'suspended', 'inactive', 'archived']);
-    } else if (!statusOpts.any((s) => s.toLowerCase() == 'archived')) {
-      statusOpts.add('archived');
+    for (final st in const ['active', 'trial', 'grace_period', 'suspended', 'inactive', 'archived']) {
+      if (!statusOpts.any((s) => s.toLowerCase() == st)) {
+        statusOpts.add(st);
+      }
     }
     final regionOpts = ['All', ...lookups.optionsFor('PARTNER_REGION').map((e) => e.code)];
     if (regionOpts.length == 1) {
@@ -680,21 +779,15 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
                 return [
                   PlatformPageHeader.secondaryButton(
                     context: ctx,
-                    onPressed: () => _bulkStatus(selected, 'activate'),
-                    icon: Icons.check_circle_outline,
-                    label: 'Activate (${selected.length})',
+                    onPressed: () => _bulkChangeStatusDialog(selected),
+                    icon: Icons.published_with_changes_rounded,
+                    label: 'Change Status (${selected.length})',
                   ),
                   PlatformPageHeader.secondaryButton(
                     context: ctx,
                     onPressed: () => _bulkAssignPlan(selected),
                     icon: Icons.workspace_premium_outlined,
                     label: 'Assign Plan',
-                  ),
-                  PlatformPageHeader.primaryButton(
-                    onPressed: () => _bulkStatus(selected, 'suspend'),
-                    icon: Icons.pause_circle_outline,
-                    label: 'Suspend (${selected.length})',
-                    color: const Color(0xFFF59E0B),
                   ),
                   PlatformPageHeader.primaryButton(
                     onPressed: () => _bulkDelete(selected),
@@ -707,7 +800,7 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
               columns: [
                 CommonGridColumn(
                   label: 'Partner Organization',
-                  width: 240,
+                  width: 180,
                   sortKey: 'name',
                   cellBuilder: (s) => InkWell(
                     onTap: () => context.go('/platform/institutes/${s['id']}'),
@@ -723,18 +816,38 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
                 ),
                 CommonGridColumn(
                   label: 'Status',
-                  width: 130,
+                  width: 122,
                   sortKey: 'status',
-                  cellBuilder: (s) => PlatformStatusBadge('${s['status'] ?? 'active'}'),
+                  cellBuilder: (s) {
+                    final isArch = s['is_archived'] == true || '${s['status']}'.toLowerCase() == 'archived';
+                    return Tooltip(
+                      message: isArch ? 'Click to restore archived partner' : 'Click to change partner status',
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(20),
+                        onTap: () => isArch ? _restorePartner(s) : _changeStatusDialog(s),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            PlatformStatusBadge('${s['status'] ?? 'active'}'),
+                            if (!isArch)
+                              const Padding(
+                                padding: EdgeInsets.only(left: 2),
+                                child: Icon(Icons.arrow_drop_down_rounded, size: 15, color: Color(0xFF64748B)),
+                              ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
                 ),
                 CommonGridColumn(
                   label: 'License & Billing',
-                  width: 175,
+                  width: 138,
                   sortKey: 'plan_name',
                   cellBuilder: (s) => InkWell(
                     onTap: () => context.go('/platform/billing?institute_id=${s['id']}'),
                     child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
                       decoration: BoxDecoration(
                         color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.1),
                         borderRadius: BorderRadius.circular(8),
@@ -744,32 +857,32 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
                         '${s['plan_name'] ?? s['plan_code'] ?? 'Growth Partner'} →',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Theme.of(context).colorScheme.primary),
+                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Theme.of(context).colorScheme.primary),
                       ),
                     ),
                   ),
                 ),
                 CommonGridColumn(
-                  label: 'Institutes / Quota',
-                  width: 150,
+                  label: 'Institutes',
+                  width: 82,
                   sortKey: 'institutes_managed',
                   cellBuilder: (s) => Text('${s['institutes_count_reported'] ?? s['institutes_managed'] ?? 0} / ${s['max_institutes_quota'] ?? 25}'),
                 ),
                 CommonGridColumn(
                   label: 'Students',
-                  width: 105,
+                  width: 72,
                   sortKey: 'students_count',
                   cellBuilder: (s) => Text('${s['students_count_reported'] ?? s['students_count'] ?? 0}'),
                 ),
                 CommonGridColumn(
                   label: 'Partner Owner',
-                  width: 210,
+                  width: 126,
                   sortKey: 'owner_email',
                   cellBuilder: (s) => Text('${s['owner_email'] ?? '-'}', maxLines: 1, overflow: TextOverflow.ellipsis),
                 ),
                 CommonGridColumn(
                   label: 'Actions',
-                  width: 320,
+                  width: 162,
                   cellBuilder: (s) {
                     final isArchived = s['is_archived'] == true || '${s['status']}'.toLowerCase() == 'archived';
                     return Row(
@@ -777,58 +890,78 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
                       children: [
                         IconButton(
                           tooltip: 'Open Partner 360',
-                          icon: const Icon(Icons.visibility_outlined, size: 18),
+                          visualDensity: VisualDensity.compact,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                          icon: const Icon(Icons.visibility_outlined, size: 17),
                           onPressed: () => context.go('/platform/institutes/${s['id']}'),
                         ),
                         if (isArchived)
                           IconButton(
                             tooltip: 'Restore Archived Partner',
-                            icon: const Icon(Icons.restore_from_trash_rounded, size: 19, color: Color(0xFF10B981)),
+                            visualDensity: VisualDensity.compact,
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                            icon: const Icon(Icons.restore_from_trash_rounded, size: 18, color: Color(0xFF10B981)),
                             onPressed: () => _restorePartner(s),
                           )
                         else ...[
                           IconButton(
                             tooltip: 'Quick Edit Partner',
-                            icon: const Icon(Icons.edit_outlined, size: 18),
+                            visualDensity: VisualDensity.compact,
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                            icon: const Icon(Icons.edit_outlined, size: 17),
                             onPressed: () => _quickEditPartner(s),
                           ),
                           IconButton(
-                            tooltip: 'Change Partner License',
-                            icon: Icon(Icons.workspace_premium_outlined, size: 18, color: Theme.of(context).colorScheme.primary),
-                            onPressed: () async {
-                              if (await showChangeSubscriptionPlanDialog(
-                                context,
-                                instituteId: '${s['id']}',
-                                currentPlanCode: '${s['plan_code'] ?? 'growth_partner'}',
-                                currentCycle: '${s['billing_cycle'] ?? 'monthly'}',
-                              )) {
-                                await _load();
-                              }
-                            },
-                          ),
-                          IconButton(
-                            tooltip: 'Custom Domain Setup',
-                            icon: const Icon(Icons.language_rounded, size: 18, color: Color(0xFF06B6D4)),
-                            onPressed: () => context.go('/platform/domains?institute_id=${s['id']}'),
-                          ),
-                          IconButton(
-                            tooltip: 'Start Support Session',
-                            icon: const Icon(Icons.admin_panel_settings_outlined, size: 18, color: Color(0xFFF59E0B)),
-                            onPressed: () => context.go('/platform/support-sessions?institute_id=${s['id']}'),
-                          ),
-                          IconButton(
-                            tooltip: '${s['status']}'.toLowerCase() == 'suspended' ? 'Reactivate Partner' : 'Suspend Partner',
-                            icon: Icon(
-                              '${s['status']}'.toLowerCase() == 'suspended' ? Icons.play_circle_outline : Icons.pause_circle_outline,
-                              size: 18,
-                              color: '${s['status']}'.toLowerCase() == 'suspended' ? const Color(0xFF10B981) : const Color(0xFFF59E0B),
-                            ),
-                            onPressed: () => _suspendOrReactivate(s),
+                            tooltip: 'Change Status',
+                            visualDensity: VisualDensity.compact,
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                            icon: const Icon(Icons.published_with_changes_rounded, size: 17, color: Color(0xFF3B82F6)),
+                            onPressed: () => _changeStatusDialog(s),
                           ),
                           IconButton(
                             tooltip: 'Archive Partner',
-                            icon: const Icon(Icons.archive_outlined, size: 18, color: Color(0xFFEF4444)),
+                            visualDensity: VisualDensity.compact,
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                            icon: const Icon(Icons.archive_outlined, size: 17, color: Color(0xFFEF4444)),
                             onPressed: () => _deletePartner(s),
+                          ),
+                          PopupMenuButton<String>(
+                            tooltip: 'More Actions',
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                            icon: const Icon(Icons.more_vert_rounded, size: 17),
+                            onSelected: (choice) async {
+                              if (choice == 'status') {
+                                await _changeStatusDialog(s);
+                              } else if (choice == 'plan') {
+                                if (await showChangeSubscriptionPlanDialog(
+                                  context,
+                                  instituteId: '${s['id']}',
+                                  currentPlanCode: '${s['plan_code'] ?? 'growth_partner'}',
+                                  currentCycle: '${s['billing_cycle'] ?? 'monthly'}',
+                                )) {
+                                  await _load();
+                                }
+                              } else if (choice == 'domain') {
+                                if (mounted) context.go('/platform/domains?institute_id=${s['id']}');
+                              } else if (choice == 'support') {
+                                if (mounted) context.go('/platform/support-sessions?institute_id=${s['id']}');
+                              } else if (choice == 'archive') {
+                                await _deletePartner(s);
+                              }
+                            },
+                            itemBuilder: (ctx) => [
+                              const PopupMenuItem(value: 'status', child: Row(children: [Icon(Icons.published_with_changes_rounded, size: 16, color: Color(0xFF3B82F6)), SizedBox(width: 8), Text('Change Status')])),
+                              PopupMenuItem(value: 'plan', child: Row(children: [Icon(Icons.workspace_premium_outlined, size: 16, color: Theme.of(ctx).colorScheme.primary), const SizedBox(width: 8), const Text('Change License')])),
+                              const PopupMenuItem(value: 'domain', child: Row(children: [Icon(Icons.language_rounded, size: 16, color: Color(0xFF06B6D4)), SizedBox(width: 8), Text('Custom Domain Setup')])),
+                              const PopupMenuItem(value: 'support', child: Row(children: [Icon(Icons.admin_panel_settings_outlined, size: 16, color: Color(0xFFF59E0B)), SizedBox(width: 8), Text('Start Support Session')])),
+                              const PopupMenuItem(value: 'archive', child: Row(children: [Icon(Icons.archive_outlined, size: 16, color: Color(0xFFEF4444)), SizedBox(width: 8), Text('Archive Partner', style: TextStyle(color: Color(0xFFEF4444)))])),
+                            ],
                           ),
                         ],
                       ],

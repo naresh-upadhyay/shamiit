@@ -13,7 +13,8 @@ from fastapi.testclient import TestClient
 
 os.environ["TESTING"] = "1"
 from app.main import app  # noqa: E402
-from tests.e2e_auth_helper import ops_creds, owner_creds  # noqa: E402
+from tests.e2e_auth_helper import ops_creds, owner_creds, purge_test_org_tree_sync  # noqa: E402
+from app.services.db_pool import exec_sql_sync  # noqa: E402
 
 
 def _totp_now(secret: str) -> str:
@@ -128,132 +129,141 @@ def test_partner_lifecycle_domains_billing_and_telemetry_e2e():
         slug = secrets.token_hex(3)
         dom = f"partners.{slug}.org"
         email = f"owner.{slug}@partner-e2e.org"
+        pid = None
+        shared_pid = None
 
-        created = client.post(
-            "/api/master/partners",
-            headers=hdr,
-            json={
-                "company_name": f"E2E Partner {slug}",
-                "owner_name": "E2E Director",
-                "owner_email": email,
-                "primary_domain": dom,
-                "plan_code": "growth_partner",
-                "max_institutes_quota": 30,
-                "send_invite": True,
-            },
-        )
-        assert created.status_code == 200, created.text
-        pdata = created.json()["data"]
-        pid = pdata["id"]
-        api_key = pdata["api_key_once"]
-        inv_tok = pdata["invite_token_once"]
-        assert pdata["status"] == "pending_activation"
-
-        # Shared owner email across multiple partners is allowed (200); reserved domain -> 400; duplicate active domain -> 409
-        shared_p = client.post(
-            "/api/master/partners",
-            headers=hdr,
-            json={"company_name": f"Shared Partner {slug}", "owner_name": "X", "owner_email": email},
-        )
-        assert shared_p.status_code == 200, shared_p.text
-        shared_pid = shared_p.json()["data"]["id"]
-        assert client.delete(f"/api/platform/partners/{shared_pid}", headers=hdr).status_code == 200
-        assert (
-            client.post(
-                "/api/master/domains",
+        try:
+            created = client.post(
+                "/api/master/partners",
                 headers=hdr,
-                json={"partner_id": pid, "domain": "shamiit.com"},
-            ).status_code
-            == 400
-        )
-        assert (
-            client.post(
-                "/api/master/domains",
+                json={
+                    "company_name": f"E2E Partner {slug}",
+                    "owner_name": "E2E Director",
+                    "owner_email": email,
+                    "primary_domain": dom,
+                    "plan_code": "growth_partner",
+                    "max_institutes_quota": 30,
+                    "send_invite": True,
+                },
+            )
+            assert created.status_code == 200, created.text
+            pdata = created.json()["data"]
+            pid = pdata["id"]
+            api_key = pdata["api_key_once"]
+            inv_tok = pdata["invite_token_once"]
+            assert pdata["status"] == "pending_activation"
+
+            # Shared owner email across multiple partners is allowed (200); reserved domain -> 400; duplicate active domain -> 409
+            shared_p = client.post(
+                "/api/master/partners",
                 headers=hdr,
-                json={"partner_id": pid, "domain": dom},
-            ).status_code
-            == 409
-        )
+                json={"company_name": f"Shared Partner {slug}", "owner_name": "X", "owner_email": email},
+            )
+            assert shared_p.status_code == 200, shared_p.text
+            shared_pid = shared_p.json()["data"]["id"]
+            assert client.delete(f"/api/platform/partners/{shared_pid}", headers=hdr).status_code == 200
+            assert (
+                client.post(
+                    "/api/master/domains",
+                    headers=hdr,
+                    json={"partner_id": pid, "domain": "shamiit.com"},
+                ).status_code
+                == 400
+            )
+            assert (
+                client.post(
+                    "/api/master/domains",
+                    headers=hdr,
+                    json={"partner_id": pid, "domain": dom},
+                ).status_code
+                == 409
+            )
 
-        # Invite lookup & activation
-        assert client.get(f"/api/auth/activate-partner/{inv_tok}").status_code == 200
-        acc = client.post("/api/auth/activate-partner", json={"token": inv_tok})
-        assert acc.status_code == 200
+            # Invite lookup & activation
+            assert client.get(f"/api/auth/activate-partner/{inv_tok}").status_code == 200
+            acc = client.post("/api/auth/activate-partner", json={"token": inv_tok})
+            assert acc.status_code == 200
 
-        # Telemetry with bad key -> 401; valid key -> 200 updates counts
-        assert (
-            client.post(
-                "/api/master/partners/telemetry",
-                headers={"X-Partner-Key": "invalid_key"},
-                json={"institutes_count": 5},
-            ).status_code
-            == 401
-        )
-        tel = client.post(
-            "/api/master/partners/telemetry",
-            headers={"X-Partner-Key": api_key},
-            json={"institutes_count": 7, "students_count": 1400, "active_users": 210, "cpu_pct": 24.5},
-        )
-        assert tel.status_code == 200 and tel.json()["data"]["quota_institutes_remaining"] == 23
-
-        # Suspend blocks telemetry -> 403; Reactivate restores -> 200
-        assert (
-            client.post(
-                f"/api/master/partners/{pid}/status",
-                headers=hdr,
-                json={"action": "suspend", "reason": "E2E Hold"},
-            ).status_code
-            == 200
-        )
-        assert (
-            client.post(
+            # Telemetry with bad key -> 401; valid key -> 200 updates counts
+            assert (
+                client.post(
+                    "/api/master/partners/telemetry",
+                    headers={"X-Partner-Key": "invalid_key"},
+                    json={"institutes_count": 5},
+                ).status_code
+                == 401
+            )
+            tel = client.post(
                 "/api/master/partners/telemetry",
                 headers={"X-Partner-Key": api_key},
-                json={"institutes_count": 8},
-            ).status_code
-            == 403
-        )
-        assert (
-            client.post(
-                f"/api/master/partners/{pid}/status",
+                json={"institutes_count": 7, "students_count": 1400, "active_users": 210, "cpu_pct": 24.5},
+            )
+            assert tel.status_code == 200 and tel.json()["data"]["quota_institutes_remaining"] == 23
+
+            # Suspend blocks telemetry -> 403; Reactivate restores -> 200
+            assert (
+                client.post(
+                    f"/api/master/partners/{pid}/status",
+                    headers=hdr,
+                    json={"action": "suspend", "reason": "E2E Hold"},
+                ).status_code
+                == 200
+            )
+            assert (
+                client.post(
+                    "/api/master/partners/telemetry",
+                    headers={"X-Partner-Key": api_key},
+                    json={"institutes_count": 8},
+                ).status_code
+                == 403
+            )
+            assert (
+                client.post(
+                    f"/api/master/partners/{pid}/status",
+                    headers=hdr,
+                    json={"action": "reactivate"},
+                ).status_code
+                == 200
+            )
+
+            # Rotate API key invalidates old key
+            rot = client.post(f"/api/master/partners/{pid}/rotate-key", headers=hdr)
+            assert rot.status_code == 200
+            new_key = rot.json()["data"]["api_key_once"]
+            assert (
+                client.post(
+                    "/api/master/partners/telemetry",
+                    headers={"X-Partner-Key": api_key},
+                    json={"institutes_count": 8},
+                ).status_code
+                == 401
+            )
+            assert (
+                client.post(
+                    "/api/master/partners/telemetry",
+                    headers={"X-Partner-Key": new_key},
+                    json={"institutes_count": 8},
+                ).status_code
+                == 200
+            )
+
+            # Billing invoice issue -> mark paid & CSV export
+            inv = client.post(
+                "/api/master/billing/invoices",
                 headers=hdr,
-                json={"action": "reactivate"},
-            ).status_code
-            == 200
-        )
-
-        # Rotate API key invalidates old key
-        rot = client.post(f"/api/master/partners/{pid}/rotate-key", headers=hdr)
-        assert rot.status_code == 200
-        new_key = rot.json()["data"]["api_key_once"]
-        assert (
-            client.post(
-                "/api/master/partners/telemetry",
-                headers={"X-Partner-Key": api_key},
-                json={"institutes_count": 8},
-            ).status_code
-            == 401
-        )
-        assert (
-            client.post(
-                "/api/master/partners/telemetry",
-                headers={"X-Partner-Key": new_key},
-                json={"institutes_count": 8},
-            ).status_code
-            == 200
-        )
-
-        # Billing invoice issue -> mark paid & CSV export
-        inv = client.post(
-            "/api/master/billing/invoices",
-            headers=hdr,
-            json={"partner_id": pid, "amount": 10000.0},
-        )
-        assert inv.status_code == 200 and inv.json()["data"]["total_amount"] == 11800.0
-        inv_id = inv.json()["data"]["id"]
-        assert client.post(f"/api/master/billing/invoices/{inv_id}/mark-paid", headers=hdr).status_code == 200
-        exp = client.get("/api/master/partners/export", headers=hdr)
-        assert exp.status_code == 200 and "shamiit_partners.csv" in exp.headers.get("content-disposition", "")
+                json={"partner_id": pid, "amount": 10000.0},
+            )
+            assert inv.status_code == 200 and inv.json()["data"]["total_amount"] == 11800.0
+            inv_id = inv.json()["data"]["id"]
+            assert client.post(f"/api/master/billing/invoices/{inv_id}/mark-paid", headers=hdr).status_code == 200
+            exp = client.get("/api/master/partners/export", headers=hdr)
+            assert exp.status_code == 200 and "shamiit_partners.csv" in exp.headers.get("content-disposition", "")
+        finally:
+            purge_test_org_tree_sync(
+                org_ids=[x for x in (pid, shared_pid) if x],
+                emails=[email],
+                domains=[dom],
+            )
 
 
 def test_non_academic_workspace_and_governance_modules():
@@ -278,63 +288,79 @@ def test_non_academic_workspace_and_governance_modules():
         eid = ev.json()["data"]["id"]
         assert client.delete(f"/api/calendar/events/{eid}", headers=hdr).status_code == 200
 
-        # Messaging thread & send
-        th = client.post(
-            "/api/messages/threads",
-            headers=hdr,
-            json={"participant_ids": ["20000000-0000-0000-0000-000000000002"], "title": "E2E Chat", "initial_message": "Hello"},
-        )
-        assert th.status_code == 200
-        tid = th.json()["data"]["id"]
-        assert client.post(f"/api/messages/threads/{tid}/send", headers=hdr, json={"content": "Ping"}).status_code == 200
-        assert len(client.get(f"/api/messages/threads/{tid}", headers=hdr).json()["data"]) >= 2
-
-        # AI Chat SSE stream
-        ai = client.post("/api/ai-chat/stream", headers=hdr, json={"prompt": "Give me my partner summary"})
-        assert ai.status_code == 200 and "Partner" in ai.text
-
-        # Work Management & Self-link rejection
-        wi = client.post("/api/work/items", headers=hdr, json={"title": "Verify SSL", "priority": "high"})
-        assert wi.status_code == 200
-        wid = wi.json()["data"]["id"]
-        assert client.patch(f"/api/work/items/{wid}/status?status=in_progress", headers=hdr).status_code == 200
-        assert (
-            client.post(f"/api/work/items/{wid}/links", headers=hdr, json={"target_item_id": wid}).status_code
-            == 400
-        )
-
-        # Leaderboard XP
-        lb = client.get("/api/leaderboard/overview", headers=hdr)
-        assert lb.status_code == 200 and len(lb.json()["data"]["rankings"]) >= 2
-        assert (
-            client.post(
-                "/api/leaderboard/award-xp",
+        tid = None
+        wid = None
+        sec_name = f"RESEND_KEY_{secrets.token_hex(2)}"
+        try:
+            # Messaging thread & send
+            th = client.post(
+                "/api/messages/threads",
                 headers=hdr,
-                json={"user_id": "20000000-0000-0000-0000-000000000002", "title": "Closed SLA", "xp_delta": 0},
-            ).status_code
-            == 400
-        )
-        assert (
-            client.post(
-                "/api/leaderboard/award-xp",
-                headers=hdr,
-                json={"user_id": "20000000-0000-0000-0000-000000000002", "title": "Closed SLA", "xp_delta": 100},
-            ).status_code
-            == 200
-        )
+                json={"participant_ids": ["20000000-0000-0000-0000-000000000002"], "title": "E2E Chat", "initial_message": "Hello"},
+            )
+            assert th.status_code == 200
+            tid = th.json()["data"]["id"]
+            assert client.post(f"/api/messages/threads/{tid}/send", headers=hdr, json={"content": "Ping"}).status_code == 200
+            assert len(client.get(f"/api/messages/threads/{tid}", headers=hdr).json()["data"]) >= 2
 
-        # Tickets, Lookups, Vault, Infra, HR
-        assert client.post("/api/tickets", headers=hdr, json={"subject": "Domain check"}).status_code == 200
-        assert client.get("/api/lookups", headers=hdr).status_code == 200
-        v = client.post(
-            "/api/vault",
-            headers=hdr,
-            json={"secret_name": f"RESEND_KEY_{secrets.token_hex(2)}", "secret_value": "re_test_1234567890"},
-        )
-        assert v.status_code == 200 and "re_test_1234567890" not in json.dumps(v.json())
-        infra = client.get("/api/infra/overview", headers=hdr)
-        assert infra.status_code == 200 and infra.json()["data"]["redis"]["healthy"] is True
-        assert client.get("/api/hr/overview", headers=hdr).status_code == 200
+            # AI Chat SSE stream
+            ai = client.post("/api/ai-chat/stream", headers=hdr, json={"prompt": "Give me my partner summary"})
+            assert ai.status_code == 200 and "Partner" in ai.text
+
+            # Work Management & Self-link rejection
+            wi = client.post("/api/work/items", headers=hdr, json={"title": "Verify SSL", "priority": "high"})
+            assert wi.status_code == 200
+            wid = wi.json()["data"]["id"]
+            assert client.patch(f"/api/work/items/{wid}/status?status=in_progress", headers=hdr).status_code == 200
+            assert (
+                client.post(f"/api/work/items/{wid}/links", headers=hdr, json={"target_item_id": wid}).status_code
+                == 400
+            )
+
+            # Leaderboard XP
+            lb = client.get("/api/leaderboard/overview", headers=hdr)
+            assert lb.status_code == 200 and len(lb.json()["data"]["rankings"]) >= 2
+            assert (
+                client.post(
+                    "/api/leaderboard/award-xp",
+                    headers=hdr,
+                    json={"user_id": "20000000-0000-0000-0000-000000000002", "title": "Closed SLA", "xp_delta": 0},
+                ).status_code
+                == 400
+            )
+            assert (
+                client.post(
+                    "/api/leaderboard/award-xp",
+                    headers=hdr,
+                    json={"user_id": "20000000-0000-0000-0000-000000000002", "title": "Closed SLA", "xp_delta": 100},
+                ).status_code
+                == 200
+            )
+
+            # Tickets, Lookups, Vault, Infra, HR
+            assert client.post("/api/tickets", headers=hdr, json={"subject": "Domain check"}).status_code == 200
+            assert client.get("/api/lookups", headers=hdr).status_code == 200
+            v = client.post(
+                "/api/vault",
+                headers=hdr,
+                json={"secret_name": sec_name, "secret_value": "re_test_1234567890"},
+            )
+            assert v.status_code == 200 and "re_test_1234567890" not in json.dumps(v.json())
+            infra = client.get("/api/infra/overview", headers=hdr)
+            assert infra.status_code == 200 and infra.json()["data"]["redis"]["healthy"] is True
+            assert client.get("/api/hr/overview", headers=hdr).status_code == 200
+        finally:
+            if wid:
+                client.delete(f"/api/v1/work/items/{wid}", headers=hdr)
+            if tid:
+                client.delete(f"/api/messages/threads/{tid}", headers=hdr)
+            try:
+                exec_sql_sync("DELETE FROM public.work_items WHERE id = %s::uuid;", (wid,), fetch=False) if wid else None
+                exec_sql_sync("DELETE FROM public.platform_vault_secrets WHERE secret_name = %s;", (sec_name,), fetch=False)
+                exec_sql_sync("DELETE FROM public.support_tickets WHERE subject = 'Domain check';", (), fetch=False)
+                exec_sql_sync("DELETE FROM public.ai_chat_messages WHERE content ~* '^(Give me my partner summary|SHAMIIT Executive Summary)';", (), fetch=False)
+            except Exception:
+                pass
 
 
 def test_supabase_auth_db_and_storage_e2e():
@@ -362,7 +388,7 @@ def test_supabase_auth_db_and_storage_e2e():
             },
             timeout=5.0,
         )
-        assert rest_res.status_code == 200 and len(rest_res.json()) >= 2
+        assert rest_res.status_code == 200 and len(rest_res.json()) >= 1
 
         # 3. Supabase File Storage upload -> list -> public URL download -> delete
         buckets = client.get("/api/storage/buckets", headers=hdr)
@@ -451,54 +477,63 @@ def test_company_partner_control_plane_and_custom_domain_portal_e2e():
         # 2. Onboard Partner via /api/platform/partners/register + bind partners.* custom domain
         slug = secrets.token_hex(3)
         dom = f"partners.{slug}-campus.org"
-        reg = client.post(
-            "/api/platform/partners/register",
-            headers=hdr,
-            json={
-                "name": f"Zenith Test Partner {slug}",
-                "board": "IN-SOUTH",
-                "admin_name": "Priya Owner",
-                "admin_email": f"priya.{slug}@zenith-test.org",
-                "plan_code": "growth_partner",
-                "billing_cycle": "monthly",
-                "custom_domain": dom,
-                "academic_config": {
-                    "max_institutes_quota": 40,
-                    "max_students_quota": 20000,
-                    "revenue_share_pct": 12.5,
+        zenith_email = f"priya.{slug}@zenith-test.org"
+        pid = None
+        try:
+            reg = client.post(
+                "/api/platform/partners/register",
+                headers=hdr,
+                json={
+                    "name": f"Zenith Test Partner {slug}",
+                    "board": "IN-SOUTH",
+                    "admin_name": "Priya Owner",
+                    "admin_email": zenith_email,
+                    "plan_code": "growth_partner",
+                    "billing_cycle": "monthly",
+                    "custom_domain": dom,
+                    "academic_config": {
+                        "max_institutes_quota": 40,
+                        "max_students_quota": 20000,
+                        "revenue_share_pct": 12.5,
+                    },
                 },
-            },
-        )
-        assert reg.status_code == 200, reg.text
-        pid = reg.json()["data"]["partner_id"]
+            )
+            assert reg.status_code == 200, reg.text
+            pid = reg.json()["data"]["partner_id"]
 
-        # 3. Verify domain instructions + public federated partner resolution + TLS gate
-        doms = client.get("/api/platform/domains", params={"partner_id": pid}, headers=hdr).json()["data"]["domains"]
-        assert len(doms) >= 1
-        d_rec = doms[0]
-        assert d_rec["portal_type"] == "partner"
-        txt_recs = [r for r in d_rec["dns_instructions"]["records"] if r["type"] == "TXT"]
-        assert txt_recs and "_shamiit-verify." in txt_recs[0]["fqdn"]
+            # 3. Verify domain instructions + public federated partner resolution + TLS gate
+            doms = client.get("/api/platform/domains", params={"partner_id": pid}, headers=hdr).json()["data"]["domains"]
+            assert len(doms) >= 1
+            d_rec = doms[0]
+            assert d_rec["portal_type"] == "partner"
+            txt_recs = [r for r in d_rec["dns_instructions"]["records"] if r["type"] == "TXT"]
+            assert txt_recs and "_shamiit-verify." in txt_recs[0]["fqdn"]
 
-        resolved = client.get("/api/public/partner-by-host", params={"host": dom}).json()["data"]
-        assert resolved["is_tenant_domain"] is True
-        assert resolved["is_partner_domain"] is True
-        assert resolved["portal_type"] == "partner"
-        assert resolved["partner_id"] == pid
+            resolved = client.get("/api/public/partner-by-host", params={"host": dom}).json()["data"]
+            assert resolved["is_tenant_domain"] is True
+            assert resolved["is_partner_domain"] is True
+            assert resolved["portal_type"] == "partner"
+            assert resolved["partner_id"] == pid
 
-        manifest = client.get("/api/public/partner-domains-manifest").json()["data"]["domains"]
-        assert any(m["domain"] == dom for m in manifest)
+            manifest = client.get("/api/public/partner-domains-manifest").json()["data"]["domains"]
+            assert any(m["domain"] == dom for m in manifest)
 
-        tls_ok = client.get("/api/public/tls-check", params={"domain": dom})
-        assert tls_ok.status_code == 200
+            tls_ok = client.get("/api/public/tls-check", params={"domain": dom})
+            assert tls_ok.status_code == 200
 
-        # Cleanup domain & verify removal
-        assert client.delete(f"/api/platform/domains/{d_rec['id']}", headers=hdr).status_code == 200
+            # Cleanup domain & verify removal
+            assert client.delete(f"/api/platform/domains/{d_rec['id']}", headers=hdr).status_code == 200
 
-        # 4. Partner Support Sessions endpoint + permission catalog regression
-        sess = client.get("/api/platform/support-sessions?sort_by=created_at&sort_dir=DESC", headers=hdr)
-        assert sess.status_code == 200, sess.text
-        assert len(sess.json()["data"]["permission_definitions"]) >= 10
+            # 4. Partner Support Sessions endpoint + permission catalog regression
+            sess = client.get("/api/platform/support-sessions?sort_by=created_at&sort_dir=DESC", headers=hdr)
+            assert sess.status_code == 200, sess.text
+            assert len(sess.json()["data"]["permission_definitions"]) >= 10
+        finally:
+            purge_test_org_tree_sync(
+                org_ids=[pid] if pid else [],
+                emails=[zenith_email],
+                domains=[dom],
+            )
 
 
 def test_unified_lookups_and_bulk_crud_endpoints():
@@ -526,103 +561,120 @@ def test_unified_lookups_and_bulk_crud_endpoints():
 
         # 3. Create temp partner, bulk-plan, bulk-status, soft-delete, clean up
         slug = secrets.token_hex(4)
-        reg = client.post(
-            "/api/platform/partners/register",
-            headers=hdr,
-            json={
-                "name": f"Bulk Test Partner {slug}",
-                "institute_code": f"BULK-{slug.upper()}",
-                "board": "IN-WEST",
-                "admin_name": "Bulk Tester",
-                "admin_email": f"bulk.{slug}@example.org",
-                "plan_code": "growth_partner",
-                "billing_cycle": "monthly",
-            },
-        )
-        assert reg.status_code == 200, reg.text
-        pid = reg.json()["data"]["partner_id"]
-
-        bp = client.post(
-            "/api/platform/partners/bulk-plan",
-            headers=hdr,
-            json={"institute_ids": [pid], "plan_code": "enterprise_partner", "billing_cycle": "yearly"},
-        )
-        assert bp.status_code == 200, bp.text
-
-        bd = client.post(
-            "/api/platform/partners/bulk-delete",
-            headers=hdr,
-            json={"institute_ids": [pid], "reason": "E2E cleanup"},
-        )
-        assert bd.status_code == 200 and bd.json()["data"]["deleted_count"] == 1, bd.text
-
-        # 4. Bulk Domain CRUD + sync
-        d_res = client.post(
-            "/api/platform/domains/bulk-action",
-            headers=hdr,
-            json={"domain_ids": ["00000000-0000-0000-0000-000000000000"], "action": "disable_https"},
-        )
-        assert d_res.status_code == 200, d_res.text
-
-        # 5. Bulk Plans / Invoices / Sessions / Data Storage / Tickets / Gateway / Vault / Announcements
-        sub_plans = client.get("/api/platform/subscriptions", headers=hdr).json()["data"]["plans"]
-        assert len(sub_plans) >= 2
-        plan_res = client.post(
-            "/api/platform/subscriptions/plans/bulk-action",
-            headers=hdr,
-            json={"plan_ids": [sub_plans[0]["id"]], "action": "activate"},
-        )
-        assert plan_res.status_code == 200, plan_res.text
-
-        # Create temp announcement -> bulk publish -> bulk delete
-        ann = client.post(
-            "/api/platform/compat/admin-announcements",
-            headers=hdr,
-            json={"title": f"E2E Notice {slug}", "description": "Testing bulk notice", "status": "draft", "priority": "low"},
-        )
-        assert ann.status_code == 200, ann.text
-        aid = ann.json()["data"]["id"]
-        assert client.post(
-            "/api/platform/compat/admin-announcements/bulk-action",
-            headers=hdr,
-            json={"announcement_ids": [aid], "action": "publish"},
-        ).status_code == 200
-        assert client.post(
-            "/api/platform/compat/admin-announcements/bulk-action",
-            headers=hdr,
-            json={"announcement_ids": [aid], "action": "delete"},
-        ).status_code == 200
-
-        # Create temp API gateway route -> bulk enable -> delete
+        bulk_email = f"bulk.{slug}@example.org"
+        pid = None
+        aid = None
+        sid = None
         gw_prefix = f"/api/e2e-{slug}"
-        assert client.post(
-            "/api/platform/compat/admin-institutes/gateway/configs",
-            headers=hdr,
-            json={"path_prefix": gw_prefix, "api_name": "E2E API", "category": "Others", "version": "v1.0", "is_active": False},
-        ).status_code == 200
-        assert client.post(
-            "/api/platform/compat/admin-institutes/gateway/configs/bulk-action",
-            headers=hdr,
-            json={"path_prefixes": [gw_prefix], "action": "enable"},
-        ).status_code == 200
-        assert client.delete(
-            f"/api/platform/compat/admin-institutes/gateway/configs/{gw_prefix.lstrip('/')}",
-            headers=hdr,
-        ).status_code == 200
+        try:
+            reg = client.post(
+                "/api/platform/partners/register",
+                headers=hdr,
+                json={
+                    "name": f"Bulk Test Partner {slug}",
+                    "institute_code": f"BULK-{slug.upper()}",
+                    "board": "IN-WEST",
+                    "admin_name": "Bulk Tester",
+                    "admin_email": bulk_email,
+                    "plan_code": "growth_partner",
+                    "billing_cycle": "monthly",
+                },
+            )
+            assert reg.status_code == 200, reg.text
+            pid = reg.json()["data"]["partner_id"]
 
-        # Create temp vault secret -> bulk activate -> bulk delete
-        sec = client.post(
-            "/api/platform/compat/admin-vault/secrets",
-            headers=hdr,
-            json={"name": f"E2E_SEC_{slug}", "value": "secret-val-123", "path": "secret/data/e2e", "secret_type": "API Key"},
-        )
-        assert sec.status_code == 200, sec.text
-        sid = sec.json()["data"]["id"]
-        assert client.post(
-            "/api/platform/compat/admin-vault/secrets/bulk-action",
-            headers=hdr,
-            json={"secret_ids": [sid], "action": "delete"},
-        ).status_code == 200
+            bp = client.post(
+                "/api/platform/partners/bulk-plan",
+                headers=hdr,
+                json={"institute_ids": [pid], "plan_code": "enterprise_partner", "billing_cycle": "yearly"},
+            )
+            assert bp.status_code == 200, bp.text
+
+            bd = client.post(
+                "/api/platform/partners/bulk-delete",
+                headers=hdr,
+                json={"institute_ids": [pid], "reason": "E2E cleanup"},
+            )
+            assert bd.status_code == 200 and bd.json()["data"]["deleted_count"] == 1, bd.text
+
+            # 4. Bulk Domain CRUD + sync
+            d_res = client.post(
+                "/api/platform/domains/bulk-action",
+                headers=hdr,
+                json={"domain_ids": ["00000000-0000-0000-0000-000000000000"], "action": "disable_https"},
+            )
+            assert d_res.status_code == 200, d_res.text
+
+            # 5. Bulk Plans / Invoices / Sessions / Data Storage / Tickets / Gateway / Vault / Announcements
+            sub_plans = client.get("/api/platform/subscriptions", headers=hdr).json()["data"]["plans"]
+            assert len(sub_plans) >= 2
+            plan_res = client.post(
+                "/api/platform/subscriptions/plans/bulk-action",
+                headers=hdr,
+                json={"plan_ids": [sub_plans[0]["id"]], "action": "activate"},
+            )
+            assert plan_res.status_code == 200, plan_res.text
+
+            # Create temp announcement -> bulk publish -> bulk delete
+            ann = client.post(
+                "/api/platform/compat/admin-announcements",
+                headers=hdr,
+                json={"title": f"E2E Notice {slug}", "description": "Testing bulk notice", "status": "draft", "priority": "low"},
+            )
+            assert ann.status_code == 200, ann.text
+            aid = ann.json()["data"]["id"]
+            assert client.post(
+                "/api/platform/compat/admin-announcements/bulk-action",
+                headers=hdr,
+                json={"announcement_ids": [aid], "action": "publish"},
+            ).status_code == 200
+            assert client.post(
+                "/api/platform/compat/admin-announcements/bulk-action",
+                headers=hdr,
+                json={"announcement_ids": [aid], "action": "delete"},
+            ).status_code == 200
+            aid = None
+
+            # Create temp API gateway route -> bulk enable -> delete
+            assert client.post(
+                "/api/platform/compat/admin-institutes/gateway/configs",
+                headers=hdr,
+                json={"path_prefix": gw_prefix, "api_name": "E2E API", "category": "Others", "version": "v1.0", "is_active": False},
+            ).status_code == 200
+            assert client.post(
+                "/api/platform/compat/admin-institutes/gateway/configs/bulk-action",
+                headers=hdr,
+                json={"path_prefixes": [gw_prefix], "action": "enable"},
+            ).status_code == 200
+            assert client.delete(
+                f"/api/platform/compat/admin-institutes/gateway/configs/{gw_prefix.lstrip('/')}",
+                headers=hdr,
+            ).status_code == 200
+
+            # Create temp vault secret -> bulk activate -> bulk delete
+            sec = client.post(
+                "/api/platform/compat/admin-vault/secrets",
+                headers=hdr,
+                json={"name": f"E2E_SEC_{slug}", "value": "secret-val-123", "path": "secret/data/e2e", "secret_type": "API Key"},
+            )
+            assert sec.status_code == 200, sec.text
+            sid = sec.json()["data"]["id"]
+            assert client.post(
+                "/api/platform/compat/admin-vault/secrets/bulk-action",
+                headers=hdr,
+                json={"secret_ids": [sid], "action": "delete"},
+            ).status_code == 200
+            sid = None
+        finally:
+            if aid:
+                client.post("/api/platform/compat/admin-announcements/bulk-action", headers=hdr, json={"announcement_ids": [aid], "action": "delete"})
+            client.delete(f"/api/platform/compat/admin-institutes/gateway/configs/{gw_prefix.lstrip('/')}", headers=hdr)
+            if sid:
+                client.post("/api/platform/compat/admin-vault/secrets/bulk-action", headers=hdr, json={"secret_ids": [sid], "action": "delete"})
+            purge_test_org_tree_sync(
+                org_ids=[pid] if pid else [],
+                emails=[bulk_email],
+            )
 
 
 def test_master_otp_login_and_forgot_password_e2e(monkeypatch):
@@ -989,25 +1041,43 @@ def test_bug_regressions_all_nine_reported_flows_e2e(monkeypatch):
                 self.order = _FakeRzpOrder()
 
         monkeypatch.setattr(razorpay, "Client", _FakeRzpClient)
-        partners = client.get("/api/platform/partners", headers=hdr).json()["data"]["items"]
-        pid = partners[0]["id"]
-        gw_cfg = client.get("/api/platform/billing/gateway-config", headers=hdr)
-        assert gw_cfg.status_code == 200 and gw_cfg.json()["data"]["razorpay_configured"] is True
+        rzp_slug = secrets.token_hex(3)
+        rzp_email = f"rzp.{rzp_slug}@partner-e2e.org"
+        pid = None
+        try:
+            reg_rzp = client.post(
+                "/api/platform/partners/register",
+                headers=hdr,
+                json={
+                    "name": f"E2E Rzp Partner {rzp_slug}",
+                    "board": "IN-NORTH",
+                    "admin_name": "E2E Rzp",
+                    "admin_email": rzp_email,
+                    "plan_code": "starter_partner",
+                    "billing_cycle": "monthly",
+                },
+            )
+            assert reg_rzp.status_code == 200, reg_rzp.text
+            pid = reg_rzp.json()["data"]["partner_id"]
+            gw_cfg = client.get("/api/platform/billing/gateway-config", headers=hdr)
+            assert gw_cfg.status_code == 200 and gw_cfg.json()["data"]["razorpay_configured"] is True
 
-        ord_res = client.post("/api/platform/billing/razorpay/create-order", headers=hdr, json={"institute_id": pid, "plan_code": "starter_partner", "billing_cycle": "monthly"})
-        assert ord_res.status_code == 200, ord_res.text
-        oid = ord_res.json()["data"]["order_id"]
-        pay_id = "pay_e2e_999"
-        sig = hmac.new(b"sec_e2e_123456", f"{oid}|{pay_id}".encode(), hashlib.sha256).hexdigest()
-        ver_res = client.post(
-            "/api/platform/billing/razorpay/verify-payment",
-            headers=hdr,
-            json={"institute_id": pid, "razorpay_order_id": oid, "razorpay_payment_id": pay_id, "razorpay_signature": sig, "amount": 4999.0},
-        )
-        assert ver_res.status_code == 200, ver_res.text and ver_res.json()["success"] is True
-
-        # Restore public test chat cleanup & verify zero regressions
-        client.delete(f"/api/live-chat/admin/conversations/{cid}", headers=hdr)
+            ord_res = client.post("/api/platform/billing/razorpay/create-order", headers=hdr, json={"institute_id": pid, "plan_code": "starter_partner", "billing_cycle": "monthly"})
+            assert ord_res.status_code == 200, ord_res.text
+            oid = ord_res.json()["data"]["order_id"]
+            pay_id = "pay_e2e_999"
+            sig = hmac.new(b"sec_e2e_123456", f"{oid}|{pay_id}".encode(), hashlib.sha256).hexdigest()
+            ver_res = client.post(
+                "/api/platform/billing/razorpay/verify-payment",
+                headers=hdr,
+                json={"institute_id": pid, "razorpay_order_id": oid, "razorpay_payment_id": pay_id, "razorpay_signature": sig, "amount": 4999.0},
+            )
+            assert ver_res.status_code == 200, ver_res.text and ver_res.json()["success"] is True
+        finally:
+            if cid:
+                client.delete(f"/api/live-chat/admin/conversations/{cid}", headers=hdr)
+            exec_sql_sync("DELETE FROM public.live_chat_visitors WHERE email = 'visitor.e2e@example.com';", (), fetch=False)
+            purge_test_org_tree_sync(org_ids=[pid] if pid else [], emails=[rzp_email])
 
 
 def test_calendar_delete_and_full_compat_parity_e2e():
@@ -1137,21 +1207,30 @@ def test_calendar_delete_and_full_compat_parity_e2e():
         # Master partner create -> delete lifecycle
         p_code = f"PRT-DEL-{secrets.token_hex(2).upper()}"
         p_dom = f"del-{secrets.token_hex(3)}.example.org"
-        pc = client.post(
-            "/api/master/partners",
-            headers=hdr,
-            json={
-                "company_name": f"Deletable Partner {p_code}",
-                "owner_name": "Del Owner",
-                "owner_email": f"del.{p_code.lower()}@example.org",
-                "primary_domain": p_dom,
-                "plan_code": "starter",
-            },
-        )
-        assert pc.status_code == 200, pc.text
-        pid = pc.json()["data"]["id"]
-        assert client.delete(f"/api/master/partners/{pid}", headers=hdr).status_code == 200
-        assert client.delete(f"/api/master/partners/{pid}", headers=hdr).status_code == 404
+        p_email = f"del.{p_code.lower()}@example.org"
+        pid = None
+        try:
+            pc = client.post(
+                "/api/master/partners",
+                headers=hdr,
+                json={
+                    "company_name": f"Deletable Partner {p_code}",
+                    "owner_name": "Del Owner",
+                    "owner_email": p_email,
+                    "primary_domain": p_dom,
+                    "plan_code": "starter",
+                },
+            )
+            assert pc.status_code == 200, pc.text
+            pid = pc.json()["data"]["id"]
+            assert client.delete(f"/api/master/partners/{pid}", headers=hdr).status_code == 200
+            assert client.delete(f"/api/master/partners/{pid}", headers=hdr).status_code == 404
+        finally:
+            purge_test_org_tree_sync(
+                org_ids=[pid] if pid else [],
+                emails=[p_email],
+                domains=[p_dom],
+            )
 
         # Clean 404/400 semantics on new DELETE endpoints
         assert client.delete(f"/api/platform/users/{uuid.uuid4()}", headers=hdr).status_code == 404

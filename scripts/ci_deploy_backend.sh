@@ -126,18 +126,22 @@ done
 run_ssh_retry "Starting/updating backend & Supabase services without building on VPS" \
   ssh $SSH_OPTS "root@$TARGET_HOST" 'bash /root/shamiit-master/scripts/vps_cd_backend.sh'
 
-run_ssh_retry "Running live Master E2E pytest suite inside deployed VPS container" \
-  ssh $SSH_OPTS "root@$TARGET_HOST" 'docker exec -e TESTING=1 -e PYTHONPATH=/app shamiit-master-api python -m pytest tests/test_master_security_unit.py tests/test_website_cms.py tests/test_partner_activation_flow.py tests/test_central_identity_payment_sms_hub.py tests/test_master_e2e.py tests/test_all_master_endpoints_exhaustive.py -v'
-
-run_ssh_retry "Purging post-E2E synthetic test rows & flushing SSR cache" \
+run_ssh_retry "Running live Master E2E pytest suite inside deployed VPS container (with guaranteed cleanup)" \
   ssh $SSH_OPTS "root@$TARGET_HOST" '
+    set +e
+    docker exec -e TESTING=1 -e PYTHONPATH=/app shamiit-master-api python -m pytest tests/test_master_security_unit.py tests/test_website_cms.py tests/test_partner_activation_flow.py tests/test_central_identity_payment_sms_hub.py tests/test_master_e2e.py tests/test_all_master_endpoints_exhaustive.py -v
+    TEST_EC=$?
     set -e
+    echo ">>> Purging post-E2E synthetic test rows & flushing SSR cache (test_exit=${TEST_EC})..."
     cd /root/shamiit-master
     PG_PW=$(grep "^POSTGRES_PASSWORD=" .env | head -n1 | cut -d= -f2- | tr -d "\r\n")
     docker exec -i -e PGPASSWORD="$PG_PW" shamiit-master-db psql -h 127.0.0.1 -U supabase_admin -d postgres -v ON_ERROR_STOP=1 < /root/shamiit-master/database/cleanup_synthetic_e2e_data.sql
     docker exec shamiit-master-redis sh -c "redis-cli -a \"\$REDIS_PASSWORD\" --no-auth-warning --scan --pattern \"seo_ssr:*\" | xargs -r redis-cli -a \"\$REDIS_PASSWORD\" --no-auth-warning del" >/dev/null 2>&1 || true
-    rm -f /root/shamiit-master/.backend_deploy_active
+    exit $TEST_EC
   '
+
+run_ssh_retry "Finalizing backend deploy marker" \
+  ssh $SSH_OPTS "root@$TARGET_HOST" 'rm -f /root/shamiit-master/.backend_deploy_active'
 
 if [ -n "${GITHUB_OUTPUT:-}" ]; then
   echo "deployed=true" >> "$GITHUB_OUTPUT"
