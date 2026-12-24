@@ -626,12 +626,26 @@ def _resolve_request_origin(request: Request) -> str:
     return f"{scheme}://{host}"
 
 
+_ALLOWED_NATIVE_OAUTH_REDIRECTS = {
+    "shamiit-master://oauth-callback",
+    "shamiit-partners://oauth-callback",
+    "shamiit-admin://oauth-callback",
+}
+
+
+def _is_native_oauth_redirect(url: str) -> bool:
+    cand = (url or "").strip().lower()
+    return any(cand == base or cand.startswith(base + "?") for base in _ALLOWED_NATIVE_OAUTH_REDIRECTS)
+
+
 async def _validate_oauth_redirect_to(raw_url: str, request: Request) -> str:
     req_origin = _resolve_request_origin(request)
     default_target = f"{req_origin}/login"
     cand = (raw_url or "").strip()
     if not cand:
         return default_target
+    if _is_native_oauth_redirect(cand):
+        return cand
     parsed = urlparse(cand)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         return default_target
@@ -667,6 +681,7 @@ async def list_oauth_providers():
             "google": {
                 "enabled": bool(cfg["enabled"]),
                 "mode": cfg["mode"],
+                "client_id": cfg["client_id"] if cfg["enabled"] else None,
                 "authorize_url": cfg["authorize_url"],
             }
         },
@@ -771,8 +786,16 @@ async def google_oauth_callback(
         logger.exception("Unexpected Google OAuth callback failure: %s", exc)
         return _error_redirect(redirect_to, "Google sign-in verification failed. Please try again.")
 
-    # Deliver ticket inside URL fragment so it never leaks to HTTP logs or Referer headers
+    # Deliver ticket via query params for native deep links (Android/iOS/Desktop browsers
+    # can drop URL fragments across intent handoff) and via fragment for web (keeps tokens
+    # out of HTTP Referer headers and server logs).
     base_redirect = redirect_to.split("#", 1)[0]
+    if _is_native_oauth_redirect(base_redirect):
+        sep = "&" if "?" in base_redirect else "?"
+        return RedirectResponse(
+            url=f"{base_redirect}{sep}oauth_ticket={quote(ticket, safe='')}&provider=google",
+            status_code=302,
+        )
     return RedirectResponse(
         url=f"{base_redirect}#oauth_ticket={quote(ticket, safe='')}&provider=google",
         status_code=302,

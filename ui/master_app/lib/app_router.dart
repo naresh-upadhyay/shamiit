@@ -70,6 +70,11 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           ? path.replaceAll(RegExp(r'/+$'), '')
           : path;
 
+      if (state.uri.scheme == 'shamiit-master' ||
+          cleanPath == '/oauth-callback') {
+        return isAuth ? '/platform/dashboard' : '/login';
+      }
+
       ApiService.isPlatformMode = true;
       if (pAuth.user != null) {
         ApiService.platformUser = pAuth.user;

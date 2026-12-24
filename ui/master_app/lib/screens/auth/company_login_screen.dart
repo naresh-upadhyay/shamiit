@@ -1,3 +1,7 @@
+import 'dart:async';
+
+import 'package:app_links/app_links.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -26,23 +30,50 @@ class _CompanyLoginScreenState extends ConsumerState<CompanyLoginScreen> {
   bool _sendingOtp = false;
   bool _checkingGoogle = false;
   String? _otpError;
+  StreamSubscription<Uri>? _deepLinkSub;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _consumeGoogleOAuthCallback());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _consumeGoogleOAuthCallback();
+      _listenNativeOAuthDeepLinks();
+    });
+  }
+
+  void _listenNativeOAuthDeepLinks() {
+    if (kIsWeb) return;
+    try {
+      final appLinks = AppLinks();
+      appLinks.getInitialLink().then((uri) {
+        if (uri != null && mounted) _handleOAuthCallbackUri(uri);
+      }).catchError((_) {});
+      _deepLinkSub = appLinks.uriLinkStream.listen(
+        (uri) {
+          if (mounted) _handleOAuthCallbackUri(uri);
+        },
+        onError: (_) {},
+      );
+    } catch (_) {
+      // Gracefully ignore on platforms/tests without native AppLinks plugin.
+    }
   }
 
   Future<void> _consumeGoogleOAuthCallback() async {
-    final oauthError = Uri.base.queryParameters['oauth_error'];
+    if (!kIsWeb) return;
+    await _handleOAuthCallbackUri(Uri.base);
+  }
+
+  Future<void> _handleOAuthCallbackUri(Uri uri) async {
+    final oauthError = uri.queryParameters['oauth_error'];
     if (oauthError != null && oauthError.trim().isNotEmpty) {
-      setState(() => _otpError = oauthError.trim());
+      if (mounted) setState(() => _otpError = oauthError.trim());
       return;
     }
 
-    final frag = Uri.base.fragment;
-    String? oauthTicket = Uri.base.queryParameters['oauth_ticket'];
-    String? accessToken = Uri.base.queryParameters['access_token'];
+    final frag = uri.fragment;
+    String? oauthTicket = uri.queryParameters['oauth_ticket'];
+    String? accessToken = uri.queryParameters['access_token'];
     if (frag.isNotEmpty &&
         (frag.contains('oauth_ticket=') || frag.contains('access_token='))) {
       final fragParams = Uri.splitQueryString(
@@ -85,6 +116,7 @@ class _CompanyLoginScreenState extends ConsumerState<CompanyLoginScreen> {
 
   @override
   void dispose() {
+    _deepLinkSub?.cancel();
     _emailCtrl.dispose();
     _passCtrl.dispose();
     _totpCtrl.dispose();
@@ -172,12 +204,17 @@ class _CompanyLoginScreenState extends ConsumerState<CompanyLoginScreen> {
       if (!mounted) return;
       if (enabled && authPath.isNotEmpty) {
         final sep = authPath.contains('?') ? '&' : '?';
+        final redirectTo = kIsWeb
+            ? '${Uri.base.origin}/login'
+            : 'shamiit-master://oauth-callback';
         final targetUrl =
-            '${MasterConfig.baseUrl}$authPath${sep}redirect_to=${Uri.encodeComponent('${Uri.base.origin}/login')}';
+            '${MasterConfig.baseUrl}$authPath${sep}redirect_to=${Uri.encodeComponent(redirectTo)}';
         await launchUrl(
           Uri.parse(targetUrl),
-          mode: LaunchMode.platformDefault,
-          webOnlyWindowName: '_self',
+          mode: kIsWeb
+              ? LaunchMode.platformDefault
+              : LaunchMode.externalApplication,
+          webOnlyWindowName: kIsWeb ? '_self' : null,
         );
       } else {
         setState(() {

@@ -36,12 +36,14 @@ def test_vault_oauth_providers_start_callback_and_open_redirect_guard(monkeypatc
     )
 
     with TestClient(app) as client:
-        # 1. Provider status reports vault_oauth2 enabled dynamically
+        # 1. Provider status reports vault_oauth2 enabled dynamically & never leaks client_secret
         r = client.get("/api/auth/oauth/providers")
         assert r.status_code == 200
         g = r.json()["data"]["google"]
         assert g["enabled"] is True
         assert g["mode"] == "vault_oauth2"
+        assert g["client_id"] == "test-cid.apps.googleusercontent.com"
+        assert "client_secret" not in g
         assert g["authorize_url"] == "/api/auth/oauth/google/start"
 
         # 2. /start rejects open-redirect target and redirects to Google OAuth
@@ -98,3 +100,39 @@ def test_vault_oauth_providers_start_callback_and_open_redirect_guard(monkeypatc
             json={"oauth_ticket": ticket + "tampered"},
         )
         assert bad.status_code == 401
+
+        # 6. Native deep links (Android/iOS/Desktop) accepted & receive query-param ticket
+        for native_uri in (
+            "shamiit-master://oauth-callback",
+            "shamiit-partners://oauth-callback",
+            "shamiit-admin://oauth-callback",
+        ):
+            ns = client.get(
+                f"/api/auth/oauth/google/start?redirect_to={native_uri}",
+                headers={"X-Forwarded-Proto": "https", "Host": "shamiit.com"},
+                follow_redirects=False,
+            )
+            assert ns.status_code == 302
+            n_state = parse_qs(urlparse(ns.headers["location"]).query)["state"][0]
+            assert mfa_sync_service.verify_google_oauth_state(n_state)["redirect_to"] == native_uri
+            ncb = client.get(
+                f"/api/auth/oauth/google/callback?code=fake-auth-code&state={n_state}",
+                headers={"X-Forwarded-Proto": "https", "Host": "shamiit.com"},
+                follow_redirects=False,
+            )
+            assert ncb.status_code == 302
+            assert ncb.headers["location"].startswith(f"{native_uri}?oauth_ticket=")
+            assert "&provider=google" in ncb.headers["location"]
+
+        # 7. Unregistered custom schemes rejected cleanly (either 403 WAF block or safe fallback)
+        for bad_scheme in ("evilapp://steal", "javascript:alert(1)"):
+            bs = client.get(
+                f"/api/auth/oauth/google/start?redirect_to={bad_scheme}",
+                headers={"X-Forwarded-Proto": "https", "Host": "shamiit.com"},
+                follow_redirects=False,
+            )
+            if bs.status_code == 403:
+                continue
+            assert bs.status_code == 302
+            b_state = parse_qs(urlparse(bs.headers["location"]).query)["state"][0]
+            assert mfa_sync_service.verify_google_oauth_state(b_state)["redirect_to"] == "https://shamiit.com/login"
