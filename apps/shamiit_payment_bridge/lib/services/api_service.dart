@@ -9,6 +9,7 @@ import '../models/notification_model.dart';
 import '../models/transaction_model.dart';
 import '../models/settings_model.dart';
 import '../models/analytics_model.dart';
+import 'secure_token_store.dart';
 import 'websocket_service.dart';
 
 class ApiService {
@@ -53,8 +54,8 @@ class ApiService {
         '';
     _orgType = prefs.getString(AppConstants.prefsOrgTypeKey) ?? '';
     _parentOrgName = prefs.getString(AppConstants.prefsParentOrgNameKey) ?? '';
-    _deviceToken = prefs.getString(AppConstants.prefsDeviceTokenKey) ?? '';
-    _authToken = prefs.getString(AppConstants.prefsUserTokenKey) ?? '';
+    _deviceToken = await SecureTokenStore.readToken(AppConstants.prefsDeviceTokenKey, prefs);
+    _authToken = await SecureTokenStore.readToken(AppConstants.prefsUserTokenKey, prefs);
     final memRaw = prefs.getString(AppConstants.prefsMembershipsKey);
     if (memRaw != null && memRaw.isNotEmpty) {
       try {
@@ -501,6 +502,7 @@ class ApiService {
     String token, {
     bool isTicket = true,
     String? orgId,
+    String? codeVerifier,
   }) async {
     dynamic lastError;
     for (final url in _getAuthCandidateUrls('/oauth/google/exchange')) {
@@ -514,6 +516,7 @@ class ApiService {
               },
               body: json.encode({
                 if (isTicket) 'oauth_ticket': token.trim() else 'access_token': token.trim(),
+                if (codeVerifier != null && codeVerifier.isNotEmpty) 'code_verifier': codeVerifier,
                 'app_code': 'shamiit_payment_bridge',
                 if (orgId != null && orgId.isNotEmpty) 'org_id': orgId,
               }),
@@ -803,8 +806,8 @@ class ApiService {
 
     _institutionName = institutionName;
 
-    await prefs.setString(AppConstants.prefsUserTokenKey, token);
-    await prefs.remove(AppConstants.prefsDeviceTokenKey);
+    await SecureTokenStore.writeToken(AppConstants.prefsUserTokenKey, token, prefs);
+    await SecureTokenStore.deleteToken(AppConstants.prefsDeviceTokenKey, prefs);
     await prefs.setString(AppConstants.prefsOrgIdKey, orgId);
     await prefs.setString(AppConstants.prefsInstituteIdKey, orgId);
     await prefs.setString(AppConstants.prefsOrgNameKey, institutionName);
@@ -873,7 +876,7 @@ class ApiService {
           if (tok.isNotEmpty) {
             _deviceToken = tok;
             final prefs = await SharedPreferences.getInstance();
-            await prefs.setString(AppConstants.prefsDeviceTokenKey, tok);
+            await SecureTokenStore.writeToken(AppConstants.prefsDeviceTokenKey, tok, prefs);
             await PlatformBridge.saveCredentials(
               authToken: _authToken,
               deviceToken: tok,
@@ -907,8 +910,8 @@ class ApiService {
     _orgType = '';
     _parentOrgName = '';
     _memberships = [];
-    await prefs.remove(AppConstants.prefsUserTokenKey);
-    await prefs.remove(AppConstants.prefsDeviceTokenKey);
+    await SecureTokenStore.deleteToken(AppConstants.prefsUserTokenKey, prefs);
+    await SecureTokenStore.deleteToken(AppConstants.prefsDeviceTokenKey, prefs);
     await prefs.remove(AppConstants.prefsOrgIdKey);
     await prefs.remove(AppConstants.prefsOrgNameKey);
     await prefs.remove(AppConstants.prefsOrgTypeKey);
@@ -928,8 +931,8 @@ class ApiService {
   Future<bool> isLoggedIn() async {
     final prefs = await SharedPreferences.getInstance();
     final loggedIn = prefs.getBool(AppConstants.prefsIsLoggedInKey) ?? false;
-    final token = prefs.getString(AppConstants.prefsUserTokenKey);
-    return loggedIn && token != null && token.isNotEmpty;
+    final token = await SecureTokenStore.readToken(AppConstants.prefsUserTokenKey, prefs);
+    return loggedIn && token.isNotEmpty;
   }
 
   // =========================================================================
@@ -1148,7 +1151,7 @@ class ApiService {
       return res.statusCode == 200;
     } catch (e) {
       debugPrint('[ApiService] updateSettings error: $e');
-      return true;
+      return false;
     }
   }
 
@@ -1156,9 +1159,20 @@ class ApiService {
     try {
       final res = await _getWithFallback('/monitored-apps');
       if (res.statusCode == 200) {
-        final List<dynamic> list = json.decode(res.body);
-        if (list.isNotEmpty) {
-          return list.map((e) => MonitoredAppItem.fromJson(e)).toList();
+        final dynamic decoded = json.decode(res.body);
+        final dynamic rawList = decoded is List
+            ? decoded
+            : (decoded is Map
+                ? (decoded['data'] ??
+                    decoded['monitored_apps'] ??
+                    decoded['items'])
+                : null);
+        if (rawList is List && rawList.isNotEmpty) {
+          return rawList
+              .whereType<Map>()
+              .map((e) => MonitoredAppItem.fromJson(
+                  Map<String, dynamic>.from(e)))
+              .toList();
         }
       }
     } catch (e) {
@@ -1243,7 +1257,7 @@ class ApiService {
       return res.statusCode == 200;
     } catch (e) {
       debugPrint('[ApiService] toggleMonitoredApp error: $e');
-      return true;
+      return false;
     }
   }
 

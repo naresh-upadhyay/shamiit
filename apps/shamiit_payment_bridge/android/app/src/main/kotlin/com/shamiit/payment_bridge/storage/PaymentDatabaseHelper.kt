@@ -177,6 +177,8 @@ class PaymentDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABA
             val db = writableDatabase
             val threshold = (System.currentTimeMillis() / 1000) - (olderThanDays * 86400L)
             db.delete(TABLE_EVENTS, "$COL_IS_SYNCED = 1 AND $COL_CREATED_AT < ?", arrayOf(threshold.toString()))
+            val rawThreshold = (System.currentTimeMillis() / 1000) - (30 * 86400L)
+            db.delete(TABLE_RAW_NOTIFICATIONS, "$COL_RAW_CREATED_AT < ?", arrayOf(rawThreshold.toString()))
         } catch (_: Exception) {}
     }
 

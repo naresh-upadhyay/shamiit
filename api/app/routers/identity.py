@@ -768,6 +768,7 @@ async def central_google_oauth_exchange(request: Request, body: dict):
         access_token=body.get("access_token"),
         id_token=body.get("id_token"),
         oauth_ticket=body.get("oauth_ticket"),
+        code_verifier=body.get("code_verifier"),
     )
     email = verified["email"]
     ident = await exec_one(

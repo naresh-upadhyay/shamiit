@@ -248,6 +248,7 @@ class ContactAdministratorLink extends StatelessWidget {
     final supportEmail =
         cfgEmail.isNotEmpty ? cfgEmail : 'support@shamiit.com';
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final primary = Theme.of(context).colorScheme.primary;
 
     await showDialog<void>(
       context: context,
@@ -258,12 +259,12 @@ class ContactAdministratorLink extends StatelessWidget {
             Container(
               padding: const EdgeInsets.all(8),
               decoration: BoxDecoration(
-                color: const Color(0xFF6366F1).withValues(alpha: 0.12),
+                color: primary.withValues(alpha: 0.12),
                 borderRadius: BorderRadius.circular(10),
               ),
-              child: const Icon(
+              child: Icon(
                 Icons.support_agent_rounded,
-                color: Color(0xFF6366F1),
+                color: primary,
                 size: 20,
               ),
             ),

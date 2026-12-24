@@ -101,6 +101,7 @@ class GoogleOAuthExchangeRequest(BaseModel):
     access_token: Optional[str] = None
     id_token: Optional[str] = None
     oauth_ticket: Optional[str] = None
+    code_verifier: Optional[str] = None
 
 
 def _client_ip(request: Request) -> str:
@@ -330,8 +331,10 @@ async def mfa_verify(body: MfaVerifyRequest, request: Request):
     )
     if not row:
         raise HTTPException(status_code=401, detail="User not found")
+    if str(row.get("status") or "").lower() != "active":
+        raise HTTPException(status_code=403, detail="Account is suspended or inactive")
 
-    from app.services.mfa_sync_service import verify_effective_mfa_code
+    from app.services.mfa_sync_service import consume_single_use_mfa_token, verify_effective_mfa_code
     code = body.code.strip()
     mfa_kind = await verify_effective_mfa_code(row["email"], code)
     if not mfa_kind:
@@ -351,6 +354,7 @@ async def mfa_verify(body: MfaVerifyRequest, request: Request):
                 mfa_kind = "backup"
     if not mfa_kind:
         raise HTTPException(status_code=401, detail="Invalid authenticator or backup code")
+    consume_single_use_mfa_token(body.mfa_token, claims.get("exp"))
     await exec_sql(
         "INSERT INTO public.master_login_history (user_id, email, success, ip_address, user_agent) VALUES (%s::uuid, %s, TRUE, %s, %s);",
         (row["id"], row["email"], _client_ip(request), (request.headers.get("user-agent") or "")[:200]),
@@ -362,6 +366,48 @@ async def mfa_verify(body: MfaVerifyRequest, request: Request):
 @router.get("/me")
 async def get_me(user: dict = Depends(get_current_user)):
     return {"success": True, "data": user}
+
+
+@router.post("/refresh")
+async def refresh_session(request: Request, user: dict = Depends(get_current_user)):
+    """Rotate/extend an active verified master session without requiring password re-entry."""
+    expires_at = datetime.now(timezone.utc) + timedelta(minutes=settings.JWT_EXPIRY_MINUTES)
+    sid = user.get("session_id")
+    if sid:
+        await exec_sql(
+            "UPDATE public.master_sessions SET expires_at = %s, last_seen_at = NOW() WHERE id = %s::uuid AND is_revoked = FALSE;",
+            (expires_at, sid),
+            fetch=False,
+        )
+        try:
+            await exec_sql(
+                "UPDATE public.platform_admin_sessions SET expires_at = %s WHERE token_jti = %s AND is_active = TRUE;",
+                (expires_at, str(sid)),
+                fetch=False,
+            )
+        except Exception:
+            pass
+    token = create_access_token(
+        {
+            "sub": user["id"],
+            "auth_user_id": user.get("auth_user_id") or user["id"],
+            "sid": sid,
+            "jti": sid,
+            "email": user["email"],
+            "institute_id": user.get("institute_id") or "00000000-0000-0000-0000-000000000001",
+            "role": user.get("role") or "admin",
+            "is_company_owner": bool(user.get("is_company_owner")),
+            "is_platform_owner": bool(user.get("is_platform_owner")),
+        }
+    )
+    return {
+        "success": True,
+        "access_token": token,
+        "token": token,
+        "token_type": "bearer",
+        "expires_at": expires_at.isoformat(),
+        "data": {"token": token, "access_token": token, "expires_at": expires_at.isoformat(), "user": user},
+    }
 
 
 @router.post("/logout")
@@ -697,6 +743,9 @@ async def google_oauth_start(
     request: Request,
     redirect_to: str = "",
     app: str = "master",
+    code_challenge: str = "",
+    code_challenge_method: str = "S256",
+    client_state: str = "",
 ):
     """Initiate Google OAuth 2.0 Authorization Code flow using Vault-stored credentials."""
     from app.services.mfa_sync_service import (
@@ -720,6 +769,9 @@ async def google_oauth_start(
         redirect_to=safe_redirect,
         callback_url=callback_url,
         app_code=(app or "master").strip().lower(),
+        code_challenge=code_challenge,
+        code_challenge_method=code_challenge_method,
+        client_state=client_state,
     )
     params = urlencode({
         "client_id": cfg["client_id"],
@@ -783,7 +835,11 @@ async def google_oauth_callback(
             client_id=cfg["client_id"],
             client_secret=cfg["client_secret"],
         )
-        ticket = create_google_oauth_ticket(verified)
+        ticket = create_google_oauth_ticket(
+            verified,
+            code_challenge=str(state_data.get("cc") or ""),
+            code_challenge_method=str(state_data.get("ccm") or "S256"),
+        )
     except HTTPException as exc:
         return _error_redirect(redirect_to, str(exc.detail))
     except Exception as exc:
@@ -794,14 +850,16 @@ async def google_oauth_callback(
     # can drop URL fragments across intent handoff) and via fragment for web (keeps tokens
     # out of HTTP Referer headers and server logs).
     base_redirect = redirect_to.split("#", 1)[0]
+    cs = str(state_data.get("cs") or "").strip()
+    state_qs = f"&client_state={quote(cs, safe='')}" if cs else ""
     if _is_native_oauth_redirect(base_redirect):
         sep = "&" if "?" in base_redirect else "?"
         return RedirectResponse(
-            url=f"{base_redirect}{sep}oauth_ticket={quote(ticket, safe='')}&provider=google",
+            url=f"{base_redirect}{sep}oauth_ticket={quote(ticket, safe='')}&provider=google{state_qs}",
             status_code=302,
         )
     return RedirectResponse(
-        url=f"{base_redirect}#oauth_ticket={quote(ticket, safe='')}&provider=google",
+        url=f"{base_redirect}#oauth_ticket={quote(ticket, safe='')}&provider=google{state_qs}",
         status_code=302,
     )
 
@@ -821,6 +879,7 @@ async def google_oauth_exchange(body: GoogleOAuthExchangeRequest, request: Reque
         access_token=body.access_token,
         id_token=body.id_token,
         oauth_ticket=body.oauth_ticket,
+        code_verifier=body.code_verifier,
     )
     email = verified["email"]
     row = await exec_one(

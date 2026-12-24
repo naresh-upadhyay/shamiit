@@ -21,6 +21,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 data class SendSmsResult(
     val success: Boolean,
@@ -43,6 +44,8 @@ class SmsSender(private val context: Context) {
     companion object {
         const val ACTION_SMS_SENT = "com.shamiit.shamiit_sms_gateway.SMS_SENT"
         const val ACTION_SMS_DELIVERED = "com.shamiit.shamiit_sms_gateway.SMS_DELIVERED"
+        private const val MIN_PER_SIM_SEND_GAP_MS = 800L
+        private val lastSendBySubId = ConcurrentHashMap<Int, Long>()
         const val EXTRA_MESSAGE_UUID = "extra_message_uuid"
         const val EXTRA_PART_INDEX = "extra_part_index"
         const val EXTRA_TOTAL_PARTS = "extra_total_parts"
@@ -239,6 +242,16 @@ class SmsSender(private val context: Context) {
         }
 
         return try {
+            // Enforce per-SIM send pacing to reduce carrier/TRAI throttling during burst dispatches.
+            val simKey = chosenSim.subscriptionId
+            val lastTs = lastSendBySubId[simKey] ?: 0L
+            val elapsed = System.currentTimeMillis() - lastTs
+            if (elapsed in 0 until MIN_PER_SIM_SEND_GAP_MS) {
+                try {
+                    Thread.sleep(MIN_PER_SIM_SEND_GAP_MS - elapsed)
+                } catch (_: InterruptedException) {}
+            }
+            lastSendBySubId[simKey] = System.currentTimeMillis()
             if (totalParts == 1) {
                 smsManager.sendTextMessage(
                     normalizedRecipient,

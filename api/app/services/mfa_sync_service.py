@@ -312,11 +312,19 @@ def _oauth_signing_secret() -> str:
     )
 
 
-def create_google_oauth_state(*, redirect_to: str, callback_url: str, app_code: str = "master") -> str:
-    """Create a 10-minute HS256 signed state token protecting against CSRF and open redirects."""
+def create_google_oauth_state(
+    *,
+    redirect_to: str,
+    callback_url: str,
+    app_code: str = "master",
+    code_challenge: str = "",
+    code_challenge_method: str = "",
+    client_state: str = "",
+) -> str:
+    """Create a 10-minute HS256 signed state token protecting against CSRF, open redirects & PKCE replay."""
     import secrets
     now = int(time.time())
-    payload = {
+    payload: Dict[str, Any] = {
         "purpose": "google_oauth_state",
         "nonce": secrets.token_urlsafe(16),
         "redirect_to": redirect_to,
@@ -325,6 +333,11 @@ def create_google_oauth_state(*, redirect_to: str, callback_url: str, app_code: 
         "iat": now,
         "exp": now + 600,
     }
+    if code_challenge.strip():
+        payload["cc"] = code_challenge.strip()
+        payload["ccm"] = (code_challenge_method or "S256").strip().upper()
+    if client_state.strip():
+        payload["cs"] = client_state.strip()[:128]
     return jwt.encode(payload, _oauth_signing_secret(), algorithm=settings.JWT_ALGORITHM)
 
 
@@ -342,11 +355,34 @@ def verify_google_oauth_state(state_token: str) -> Dict[str, Any]:
     return payload
 
 
-def create_google_oauth_ticket(verified: Dict[str, Any]) -> str:
+def _verify_pkce_challenge(expected_challenge: str, method: str, code_verifier: Optional[str]) -> None:
+    """Verify RFC 7636 PKCE verifier against the challenge embedded in the OAuth ticket."""
+    import base64
+    import hashlib
+    import hmac
+    exp = (expected_challenge or "").strip()
+    if not exp:
+        return
+    ver = (code_verifier or "").strip()
+    if not ver or len(ver) < 43 or len(ver) > 128:
+        raise HTTPException(status_code=401, detail="Invalid or missing PKCE code_verifier.")
+    if (method or "S256").upper() != "S256":
+        raise HTTPException(status_code=401, detail="Unsupported PKCE code_challenge_method.")
+    digest = base64.urlsafe_b64encode(hashlib.sha256(ver.encode("ascii")).digest()).rstrip(b"=").decode("ascii")
+    if not hmac.compare_digest(digest, exp):
+        raise HTTPException(status_code=401, detail="PKCE code_verifier does not match challenge.")
+
+
+def create_google_oauth_ticket(
+    verified: Dict[str, Any],
+    *,
+    code_challenge: str = "",
+    code_challenge_method: str = "",
+) -> str:
     """Create a 2-minute signed handoff ticket carrying verified Google identity claims."""
     import secrets
     now = int(time.time())
-    payload = {
+    payload: Dict[str, Any] = {
         "purpose": "google_oauth_handoff",
         "jti": secrets.token_urlsafe(12),
         "email": str(verified["email"]).strip().lower(),
@@ -358,10 +394,36 @@ def create_google_oauth_ticket(verified: Dict[str, Any]) -> str:
         "iat": now,
         "exp": now + 120,
     }
+    if code_challenge.strip():
+        payload["cc"] = code_challenge.strip()
+        payload["ccm"] = (code_challenge_method or "S256").strip().upper()
     return jwt.encode(payload, _oauth_signing_secret(), algorithm=settings.JWT_ALGORITHM)
 
 
-def verify_google_oauth_ticket(ticket: str) -> Dict[str, Any]:
+_USED_OAUTH_TICKETS: Dict[str, float] = {}
+_USED_MFA_TOKENS: Dict[str, float] = {}
+
+
+def _prune_jti_cache(cache: Dict[str, float], now_ts: float) -> None:
+    if len(cache) > 512:
+        expired = [k for k, exp in cache.items() if exp <= now_ts]
+        for k in expired:
+            cache.pop(k, None)
+
+
+def consume_single_use_mfa_token(mfa_token: str, exp_ts: Optional[int] = None) -> None:
+    """Prevent replay of MFA challenge JWTs within their expiry window."""
+    import hashlib
+    now_ts = time.time()
+    _prune_jti_cache(_USED_MFA_TOKENS, now_ts)
+    digest = hashlib.sha256(mfa_token.encode("utf-8")).hexdigest()
+    if _USED_MFA_TOKENS.get(digest, 0) > now_ts:
+        raise HTTPException(status_code=401, detail="MFA challenge token has already been used. Please sign in again.")
+    _USED_MFA_TOKENS[digest] = float(exp_ts or (now_ts + 600))
+
+
+def verify_google_oauth_ticket(ticket: str, *, code_verifier: Optional[str] = None) -> Dict[str, Any]:
+    import time as _t
     try:
         payload = jwt.decode(
             ticket.strip(),
@@ -372,6 +434,18 @@ def verify_google_oauth_ticket(ticket: str) -> Dict[str, Any]:
         raise HTTPException(status_code=401, detail="Invalid or expired Google sign-in ticket. Please try again.")
     if payload.get("purpose") != "google_oauth_handoff" or not payload.get("email_verified"):
         raise HTTPException(status_code=401, detail="Invalid Google sign-in ticket.")
+    _verify_pkce_challenge(
+        str(payload.get("cc") or ""),
+        str(payload.get("ccm") or "S256"),
+        code_verifier,
+    )
+    jti = str(payload.get("jti") or "")
+    if jti:
+        now_ts = _t.time()
+        _prune_jti_cache(_USED_OAUTH_TICKETS, now_ts)
+        if _USED_OAUTH_TICKETS.get(jti, 0) > now_ts:
+            raise HTTPException(status_code=401, detail="Google sign-in ticket has already been used.")
+        _USED_OAUTH_TICKETS[jti] = float(payload.get("exp") or (now_ts + 120))
     email = str(payload.get("email") or "").strip().lower()
     if not email:
         raise HTTPException(status_code=401, detail="Google sign-in ticket missing email.")
@@ -420,6 +494,7 @@ async def verify_google_oauth_token(
     access_token: Optional[str] = None,
     id_token: Optional[str] = None,
     oauth_ticket: Optional[str] = None,
+    code_verifier: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Verify a server-signed Vault OAuth handoff ticket, a Supabase GoTrue OAuth access_token,
@@ -427,7 +502,7 @@ async def verify_google_oauth_token(
     Returns { "email": str, "auth_user_id": str|None, "full_name": str, "provider": "google" }.
     """
     if (oauth_ticket or "").strip():
-        return verify_google_oauth_ticket(oauth_ticket or "")
+        return verify_google_oauth_ticket(oauth_ticket or "", code_verifier=code_verifier)
 
     sb_token = (access_token or "").strip()
     g_id_token = (id_token or "").strip()

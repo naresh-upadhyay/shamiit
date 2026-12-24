@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../core/constants.dart';
 import '../core/platform_bridge.dart';
 import '../models/sms_models.dart';
+import 'secure_token_store.dart';
 import 'websocket_service.dart';
 
 enum GatewayConnectionState { online, offline, connecting, authError }
@@ -50,8 +51,8 @@ class ApiService {
         '';
     _orgType = prefs.getString(AppConstants.prefsOrgTypeKey) ?? '';
     _parentOrgName = prefs.getString(AppConstants.prefsParentOrgNameKey) ?? '';
-    _authToken = prefs.getString(AppConstants.prefsUserTokenKey) ?? '';
-    _deviceToken = prefs.getString(AppConstants.prefsDeviceTokenKey) ?? '';
+    _authToken = await SecureTokenStore.readToken(AppConstants.prefsUserTokenKey, prefs);
+    _deviceToken = await SecureTokenStore.readToken(AppConstants.prefsDeviceTokenKey, prefs);
     final memRaw = prefs.getString(AppConstants.prefsMembershipsKey);
     if (memRaw != null && memRaw.isNotEmpty) {
       try {
@@ -352,6 +353,7 @@ class ApiService {
     String token, {
     bool isTicket = true,
     String? orgId,
+    String? codeVerifier,
   }) async {
     dynamic lastError;
     for (final url in _getAuthCandidateUrls('/oauth/google/exchange')) {
@@ -365,6 +367,7 @@ class ApiService {
               },
               body: json.encode({
                 if (isTicket) 'oauth_ticket': token.trim() else 'access_token': token.trim(),
+                if (codeVerifier != null && codeVerifier.isNotEmpty) 'code_verifier': codeVerifier,
                 'app_code': 'shamiit_sms_gateway',
                 if (orgId != null && orgId.isNotEmpty) 'org_id': orgId,
               }),
@@ -592,8 +595,8 @@ class ApiService {
     _parentOrgName = parentOrgName;
     lastAuthErrorDetail = null;
 
-    await prefs.setString(AppConstants.prefsUserTokenKey, token);
-    await prefs.remove(AppConstants.prefsDeviceTokenKey);
+    await SecureTokenStore.writeToken(AppConstants.prefsUserTokenKey, token, prefs);
+    await SecureTokenStore.deleteToken(AppConstants.prefsDeviceTokenKey, prefs);
     await prefs.setString(AppConstants.prefsOrgIdKey, orgId);
     await prefs.setString(AppConstants.prefsInstituteIdKey, orgId);
     await prefs.setString(AppConstants.prefsOrgNameKey, institution);
@@ -620,8 +623,8 @@ class ApiService {
 
   Future<bool> isLoggedIn() async {
     final prefs = await SharedPreferences.getInstance();
-    final token = prefs.getString(AppConstants.prefsUserTokenKey) ?? '';
-    return token.isNotEmpty || (prefs.getBool(AppConstants.prefsIsLoggedInKey) ?? false);
+    final token = await SecureTokenStore.readToken(AppConstants.prefsUserTokenKey, prefs);
+    return token.isNotEmpty && (prefs.getBool(AppConstants.prefsIsLoggedInKey) ?? false);
   }
 
   Future<Map<String, String>> getUserProfile() async {
@@ -643,8 +646,8 @@ class ApiService {
       } catch (_) {}
     }
     final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(AppConstants.prefsUserTokenKey);
-    await prefs.remove(AppConstants.prefsDeviceTokenKey);
+    await SecureTokenStore.deleteToken(AppConstants.prefsUserTokenKey, prefs);
+    await SecureTokenStore.deleteToken(AppConstants.prefsDeviceTokenKey, prefs);
     await prefs.remove(AppConstants.prefsOrgIdKey);
     await prefs.remove(AppConstants.prefsOrgNameKey);
     await prefs.remove(AppConstants.prefsOrgTypeKey);
@@ -693,7 +696,7 @@ class ApiService {
         if (tok != null && tok.isNotEmpty) {
           _deviceToken = tok;
           final prefs = await SharedPreferences.getInstance();
-          await prefs.setString(AppConstants.prefsDeviceTokenKey, tok);
+          await SecureTokenStore.writeToken(AppConstants.prefsDeviceTokenKey, tok, prefs);
           await PlatformBridge.saveCredentials(
             authToken: _authToken,
             deviceToken: tok,
@@ -719,7 +722,7 @@ class ApiService {
     if (res.statusCode == 200 && data['device_token'] != null) {
       _deviceToken = data['device_token'] as String;
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(AppConstants.prefsDeviceTokenKey, _deviceToken);
+      await SecureTokenStore.writeToken(AppConstants.prefsDeviceTokenKey, _deviceToken, prefs);
       await PlatformBridge.saveCredentials(deviceToken: _deviceToken);
     }
     return data;

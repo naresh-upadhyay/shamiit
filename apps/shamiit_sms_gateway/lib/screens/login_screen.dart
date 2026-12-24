@@ -10,6 +10,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../core/constants.dart';
 import '../core/theme.dart';
 import '../services/api_service.dart';
+import '../services/secure_token_store.dart';
 import '../widgets/common_components.dart';
 import 'forgot_password_screen.dart';
 import 'main_navigation_shell.dart';
@@ -164,25 +165,42 @@ class _LoginScreenState extends State<LoginScreen> {
       return;
     }
     String? oauthTicket = uri.queryParameters['oauth_ticket'];
-    String? accessToken = uri.queryParameters['access_token'];
+    String? accessToken = kIsWeb ? null : uri.queryParameters['access_token'];
+    String? clientState = uri.queryParameters['client_state'];
     if (uri.fragment.isNotEmpty &&
         (uri.fragment.contains('oauth_ticket=') ||
-            uri.fragment.contains('access_token='))) {
+            uri.fragment.contains('access_token=') ||
+            uri.fragment.contains('client_state='))) {
       final fp = Uri.splitQueryString(
         uri.fragment.startsWith('?') ? uri.fragment.substring(1) : uri.fragment,
       );
       oauthTicket ??= fp['oauth_ticket'];
       accessToken ??= fp['access_token'];
+      clientState ??= fp['client_state'];
     }
     final isTicket = oauthTicket != null && oauthTicket.trim().isNotEmpty;
     final token = isTicket ? oauthTicket : accessToken;
     if (token == null || token.trim().isEmpty) return;
 
+    final prefs = await SharedPreferences.getInstance();
+    final pkce = await SecureTokenStore.consumeOAuthPkce(clientState, prefs);
+    if (!pkce.valid) {
+      if (mounted) {
+        setState(() => _warningMessage =
+            'OAuth state verification failed. Please try signing in again.');
+      }
+      return;
+    }
+
     setState(() {
       _isCheckingGoogle = true;
       _warningMessage = null;
     });
-    final res = await ApiService().loginWithGoogleToken(token, isTicket: isTicket);
+    final res = await ApiService().loginWithGoogleToken(
+      token,
+      isTicket: isTicket,
+      codeVerifier: pkce.codeVerifier,
+    );
     if (!mounted) return;
     setState(() => _isCheckingGoogle = false);
 
@@ -216,8 +234,14 @@ class _LoginScreenState extends State<LoginScreen> {
         final redirectTo = kIsWeb
             ? '${Uri.base.origin}/'
             : 'shamiit-sms-gateway://oauth-callback';
+        final prefs = await SharedPreferences.getInstance();
+        final pkce = await SecureTokenStore.createOAuthPkce(prefs);
         final url =
-            '$origin$authPath${sep}redirect_to=${Uri.encodeComponent(redirectTo)}&app=shamiit_sms_gateway';
+            '$origin$authPath${sep}redirect_to=${Uri.encodeComponent(redirectTo)}'
+            '&app=shamiit_sms_gateway'
+            '&client_state=${Uri.encodeComponent(pkce.state)}'
+            '&code_challenge=${Uri.encodeComponent(pkce.codeChallenge)}'
+            '&code_challenge_method=S256';
         await launchUrl(
           Uri.parse(url),
           mode: kIsWeb

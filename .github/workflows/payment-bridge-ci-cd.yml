@@ -60,7 +60,7 @@ jobs:
           cd android
           if [ -f ./gradlew ]; then
             chmod +x ./gradlew
-            ./gradlew testDebugUnitTest --no-daemon || true
+            ./gradlew testDebugUnitTest --no-daemon
           fi
 
   # ============================================================================
@@ -138,7 +138,7 @@ jobs:
               "$ANDROID_KEYSTORE_PASSWORD" "$ANDROID_KEY_PASSWORD" "$ANDROID_KEY_ALIAS" > apps/shamiit_payment_bridge/android/key.properties
             echo "Configured custom release keystore for SHAMIIT Payment Bridge."
           else
-            echo "Using Gradle default signing config (ANDROID_KEYSTORE_BASE64 not set)."
+            echo "::warning::ANDROID_KEYSTORE_BASE64 is not configured — APK uses Gradle default signing config (not Play Store release-signed)."
           fi
 
       - name: Build SHAMIIT Payment Bridge Release APK
