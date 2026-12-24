@@ -352,8 +352,8 @@ async def upsert_vault_secret(body: VaultSecretRequest, user: dict = Depends(req
     except Exception:
         pass
     try:
-        from app.services.supabase_client import load_active_vault_secrets_sync
-        load_active_vault_secrets_sync()
+        from app.services.supabase_client import sync_vault_secrets_to_environ
+        await sync_vault_secrets_to_environ()
     except Exception:
         pass
     return {"success": True, "data": row}

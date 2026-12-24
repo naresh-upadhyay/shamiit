@@ -147,11 +147,14 @@ class MasterAuthNotifier extends StateNotifier<MasterAuthState> {
     }
   }
 
-  Future<bool> loginWithGoogleToken(String accessToken) async {
+  Future<bool> loginWithGoogleToken(
+    String accessToken, {
+    bool isTicket = false,
+  }) async {
     state = const MasterAuthState(isLoading: true);
     try {
       final res = await MasterApiService().post('/api/auth/oauth/google/exchange', {
-        'access_token': accessToken.trim(),
+        if (isTicket) 'oauth_ticket': accessToken.trim() else 'access_token': accessToken.trim(),
       });
       final data = Map<String, dynamic>.from(res['data'] as Map? ?? {});
       if (res['mfa_required'] == true || data['mfa_required'] == true) {

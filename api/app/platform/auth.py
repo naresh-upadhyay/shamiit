@@ -280,6 +280,7 @@ async def platform_google_oauth_exchange(request: Request, body: dict):
     verified = await verify_google_oauth_token(
         access_token=body.get("access_token"),
         id_token=body.get("id_token"),
+        oauth_ticket=body.get("oauth_ticket"),
     )
     email = verified["email"]
     from app.services.db_pool import exec_one

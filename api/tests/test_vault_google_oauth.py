@@ -1,0 +1,100 @@
+"""Unit & integration tests for Vault-backed Google OAuth 2.0 flow."""
+
+import sys
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+from fastapi.testclient import TestClient
+
+API_ROOT = Path(__file__).resolve().parents[1]
+if str(API_ROOT) not in sys.path:
+    sys.path.insert(0, str(API_ROOT))
+
+from app.main import app  # noqa: E402
+from app.services import mfa_sync_service, supabase_client  # noqa: E402
+
+
+def test_normalize_vault_secret_map_google_aliases():
+    resolved = supabase_client._normalize_vault_secret_map([
+        ("2026-12-24T00:00:00Z", "GOOGLE_CLIENT_ID", "12345.apps.googleusercontent.com"),
+        ("2026-12-24T00:00:00Z", "GOOGLE_CLIENT_SECRET", "GOCSPX-test-secret"),
+    ])
+    assert resolved["GOOGLE_CLIENT_ID"] == "12345.apps.googleusercontent.com"
+    assert resolved["GOTRUE_EXTERNAL_GOOGLE_CLIENT_ID"] == "12345.apps.googleusercontent.com"
+    assert resolved["GOOGLE_CLIENT_SECRET"] == "GOCSPX-test-secret"
+    assert resolved["GOTRUE_EXTERNAL_GOOGLE_CLIENT_SECRET"] == "GOCSPX-test-secret"
+
+
+def test_vault_oauth_providers_start_callback_and_open_redirect_guard(monkeypatch):
+    monkeypatch.setattr(
+        supabase_client,
+        "load_active_vault_secrets_sync",
+        lambda: {
+            "GOOGLE_CLIENT_ID": "test-cid.apps.googleusercontent.com",
+            "GOOGLE_CLIENT_SECRET": "GOCSPX-dummy-secret",
+        },
+    )
+
+    with TestClient(app) as client:
+        # 1. Provider status reports vault_oauth2 enabled dynamically
+        r = client.get("/api/auth/oauth/providers")
+        assert r.status_code == 200
+        g = r.json()["data"]["google"]
+        assert g["enabled"] is True
+        assert g["mode"] == "vault_oauth2"
+        assert g["authorize_url"] == "/api/auth/oauth/google/start"
+
+        # 2. /start rejects open-redirect target and redirects to Google OAuth
+        start = client.get(
+            "/api/auth/oauth/google/start?redirect_to=https://evil.example/steal",
+            headers={"X-Forwarded-Proto": "https", "Host": "shamiit.com"},
+            follow_redirects=False,
+        )
+        assert start.status_code == 302
+        loc = urlparse(start.headers["location"])
+        assert loc.netloc == "accounts.google.com"
+        qs = parse_qs(loc.query)
+        assert qs["client_id"] == ["test-cid.apps.googleusercontent.com"]
+        assert qs["redirect_uri"] == ["https://shamiit.com/api/auth/oauth/google/callback"]
+        state_token = qs["state"][0]
+        state_payload = mfa_sync_service.verify_google_oauth_state(state_token)
+        assert state_payload["redirect_to"] == "https://shamiit.com/login"
+
+        # 3. /callback exchanges code via mocked Google call & hands off fragment ticket
+        async def fake_exchange(**kwargs):
+            assert kwargs["code"] == "fake-auth-code"
+            assert kwargs["client_id"] == "test-cid.apps.googleusercontent.com"
+            assert kwargs["client_secret"] == "GOCSPX-dummy-secret"
+            return {
+                "email": "owner@shamiit.com",
+                "full_name": "Test Owner",
+                "google_sub": "sub-123",
+                "avatar_url": None,
+                "provider": "google",
+            }
+
+        monkeypatch.setattr(mfa_sync_service, "exchange_google_auth_code", fake_exchange)
+        cb = client.get(
+            f"/api/auth/oauth/google/callback?code=fake-auth-code&state={state_token}",
+            headers={"X-Forwarded-Proto": "https", "Host": "shamiit.com"},
+            follow_redirects=False,
+        )
+        assert cb.status_code == 302
+        cb_loc = urlparse(cb.headers["location"])
+        assert cb_loc.scheme == "https"
+        assert cb_loc.netloc == "shamiit.com"
+        assert cb_loc.path == "/login"
+        frag = parse_qs(cb_loc.fragment)
+        ticket = frag["oauth_ticket"][0]
+        assert frag["provider"] == ["google"]
+
+        # 4. Ticket verifies cleanly server-side
+        verified = mfa_sync_service.verify_google_oauth_ticket(ticket)
+        assert verified["email"] == "owner@shamiit.com"
+
+        # 5. Tampered ticket fails closed (401)
+        bad = client.post(
+            "/api/auth/oauth/google/exchange",
+            json={"oauth_ticket": ticket + "tampered"},
+        )
+        assert bad.status_code == 401

@@ -15,7 +15,9 @@ from typing import Optional
 
 logger = logging.getLogger(__name__)
 
+from urllib.parse import quote, urlencode, urlparse
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
 
 from app.config import settings
@@ -98,6 +100,7 @@ class MasterVerifyLoginOtpRequest(BaseModel):
 class GoogleOAuthExchangeRequest(BaseModel):
     access_token: Optional[str] = None
     id_token: Optional[str] = None
+    oauth_ticket: Optional[str] = None
 
 
 def _client_ip(request: Request) -> str:
@@ -609,29 +612,179 @@ async def _lookup_unified_invite_by_token(raw_token: str) -> Optional[dict]:
     )
 
 
+def _resolve_request_origin(request: Request) -> str:
+    xf_proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+    xf_host = (request.headers.get("x-forwarded-host") or "").split(",")[0].strip()
+    host = xf_host or (request.headers.get("host") or "").strip()
+    if not host:
+        return "https://shamiit.com"
+    is_local = host.startswith(("localhost", "127.0.0.1", "[::1]"))
+    scheme = xf_proto if xf_proto in ("http", "https") else ("http" if is_local else "https")
+    if not is_local and scheme == "http":
+        # Public deployments behind Cloudflare/proxy should always use HTTPS callbacks
+        scheme = "https"
+    return f"{scheme}://{host}"
+
+
+async def _validate_oauth_redirect_to(raw_url: str, request: Request) -> str:
+    req_origin = _resolve_request_origin(request)
+    default_target = f"{req_origin}/login"
+    cand = (raw_url or "").strip()
+    if not cand:
+        return default_target
+    parsed = urlparse(cand)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return default_target
+    origin = f"{parsed.scheme}://{parsed.netloc}".lower()
+    host_only = (parsed.hostname or "").lower()
+    allowed_exact = {
+        req_origin.lower(),
+        "https://shamiit.com",
+        "https://www.shamiit.com",
+        "https://master.shamiit.com",
+    }
+    if origin in allowed_exact or host_only in ("localhost", "127.0.0.1"):
+        return cand
+    # Allow registered active custom domains in DB (zero hardcoding for tenants)
+    try:
+        from app.services.domain_service import resolve_tenant_by_host
+        info = await resolve_tenant_by_host(host_only)
+        if info and (info.get("is_tenant_domain") or info.get("is_partner_domain")):
+            return cand
+    except Exception:
+        pass
+    return default_target
+
+
 @router.get("/oauth/providers")
 async def list_oauth_providers():
-    """Report real configured external OAuth providers for SHAMIIT portal login."""
-    google_enabled = (
-        os.getenv("GOTRUE_EXTERNAL_GOOGLE_ENABLED", "").strip().lower() in ("true", "1", "yes")
-        and bool(os.getenv("GOTRUE_EXTERNAL_GOOGLE_CLIENT_ID", "").strip())
-    )
+    """Report real configured external OAuth providers (Vault-backed first, GoTrue fallback)."""
+    from app.services.mfa_sync_service import resolve_google_oauth_config
+    cfg = resolve_google_oauth_config()
     return {
         "success": True,
         "data": {
             "google": {
-                "enabled": google_enabled,
-                "authorize_url": "/auth/v1/authorize?provider=google" if google_enabled else None,
+                "enabled": bool(cfg["enabled"]),
+                "mode": cfg["mode"],
+                "authorize_url": cfg["authorize_url"],
             }
         },
     }
 
 
+@router.get("/oauth/google/start")
+async def google_oauth_start(
+    request: Request,
+    redirect_to: str = "",
+    app: str = "master",
+):
+    """Initiate Google OAuth 2.0 Authorization Code flow using Vault-stored credentials."""
+    from app.services.mfa_sync_service import (
+        create_google_oauth_state,
+        resolve_google_oauth_config,
+    )
+    cfg = resolve_google_oauth_config()
+    if not cfg["enabled"] or cfg["mode"] != "vault_oauth2":
+        if cfg["enabled"] and cfg["mode"] == "gotrue":
+            target = f"/auth/v1/authorize?provider=google&redirect_to={quote(redirect_to or _resolve_request_origin(request) + '/login', safe='')}"
+            return RedirectResponse(url=target, status_code=302)
+        raise HTTPException(
+            status_code=503,
+            detail="Google Sign-In is not configured. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in Vault Secrets.",
+        )
+
+    safe_redirect = await _validate_oauth_redirect_to(redirect_to, request)
+    req_origin = _resolve_request_origin(request)
+    callback_url = cfg.get("redirect_uri") or f"{req_origin}/api/auth/oauth/google/callback"
+    state_token = create_google_oauth_state(
+        redirect_to=safe_redirect,
+        callback_url=callback_url,
+        app_code=(app or "master").strip().lower(),
+    )
+    params = urlencode({
+        "client_id": cfg["client_id"],
+        "redirect_uri": callback_url,
+        "response_type": "code",
+        "scope": "openid email profile",
+        "state": state_token,
+        "prompt": "select_account",
+        "access_type": "online",
+    })
+    return RedirectResponse(
+        url=f"https://accounts.google.com/o/oauth2/v2/auth?{params}",
+        status_code=302,
+    )
+
+
+@router.get("/oauth/google/callback")
+async def google_oauth_callback(
+    request: Request,
+    code: str = "",
+    state: str = "",
+    error: str = "",
+):
+    """Handle Google OAuth 2.0 callback, exchange code via Vault secret, and hand off signed ticket."""
+    from app.services.mfa_sync_service import (
+        create_google_oauth_ticket,
+        exchange_google_auth_code,
+        resolve_google_oauth_config,
+        verify_google_oauth_state,
+    )
+    req_origin = _resolve_request_origin(request)
+    fallback_login = f"{req_origin}/login"
+
+    def _error_redirect(target: str, msg: str) -> RedirectResponse:
+        sep = "&" if "?" in target else "?"
+        return RedirectResponse(url=f"{target}{sep}oauth_error={quote(msg, safe='')}", status_code=302)
+
+    if not state:
+        return _error_redirect(fallback_login, "Missing OAuth state parameter.")
+    try:
+        state_data = verify_google_oauth_state(state)
+    except HTTPException as exc:
+        return _error_redirect(fallback_login, str(exc.detail))
+
+    redirect_to = state_data.get("redirect_to") or fallback_login
+    callback_url = state_data.get("callback_url") or f"{req_origin}/api/auth/oauth/google/callback"
+
+    if error:
+        return _error_redirect(redirect_to, f"Google sign-in cancelled or failed ({error}).")
+    if not code:
+        return _error_redirect(redirect_to, "Google did not return an authorization code.")
+
+    cfg = resolve_google_oauth_config()
+    if not cfg["enabled"] or not cfg.get("client_id") or not cfg.get("client_secret"):
+        return _error_redirect(redirect_to, "Google OAuth credentials are missing in Vault Secrets.")
+
+    try:
+        verified = await exchange_google_auth_code(
+            code=code,
+            redirect_uri=callback_url,
+            client_id=cfg["client_id"],
+            client_secret=cfg["client_secret"],
+        )
+        ticket = create_google_oauth_ticket(verified)
+    except HTTPException as exc:
+        return _error_redirect(redirect_to, str(exc.detail))
+    except Exception as exc:
+        logger.exception("Unexpected Google OAuth callback failure: %s", exc)
+        return _error_redirect(redirect_to, "Google sign-in verification failed. Please try again.")
+
+    # Deliver ticket inside URL fragment so it never leaks to HTTP logs or Referer headers
+    base_redirect = redirect_to.split("#", 1)[0]
+    return RedirectResponse(
+        url=f"{base_redirect}#oauth_ticket={quote(ticket, safe='')}&provider=google",
+        status_code=302,
+    )
+
+
 @router.post("/oauth/google/exchange")
 async def google_oauth_exchange(body: GoogleOAuthExchangeRequest, request: Request):
     """
-    Verify Google OAuth / GoTrue token server-side, match & link existing email/password
-    account in `master_users` by normalized email, and STRICTLY enforce 2FA if active.
+    Verify Google OAuth ticket / GoTrue token / Google id_token server-side, match & link
+    existing email/password account in `master_users` by normalized email, and STRICTLY
+    enforce 2FA if active.
     """
     from app.services.mfa_sync_service import (
         resolve_effective_mfa_state,
@@ -640,6 +793,7 @@ async def google_oauth_exchange(body: GoogleOAuthExchangeRequest, request: Reque
     verified = await verify_google_oauth_token(
         access_token=body.access_token,
         id_token=body.id_token,
+        oauth_ticket=body.oauth_ticket,
     )
     email = verified["email"]
     row = await exec_one(

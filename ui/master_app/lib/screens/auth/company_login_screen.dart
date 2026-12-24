@@ -34,16 +34,27 @@ class _CompanyLoginScreenState extends ConsumerState<CompanyLoginScreen> {
   }
 
   Future<void> _consumeGoogleOAuthCallback() async {
+    final oauthError = Uri.base.queryParameters['oauth_error'];
+    if (oauthError != null && oauthError.trim().isNotEmpty) {
+      setState(() => _otpError = oauthError.trim());
+      return;
+    }
+
     final frag = Uri.base.fragment;
+    String? oauthTicket = Uri.base.queryParameters['oauth_ticket'];
     String? accessToken = Uri.base.queryParameters['access_token'];
-    if ((accessToken == null || accessToken.isEmpty) &&
-        frag.contains('access_token=')) {
+    if (frag.isNotEmpty &&
+        (frag.contains('oauth_ticket=') || frag.contains('access_token='))) {
       final fragParams = Uri.splitQueryString(
         frag.startsWith('?') ? frag.substring(1) : frag,
       );
-      accessToken = fragParams['access_token'];
+      oauthTicket ??= fragParams['oauth_ticket'];
+      accessToken ??= fragParams['access_token'];
     }
-    if (accessToken == null || accessToken.trim().isEmpty) return;
+
+    final isTicket = oauthTicket != null && oauthTicket.trim().isNotEmpty;
+    final tokenToUse = isTicket ? oauthTicket : accessToken;
+    if (tokenToUse == null || tokenToUse.trim().isEmpty) return;
 
     setState(() {
       _checkingGoogle = true;
@@ -51,7 +62,7 @@ class _CompanyLoginScreenState extends ConsumerState<CompanyLoginScreen> {
     });
     final ok = await ref
         .read(masterAuthProvider.notifier)
-        .loginWithGoogleToken(accessToken);
+        .loginWithGoogleToken(tokenToUse, isTicket: isTicket);
     if (!mounted) return;
     setState(() => _checkingGoogle = false);
 
@@ -160,8 +171,9 @@ class _CompanyLoginScreenState extends ConsumerState<CompanyLoginScreen> {
       final authPath = '${google['authorize_url'] ?? ''}';
       if (!mounted) return;
       if (enabled && authPath.isNotEmpty) {
+        final sep = authPath.contains('?') ? '&' : '?';
         final targetUrl =
-            '${MasterConfig.baseUrl}$authPath&redirect_to=${Uri.encodeComponent(Uri.base.origin)}/login';
+            '${MasterConfig.baseUrl}$authPath${sep}redirect_to=${Uri.encodeComponent('${Uri.base.origin}/login')}';
         await launchUrl(
           Uri.parse(targetUrl),
           mode: LaunchMode.platformDefault,
@@ -170,7 +182,7 @@ class _CompanyLoginScreenState extends ConsumerState<CompanyLoginScreen> {
       } else {
         setState(() {
           _otpError =
-              'Google Workspace SSO requires GOTRUE_EXTERNAL_GOOGLE_ENABLED on the auth server. Sign in using Company Email & Password or Email OTP.';
+              'Google Sign-In is not configured yet. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in Vault Secrets, or sign in with Email & Password / Email OTP.';
         });
       }
     } catch (_) {

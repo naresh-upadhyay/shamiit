@@ -767,6 +767,7 @@ async def central_google_oauth_exchange(request: Request, body: dict):
     verified = await verify_google_oauth_token(
         access_token=body.get("access_token"),
         id_token=body.get("id_token"),
+        oauth_ticket=body.get("oauth_ticket"),
     )
     email = verified["email"]
     ident = await exec_one(
@@ -1330,16 +1331,27 @@ async def internal_sync_identity_and_orgs(
         clean_del = normalize_hostname(del_dom)
         if clean_del:
             await exec_sql(
-                "DELETE FROM public.central_organization_domains WHERE LOWER(domain) = LOWER(%s);",
-                (clean_del,),
+                "DELETE FROM public.central_organization_domains WHERE LOWER(domain) = LOWER(%s); "
+                "DELETE FROM public.institute_domains WHERE LOWER(TRIM(domain)) = LOWER(%s) "
+                "AND NOT EXISTS (SELECT 1 FROM public.master_partners mp WHERE mp.id = institute_domains.institute_id AND mp.deleted_at IS NULL); "
+                "UPDATE public.institutes SET custom_domain = NULL, updated_at = NOW() "
+                "WHERE LOWER(TRIM(COALESCE(custom_domain, ''))) = LOWER(%s) "
+                "AND NOT EXISTS (SELECT 1 FROM public.master_partners mp WHERE mp.id = institutes.id AND mp.deleted_at IS NULL);",
+                (clean_del, clean_del, clean_del),
                 fetch=False,
             )
 
     for del_oid in body.deleted_org_ids:
         if del_oid:
             await exec_sql(
-                "UPDATE public.central_organizations SET deleted_at = NOW(), status = 'terminated' WHERE id = %s::uuid;",
-                (del_oid,),
+                "UPDATE public.central_organizations SET deleted_at = NOW(), status = 'archived', updated_at = NOW() "
+                "WHERE id = %s::uuid OR external_org_id = %s::uuid; "
+                "DELETE FROM public.central_organization_domains WHERE org_id IN (SELECT id FROM public.central_organizations WHERE id = %s::uuid OR external_org_id = %s::uuid); "
+                "UPDATE public.institutes SET deleted_at = NOW(), subscription_status = 'archived', custom_domain = NULL, updated_at = NOW() "
+                "WHERE id = %s::uuid AND NOT EXISTS (SELECT 1 FROM public.master_partners mp WHERE mp.id = %s::uuid AND mp.deleted_at IS NULL); "
+                "DELETE FROM public.institute_domains WHERE institute_id = %s::uuid "
+                "AND NOT EXISTS (SELECT 1 FROM public.master_partners mp WHERE mp.id = %s::uuid AND mp.deleted_at IS NULL);",
+                (del_oid, del_oid, del_oid, del_oid, del_oid, del_oid, del_oid, del_oid),
                 fetch=False,
             )
 
@@ -1351,6 +1363,26 @@ async def internal_sync_identity_and_orgs(
             "identities": synced_identities,
         },
     }
+
+
+@router.get("/api/internal/identity/domain-check")
+async def internal_check_domain_availability(
+    domain: str = Query(...),
+    exclude_org_id: Optional[str] = Query(None),
+    x_master_sync_secret: Optional[str] = Header(None, alias="X-Master-Sync-Secret"),
+):
+    """
+    Strictly verifies whether a custom domain is free across ALL non-deleted Master Partners,
+    Master Institutes, and Central Organization Domain bindings.
+    """
+    _verify_internal_secret(x_master_sync_secret)
+    from app.services.db_pool import call_sp
+    res = await call_sp(
+        "fn_assert_master_domain_available",
+        "%s, %s::UUID",
+        (domain, exclude_org_id or None),
+    ) or {"available": False, "error": "Domain availability check failed"}
+    return {"success": True, **res}
 
 
 @router.get("/api/internal/identity/bootstrap")

@@ -21,6 +21,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 from fastapi import HTTPException
+from jose import JWTError, jwt
 
 from app.config import settings
 from app.core.security import match_totp_step, verify_totp
@@ -237,23 +238,204 @@ async def sync_mfa_across_tables(
             logger.debug("MFA sync skipped for query (%s): %s", sql[:40], exc)
 
 
+def resolve_google_oauth_config() -> Dict[str, Any]:
+    """
+    Resolve Google OAuth 2.0 credentials dynamically from Vault (platform_vault_secrets /
+    Supabase Vault) first, falling back to environment variables / GoTrue settings.
+    Zero restart or hardcoded secrets required.
+    """
+    vault_map: Dict[str, str] = {}
+    try:
+        from app.services.supabase_client import load_active_vault_secrets_sync
+        vault_map = load_active_vault_secrets_sync() or {}
+    except Exception as exc:
+        logger.debug("Vault read skipped during Google OAuth config resolution: %s", exc)
+
+    def _pick(*keys: str) -> str:
+        for k in keys:
+            v = str(vault_map.get(k) or "").strip()
+            if v:
+                return v
+        for k in keys:
+            v = str(os.getenv(k) or "").strip()
+            if v:
+                return v
+        return ""
+
+    client_id = _pick("GOOGLE_CLIENT_ID", "GOTRUE_EXTERNAL_GOOGLE_CLIENT_ID")
+    client_secret = _pick(
+        "GOOGLE_CLIENT_SECRET",
+        "GOTRUE_EXTERNAL_GOOGLE_CLIENT_SECRET",
+        "GOOGLE_OAUTH_CLIENT_SECRET",
+    )
+    redirect_uri = _pick("GOOGLE_OAUTH_REDIRECT_URI")
+
+    if client_id and client_secret:
+        return {
+            "enabled": True,
+            "mode": "vault_oauth2",
+            "client_id": client_id,
+            "client_secret": client_secret,
+            "redirect_uri": redirect_uri,
+            "authorize_url": "/api/auth/oauth/google/start",
+        }
+
+    gotrue_enabled = (
+        os.getenv("GOTRUE_EXTERNAL_GOOGLE_ENABLED", "").strip().lower() in ("true", "1", "yes")
+        and bool(client_id)
+    )
+    if gotrue_enabled:
+        return {
+            "enabled": True,
+            "mode": "gotrue",
+            "client_id": client_id,
+            "client_secret": "",
+            "redirect_uri": redirect_uri,
+            "authorize_url": "/auth/v1/authorize?provider=google",
+        }
+
+    return {
+        "enabled": False,
+        "mode": None,
+        "client_id": "",
+        "client_secret": "",
+        "redirect_uri": redirect_uri,
+        "authorize_url": None,
+    }
+
+
+def _oauth_signing_secret() -> str:
+    return (
+        getattr(settings, "JWT_SECRET", "")
+        or getattr(settings, "SUPABASE_JWT_SECRET", "")
+        or getattr(settings, "APP_SECRET_KEY", "")
+    )
+
+
+def create_google_oauth_state(*, redirect_to: str, callback_url: str, app_code: str = "master") -> str:
+    """Create a 10-minute HS256 signed state token protecting against CSRF and open redirects."""
+    import secrets
+    now = int(time.time())
+    payload = {
+        "purpose": "google_oauth_state",
+        "nonce": secrets.token_urlsafe(16),
+        "redirect_to": redirect_to,
+        "callback_url": callback_url,
+        "app_code": app_code,
+        "iat": now,
+        "exp": now + 600,
+    }
+    return jwt.encode(payload, _oauth_signing_secret(), algorithm=settings.JWT_ALGORITHM)
+
+
+def verify_google_oauth_state(state_token: str) -> Dict[str, Any]:
+    try:
+        payload = jwt.decode(
+            state_token,
+            _oauth_signing_secret(),
+            algorithms=[settings.JWT_ALGORITHM],
+        )
+    except JWTError:
+        raise HTTPException(status_code=400, detail="Invalid or expired OAuth state parameter.")
+    if payload.get("purpose") != "google_oauth_state":
+        raise HTTPException(status_code=400, detail="Invalid OAuth state purpose.")
+    return payload
+
+
+def create_google_oauth_ticket(verified: Dict[str, Any]) -> str:
+    """Create a 2-minute signed handoff ticket carrying verified Google identity claims."""
+    import secrets
+    now = int(time.time())
+    payload = {
+        "purpose": "google_oauth_handoff",
+        "jti": secrets.token_urlsafe(12),
+        "email": str(verified["email"]).strip().lower(),
+        "email_verified": True,
+        "full_name": str(verified.get("full_name") or "").strip(),
+        "avatar_url": verified.get("avatar_url"),
+        "google_sub": verified.get("google_sub"),
+        "provider": "google",
+        "iat": now,
+        "exp": now + 120,
+    }
+    return jwt.encode(payload, _oauth_signing_secret(), algorithm=settings.JWT_ALGORITHM)
+
+
+def verify_google_oauth_ticket(ticket: str) -> Dict[str, Any]:
+    try:
+        payload = jwt.decode(
+            ticket.strip(),
+            _oauth_signing_secret(),
+            algorithms=[settings.JWT_ALGORITHM],
+        )
+    except JWTError:
+        raise HTTPException(status_code=401, detail="Invalid or expired Google sign-in ticket. Please try again.")
+    if payload.get("purpose") != "google_oauth_handoff" or not payload.get("email_verified"):
+        raise HTTPException(status_code=401, detail="Invalid Google sign-in ticket.")
+    email = str(payload.get("email") or "").strip().lower()
+    if not email:
+        raise HTTPException(status_code=401, detail="Google sign-in ticket missing email.")
+    return {
+        "email": email,
+        "auth_user_id": None,
+        "full_name": str(payload.get("full_name") or "").strip(),
+        "avatar_url": payload.get("avatar_url"),
+        "google_sub": payload.get("google_sub"),
+        "provider": "google",
+    }
+
+
+async def exchange_google_auth_code(
+    *,
+    code: str,
+    redirect_uri: str,
+    client_id: str,
+    client_secret: str,
+) -> Dict[str, Any]:
+    """Exchange a Google OAuth 2.0 authorization code server-side and verify the id_token."""
+    async with httpx.AsyncClient(timeout=12.0) as client:
+        resp = await client.post(
+            "https://oauth2.googleapis.com/token",
+            data={
+                "code": code,
+                "client_id": client_id,
+                "client_secret": client_secret,
+                "redirect_uri": redirect_uri,
+                "grant_type": "authorization_code",
+            },
+            headers={"Accept": "application/json"},
+        )
+    if resp.status_code != 200:
+        logger.warning("Google token exchange failed (%s): %s", resp.status_code, resp.text[:300])
+        raise HTTPException(status_code=401, detail="Failed to exchange Google authorization code.")
+    data = resp.json() or {}
+    id_token = str(data.get("id_token") or "").strip()
+    if not id_token:
+        raise HTTPException(status_code=401, detail="Google did not return an ID token.")
+    return await verify_google_oauth_token(id_token=id_token)
+
+
 async def verify_google_oauth_token(
     *,
     access_token: Optional[str] = None,
     id_token: Optional[str] = None,
+    oauth_ticket: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
-    Verify a Supabase GoTrue OAuth access_token (from Google redirect) or a Google id_token
-    server-side. Never trusts client-supplied email.
+    Verify a server-signed Vault OAuth handoff ticket, a Supabase GoTrue OAuth access_token,
+    or a Google id_token server-side. Never trusts client-supplied email.
     Returns { "email": str, "auth_user_id": str|None, "full_name": str, "provider": "google" }.
     """
+    if (oauth_ticket or "").strip():
+        return verify_google_oauth_ticket(oauth_ticket or "")
+
     sb_token = (access_token or "").strip()
     g_id_token = (id_token or "").strip()
 
     if not sb_token and not g_id_token:
-        raise HTTPException(status_code=400, detail="Google access_token or id_token is required.")
+        raise HTTPException(status_code=400, detail="Google access_token, id_token, or oauth_ticket is required.")
 
-    # 1. Verify via Supabase GoTrue /auth/v1/user (primary flow after OAuth redirect)
+    # 1. Verify via Supabase GoTrue /auth/v1/user (primary flow after GoTrue OAuth redirect)
     if sb_token:
         sb_url = (settings.SUPABASE_URL or "").rstrip("/")
         anon_key = settings.SUPABASE_ANON_KEY or settings.SUPABASE_SERVICE_ROLE_KEY or ""
@@ -304,8 +486,10 @@ async def verify_google_oauth_token(
             data = resp.json() or {}
             email = str(data.get("email") or "").strip().lower()
             email_verified = str(data.get("email_verified") or "").lower() in ("true", "1")
+            cfg = resolve_google_oauth_config()
             expected_cid = (
-                os.getenv("GOTRUE_EXTERNAL_GOOGLE_CLIENT_ID")
+                cfg.get("client_id")
+                or os.getenv("GOTRUE_EXTERNAL_GOOGLE_CLIENT_ID")
                 or os.getenv("GOOGLE_CLIENT_ID")
                 or ""
             ).strip()
@@ -317,6 +501,7 @@ async def verify_google_oauth_token(
             return {
                 "email": email,
                 "auth_user_id": None,
+                "google_sub": str(data.get("sub") or "").strip() or None,
                 "full_name": str(data.get("name") or "").strip(),
                 "avatar_url": str(data.get("picture") or "").strip() or None,
                 "provider": "google",
