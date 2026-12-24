@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import '../theme/student_theme.dart' show buildAppSwitchTheme;
 
 ThemeData buildMasterTheme({
   required Brightness brightness,
@@ -18,6 +19,10 @@ ThemeData buildMasterTheme({
     scaffoldBackgroundColor:
         isDark ? const Color(0xFF070B14) : const Color(0xFFF8FAFC),
     cardColor: isDark ? const Color(0xFF0F172A) : Colors.white,
+    switchTheme: buildAppSwitchTheme(
+      isDark: isDark,
+      activePrimary: primaryColor,
+    ),
     textTheme: GoogleFonts.dmSansTextTheme(
       isDark ? ThemeData.dark().textTheme : ThemeData.light().textTheme,
     ),

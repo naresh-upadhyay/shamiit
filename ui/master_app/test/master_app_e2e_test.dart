@@ -1519,6 +1519,74 @@ void main() {
       expect(err, isNull, reason: 'Route $route threw exception: $err');
     }
   });
+
+  testWidgets('TopBarDisplayMenuButton and TopBarShortcutsDialog work in Master top bar', (tester) async {
+    double? savedZoom;
+    bool? savedHideH;
+    String? savedTheme;
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp(
+          theme: buildMasterTheme(brightness: Brightness.light),
+          home: Scaffold(
+            body: Builder(
+              builder: (ctx) => Row(
+                children: [
+                  IconButton(
+                    tooltip: 'Keyboard Shortcuts (?)',
+                    onPressed: () => showDialog(
+                      context: ctx,
+                      builder: (_) => const TopBarShortcutsDialog(),
+                    ),
+                    icon: const Icon(Icons.keyboard_rounded),
+                  ),
+                  TopBarDisplayMenuButton(
+                    onSavePreferences: ({String? themeMode, double? zoomScale, bool? hideHorizontalScrollbar}) async {
+                      savedTheme = themeMode ?? savedTheme;
+                      savedZoom = zoomScale ?? savedZoom;
+                      savedHideH = hideHorizontalScrollbar ?? savedHideH;
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('100%'), findsOneWidget);
+    await tester.tap(find.text('100%'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Display & Density Controls'), findsOneWidget);
+    await tester.tap(find.text('75%'));
+    await tester.pumpAndSettle();
+    expect(savedZoom, 0.75);
+
+    final displaySwitch = tester.widget<Switch>(find.byType(Switch));
+    expect(displaySwitch.activeThumbColor, Colors.white);
+    expect(displaySwitch.activeTrackColor, isNotNull);
+    expect(displaySwitch.activeTrackColor, isNot(Colors.white));
+
+    await tester.tap(find.byType(Switch));
+    await tester.pumpAndSettle();
+    expect(savedHideH, isTrue);
+
+    await tester.tap(find.text('Dark'));
+    await tester.pumpAndSettle();
+    expect(savedTheme, 'Dark');
+
+    await tester.tap(find.byIcon(Icons.close_rounded));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(Icons.keyboard_rounded));
+    await tester.pumpAndSettle();
+    expect(find.text('Keyboard Shortcuts'), findsOneWidget);
+    expect(find.text('Open Global Search & Command Palette'), findsOneWidget);
+  });
 }
 
 class _FixedPublicWebsiteNotifier extends PublicWebsiteNotifier {

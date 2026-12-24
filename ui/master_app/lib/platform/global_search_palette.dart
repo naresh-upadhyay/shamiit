@@ -1550,94 +1550,111 @@ class TopHeaderGlobalSearchTrigger extends StatelessWidget {
     final borderCol = isDark ? const Color(0xFF1E293B) : const Color(0xFFE2E8F0);
     final fillCol = isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC);
 
-    if (compact) {
-      return Tooltip(
-        message: 'Global Search (Ctrl+K)',
-        child: InkWell(
-          key: const Key('global_search_header_trigger'),
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(10),
-          child: Container(
-            height: 36,
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            decoration: BoxDecoration(
-              color: fillCol,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: borderCol),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.search_rounded, size: 17, color: primary),
-                const SizedBox(width: 6),
-                Text(
-                  'Search',
-                  style: GoogleFonts.dmSans(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
-                    color: isDark ? const Color(0xFFCBD5E1) : const Color(0xFF475569),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-    }
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final maxW = constraints.maxWidth;
+        final useCompact = compact || (maxW.isFinite && maxW < 140);
+        final showShortcutBadge = !useCompact && (!maxW.isFinite || maxW >= 200);
+        final showCompactLabel = !maxW.isFinite || maxW >= 96;
 
-    return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 480),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          key: const Key('global_search_header_trigger'),
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(11),
-          child: Container(
-            height: 38,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            decoration: BoxDecoration(
-              color: fillCol,
-              borderRadius: BorderRadius.circular(11),
-              border: Border.all(color: borderCol),
+        if (useCompact) {
+          return Tooltip(
+            message: 'Global Search (Ctrl+K)',
+            child: InkWell(
+              key: const Key('global_search_header_trigger'),
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(10),
+              child: Container(
+                height: 36,
+                padding: EdgeInsets.symmetric(horizontal: showCompactLabel ? 10 : 8),
+                decoration: BoxDecoration(
+                  color: fillCol,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: borderCol),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.search_rounded, size: 17, color: primary),
+                    if (showCompactLabel) ...[
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          'Search',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.dmSans(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: isDark ? const Color(0xFFCBD5E1) : const Color(0xFF475569),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
             ),
-            child: Row(
-              children: [
-                Icon(Icons.search_rounded, size: 17, color: primary),
-                const SizedBox(width: 9),
-                Expanded(
-                  child: Text(
-                    'Search screens, tabs, partners, domains, users, settings...',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: GoogleFonts.dmSans(
-                      fontSize: 12.5,
-                      color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
-                    ),
-                  ),
+          );
+        }
+
+        return ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 480),
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              key: const Key('global_search_header_trigger'),
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(11),
+              child: Container(
+                height: 38,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                decoration: BoxDecoration(
+                  color: fillCol,
+                  borderRadius: BorderRadius.circular(11),
+                  border: Border.all(color: borderCol),
                 ),
-                const SizedBox(width: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: isDark ? const Color(0xFF1E293B) : Colors.white,
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: borderCol),
-                  ),
-                  child: Text(
-                    'Ctrl+K',
-                    style: GoogleFonts.jetBrainsMono(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w600,
-                      color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                child: Row(
+                  children: [
+                    Icon(Icons.search_rounded, size: 17, color: primary),
+                    const SizedBox(width: 9),
+                    Expanded(
+                      child: Text(
+                        'Search screens, tabs, partners, domains, users, settings...',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.dmSans(
+                          fontSize: 12.5,
+                          color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                        ),
+                      ),
                     ),
-                  ),
+                    if (showShortcutBadge) ...[
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: isDark ? const Color(0xFF1E293B) : Colors.white,
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(color: borderCol),
+                        ),
+                        child: Text(
+                          'Ctrl+K',
+                          style: GoogleFonts.jetBrainsMono(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w600,
+                            color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 }
