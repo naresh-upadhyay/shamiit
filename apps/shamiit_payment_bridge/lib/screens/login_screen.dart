@@ -126,6 +126,10 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _handleOAuthCallbackUri(Uri uri) async {
+    if (!kIsWeb &&
+        (uri.scheme != 'shamiit-payment-bridge' || uri.host != 'oauth-callback')) {
+      return;
+    }
     final oauthError = uri.queryParameters['oauth_error'];
     if (oauthError != null && oauthError.trim().isNotEmpty) {
       if (mounted) {

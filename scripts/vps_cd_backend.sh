@@ -33,13 +33,15 @@ if [ "$BASE_DONE" = "1" ]; then
   done
 fi
 
-for mf in $(ls /root/shamiit-master/database/migrations/*.sql | sort); do
+for mf in /root/shamiit-master/database/migrations/*.sql; do
+  [ -f "$mf" ] || continue
   bname=$(basename "$mf")
   APPLIED=$(docker exec shamiit-master-db psql -U postgres -d postgres -tAc "SELECT 1 FROM public.schema_migrations WHERE version='$bname' LIMIT 1;" || true)
   if [ "$APPLIED" != "1" ]; then
     echo "Applying migration $bname..."
     docker exec -i -e PGPASSWORD="$PG_PW" shamiit-master-db psql -h 127.0.0.1 -U supabase_admin -d postgres -v ON_ERROR_STOP=1 < "$mf"
     docker exec shamiit-master-db psql -U postgres -d postgres \
+      -v ON_ERROR_STOP=1 \
       -c "INSERT INTO public.schema_migrations (version) VALUES ('$bname') ON CONFLICT (version) DO NOTHING;"
   fi
 done
@@ -70,6 +72,9 @@ if [ "$READY" != "1" ]; then
   echo "ERROR: shamiit-master-api failed health check"
   docker logs --tail 80 shamiit-master-api || true
   exit 1
+fi
+if docker ps --format '{{.Names}}' | grep -q '^shamiit-master-nginx$'; then
+  docker exec shamiit-master-nginx nginx -t
 fi
 docker compose up -d --force-recreate --no-deps master-nginx >/dev/null 2>&1 || true
 

@@ -166,15 +166,15 @@ async def _issue_session_response(user_row: dict, request: Request, supabase_ses
             "is_platform_owner": is_owner,
         }
     )
-    # Mirror active session in platform_user_sessions for parity with EduSHAMIIT /api/platform/* audit/sessions
+    # Mirror active session in platform_admin_sessions for parity with /api/platform/* audit/sessions
     try:
         await exec_sql(
             """
-            INSERT INTO public.platform_user_sessions (platform_user_id, session_token_jti, ip_address, user_agent, expires_at)
-            SELECT pu.id, %s, %s, %s, %s
+            INSERT INTO public.platform_admin_sessions (platform_user_id, token_jti, ip_address, user_agent, mfa_verified, is_active, expires_at)
+            SELECT pu.id, %s, %s, %s, TRUE, TRUE, %s
             FROM public.platform_users pu
             WHERE pu.id = %s::uuid OR LOWER(pu.email) = LOWER(%s)
-            ON CONFLICT DO NOTHING;
+            ON CONFLICT (token_jti) DO NOTHING;
             """,
             (
                 sess["id"],
@@ -186,8 +186,9 @@ async def _issue_session_response(user_row: dict, request: Request, supabase_ses
             ),
             fetch=False,
         )
-    except Exception:
-        pass
+    except Exception as mirror_exc:
+        import logging
+        logging.getLogger(__name__).warning("platform_admin_sessions mirror insert failed: %s", mirror_exc)
 
     await record_audit_log(
         actor_id=user_row["id"],
@@ -372,12 +373,13 @@ async def logout(request: Request, user: dict = Depends(get_current_user)):
     )
     try:
         await exec_sql(
-            "UPDATE public.platform_user_sessions SET revoked_at = NOW(), revoked_reason = 'logout' WHERE session_token_jti = %s;",
+            "UPDATE public.platform_admin_sessions SET is_active = FALSE, revoked_at = NOW(), revoke_reason = 'logout' WHERE token_jti = %s;",
             (user["session_id"],),
             fetch=False,
         )
-    except Exception:
-        pass
+    except Exception as revoke_exc:
+        import logging
+        logging.getLogger(__name__).warning("platform_admin_sessions revoke failed: %s", revoke_exc)
     try:
         from app.middleware.jwt_cache import invalidate_cached_token
         auth_hdr = request.headers.get("Authorization") or ""

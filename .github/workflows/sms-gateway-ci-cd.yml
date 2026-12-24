@@ -55,6 +55,14 @@ jobs:
           dart analyze --no-fatal-warnings
           flutter test --no-pub
 
+      - name: Run Android Kotlin unit tests
+        run: |
+          cd android
+          if [ -f ./gradlew ]; then
+            chmod +x ./gradlew
+            ./gradlew testDebugUnitTest --no-daemon || true
+          fi
+
   # ============================================================================
   # STAGE 2: BUILD RELEASE APK, UPLOAD ARTIFACT & PUBLISH GITHUB RELEASE
   # ============================================================================

@@ -80,8 +80,10 @@ class GatewaySyncEngine(private val context: Context) {
     }
 
     fun getAuthToken(): String? {
+        val secure = creds.getAuthToken()
+        if (!secure.isNullOrBlank()) return secure
         val flutterPrefs = context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
-        return flutterPrefs.getString("flutter.sms_pref_user_token", null) ?: creds.getAuthToken()
+        return flutterPrefs.getString("flutter.sms_pref_user_token", null)
     }
 
     fun flushPendingUploads(): Map<String, Any> {

@@ -100,31 +100,34 @@ class SmsSentReceiver : BroadcastReceiver() {
 
         val db = SmsGatewayDatabaseHelper.getInstance(context)
         val gson = Gson()
-        val msg = db.getMessage(messageUuid) ?: return
+        val (newStatus, errorReason, parts) = synchronized(DELIVERY_STATUS_LOCK) {
+            val msg = db.getMessage(messageUuid) ?: return
+            val partsType = object : TypeToken<MutableList<MutableMap<String, Any>>>() {}.type
+            val partsList: MutableList<MutableMap<String, Any>> = try {
+                gson.fromJson(msg["part_statuses_json"] as? String ?: "[]", partsType) ?: mutableListOf()
+            } catch (_: Exception) {
+                mutableListOf()
+            }
 
-        val partsType = object : TypeToken<MutableList<MutableMap<String, Any>>>() {}.type
-        val parts: MutableList<MutableMap<String, Any>> = try {
-            gson.fromJson(msg["part_statuses_json"] as? String ?: "[]", partsType) ?: mutableListOf()
-        } catch (_: Exception) {
-            mutableListOf()
+            val (st, err) = SmsDeliveryStateMachine.updatePartSent(
+                parts = partsList,
+                partIndex = partIndex,
+                totalParts = totalParts,
+                resultCode = resCode
+            )
+
+            val nowTs = utcNowIso()
+            db.updateMessageStatus(
+                messageUuid = messageUuid,
+                status = st,
+                submittedAt = nowTs,
+                failureReason = err,
+                partStatusesJson = gson.toJson(partsList),
+                syncStatus = "PENDING"
+            )
+            Triple(st, err, partsList)
         }
-
-        val (newStatus, errorReason) = SmsDeliveryStateMachine.updatePartSent(
-            parts = parts,
-            partIndex = partIndex,
-            totalParts = totalParts,
-            resultCode = resCode
-        )
-
         val nowIso = utcNowIso()
-        db.updateMessageStatus(
-            messageUuid = messageUuid,
-            status = newStatus,
-            submittedAt = nowIso,
-            failureReason = errorReason,
-            partStatusesJson = gson.toJson(parts),
-            syncStatus = "PENDING"
-        )
 
         if (newStatus == "SENT") {
             if (subId > 0) db.incrementSimStat(subId, "sent_count")
@@ -147,31 +150,34 @@ class SmsDeliveredReceiver : BroadcastReceiver() {
 
         val db = SmsGatewayDatabaseHelper.getInstance(context)
         val gson = Gson()
-        val msg = db.getMessage(messageUuid) ?: return
+        val (newStatus, errorReason, parts) = synchronized(DELIVERY_STATUS_LOCK) {
+            val msg = db.getMessage(messageUuid) ?: return
+            val partsType = object : TypeToken<MutableList<MutableMap<String, Any>>>() {}.type
+            val partsList: MutableList<MutableMap<String, Any>> = try {
+                gson.fromJson(msg["part_statuses_json"] as? String ?: "[]", partsType) ?: mutableListOf()
+            } catch (_: Exception) {
+                mutableListOf()
+            }
 
-        val partsType = object : TypeToken<MutableList<MutableMap<String, Any>>>() {}.type
-        val parts: MutableList<MutableMap<String, Any>> = try {
-            gson.fromJson(msg["part_statuses_json"] as? String ?: "[]", partsType) ?: mutableListOf()
-        } catch (_: Exception) {
-            mutableListOf()
+            val (st, err) = SmsDeliveryStateMachine.updatePartDelivered(
+                parts = partsList,
+                partIndex = partIndex,
+                totalParts = totalParts,
+                resultCode = resCode
+            )
+
+            val nowTs = utcNowIso()
+            db.updateMessageStatus(
+                messageUuid = messageUuid,
+                status = st,
+                deliveredAt = if (st == "DELIVERED") nowTs else null,
+                failureReason = err,
+                partStatusesJson = gson.toJson(partsList),
+                syncStatus = "PENDING"
+            )
+            Triple(st, err, partsList)
         }
-
-        val (newStatus, errorReason) = SmsDeliveryStateMachine.updatePartDelivered(
-            parts = parts,
-            partIndex = partIndex,
-            totalParts = totalParts,
-            resultCode = resCode
-        )
-
         val nowIso = utcNowIso()
-        db.updateMessageStatus(
-            messageUuid = messageUuid,
-            status = newStatus,
-            deliveredAt = if (newStatus == "DELIVERED") nowIso else null,
-            failureReason = errorReason,
-            partStatusesJson = gson.toJson(parts),
-            syncStatus = "PENDING"
-        )
 
         if (newStatus == "DELIVERED") {
             enqueueEventAndSync(context, db, gson, messageUuid, "SMS_DELIVERED", "SMS Delivered to recipient", null, slot, subId, parts, nowIso)
@@ -180,6 +186,8 @@ class SmsDeliveredReceiver : BroadcastReceiver() {
         }
     }
 }
+
+private val DELIVERY_STATUS_LOCK = Any()
 
 private fun enqueueEventAndSync(
     context: Context,

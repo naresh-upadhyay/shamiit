@@ -82,17 +82,16 @@ class _SharedLoginScreenState extends ConsumerState<SharedLoginScreen> {
         rememberMe = val == true || val == 'true' || val == 1;
       }
       final email = prefs.getString('remembered_email') ?? '';
-      final password = prefs.getString('remembered_password') ?? '';
+      if (prefs.containsKey('remembered_password')) {
+        await prefs.remove('remembered_password');
+      }
 
-      if (rememberMe || (email.isNotEmpty && password.isNotEmpty)) {
+      if (rememberMe || email.isNotEmpty) {
         if (!mounted) return;
         setState(() {
           _rememberMe = true;
           if (email.isNotEmpty) {
             _emailController.text = email;
-          }
-          if (password.isNotEmpty) {
-            _passwordController.text = password;
           }
         });
       }
@@ -193,13 +192,12 @@ class _SharedLoginScreenState extends ConsumerState<SharedLoginScreen> {
 
       if (success) {
         final prefs = await SharedPreferences.getInstance();
+        await prefs.remove('remembered_password');
         if (_rememberMe) {
           await prefs.setString('remembered_email', email);
-          await prefs.setString('remembered_password', password);
           await prefs.setBool('remember_me_state', true);
         } else {
           await prefs.remove('remembered_email');
-          await prefs.remove('remembered_password');
           await prefs.setBool('remember_me_state', false);
         }
 
@@ -261,13 +259,12 @@ class _SharedLoginScreenState extends ConsumerState<SharedLoginScreen> {
       final password = _passwordController.text;
       if (email.isNotEmpty && password.isNotEmpty) {
         final prefs = await SharedPreferences.getInstance();
+        await prefs.remove('remembered_password');
         if (_rememberMe) {
           await prefs.setString('remembered_email', email);
-          await prefs.setString('remembered_password', password);
           await prefs.setBool('remember_me_state', true);
         } else {
           await prefs.remove('remembered_email');
-          await prefs.remove('remembered_password');
           await prefs.setBool('remember_me_state', false);
         }
       }

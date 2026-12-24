@@ -32,7 +32,7 @@ from app.core.platform_security import (
 )
 from app.middleware.auth import get_public_supabase_url
 from app.platform.auth import _verify_totp
-from app.services.db_pool import call_sp, exec_sql
+from app.services.db_pool import call_sp, exec_one, exec_sql
 
 router = APIRouter(tags=["Platform Operations"])
 
@@ -1118,6 +1118,25 @@ async def upload_platform_ticket_attachment(
     return {"success": True, "data": res.get("data")}
 
 
+@router.delete("/tickets/{ticket_id}/attachments/{attachment_id}")
+async def delete_platform_ticket_attachment(
+    ticket_id: str,
+    attachment_id: str,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.tickets.manage")),
+):
+    ticket_id = _validate_ticket_uuid(ticket_id, "ticket_id")
+    attachment_id = _validate_ticket_uuid(attachment_id, "attachment_id")
+    row = await exec_one(
+        "DELETE FROM public.it_support_ticket_attachments WHERE id = %s::uuid AND ticket_id = %s::uuid RETURNING id::text, file_url;",
+        (attachment_id, ticket_id),
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Attachment not found")
+    await record_platform_audit(actor, "TICKET_ATTACHMENT_DELETED", "it_support_ticket_attachments", attachment_id, request=request)
+    return {"success": True, "detail": "Attachment deleted"}
+
+
 @router.post("/tickets/{ticket_id}/notes")
 async def add_platform_ticket_internal_note(
     ticket_id: str,
@@ -1755,13 +1774,26 @@ async def verify_and_enable_platform_mfa(
     return {"success": True, "message": "Two-factor authentication enabled for your platform account."}
 
 
+class MfaDisableRequest(BaseModel):
+    totp_code: str = ""
+    code: str = ""
+
+
 @router.post("/security/mfa/disable")
 async def disable_platform_mfa(
     request: Request,
+    body: Optional[MfaDisableRequest] = None,
     actor: dict = Depends(get_platform_user),
 ):
+    from app.services.mfa_sync_service import sync_mfa_across_tables, verify_effective_mfa_code
+    verify_code = ((body.totp_code or body.code) if body else "").strip()
+    if not verify_code:
+        raise HTTPException(status_code=400, detail="Current 6-digit authenticator code or backup code is required to disable 2FA.")
+    email = str(actor.get("email") or "").strip().lower()
+    ok = await verify_effective_mfa_code(email, verify_code)
+    if not ok:
+        raise HTTPException(status_code=400, detail="Invalid authenticator or backup code.")
     await call_sp("fn_platform_mfa_manage", "%s::UUID, %s, %s, %s::BOOLEAN", (actor["id"], "disable", None, False))
-    from app.services.mfa_sync_service import sync_mfa_across_tables
-    await sync_mfa_across_tables(str(actor.get("email") or ""), enabled=False)
+    await sync_mfa_across_tables(email, enabled=False)
     await record_platform_audit(actor, "PLATFORM_MFA_DISABLED", "platform_users", actor["id"], request=request)
     return {"success": True, "message": "Two-factor authentication disabled."}

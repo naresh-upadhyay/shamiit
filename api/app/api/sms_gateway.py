@@ -312,24 +312,31 @@ async def record_gateway_event(
 
 
 async def forward_webhook_async(url: str, payload: Dict[str, Any], rule_id: str, institute_id: str):
+    """Queue rule webhook via signed webhook_outbox (HMAC-SHA256 + retries + DLQ)."""
     try:
         from app.core.ssrf import validate_external_url
+        from app.services.webhook_outbox import enqueue_webhook_event
         safe_url = validate_external_url(url)
-        async with httpx.AsyncClient(timeout=8.0, follow_redirects=False) as client:
-            resp = await client.post(safe_url, json=payload)
+        await enqueue_webhook_event(
+            org_id=institute_id,
+            target_service="sms_automation_webhook",
+            event_type="SMS_RULE_TRIGGERED",
+            target_url=safe_url,
+            endpoint_path="",
+            payload={**payload, "rule_id": str(rule_id), "institute_id": str(institute_id)},
+        )
         await exec_sql(
             """
             INSERT INTO public.sms_gateway_rule_executions (
                 institute_id, rule_id, message_uuid, recipient_number, status, payload
-            ) VALUES (%s, %s, %s, %s, %s, %s::jsonb)
+            ) VALUES (%s, %s, %s, %s, 'QUEUED_WEBHOOK', %s::jsonb)
             """,
             (
                 institute_id,
                 rule_id,
                 payload.get("message_uuid"),
                 payload.get("sender_number"),
-                "DELIVERED_WEBHOOK" if resp.status_code < 400 else f"WEBHOOK_HTTP_{resp.status_code}",
-                json.dumps({"status_code": resp.status_code}),
+                json.dumps({"target_url": safe_url, "outbox": True}),
             ),
             fetch=False,
         )
@@ -1707,6 +1714,7 @@ async def device_sync(payload: DeviceSyncRequest, request: Request, background_t
                     part_statuses = EXCLUDED.part_statuses,
                     sync_status = 'SYNCED',
                     updated_at = NOW()
+                WHERE public.sms_gateway_messages.institute_id = EXCLUDED.institute_id
                 """,
                 (
                     institute_id,
@@ -1837,6 +1845,7 @@ async def send_sms(payload: SendSmsRequest, request: Request):
                 %s, %s, %s::timestamptz, %s::timestamptz
             )
             ON CONFLICT (message_uuid) DO UPDATE SET updated_at = NOW()
+            WHERE public.sms_gateway_messages.institute_id = EXCLUDED.institute_id
             RETURNING *
             """,
             (

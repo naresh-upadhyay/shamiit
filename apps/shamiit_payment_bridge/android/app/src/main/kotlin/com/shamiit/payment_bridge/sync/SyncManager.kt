@@ -160,8 +160,16 @@ class SyncManager(private val context: Context) {
         }
     }
 
+    private val isSyncRunning = java.util.concurrent.atomic.AtomicBoolean(false)
+
     fun triggerSync(onComplete: ((Boolean, Int) -> Unit)? = null) {
+        if (!isSyncRunning.compareAndSet(false, true)) {
+            Log.d(TAG, "Sync already in flight; skipping duplicate concurrent run.")
+            onComplete?.invoke(true, 0)
+            return
+        }
         coroutineScope.launch {
+          try {
             val pending = dbHelper.getPendingEvents(limit = 50)
             if (pending.isEmpty()) {
                 Log.d(TAG, "No pending notifications to sync.")
@@ -214,6 +222,9 @@ class SyncManager(private val context: Context) {
             }
 
             onComplete?.invoke(syncSuccess, syncedCount)
+          } finally {
+            isSyncRunning.set(false)
+          }
         }
     }
 

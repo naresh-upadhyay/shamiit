@@ -875,6 +875,14 @@ async def central_switch_org(body: CentralSwitchOrgRequest, request: Request):
     if not auth_hdr.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="Authentication required")
     claims = decode_central_token(auth_hdr[7:].strip())
+    cur_sid = claims.get("jti") or claims.get("sid")
+    if cur_sid:
+        cur_sess = await exec_one(
+            "SELECT is_revoked, expires_at FROM public.central_sessions WHERE id = %s::uuid LIMIT 1;",
+            (str(cur_sid),),
+        )
+        if not cur_sess or cur_sess["is_revoked"] or cur_sess["expires_at"] < datetime.now(timezone.utc):
+            raise HTTPException(status_code=401, detail="Central session expired or revoked")
     email = str(claims.get("email") or "").strip().lower()
     ident = await exec_one(
         "SELECT id::text, auth_user_id::text, email, phone, full_name, avatar_url, status FROM public.central_identities WHERE LOWER(email) = %s AND deleted_at IS NULL LIMIT 1;",
@@ -912,7 +920,7 @@ async def central_switch_org(body: CentralSwitchOrgRequest, request: Request):
         ident=ident,
         chosen=chosen,
         memberships=memberships,
-        domain_org=None,
+        domain_org=domain_org,
         app_code=body.app_code or chosen.get("app_code") or "master",
         request=request,
     )
@@ -993,6 +1001,19 @@ async def central_logout(request: Request):
             (str(sid),),
             fetch=False,
         )
+        try:
+            await exec_sql(
+                "UPDATE public.platform_admin_sessions SET is_active = FALSE, revoked_at = NOW(), revoke_reason = 'user_logout' WHERE token_jti = %s;",
+                (str(sid),),
+                fetch=False,
+            )
+        except Exception:
+            pass
+        try:
+            from app.middleware.jwt_cache import invalidate_cached_token
+            await invalidate_cached_token(auth_hdr[7:].strip())
+        except Exception:
+            pass
         await enqueue_webhook_event(
             org_id=claims.get("org_id"),
             target_service="edushamiit_backend",

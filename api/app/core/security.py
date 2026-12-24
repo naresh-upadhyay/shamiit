@@ -146,8 +146,24 @@ async def get_current_user(
             (resolved_uid, str(token_jti)),
         )
         if not isinstance(sess_check, dict) or not sess_check.get("active"):
-            reason = (sess_check or {}).get("reason", "Session expired or revoked")
-            raise HTTPException(status_code=401, detail=reason)
+            # Fallback: allow active Central Identity sessions (`central_sessions`)
+            central_sess = None
+            try:
+                uuid.UUID(str(token_jti))
+                central_sess = await exec_one(
+                    """
+                    SELECT id::text, is_revoked, expires_at
+                    FROM public.central_sessions
+                    WHERE id = %s::uuid AND is_revoked = FALSE AND expires_at > NOW()
+                    LIMIT 1;
+                    """,
+                    (str(token_jti),),
+                )
+            except Exception:
+                central_sess = None
+            if not central_sess:
+                reason = (sess_check or {}).get("reason", "Session expired or revoked")
+                raise HTTPException(status_code=401, detail=reason)
 
         identity = await call_sp("fn_platform_resolve_identity", "%s::UUID", (resolved_uid,))
         if (

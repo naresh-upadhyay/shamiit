@@ -2225,14 +2225,14 @@ async def manual_match_notification(
         notif_timestamp_iso=ev["notification_timestamp"].isoformat(),
     )
 
-    # Mark open unmatched record as RESOLVED
+    # Mark open unmatched record as RESOLVED (tenant-scoped)
     await exec_sql(
         """
         UPDATE public.payment_unmatched_transactions
         SET status = 'RESOLVED', resolution_notes = %s, resolved_at = NOW()
-        WHERE notification_event_id = %s
+        WHERE notification_event_id = %s AND institute_id = %s
         """,
-        (req.notes, notification_id),
+        (req.notes, notification_id, institute_id),
         fetch=False,
     )
 
@@ -2248,8 +2248,8 @@ async def ignore_notification(notification_id: str, request: Request):
         fetch=False,
     )
     await exec_sql(
-        "UPDATE public.payment_unmatched_transactions SET status = 'IGNORED', resolved_at = NOW() WHERE notification_event_id = %s",
-        (notification_id,),
+        "UPDATE public.payment_unmatched_transactions SET status = 'IGNORED', resolved_at = NOW() WHERE notification_event_id = %s AND institute_id = %s",
+        (notification_id, institute_id),
         fetch=False,
     )
     return {"success": True, "message": "Notification marked as IGNORED"}
@@ -2333,19 +2333,19 @@ async def verify_transaction_with_bank_evidence(
     Moves transaction to VERIFIED_SUCCESS.
     Updates student fee invoice balance and issues student fee payment receipt in ERP tables.
     """
-    # 1. Retrieve transaction details
+    # 1. Retrieve transaction details (strictly tenant-scoped)
     txs = await exec_sql(
-        "SELECT * FROM public.payment_transactions WHERE id = %s",
-        (transaction_id,),
+        "SELECT * FROM public.payment_transactions WHERE id = %s AND institute_id = %s",
+        (transaction_id, institute_id),
     )
     if not txs:
-        return
+        raise HTTPException(status_code=404, detail="Payment transaction not found in this organization")
     tx = txs[0]
     invoice_id = tx.get("invoice_id")
     student_id = tx.get("student_id")
     receipt_num = f"RCP-{datetime.now().year}-{secrets.token_hex(3).upper()}"
 
-    # 2. Update payment_transaction to VERIFIED_SUCCESS
+    # 2. Update payment_transaction to VERIFIED_SUCCESS (strictly tenant-scoped)
     await exec_sql(
         """
         UPDATE public.payment_transactions
@@ -2354,20 +2354,20 @@ async def verify_transaction_with_bank_evidence(
             verified_at = NOW(),
             receipt_number = %s,
             updated_at = NOW()
-        WHERE id = %s
+        WHERE id = %s AND institute_id = %s
         """,
-        (bank_transaction_id, receipt_num, transaction_id),
+        (bank_transaction_id, receipt_num, transaction_id, institute_id),
         fetch=False,
     )
 
-    # 3. Mark bank transaction as reconciled
+    # 3. Mark bank transaction as reconciled (strictly tenant-scoped)
     await exec_sql(
         """
         UPDATE public.payment_bank_transactions
         SET is_reconciled = TRUE, reconciled_transaction_id = %s
-        WHERE id = %s
+        WHERE id = %s AND institute_id = %s
         """,
-        (transaction_id, bank_transaction_id),
+        (transaction_id, bank_transaction_id, institute_id),
         fetch=False,
     )
 
@@ -2446,6 +2446,12 @@ async def manual_reconcile_bank_transaction(
     )
     if not bank_txs:
         raise HTTPException(status_code=404, detail="Bank transaction not found")
+    tx_check = await exec_sql(
+        "SELECT id FROM public.payment_transactions WHERE id = %s AND institute_id = %s LIMIT 1",
+        (transaction_id, institute_id),
+    )
+    if not tx_check:
+        raise HTTPException(status_code=404, detail="Payment transaction not found in this organization")
     b = bank_txs[0]
 
     await verify_transaction_with_bank_evidence(

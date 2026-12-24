@@ -154,6 +154,10 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _handleOAuthCallbackUri(Uri uri) async {
+    if (!kIsWeb &&
+        (uri.scheme != 'shamiit-sms-gateway' || uri.host != 'oauth-callback')) {
+      return;
+    }
     final oauthError = uri.queryParameters['oauth_error'];
     if (oauthError != null && oauthError.trim().isNotEmpty) {
       if (mounted) setState(() => _warningMessage = oauthError.trim());
@@ -223,7 +227,7 @@ class _LoginScreenState extends State<LoginScreen> {
         );
       } else {
         setState(() => _warningMessage =
-            'Google Sign-In is not configured on the server Vault yet. Add GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET in Vault Secrets.');
+            'Google Sign-In is currently unavailable. Please sign in with your email and password.');
       }
     } catch (e) {
       if (mounted) {

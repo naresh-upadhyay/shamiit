@@ -125,10 +125,12 @@ class PaymentBridgeChannel(private val context: Context) : MethodChannel.MethodC
             "isListenerRunning" -> {
                 val pkgName = context.packageName
                 val isAccessGranted = NotificationManagerCompat.getEnabledListenerPackages(context).contains(pkgName)
-                if (isAccessGranted && !PaymentNotificationListenerService.isServiceConnected) {
+                val paused = context.getSharedPreferences(SyncManager.PREFS_NAME, Context.MODE_PRIVATE)
+                    .getBoolean("listener_paused", false)
+                if (isAccessGranted && !paused && !PaymentNotificationListenerService.isServiceConnected) {
                     PaymentNotificationListenerService.forceRebind(context)
                 }
-                result.success(isAccessGranted)
+                result.success(isAccessGranted && !paused && PaymentNotificationListenerService.isServiceConnected)
             }
 
             "forceRebindListener" -> {
@@ -137,8 +139,9 @@ class PaymentBridgeChannel(private val context: Context) : MethodChannel.MethodC
             }
 
             "getRawNotifications" -> {
+                val limit = (call.argument<Int>("limit") ?: 100).coerceIn(1, 500)
                 CoroutineScope(Dispatchers.IO).launch {
-                    val list = dbHelper.getRawNotifications(limit = 100)
+                    val list = dbHelper.getRawNotifications(limit = limit)
                     Handler(Looper.getMainLooper()).post {
                         result.success(list)
                     }
@@ -184,6 +187,8 @@ class PaymentBridgeChannel(private val context: Context) : MethodChannel.MethodC
             }
 
             "startListenerService" -> {
+                context.getSharedPreferences(SyncManager.PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit().putBoolean("listener_paused", false).apply()
                 val pkgName = context.packageName
                 val isAccessGranted = NotificationManagerCompat.getEnabledListenerPackages(context).contains(pkgName)
                 if (!isAccessGranted) {
@@ -204,6 +209,8 @@ class PaymentBridgeChannel(private val context: Context) : MethodChannel.MethodC
             }
 
             "stopListenerService" -> {
+                context.getSharedPreferences(SyncManager.PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit().putBoolean("listener_paused", true).apply()
                 result.success(true)
             }
 
@@ -352,6 +359,10 @@ class PaymentBridgeChannel(private val context: Context) : MethodChannel.MethodC
             }
 
             "simulateNotification" -> {
+                if (!com.shamiit.payment_bridge.BuildConfig.DEBUG) {
+                    result.error("FORBIDDEN", "simulateNotification is disabled in release builds", null)
+                    return@setMethodCallHandler
+                }
                 val packageName = call.argument<String>("package") ?: "com.phonepe.app"
                 val title = call.argument<String>("title") ?: "Payment Received"
                 val text = call.argument<String>("text") ?: "Received Rs 2000.34 from **** 9821 Ref: UPI/438729106731"

@@ -224,6 +224,10 @@ class PaymentNotificationListenerService : NotificationListenerService() {
         super.onNotificationPosted(sbn)
         if (sbn == null) return
 
+        val paused = getSharedPreferences(SyncManager.PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean("listener_paused", false)
+        if (paused) return
+
         val packageName = sbn.packageName ?: return
         if (!isPackageMonitored(this, packageName)) {
             // Unrelated application notification - ignore to preserve privacy
@@ -231,6 +235,8 @@ class PaymentNotificationListenerService : NotificationListenerService() {
         }
 
         val notification = sbn.notification ?: return
+        // Skip Android group-summary banners to prevent double-parsing aggregated UPI notifications
+        if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
         val extras = notification.extras ?: return
 
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim()

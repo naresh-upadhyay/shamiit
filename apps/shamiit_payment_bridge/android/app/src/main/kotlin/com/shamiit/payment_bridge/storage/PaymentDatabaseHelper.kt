@@ -147,9 +147,12 @@ class PaymentDatabaseHelper(context: Context) : SQLiteOpenHelper(context, DATABA
         val timeThreshold = (System.currentTimeMillis() / 1000) - (windowMinutes * 60)
 
         val cursor = if (!reference.isNullOrBlank()) {
+            // Keep reference-based dedup for 30 days so OS re-posts / reboots never duplicate settled UPI refs
+            val refWindowSeconds = maxOf(windowMinutes * 60L, 30L * 24L * 3600L)
+            val refThreshold = (System.currentTimeMillis() / 1000) - refWindowSeconds
             db.rawQuery(
                 "SELECT 1 FROM $TABLE_EVENTS WHERE $COL_REF = ? AND $COL_AMOUNT_PAISE = ? AND $COL_CREATED_AT >= ?",
-                arrayOf(reference, amountPaise.toString(), timeThreshold.toString())
+                arrayOf(reference, amountPaise.toString(), refThreshold.toString())
             )
         } else {
             // When reference is not yet parsed, use a strict 30-second window to prevent

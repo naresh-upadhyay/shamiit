@@ -219,7 +219,7 @@ class _CompanyLoginScreenState extends ConsumerState<CompanyLoginScreen> {
       } else {
         setState(() {
           _otpError =
-              'Google Sign-In is not configured yet. Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in Vault Secrets, or sign in with Email & Password / Email OTP.';
+              'Google Sign-In is currently unavailable. Please sign in using your email and password or Email OTP.';
         });
       }
     } catch (_) {
