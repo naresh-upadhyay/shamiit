@@ -221,7 +221,7 @@ class MasterAuthNotifier extends StateNotifier<MasterAuthState> {
       permissions: state.permissions,
       isCompanyOwner: state.isCompanyOwner,
     );
-    _ref?.read(userAppearanceProvider.notifier).syncFromProfile(next);
+    _ref?.read(userAppearanceProvider.notifier).syncFromProfile(patch);
   }
 
   Future<void> logout({bool notifyServer = true}) async {

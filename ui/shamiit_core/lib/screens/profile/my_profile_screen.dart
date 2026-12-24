@@ -341,9 +341,14 @@ class _MyProfileScreenState extends ConsumerState<MyProfileScreen>
           _selectedTimezone =
               _validTimezones.contains(tz) ? tz : '(GMT +05:30) Asia/Kolkata';
 
-          _selectedTheme = normalizeVisualMode(
+          final rawProfileTheme =
               (profileData['preferred_theme'] ?? profileData['preferredTheme'])
-                  ?.toString());
+                  ?.toString();
+          final hasProfileTheme =
+              rawProfileTheme != null && rawProfileTheme.trim().isNotEmpty;
+          _selectedTheme = hasProfileTheme
+              ? normalizeVisualMode(rawProfileTheme)
+              : normalizeVisualMode(ref.read(userAppearanceProvider).themeMode);
           final normalizedProfileColor = normalizeHexColor(
               (profileData['preferred_primary_color'] ??
                       profileData['preferredPrimaryColor'])
@@ -351,23 +356,24 @@ class _MyProfileScreenState extends ConsumerState<MyProfileScreen>
           _selectedPrimaryColor = normalizedProfileColor ??
               normalizeHexColor(ref.read(userAppearanceProvider).primaryColorHex) ??
               '#10B981';
+          final rawProfileZoom = profileData['preferred_zoom_scale'] ??
+              profileData['preferredZoomScale'];
           final hasProfileZoom =
-              profileData.containsKey('preferred_zoom_scale') ||
-                  profileData.containsKey('preferredZoomScale');
+              rawProfileZoom != null && rawProfileZoom.toString().trim().isNotEmpty;
           _selectedZoomScale = hasProfileZoom
               ? normalizeZoomScale(
-                  profileData['preferred_zoom_scale'] ??
-                      profileData['preferredZoomScale'],
+                  rawProfileZoom,
                   fallback: ref.read(userAppearanceProvider).desktopZoomScale,
                 )
               : ref.read(userAppearanceProvider).desktopZoomScale;
-          final hasProfileHideHbar =
-              profileData.containsKey('preferred_hide_horizontal_scrollbar') ||
-                  profileData.containsKey('preferredHideHorizontalScrollbar');
+          final rawProfileHideHbar =
+              profileData['preferred_hide_horizontal_scrollbar'] ??
+                  profileData['preferredHideHorizontalScrollbar'];
+          final hasProfileHideHbar = rawProfileHideHbar != null &&
+              rawProfileHideHbar.toString().trim().isNotEmpty;
           _hideHorizontalScrollbar = hasProfileHideHbar
               ? parseBoolPreference(
-                  profileData['preferred_hide_horizontal_scrollbar'] ??
-                      profileData['preferredHideHorizontalScrollbar'],
+                  rawProfileHideHbar,
                   fallback:
                       ref.read(userAppearanceProvider).hideHorizontalScrollbar,
                 )
@@ -376,10 +382,11 @@ class _MyProfileScreenState extends ConsumerState<MyProfileScreen>
               .read(userAppearanceProvider.notifier)
               .syncFromProfile(profileData);
           _syncPlatformCachedUserPrefs(
-            theme: _selectedTheme,
-            primaryColor: _selectedPrimaryColor,
-            zoomScale: _selectedZoomScale,
-            hideHorizontalScrollbar: _hideHorizontalScrollbar,
+            theme: hasProfileTheme ? _selectedTheme : null,
+            primaryColor: normalizedProfileColor,
+            zoomScale: hasProfileZoom ? _selectedZoomScale : null,
+            hideHorizontalScrollbar:
+                hasProfileHideHbar ? _hideHorizontalScrollbar : null,
           );
 
           // Academic / Professional
@@ -477,10 +484,8 @@ class _MyProfileScreenState extends ConsumerState<MyProfileScreen>
         'bio': _bioController.text.trim(),
         'preferredLanguage': _selectedLanguage,
         'timezone': _selectedTimezone,
-        'preferredTheme': _selectedTheme,
-        'preferredPrimaryColor': _selectedPrimaryColor,
-        'preferredZoomScale': _selectedZoomScale,
-        'preferredHideHorizontalScrollbar': _hideHorizontalScrollbar,
+        // Appearance preferences are saved individually via _updateQuickPreferences
+        // so editing profile details never overwrites theme, color, zoom, or scrollbar settings.
         // Demographics
         'bloodGroup': _selectedBloodGroup,
         'nationality': _nationalityController.text.trim(),

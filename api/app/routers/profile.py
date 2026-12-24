@@ -91,6 +91,56 @@ async def update_profile(body: ProfileUpdateRequest, user: dict = Depends(get_cu
             user["id"],
         ),
     )
+    if any(
+        x is not None
+        for x in (
+            body.preferred_theme,
+            body.preferred_primary_color,
+            zoom_val,
+            body.preferred_hide_horizontal_scrollbar,
+        )
+    ):
+        try:
+            await exec_sql(
+                """
+                UPDATE public.platform_users
+                SET preferred_theme = COALESCE(NULLIF(TRIM(%s), ''), preferred_theme),
+                    preferred_primary_color = COALESCE(NULLIF(TRIM(%s), ''), preferred_primary_color),
+                    preferred_zoom_scale = COALESCE(%s, preferred_zoom_scale),
+                    preferred_hide_horizontal_scrollbar = COALESCE(%s, preferred_hide_horizontal_scrollbar),
+                    updated_at = NOW()
+                WHERE id = %s::uuid OR LOWER(email) = LOWER(%s);
+                """,
+                (
+                    body.preferred_theme,
+                    body.preferred_primary_color,
+                    zoom_val,
+                    body.preferred_hide_horizontal_scrollbar,
+                    user["id"],
+                    user.get("email", ""),
+                ),
+            )
+            await exec_sql(
+                """
+                UPDATE public.profiles
+                SET preferred_theme = COALESCE(NULLIF(TRIM(%s), ''), preferred_theme),
+                    preferred_primary_color = COALESCE(NULLIF(TRIM(%s), ''), preferred_primary_color),
+                    preferred_zoom_scale = COALESCE(%s, preferred_zoom_scale),
+                    preferred_hide_horizontal_scrollbar = COALESCE(%s, preferred_hide_horizontal_scrollbar),
+                    updated_at = NOW()
+                WHERE id = %s::uuid OR LOWER(email) = LOWER(%s);
+                """,
+                (
+                    body.preferred_theme,
+                    body.preferred_primary_color,
+                    zoom_val,
+                    body.preferred_hide_horizontal_scrollbar,
+                    user["id"],
+                    user.get("email", ""),
+                ),
+            )
+        except Exception:
+            pass
     await record_audit_log(
         actor_id=user["id"],
         actor_email=user["email"],

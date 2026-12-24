@@ -3889,11 +3889,19 @@ async def update_my_profile(
             zoom_val = round(max(0.50, min(1.50, float(raw_zoom))), 2)
         except Exception:
             zoom_val = None
-    hide_hbar_val = (
+    hide_hbar_raw = (
         request.get("preferredHideHorizontalScrollbar")
         if "preferredHideHorizontalScrollbar" in request
         else request.get("preferred_hide_horizontal_scrollbar")
     )
+    hide_hbar_val = None
+    if hide_hbar_raw is not None:
+        if isinstance(hide_hbar_raw, bool):
+            hide_hbar_val = hide_hbar_raw
+        elif isinstance(hide_hbar_raw, (int, float)):
+            hide_hbar_val = bool(hide_hbar_raw)
+        elif isinstance(hide_hbar_raw, str) and hide_hbar_raw.strip().lower() in ("true", "false", "1", "0", "yes", "no"):
+            hide_hbar_val = hide_hbar_raw.strip().lower() in ("true", "1", "yes")
 
     # 4. Construct update payload
     update_data = {
@@ -3909,7 +3917,7 @@ async def update_my_profile(
         "preferred_theme": request.get("preferredTheme") or request.get("theme"),
         "preferred_primary_color": request.get("preferredPrimaryColor") or request.get("preferred_primary_color"),
         "preferred_zoom_scale": zoom_val,
-        "preferred_hide_horizontal_scrollbar": bool(hide_hbar_val) if hide_hbar_val is not None else None,
+        "preferred_hide_horizontal_scrollbar": hide_hbar_val,
         # Structured Address
         "address": composite_addr,
         "address_line1": addr_line1,
@@ -4027,6 +4035,26 @@ async def update_my_preferences(
 
     if update_data:
         await sb.table("profiles").update(update_data).eq("id", user_id).aexecute()
+        appearance_sync = {
+            k: v
+            for k, v in update_data.items()
+            if k in (
+                "preferred_theme",
+                "preferred_primary_color",
+                "preferred_zoom_scale",
+                "preferred_hide_horizontal_scrollbar",
+            )
+        }
+        if appearance_sync:
+            appearance_sync["updated_at"] = update_data["updated_at"]
+            user_email = (user.get("email") or "").strip().lower()
+            for tbl in ("master_users", "platform_users"):
+                try:
+                    await sb.table(tbl).update(appearance_sync).eq("id", user_id).aexecute()
+                    if user_email:
+                        await sb.table(tbl).update(appearance_sync).eq("email", user_email).aexecute()
+                except Exception:
+                    pass
 
     return {"success": True, "message": "Preferences saved successfully", "preferences": update_data}
 
