@@ -61,6 +61,229 @@ class PlatformRoleMatrixSaveRequest(BaseModel):
     reason: Optional[str] = None
 
 
+_HQ_ORG_ID = "00000000-0000-0000-0000-000000000001"
+
+
+def _map_master_role_code(role_codes: List[str], is_owner: bool) -> str:
+    if is_owner:
+        return "company_owner"
+    upper = " ".join((c or "").upper() for c in (role_codes or []))
+    if "PLATFORM_OWNER" in upper:
+        return "company_owner"
+    if any(k in upper for k in ("TECH", "SRE", "INFRA", "ADMIN", "DEVOPS")):
+        return "platform_sre"
+    if any(k in upper for k in ("FIN", "BILL", "ACCOUNT")):
+        return "finance_ops"
+    if "HR" in upper:
+        return "hr_ops"
+    return "partner_success"
+
+
+async def _sync_platform_user_to_master_and_central(
+    *,
+    user_id: str,
+    email: str,
+    full_name: str,
+    phone: Optional[str],
+    department: Optional[str],
+    designation: Optional[str],
+    status: Optional[str],
+    role_codes: List[str],
+    all_institutes_scope: bool,
+    institute_ids: Optional[List[str]] = None,
+    raw_password: Optional[str] = None,
+) -> None:
+    """Keep master_users, central_identities, and central_identity_memberships in sync with platform_users."""
+    clean_email = (email or "").strip().lower()
+    if not clean_email:
+        return
+    clean_name = (full_name or clean_email.split("@")[0]).strip()
+    clean_phone = (phone or "").strip()
+    clean_dept = (department or "Platform Operations").strip()
+    clean_desig = (designation or "Platform Staff").strip()
+    clean_status = (status or "active").strip().lower()
+    if clean_status not in ("active", "inactive", "suspended"):
+        clean_status = "active"
+    is_owner = any((c or "").strip().upper() == "PLATFORM_OWNER" for c in (role_codes or []))
+    is_hq_user = bool(all_institutes_scope or is_owner)
+    m_role_code = _map_master_role_code(role_codes, is_owner)
+
+    # Pull bcrypt hash from auth.users when no plaintext password was supplied
+    pw_hash_sql = "crypt(%s, gen_salt('bf'))" if raw_password else None
+    mu_id = None
+
+    if is_hq_user:
+        role_row = await exec_one(
+            "SELECT id::text FROM public.master_roles WHERE code = %s LIMIT 1;",
+            (m_role_code,),
+        )
+        role_id = role_row["id"] if role_row else None
+        existing_mu = await exec_one(
+            "SELECT id::text FROM public.master_users WHERE LOWER(email) = %s LIMIT 1;",
+            (clean_email,),
+        )
+        if existing_mu:
+            mu_id = existing_mu["id"]
+            if raw_password:
+                await exec_sql(
+                    """
+                    UPDATE public.master_users
+                    SET full_name = %s, phone = %s, department = %s, designation = %s,
+                        role_id = COALESCE(%s::uuid, role_id), is_company_owner = %s,
+                        status = %s, auth_user_id = COALESCE(auth_user_id, %s::uuid),
+                        password_hash = crypt(%s, gen_salt('bf')), deleted_at = NULL, updated_at = NOW()
+                    WHERE id = %s::uuid;
+                    """,
+                    (clean_name, clean_phone, clean_dept, clean_desig, role_id, is_owner, clean_status, user_id, raw_password, mu_id),
+                    fetch=False,
+                )
+            else:
+                await exec_sql(
+                    """
+                    UPDATE public.master_users
+                    SET full_name = %s, phone = %s, department = %s, designation = %s,
+                        role_id = COALESCE(%s::uuid, role_id), is_company_owner = %s,
+                        status = %s, auth_user_id = COALESCE(auth_user_id, %s::uuid),
+                        deleted_at = NULL, updated_at = NOW()
+                    WHERE id = %s::uuid;
+                    """,
+                    (clean_name, clean_phone, clean_dept, clean_desig, role_id, is_owner, clean_status, user_id, mu_id),
+                    fetch=False,
+                )
+        else:
+            emp_code = f"EMP-{user_id.replace('-', '')[:8].upper()}"
+            if raw_password:
+                ins = await exec_one(
+                    """
+                    INSERT INTO public.master_users (
+                        employee_code, email, password_hash, full_name, phone, department, designation,
+                        role_id, is_company_owner, status, auth_user_id
+                    ) VALUES (%s, %s, crypt(%s, gen_salt('bf')), %s, %s, %s, %s, %s::uuid, %s, %s, %s::uuid)
+                    ON CONFLICT (email) DO UPDATE SET
+                        full_name = EXCLUDED.full_name, status = EXCLUDED.status,
+                        auth_user_id = COALESCE(public.master_users.auth_user_id, EXCLUDED.auth_user_id),
+                        deleted_at = NULL, updated_at = NOW()
+                    RETURNING id::text;
+                    """,
+                    (emp_code, clean_email, raw_password, clean_name, clean_phone, clean_dept, clean_desig, role_id, is_owner, clean_status, user_id),
+                )
+            else:
+                fallback_pw = secrets.token_urlsafe(18) + "A1!"
+                ins = await exec_one(
+                    """
+                    INSERT INTO public.master_users (
+                        employee_code, email, password_hash, full_name, phone, department, designation,
+                        role_id, is_company_owner, status, auth_user_id
+                    ) VALUES (
+                        %s, %s,
+                        COALESCE((SELECT NULLIF(encrypted_password, '') FROM auth.users WHERE LOWER(email) = %s AND deleted_at IS NULL LIMIT 1), crypt(%s, gen_salt('bf'))),
+                        %s, %s, %s, %s, %s::uuid, %s, %s, %s::uuid
+                    )
+                    ON CONFLICT (email) DO UPDATE SET
+                        full_name = EXCLUDED.full_name, status = EXCLUDED.status,
+                        auth_user_id = COALESCE(public.master_users.auth_user_id, EXCLUDED.auth_user_id),
+                        deleted_at = NULL, updated_at = NOW()
+                    RETURNING id::text;
+                    """,
+                    (emp_code, clean_email, clean_email, fallback_pw, clean_name, clean_phone, clean_dept, clean_desig, role_id, is_owner, clean_status, user_id),
+                )
+            mu_id = ins["id"] if ins else None
+
+    # Sync central_identities
+    if raw_password:
+        ci = await exec_one(
+            """
+            INSERT INTO public.central_identities (
+                auth_user_id, email, phone, full_name, password_hash, source_stack, status
+            ) VALUES (%s::uuid, %s, %s, %s, crypt(%s, gen_salt('bf')), 'master', %s)
+            ON CONFLICT ((LOWER(email))) WHERE deleted_at IS NULL DO UPDATE SET
+                auth_user_id = COALESCE(public.central_identities.auth_user_id, EXCLUDED.auth_user_id),
+                phone = COALESCE(NULLIF(EXCLUDED.phone, ''), public.central_identities.phone),
+                full_name = EXCLUDED.full_name,
+                password_hash = EXCLUDED.password_hash,
+                status = EXCLUDED.status,
+                updated_at = NOW()
+            RETURNING id::text;
+            """,
+            (user_id, clean_email, clean_phone, clean_name, raw_password, clean_status),
+        )
+    else:
+        ci = await exec_one(
+            """
+            INSERT INTO public.central_identities (
+                auth_user_id, email, phone, full_name, password_hash, source_stack, status
+            ) VALUES (
+                %s::uuid, %s, %s, %s,
+                (SELECT NULLIF(encrypted_password, '') FROM auth.users WHERE LOWER(email) = %s AND deleted_at IS NULL LIMIT 1),
+                'master', %s
+            )
+            ON CONFLICT ((LOWER(email))) WHERE deleted_at IS NULL DO UPDATE SET
+                auth_user_id = COALESCE(public.central_identities.auth_user_id, EXCLUDED.auth_user_id),
+                phone = COALESCE(NULLIF(EXCLUDED.phone, ''), public.central_identities.phone),
+                full_name = EXCLUDED.full_name,
+                password_hash = COALESCE(NULLIF(public.central_identities.password_hash, ''), EXCLUDED.password_hash),
+                status = EXCLUDED.status,
+                updated_at = NOW()
+            RETURNING id::text;
+            """,
+            (user_id, clean_email, clean_phone, clean_name, clean_email, clean_status),
+        )
+
+    ident_id = ci["id"] if ci else None
+    if ident_id:
+        if is_hq_user:
+            await exec_sql(
+                """
+                INSERT INTO public.central_identity_memberships (
+                    identity_id, org_id, external_user_id, role_code, portal_scope,
+                    app_code, department, designation, is_primary, status
+                ) VALUES (%s::uuid, %s::uuid, %s::uuid, %s, 'master', 'master', %s, %s, TRUE, %s)
+                ON CONFLICT (identity_id, org_id, portal_scope) DO UPDATE SET
+                    external_user_id = COALESCE(EXCLUDED.external_user_id, public.central_identity_memberships.external_user_id),
+                    role_code = EXCLUDED.role_code,
+                    department = EXCLUDED.department,
+                    designation = EXCLUDED.designation,
+                    status = EXCLUDED.status,
+                    updated_at = NOW();
+                """,
+                (ident_id, _HQ_ORG_ID, mu_id or user_id, m_role_code, clean_dept, clean_desig, clean_status),
+                fetch=False,
+            )
+        else:
+            for org_id in (institute_ids or []):
+                try:
+                    await exec_sql(
+                        """
+                        INSERT INTO public.central_identity_memberships (
+                            identity_id, org_id, external_user_id, role_code, portal_scope,
+                            app_code, department, designation, is_primary, status
+                        ) SELECT %s::uuid, o.id, %s::uuid, %s, 'partner', 'edushamiit_partners', %s, %s, TRUE, %s
+                        FROM public.central_organizations o
+                        WHERE o.id = %s::uuid AND o.deleted_at IS NULL
+                        ON CONFLICT (identity_id, org_id, portal_scope) DO UPDATE SET
+                            status = EXCLUDED.status,
+                            updated_at = NOW();
+                        """,
+                        (ident_id, user_id, m_role_code, clean_dept, clean_desig, clean_status, str(org_id)),
+                        fetch=False,
+                    )
+                except Exception:
+                    continue
+
+        if clean_status != "active":
+            await exec_sql(
+                "UPDATE public.central_sessions SET is_active = FALSE, revoked_at = NOW() WHERE identity_id = %s::uuid;",
+                (ident_id,),
+                fetch=False,
+            )
+            if mu_id:
+                await exec_sql(
+                    "UPDATE public.master_sessions SET is_active = FALSE WHERE user_id = %s::uuid;",
+                    (mu_id,),
+                    fetch=False,
+                )
+
+
 @router.get("/users")
 async def list_platform_users(
     search: Optional[str] = Query(None),
@@ -141,6 +364,23 @@ async def create_platform_user(
     if not isinstance(res, dict) or not res.get("success"):
         raise HTTPException(status_code=400, detail=(res or {}).get("error", "Failed to save platform user"))
 
+    try:
+        await _sync_platform_user_to_master_and_central(
+            user_id=user_id,
+            email=email,
+            full_name=body.full_name,
+            phone=body.phone,
+            department=body.department,
+            designation=body.designation,
+            status=body.status,
+            role_codes=body.role_codes,
+            all_institutes_scope=body.all_institutes_scope,
+            institute_ids=body.institute_ids,
+            raw_password=body.password if (body.password and len(body.password) >= 8) else None,
+        )
+    except Exception:
+        pass
+
     await record_platform_audit(
         actor,
         "PLATFORM_USER_CREATED",
@@ -191,6 +431,22 @@ async def update_platform_user(
     if not isinstance(res, dict) or not res.get("success"):
         raise HTTPException(status_code=400, detail=(res or {}).get("error", "Failed to update platform user"))
 
+    try:
+        await _sync_platform_user_to_master_and_central(
+            user_id=user_id,
+            email=rows[0]["email"],
+            full_name=body.full_name,
+            phone=body.phone,
+            department=body.department,
+            designation=body.designation,
+            status=body.status,
+            role_codes=body.role_codes,
+            all_institutes_scope=body.all_institutes_scope,
+            institute_ids=body.institute_ids,
+        )
+    except Exception:
+        pass
+
     await record_platform_audit(
         actor,
         "PLATFORM_USER_UPDATED",
@@ -236,6 +492,26 @@ async def delete_platform_user(
         (actor["id"], user_id),
         fetch=False,
     )
+    try:
+        t_email = str(target.get("email") or "").strip().lower()
+        if t_email:
+            await exec_sql(
+                """
+                UPDATE public.master_sessions SET is_active = FALSE
+                WHERE user_id IN (SELECT id FROM public.master_users WHERE LOWER(email) = %s);
+                UPDATE public.master_users SET deleted_at = NOW(), status = 'inactive', updated_at = NOW()
+                WHERE LOWER(email) = %s AND is_company_owner = FALSE;
+                UPDATE public.central_sessions SET is_active = FALSE, revoked_at = NOW()
+                WHERE identity_id IN (SELECT id FROM public.central_identities WHERE LOWER(email) = %s);
+                UPDATE public.central_identity_memberships SET status = 'inactive', updated_at = NOW()
+                WHERE portal_scope = 'master'
+                  AND identity_id IN (SELECT id FROM public.central_identities WHERE LOWER(email) = %s);
+                """,
+                (t_email, t_email, t_email, t_email),
+                fetch=False,
+            )
+    except Exception:
+        pass
     await record_platform_audit(
         actor,
         "PLATFORM_USER_DELETED",

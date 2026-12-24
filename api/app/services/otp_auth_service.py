@@ -375,14 +375,17 @@ async def apply_otp_password_reset(
     email = str(user["email"]).strip().lower()
     full_name = user.get("full_name") or ""
 
-    # Sync local master_users crypt hash if user belongs to master_users (or mirrors email)
+    # Sync local master_users & central_identities crypt hash if user belongs to them
     await exec_sql(
         """
         UPDATE public.master_users
         SET password_hash = crypt(%s, gen_salt('bf')), updated_at = NOW()
         WHERE LOWER(email) = %s AND deleted_at IS NULL;
+        UPDATE public.central_identities
+        SET password_hash = crypt(%s, gen_salt('bf')), updated_at = NOW()
+        WHERE LOWER(email) = %s AND deleted_at IS NULL;
         """,
-        (new_password, email),
+        (new_password, email, new_password, email),
         fetch=False,
     )
 

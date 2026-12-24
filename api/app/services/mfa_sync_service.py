@@ -37,7 +37,7 @@ async def _claim_totp_step(email: str, step_counter: int, ttl_seconds: int = 120
     key = f"mfa_totp_used:{email}:{step_counter}"
     # Prefer Redis across multi-worker deployments
     try:
-        from app.services.redis_client import get_redis
+        from app.cache.redis_client import get_redis
 
         rc = get_redis()
         if rc is not None:
