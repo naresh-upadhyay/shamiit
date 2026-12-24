@@ -42,27 +42,49 @@ def decode_token(token: str) -> Dict[str, Any]:
     return decode_central_token(token)
 
 
-def verify_totp(secret: str, code: str, window: int = 1, step: int = 30) -> bool:
+def _effective_totp_window(window: Optional[int]) -> int:
+    if window is not None:
+        return max(0, int(window))
+    import os
+    raw = os.getenv("MFA_TOTP_WINDOW", "0").strip()
+    try:
+        return max(0, int(raw))
+    except Exception:
+        return 0
+
+
+def match_totp_step(secret: str, code: str, window: Optional[int] = None, step: int = 30) -> Optional[int]:
+    """Return the matched RFC 6238 TOTP counter step, or None if invalid/expired.
+
+    Defaults to strict window=0 (current 30-second slot only) so expired codes
+    from the previous slot are immediately rejected.
+    """
     if not secret or not code:
-        return False
-    clean = code.strip().replace(" ", "")
+        return None
+    clean = str(code).strip().replace(" ", "")
     if not clean.isdigit() or len(clean) != 6:
-        return False
+        return None
     try:
         padded = secret.strip().upper()
         padded += "=" * ((8 - len(padded) % 8) % 8)
         key = base64.b32decode(padded)
     except Exception:
-        return False
+        return None
+    win = _effective_totp_window(window)
     counter = int(time.time() // step)
-    for offset in range(-window, window + 1):
-        msg = struct.pack(">Q", counter + offset)
+    for offset in range(-win, win + 1):
+        slot = counter + offset
+        msg = struct.pack(">Q", slot)
         digest = hmac.new(key, msg, hashlib.sha1).digest()
         pos = digest[-1] & 0x0F
         truncated = struct.unpack(">I", digest[pos : pos + 4])[0] & 0x7FFFFFFF
-        if f"{truncated % 1000000:06d}" == clean:
-            return True
-    return False
+        if hmac.compare_digest(f"{truncated % 1000000:06d}", clean):
+            return slot
+    return None
+
+
+def verify_totp(secret: str, code: str, window: Optional[int] = None, step: int = 30) -> bool:
+    return match_totp_step(secret, code, window=window, step=step) is not None
 
 
 def generate_totp_secret() -> str:

@@ -15,16 +15,46 @@ from __future__ import annotations
 import json
 import logging
 import os
+import threading
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 from fastapi import HTTPException
 
 from app.config import settings
-from app.core.security import verify_totp
+from app.core.security import match_totp_step, verify_totp
 from app.services.db_pool import exec_one, exec_sql
 
 logger = logging.getLogger(__name__)
+
+_USED_TOTP_LOCK = threading.Lock()
+_USED_TOTP_STEPS: Dict[str, float] = {}
+
+
+async def _claim_totp_step(email: str, step_counter: int, ttl_seconds: int = 120) -> bool:
+    """Atomically claim (email, totp_step) to block replay of the same authenticator code."""
+    key = f"mfa_totp_used:{email}:{step_counter}"
+    # Prefer Redis across multi-worker deployments
+    try:
+        from app.services.redis_client import get_redis
+
+        rc = get_redis()
+        if rc is not None:
+            claimed = await rc.set(key, "1", nx=True, ex=ttl_seconds)
+            return bool(claimed)
+    except Exception:
+        pass
+
+    now = time.time()
+    with _USED_TOTP_LOCK:
+        expired_keys = [k for k, exp in _USED_TOTP_STEPS.items() if exp <= now]
+        for ek in expired_keys:
+            _USED_TOTP_STEPS.pop(ek, None)
+        if key in _USED_TOTP_STEPS:
+            return False
+        _USED_TOTP_STEPS[key] = now + ttl_seconds
+        return True
 
 
 def _norm_backups(raw: Any) -> List[str]:
@@ -133,7 +163,13 @@ async def verify_effective_mfa_code(email: str, submitted_code: str) -> Optional
         return None
 
     for secret in state.get("secrets") or ([state["secret"]] if state.get("secret") else []):
-        if secret and verify_totp(secret, code):
+        if not secret:
+            continue
+        matched_step = match_totp_step(secret, code)
+        if matched_step is not None:
+            if not await _claim_totp_step(clean_email, matched_step):
+                logger.warning("[MFA] Blocked replayed TOTP code for %s (step=%s)", clean_email, matched_step)
+                return None
             return "totp"
 
     norm_code = code.upper()

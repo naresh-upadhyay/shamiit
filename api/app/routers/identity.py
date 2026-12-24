@@ -98,7 +98,9 @@ class CentralLoginRequest(BaseModel):
 
 class CentralMfaVerifyRequest(BaseModel):
     mfa_token: str
-    code: str
+    code: Optional[str] = None
+    totp_code: Optional[str] = None
+    host: Optional[str] = None
 
 
 class CentralSendOtpRequest(BaseModel):
@@ -128,6 +130,7 @@ class CentralResetPasswordRequest(BaseModel):
 class CentralSwitchOrgRequest(BaseModel):
     org_id: str
     app_code: Optional[str] = None
+    host: Optional[str] = None
 
 
 class CentralOrgUpsertRequest(BaseModel):
@@ -543,19 +546,7 @@ async def central_login(body: CentralLoginRequest, request: Request):
                 "data": {"mfa_required": True, "mfa_token": mfa_token, "email": email},
             }
         if not await verify_effective_mfa_code(email, body.totp_code):
-            backups = list(ident.get("mfa_backup_codes") or [])
-            code = body.totp_code.strip()
-            if ident.get("mfa_secret") and verify_totp(ident["mfa_secret"], code):
-                pass
-            elif code in backups:
-                backups.remove(code)
-                await exec_sql(
-                    "UPDATE public.central_identities SET mfa_backup_codes = %s::jsonb WHERE id = %s::uuid;",
-                    (json.dumps(backups), ident["id"]),
-                    fetch=False,
-                )
-            else:
-                raise HTTPException(status_code=401, detail="Invalid MFA verification code")
+            raise HTTPException(status_code=401, detail="Invalid or expired MFA verification code")
 
     return await _issue_central_session(
         ident=ident,
@@ -586,32 +577,20 @@ async def central_mfa_verify(body: CentralMfaVerifyRequest, request: Request):
     if not ident:
         raise HTTPException(status_code=401, detail="Identity not found")
 
-    code = body.code.strip()
+    code = (body.code or body.totp_code or "").strip()
+    if not code:
+        raise HTTPException(status_code=400, detail="MFA verification code is required")
     from app.services.mfa_sync_service import verify_effective_mfa_code
     verified = bool(await verify_effective_mfa_code(ident["email"], code))
     if not verified:
-        if not ident.get("mfa_secret"):
-            raise HTTPException(status_code=401, detail="MFA not configured")
-        backups = list(ident.get("mfa_backup_codes") or [])
-        if verify_totp(ident["mfa_secret"], code):
-            verified = True
-        elif code in backups:
-            backups.remove(code)
-            await exec_sql(
-                "UPDATE public.central_identities SET mfa_backup_codes = %s::jsonb WHERE id = %s::uuid;",
-                (json.dumps(backups), ident["id"]),
-                fetch=False,
-            )
-            verified = True
-    if not verified:
-        raise HTTPException(status_code=401, detail="Invalid authenticator or backup code")
+        raise HTTPException(status_code=401, detail="Invalid or expired authenticator or backup code")
 
     memberships = await list_identity_memberships(ident["id"])
     chosen, domain_org = await _pick_membership_and_validate_domain(
         ident=ident,
         memberships=memberships,
         request=request,
-        explicit_host=None,
+        explicit_host=body.host,
         requested_org_id=claims.get("org_id"),
         app_code=claims.get("app_code") or "master",
         requested_role=None,
@@ -904,10 +883,20 @@ async def central_switch_org(body: CentralSwitchOrgRequest, request: Request):
         raise HTTPException(status_code=404, detail="Identity not found")
 
     target_org_id = body.org_id.strip()
+    # Enforce domain lock: when switching on a custom tenant domain, forbid switching to any other org
+    resolved_host, _ = extract_request_hostname(request, explicit_host=body.host)
+    domain_org = None
+    if resolved_host and not is_local_or_ip_host(resolved_host) and not is_reserved_platform_host(resolved_host):
+        domain_org = await resolve_domain_org(resolved_host)
+        if not domain_org:
+            raise HTTPException(status_code=403, detail=f"Domain '{resolved_host}' is not linked to any active organization.")
+        if str(domain_org["org_id"]).lower() != target_org_id.lower():
+            raise HTTPException(status_code=403, detail=f"Access denied: Cannot switch to a different organization while on '{resolved_host}'.")
+
     memberships = await list_identity_memberships(ident["id"])
     chosen = next((m for m in memberships if m["org_id"].lower() == target_org_id.lower()), None)
     if not chosen:
-        if claims.get("is_company_owner"):
+        if claims.get("is_company_owner") and domain_org is None:
             org = await exec_one(
                 "SELECT id::text AS org_id, name AS org_name, code AS org_code, org_type, status AS org_status, primary_domain AS org_domain, logo_url AS org_logo_url, parent_org_id::text, app_code FROM public.central_organizations WHERE id = %s::uuid AND deleted_at IS NULL LIMIT 1;",
                 (target_org_id,),
