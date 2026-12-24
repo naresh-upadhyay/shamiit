@@ -304,10 +304,122 @@ class ApiService {
             .timeout(const Duration(seconds: 15));
         final data = json.decode(res.body);
         if (res.statusCode == 200 && data['success'] == true) {
+          if (data['mfa_required'] == true || data['data']?['mfa_required'] == true) {
+            return {
+              'success': false,
+              'mfa_required': true,
+              'mfa_token': data['mfa_token'] ?? data['data']?['mfa_token'],
+              'detail': 'Multi-factor authenticator code required.',
+            };
+          }
           await _processLoginSuccess(data);
           return {'success': true, 'data': data['data']};
         }
         return {'success': false, 'detail': data['detail'] ?? 'Invalid email or password'};
+      } catch (e) {
+        lastError = e;
+      }
+    }
+    return {'success': false, 'detail': 'Connection error: ${lastError ?? 'Server unreachable'}'};
+  }
+
+  /// Resolves active Google OAuth configuration from central server Vault.
+  Future<Map<String, dynamic>> getOAuthProviders() async {
+    for (final url in _getAuthCandidateUrls('/login')) {
+      final origin = url.replaceFirst('/api/identity/login', '');
+      try {
+        final res = await http
+            .get(Uri.parse('$origin/api/auth/oauth/providers'),
+                headers: {'Accept': 'application/json'})
+            .timeout(const Duration(seconds: 6));
+        if (res.statusCode == 200) {
+          final data = json.decode(res.body);
+          if (data is Map && data['success'] == true) {
+            return {
+              'success': true,
+              'origin': origin,
+              'data': Map<String, dynamic>.from(data['data'] as Map? ?? {}),
+            };
+          }
+        }
+      } catch (_) {}
+    }
+    return {'success': false};
+  }
+
+  /// Exchanges a Google OAuth ticket / token against SHAMIIT Central Identity.
+  Future<Map<String, dynamic>> loginWithGoogleToken(
+    String token, {
+    bool isTicket = true,
+    String? orgId,
+  }) async {
+    dynamic lastError;
+    for (final url in _getAuthCandidateUrls('/oauth/google/exchange')) {
+      try {
+        final res = await http
+            .post(
+              Uri.parse(url),
+              headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json',
+              },
+              body: json.encode({
+                if (isTicket) 'oauth_ticket': token.trim() else 'access_token': token.trim(),
+                'app_code': 'shamiit_sms_gateway',
+                if (orgId != null && orgId.isNotEmpty) 'org_id': orgId,
+              }),
+            )
+            .timeout(const Duration(seconds: 12));
+        final data = json.decode(res.body);
+        if (res.statusCode == 200 && data['success'] == true) {
+          if (data['mfa_required'] == true || data['data']?['mfa_required'] == true) {
+            return {
+              'success': false,
+              'mfa_required': true,
+              'mfa_token': data['mfa_token'] ?? data['data']?['mfa_token'],
+              'detail': 'Multi-factor authenticator code required.',
+            };
+          }
+          await _processLoginSuccess(data);
+          return {'success': true, 'data': data['data']};
+        }
+        return {'success': false, 'detail': data['detail'] ?? 'Google sign-in failed.'};
+      } catch (e) {
+        lastError = e;
+      }
+    }
+    return {'success': false, 'detail': 'Connection error: ${lastError ?? 'Server unreachable'}'};
+  }
+
+  /// Completes TOTP / backup code 2FA verification for Central Identity login.
+  Future<Map<String, dynamic>> verifyMfa({
+    required String mfaToken,
+    required String code,
+  }) async {
+    dynamic lastError;
+    for (final url in _getAuthCandidateUrls('/mfa/verify')) {
+      try {
+        final res = await http
+            .post(
+              Uri.parse(url),
+              headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json',
+              },
+              body: json.encode({
+                'mfa_token': mfaToken.trim(),
+                'code': code.trim(),
+                'totp_code': code.trim(),
+                'app_code': 'shamiit_sms_gateway',
+              }),
+            )
+            .timeout(const Duration(seconds: 12));
+        final data = json.decode(res.body);
+        if (res.statusCode == 200 && data['success'] == true) {
+          await _processLoginSuccess(data);
+          return {'success': true, 'data': data['data']};
+        }
+        return {'success': false, 'detail': data['detail'] ?? 'Invalid or expired 2FA code.'};
       } catch (e) {
         lastError = e;
       }

@@ -1,7 +1,12 @@
+import 'dart:async';
+
+import 'package:app_links/app_links.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../core/theme.dart';
 import '../services/api_service.dart';
 import 'forgot_password_screen.dart';
@@ -28,8 +33,10 @@ class _LoginScreenState extends State<LoginScreen> {
   // 0: Password Login, 1: OTP Login
   int _activeTab = 0;
   bool _isSendingOtp = false;
+  bool _isCheckingGoogle = false;
   String? _warningMessage;
   String? _otpErrorText;
+  StreamSubscription<Uri>? _deepLinkSub;
 
   @override
   void initState() {
@@ -37,12 +44,176 @@ class _LoginScreenState extends State<LoginScreen> {
     _emailController.addListener(_clearWarning);
     _passwordController.addListener(_clearWarning);
     _loadRememberedCredentials();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (kIsWeb) {
+        _handleOAuthCallbackUri(Uri.base);
+      } else {
+        _listenNativeOAuthDeepLinks();
+      }
+    });
     SystemChrome.setSystemUIOverlayStyle(
       const SystemUiOverlayStyle(
         statusBarColor: Colors.transparent,
         statusBarIconBrightness: Brightness.dark,
       ),
     );
+  }
+
+  void _listenNativeOAuthDeepLinks() {
+    try {
+      final appLinks = AppLinks();
+      appLinks.getInitialLink().then((uri) {
+        if (uri != null && mounted) _handleOAuthCallbackUri(uri);
+      }).catchError((_) {});
+      _deepLinkSub = appLinks.uriLinkStream.listen(
+        (uri) {
+          if (mounted) _handleOAuthCallbackUri(uri);
+        },
+        onError: (_) {},
+      );
+    } catch (_) {}
+  }
+
+  Future<bool> _promptMfaVerification(String mfaToken) async {
+    final ctrl = TextEditingController();
+    final code = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Two-Factor Verification'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Enter the 6-digit code from your authenticator app or an 8-character recovery code.',
+              style: TextStyle(fontSize: 13),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: ctrl,
+              autofocus: true,
+              keyboardType: TextInputType.text,
+              decoration: const InputDecoration(
+                labelText: 'Authenticator / Backup Code',
+                border: OutlineInputBorder(),
+              ),
+              onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            child: const Text('Verify'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (code == null || code.length < 6) return false;
+    final res = await ApiService().verifyMfa(mfaToken: mfaToken, code: code);
+    if (!mounted) return false;
+    if (res['success'] == true) return true;
+    final err = res['detail']?.toString() ?? 'Invalid or expired 2FA code.';
+    setState(() => _warningMessage = err);
+    _showSnackBar(err, AppColors.errorRed);
+    return false;
+  }
+
+  Future<void> _handleOAuthCallbackUri(Uri uri) async {
+    final oauthError = uri.queryParameters['oauth_error'];
+    if (oauthError != null && oauthError.trim().isNotEmpty) {
+      if (mounted) {
+        setState(() => _warningMessage = oauthError.trim());
+        _showSnackBar(oauthError.trim(), AppColors.errorRed);
+      }
+      return;
+    }
+    String? oauthTicket = uri.queryParameters['oauth_ticket'];
+    String? accessToken = uri.queryParameters['access_token'];
+    if (uri.fragment.isNotEmpty &&
+        (uri.fragment.contains('oauth_ticket=') ||
+            uri.fragment.contains('access_token='))) {
+      final fp = Uri.splitQueryString(
+        uri.fragment.startsWith('?') ? uri.fragment.substring(1) : uri.fragment,
+      );
+      oauthTicket ??= fp['oauth_ticket'];
+      accessToken ??= fp['access_token'];
+    }
+    final isTicket = oauthTicket != null && oauthTicket.trim().isNotEmpty;
+    final token = isTicket ? oauthTicket : accessToken;
+    if (token == null || token.trim().isEmpty) return;
+
+    setState(() {
+      _isCheckingGoogle = true;
+      _warningMessage = null;
+    });
+    final res = await ApiService()
+        .loginWithGoogleToken(token, isTicket: isTicket);
+    if (!mounted) return;
+    setState(() => _isCheckingGoogle = false);
+
+    if (res['success'] == true) {
+      await _maybePickOrganizationAndProceed();
+    } else if (res['mfa_required'] == true &&
+        (res['mfa_token']?.toString().isNotEmpty ?? false)) {
+      final ok = await _promptMfaVerification(res['mfa_token'].toString());
+      if (ok && mounted) {
+        await _maybePickOrganizationAndProceed();
+      }
+    } else {
+      final err = res['detail']?.toString() ?? 'Google sign-in failed.';
+      setState(() => _warningMessage = err);
+      _showSnackBar(err, AppColors.errorRed);
+    }
+  }
+
+  Future<void> _handleGoogleSignIn() async {
+    if (_isCheckingGoogle) return;
+    setState(() {
+      _isCheckingGoogle = true;
+      _warningMessage = null;
+    });
+    try {
+      final info = await ApiService().getOAuthProviders();
+      final google =
+          (info['data'] as Map<String, dynamic>? ?? {})['google'] as Map? ?? {};
+      final origin = info['origin']?.toString() ?? '';
+      final enabled = google['enabled'] == true;
+      final authPath = google['authorize_url']?.toString() ?? '';
+      if (!mounted) return;
+      if (enabled && origin.isNotEmpty && authPath.isNotEmpty) {
+        final sep = authPath.contains('?') ? '&' : '?';
+        final redirectTo = kIsWeb
+            ? '${Uri.base.origin}/'
+            : 'shamiit-payment-bridge://oauth-callback';
+        final url =
+            '$origin$authPath${sep}redirect_to=${Uri.encodeComponent(redirectTo)}&app=shamiit_payment_bridge';
+        await launchUrl(
+          Uri.parse(url),
+          mode: kIsWeb
+              ? LaunchMode.platformDefault
+              : LaunchMode.externalApplication,
+          webOnlyWindowName: kIsWeb ? '_self' : null,
+        );
+      } else {
+        const msg =
+            'Google Sign-In is not configured on the server Vault yet. Add GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET in Vault Secrets.';
+        setState(() => _warningMessage = msg);
+        _showSnackBar(msg, AppColors.warningOrange);
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _warningMessage = 'Unable to start Google Sign-In: $e');
+      }
+    } finally {
+      if (mounted) setState(() => _isCheckingGoogle = false);
+    }
   }
 
   Future<void> _loadRememberedCredentials() async {
@@ -82,6 +253,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   void dispose() {
+    _deepLinkSub?.cancel();
     _emailController.removeListener(_clearWarning);
     _passwordController.removeListener(_clearWarning);
     _emailController.dispose();
@@ -224,6 +396,13 @@ class _LoginScreenState extends State<LoginScreen> {
 
         TextInput.finishAutofillContext();
         await _maybePickOrganizationAndProceed();
+      } else if (res['mfa_required'] == true &&
+          (res['mfa_token']?.toString().isNotEmpty ?? false)) {
+        final ok = await _promptMfaVerification(res['mfa_token'].toString());
+        if (ok && mounted) {
+          TextInput.finishAutofillContext();
+          await _maybePickOrganizationAndProceed();
+        }
       } else {
         final err = res['detail']?.toString() ??
             'Login failed. Please check credentials.';
@@ -677,6 +856,54 @@ class _LoginScreenState extends State<LoginScreen> {
                               onPressed: _handleSendOtp,
                             ),
                           ],
+                          const SizedBox(height: 14),
+                          const Row(
+                            children: [
+                              Expanded(child: Divider(color: Color(0xFFE2E8F0))),
+                              Padding(
+                                padding: EdgeInsets.symmetric(horizontal: 10),
+                                child: Text('OR',
+                                    style: TextStyle(
+                                        fontSize: 11,
+                                        color: Color(0xFF94A3B8),
+                                        fontWeight: FontWeight.w600)),
+                              ),
+                              Expanded(child: Divider(color: Color(0xFFE2E8F0))),
+                            ],
+                          ),
+                          const SizedBox(height: 14),
+                          SizedBox(
+                            width: double.infinity,
+                            height: 46,
+                            child: OutlinedButton.icon(
+                              onPressed:
+                                  _isCheckingGoogle ? null : _handleGoogleSignIn,
+                              icon: _isCheckingGoogle
+                                  ? const SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(strokeWidth: 2),
+                                    )
+                                  : const Icon(Icons.g_mobiledata_rounded,
+                                      size: 24, color: Color(0xFF4F46E5)),
+                              label: Text(
+                                _isCheckingGoogle
+                                    ? 'Connecting to Google...'
+                                    : 'Continue with Google',
+                                style: GoogleFonts.dmSans(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: const Color(0xFF1E293B),
+                                ),
+                              ),
+                              style: OutlinedButton.styleFrom(
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                side: const BorderSide(color: Color(0xFFCBD5E1)),
+                              ),
+                            ),
+                          ),
                           const SizedBox(height: 22),
                           Center(
                             child: Column(

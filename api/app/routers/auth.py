@@ -630,6 +630,8 @@ _ALLOWED_NATIVE_OAUTH_REDIRECTS = {
     "shamiit-master://oauth-callback",
     "shamiit-partners://oauth-callback",
     "shamiit-admin://oauth-callback",
+    "shamiit-payment-bridge://oauth-callback",
+    "shamiit-sms-gateway://oauth-callback",
 }
 
 

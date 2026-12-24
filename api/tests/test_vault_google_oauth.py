@@ -106,6 +106,8 @@ def test_vault_oauth_providers_start_callback_and_open_redirect_guard(monkeypatc
             "shamiit-master://oauth-callback",
             "shamiit-partners://oauth-callback",
             "shamiit-admin://oauth-callback",
+            "shamiit-payment-bridge://oauth-callback",
+            "shamiit-sms-gateway://oauth-callback",
         ):
             ns = client.get(
                 f"/api/auth/oauth/google/start?redirect_to={native_uri}",
