@@ -122,6 +122,35 @@
           document.documentElement.setAttribute('data-shamiit-oauth-href', window.location.href);
         }
       } catch (_) {}
+      // Unregister legacy service workers so stale caches never pin an old main.dart.js
+      try {
+        if ('serviceWorker' in navigator && navigator.serviceWorker.getRegistrations) {
+          navigator.serviceWorker.getRegistrations().then(function(regs) {
+            regs.forEach(function(r) { r.unregister(); });
+          }).catch(function() {});
+        }
+      } catch (_) {}
+
+      function _reloadForStaleChunk() {
+        try {
+          var key = 'shamiit_chunk_reload_ts';
+          var now = Date.now();
+          var last = parseInt(sessionStorage.getItem(key) || '0', 10) || 0;
+          if (now - last < 15000) return false;
+          sessionStorage.setItem(key, String(now));
+          if ('caches' in window && window.caches.keys) {
+            window.caches.keys().then(function(ks) {
+              return Promise.all(ks.map(function(k) { return window.caches.delete(k); }));
+            }).finally(function() { window.location.reload(); });
+          } else {
+            window.location.reload();
+          }
+          return true;
+        } catch (_) {
+          return false;
+        }
+      }
+
       var sessionStamp = String(Date.now());
       window.dartDeferredLibraryLoader = function(uri, successCallback, errorCallback, loadId, priority) {
         var sep = uri.indexOf('?') === -1 ? '?' : '&';
@@ -129,9 +158,19 @@
         s.type = 'application/javascript';
         s.src = uri + sep + 'cb=' + sessionStamp;
         s.addEventListener('load', function() { successCallback(); });
-        s.addEventListener('error', function(e) { errorCallback(e); });
+        s.addEventListener('error', function(e) {
+          if (_reloadForStaleChunk()) return;
+          errorCallback(e);
+        });
         document.head.appendChild(s);
       };
+
+      window.addEventListener('error', function(ev) {
+        var t = ev && ev.target;
+        if (t && t.tagName === 'SCRIPT' && t.src && t.src.indexOf('.part.js') !== -1) {
+          _reloadForStaleChunk();
+        }
+      }, true);
     })();
   </script>
   <script src="flutter_bootstrap.js" async></script>

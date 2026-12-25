@@ -1,0 +1,63 @@
+// ignore_for_file: avoid_web_libraries_in_flutter, deprecated_member_use
+import 'dart:html' as html;
+
+const String _kChunkReloadTsKey = 'shamiit_chunk_reload_ts';
+const int _kCooldownMs = 15000;
+
+/// Attempts a single guarded hard reload when a deferred Dart JS chunk fails
+/// to load (typically because a newer release was deployed while this tab was
+/// open and old `main.dart.js_*.part.js` chunks were replaced on the server).
+///
+/// Returns `true` if a reload was initiated, or `false` if a reload already
+/// occurred within the cooldown window (e.g. genuine offline state).
+bool tryAutoReloadForStaleChunk() {
+  try {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final raw = html.window.sessionStorage[_kChunkReloadTsKey];
+    final last = raw != null ? int.tryParse(raw) ?? 0 : 0;
+    if (now - last < _kCooldownMs) {
+      return false;
+    }
+    html.window.sessionStorage[_kChunkReloadTsKey] = now.toString();
+    _purgeLegacySwAndReload();
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+/// Unconditionally clears the loop guard and reloads the latest deployed build.
+void forceHardReloadForLatestBuild() {
+  try {
+    html.window.sessionStorage.remove(_kChunkReloadTsKey);
+  } catch (_) {}
+  _purgeLegacySwAndReload();
+}
+
+void _purgeLegacySwAndReload() {
+  try {
+    final sw = html.window.navigator.serviceWorker;
+    if (sw != null) {
+      sw.getRegistrations().then((regs) {
+        for (final r in regs) {
+          r.unregister();
+        }
+      }).catchError((_) {});
+    }
+  } catch (_) {}
+  try {
+    final caches = html.window.caches;
+    if (caches != null) {
+      caches.keys().then((keys) {
+        for (final k in keys) {
+          caches.delete(k);
+        }
+      }).catchError((_) {});
+    }
+  } catch (_) {}
+  try {
+    html.window.location.reload();
+  } catch (_) {
+    html.window.location.assign(html.window.location.href);
+  }
+}

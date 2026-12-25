@@ -76,6 +76,18 @@ for attempt in 1 2 3 4; do
     test -s web_next/index.html
     test -s web_next/main.dart.js
     test -s web_next/flutter_bootstrap.js
+    # Pre-swap integrity check: confirm every deferred chunk referenced by main.dart.js exists on disk
+    MISSING=0
+    TOTAL_PARTS=0
+    for p in $(grep -oE "main\.dart\.js_[0-9]+\.part\.js" web_next/main.dart.js | sort -u); do
+      TOTAL_PARTS=$((TOTAL_PARTS + 1))
+      if [ ! -s "web_next/$p" ]; then
+        echo "MISSING_CHUNK: $p" >&2
+        MISSING=$((MISSING + 1))
+      fi
+    done
+    test "$MISSING" -eq 0
+    echo "VERIFIED_DEFERRED_CHUNKS=$TOTAL_PARTS"
     touch .ui_swap_active
     rm -rf web_previous
     if [ -d web ]; then mv web web_previous; fi

@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
+import 'chunk_reload_helper.dart';
 
 typedef DeferredLibraryLoader = Future<void> Function();
 
 /// Loads a Dart deferred library chunk on demand and caches completion by
-/// explicit [chunkId] (avoiding Dart web tear-off equality edge cases) and
-/// handles route updates safely via [didUpdateWidget].
+/// explicit [chunkId] (avoiding Dart web tear-off equality edge cases),
+/// handles route updates safely via [didUpdateWidget], and automatically
+/// reloads the page once when a newer release invalidates an open tab's
+/// deferred JS chunks (preventing permanent "Unable to load module chunk.").
 class DeferredScreen extends StatefulWidget {
   final String? chunkId;
   final DeferredLibraryLoader loader;
@@ -28,6 +31,7 @@ class _DeferredScreenState extends State<DeferredScreen> {
 
   Future<void>? _future;
   bool _readyInState = false;
+  bool _reloadingForUpdate = false;
 
   @override
   void initState() {
@@ -42,6 +46,7 @@ class _DeferredScreenState extends State<DeferredScreen> {
     final loaderChanged = widget.chunkId == null && widget.loader != oldWidget.loader;
     if (chunkChanged || loaderChanged) {
       _readyInState = false;
+      _reloadingForUpdate = false;
       _initOrReuseFuture();
     }
   }
@@ -61,12 +66,20 @@ class _DeferredScreenState extends State<DeferredScreen> {
           _inFlightChunks.remove(cid);
         }, onError: (Object err, StackTrace st) {
           _inFlightChunks.remove(cid);
+          if (!_reloadingForUpdate && tryAutoReloadForStaleChunk()) {
+            _reloadingForUpdate = true;
+          }
           Error.throwWithStackTrace(err, st);
         }),
       );
     } else {
       _future = widget.loader().then((_) {
         if (mounted) _readyInState = true;
+      }, onError: (Object err, StackTrace st) {
+        if (!_reloadingForUpdate && tryAutoReloadForStaleChunk()) {
+          _reloadingForUpdate = true;
+        }
+        Error.throwWithStackTrace(err, st);
       });
     }
   }
@@ -86,6 +99,9 @@ class _DeferredScreenState extends State<DeferredScreen> {
           return widget.builder(context);
         }
         if (snap.hasError) {
+          if (!_reloadingForUpdate && tryAutoReloadForStaleChunk()) {
+            _reloadingForUpdate = true;
+          }
           return Material(
             color: const Color(0xFF080D22),
             child: Center(
@@ -94,25 +110,67 @@ class _DeferredScreenState extends State<DeferredScreen> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(Icons.cloud_off_rounded,
-                        color: Color(0xFF19D5F2), size: 36),
-                    const SizedBox(height: 12),
-                    const Text(
-                      'Unable to load module chunk.',
-                      style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600),
+                    Icon(
+                      _reloadingForUpdate
+                          ? Icons.sync_rounded
+                          : Icons.cloud_sync_rounded,
+                      color: const Color(0xFF19D5F2),
+                      size: 36,
                     ),
                     const SizedBox(height: 12),
-                    FilledButton(
-                      onPressed: () {
-                        if (cid != null) _inFlightChunks.remove(cid);
-                        _readyInState = false;
-                        setState(_initOrReuseFuture);
-                      },
-                      child: const Text('Retry'),
+                    Text(
+                      _reloadingForUpdate
+                          ? 'Updating to the latest version...'
+                          : 'A newer version of this app is available.',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
+                    const SizedBox(height: 6),
+                    Text(
+                      _reloadingForUpdate
+                          ? 'Refreshing automatically, please wait a moment.'
+                          : 'Reload to fetch the latest module bundle.',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: Color(0xFF94A3B8),
+                        fontSize: 13,
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    if (_reloadingForUpdate)
+                      const SizedBox(
+                        width: 24,
+                        height: 24,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.5,
+                          color: Color(0xFF19D5F2),
+                        ),
+                      )
+                    else
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 8,
+                        alignment: WrapAlignment.center,
+                        children: [
+                          FilledButton.icon(
+                            onPressed: forceHardReloadForLatestBuild,
+                            icon: const Icon(Icons.refresh_rounded, size: 18),
+                            label: const Text('Reload Latest Version'),
+                          ),
+                          OutlinedButton(
+                            onPressed: () {
+                              if (cid != null) _inFlightChunks.remove(cid);
+                              _readyInState = false;
+                              setState(_initOrReuseFuture);
+                            },
+                            child: const Text('Retry'),
+                          ),
+                        ],
+                      ),
                   ],
                 ),
               ),
