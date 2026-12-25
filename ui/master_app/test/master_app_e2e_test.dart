@@ -1529,6 +1529,16 @@ void main() {
       '/contact-us': '/contact',
       '/blogs': '/blog',
       '/faqs': '/faq',
+      // Authenticated router redirects /my-account -> /login -> /platform/dashboard
+      '/my-account': '/platform/dashboard',
+      '/category/products': '/products',
+      '/category/software-development-it-rd': '/solutions',
+      '/category/business': '/blog',
+      '/category/research-desk': '/blog',
+      '/open-source-stack-for-indian-msmes-building-a-full-digital-backbone-under-%e2%82%b910000-per-month':
+          '/open-source-stack-for-indian-msmes-building-a-full-digital-backbone-under-rs-10000-per-month',
+      '/open-source-stack-for-indian-msmes-building-a-full-digital-backbone-under-rs-10000-per-month':
+          '/open-source-stack-for-indian-msmes-building-a-full-digital-backbone-under-rs-10000-per-month',
     };
     for (final entry in aliasExpected.entries) {
       router.go(entry.key);

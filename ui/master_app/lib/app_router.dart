@@ -164,12 +164,28 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
         '/contact-us': '/contact',
         '/blogs': '/blog',
         '/faqs': '/faq',
+        '/my-account': '/login',
+        '/category/products': '/products',
+        '/category/software-development-it-rd': '/solutions',
+        '/category/business': '/blog',
+        '/category/research-desk': '/blog',
+        '/category/uncategorized': '/blog',
       };
       final aliasedTarget = publicAliases[cleanPath];
       if (aliasedTarget != null) {
         final q = state.uri.hasQuery ? '?${state.uri.query}' : '';
         final f = state.uri.hasFragment ? '#${state.uri.fragment}' : '';
         return '$aliasedTarget$q$f';
+      }
+      if (cleanPath.startsWith('/category/')) {
+        return '/blog';
+      }
+      final decodedLower = Uri.decodeFull(cleanPath).toLowerCase();
+      const openSourceCanonical =
+          '/open-source-stack-for-indian-msmes-building-a-full-digital-backbone-under-rs-10000-per-month';
+      if (decodedLower.startsWith('/open-source-stack-for-indian-msmes') &&
+          cleanPath != openSourceCanonical) {
+        return openSourceCanonical;
       }
       if (cleanPath == '/login' || cleanPath == '/platform/login') {
         return isAuth ? '/platform/dashboard' : null;
@@ -403,8 +419,9 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           key: const ValueKey('def_d_pub_prod_15'),
           chunkId: 'd_pub_prod',
           loader: d_pub_prod.loadLibrary,
-          builder: (_) =>
-              d_pub_prod.ProductsScreen(productSlug: 'apni-coaching-product-key'),
+          builder: (_) => d_pub_prod.ProductsScreen(
+              productSlug:
+                  'apni-coaching-smart-coaching-institute-management-software'),
         )),
       ),
       GoRoute(
@@ -413,8 +430,9 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           key: const ValueKey('def_d_pub_prod_16'),
           chunkId: 'd_pub_prod',
           loader: d_pub_prod.loadLibrary,
-          builder: (_) =>
-              d_pub_prod.ProductsScreen(productSlug: 'apni-coaching-product-key'),
+          builder: (_) => d_pub_prod.ProductsScreen(
+              productSlug:
+                  'apni-coaching-smart-coaching-institute-management-software'),
         )),
       ),
       GoRoute(
@@ -610,6 +628,16 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           loader: d_pub_prod.loadLibrary,
           builder: (_) => d_pub_prod.BlogDetailScreen(
               slug: 'generative-ai-adoption-in-indian-smes-where-it-pays-back-and-where-it-does-not'),
+        )),
+      ),
+      GoRoute(
+        path: '/open-source-stack-for-indian-msmes-building-a-full-digital-backbone-under-rs-10000-per-month',
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
+          key: const ValueKey('def_d_pub_prod_36b'),
+          chunkId: 'd_pub_prod',
+          loader: d_pub_prod.loadLibrary,
+          builder: (_) => d_pub_prod.BlogDetailScreen(
+              slug: 'open-source-stack-for-indian-msmes-building-a-full-digital-backbone-under-rs-10000-per-month'),
         )),
       ),
       GoRoute(

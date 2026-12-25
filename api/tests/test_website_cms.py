@@ -223,6 +223,44 @@ def test_seo_crawler_render_handles_dict_address_and_legal_route(monkeypatch):
                 "seo_description": "Official privacy policy for SHAMIIT mobile applications.",
                 "updated_at": None,
             }]
+        if "website_blog_posts" in sql:
+            return [{
+                "id": "11111111-1111-1111-1111-111111111111",
+                "post_key": "open-source-stack-for-indian-msmes-building-a-full-digital-backbone-under-rs-100",
+                "slug": "open-source-stack-for-indian-msmes-building-a-full-digital-backbone-under-rs-10000-per-month",
+                "legacy_path": "/open-source-stack-for-indian-msmes-building-a-full-digital-backbone-under-%e2%82%b910000-per-month/",
+                "title": "Open-Source Stack for Indian MSMEs Under ₹10,000/Month",
+                "subtitle": "MSME infrastructure guide",
+                "category": "Engineering & MSME",
+                "author_name": "SHAMIIT Engineering",
+                "author_role": "Engineering Team",
+                "published_label": "October 2026",
+                "published_at": None,
+                "read_time": "7 min read",
+                "excerpt": "How MSMEs build a digital backbone under INR 10,000/month.",
+                "content_md": "## Architecture\n\nOpen-source stack details.",
+                "tags": ["MSME", "Open Source"],
+                "cover_image_url": "",
+                "seo_title": "Open-Source Stack for Indian MSMEs Under ₹10,000/Month | SHAMIIT Insights",
+                "seo_description": "Full digital backbone under INR 10,000/month.",
+                "canonical_url": None,
+                "focus_keyword": "open source msme",
+                "updated_at": None,
+            }]
+        if "website_shop_items" in sql:
+            return [{
+                "sku": "MGYM-IND-LIFE",
+                "slug": "meri-gym-india-lifetime-license-key",
+                "product_key": "meri-gym",
+                "title": "Meri Gym – India Lifetime License Key",
+                "category": "Gym & Fitness",
+                "edition": "India",
+                "sale_price_inr": 5999,
+                "mrp_inr": 9999,
+                "short_desc": "Official lifetime gym license for India.",
+                "full_desc": "Complete fitness management license.",
+                "features": ["Member Billing"],
+            }]
         return []
 
     monkeypatch.setattr(website_cms, "exec_one", fake_exec_one)
@@ -244,6 +282,19 @@ def test_seo_crawler_render_handles_dict_address_and_legal_route(monkeypatch):
     assert 'property="og:image"' in body
     assert 'name="twitter:image"' in body
 
+    resp_rupee = asyncio.run(
+        website_cms.seo_crawler_render(
+            fake_req,
+            "/open-source-stack-for-indian-msmes-building-a-full-digital-backbone-under-\u20b910000-per-month/",
+        )
+    )
+    assert resp_rupee.status_code == 200
+    assert "Open-Source Stack for Indian MSMEs" in resp_rupee.body.decode("utf-8")
+
+    resp_key = asyncio.run(website_cms.seo_crawler_render(fake_req, "/meri-gym-national-product-key/"))
+    assert resp_key.status_code == 200
+    assert "Meri Gym – India Lifetime License Key" in resp_key.body.decode("utf-8")
+
     resp_404 = asyncio.run(website_cms.seo_crawler_render(fake_req, "/nonexistent-soft404-slug"))
     body_404 = resp_404.body.decode("utf-8")
     assert resp_404.status_code == 404
@@ -255,6 +306,10 @@ def test_seo_crawler_render_handles_dict_address_and_legal_route(monkeypatch):
         ("/start-project", "/start-a-project/"),
         ("/terms", "/terms-of-service/"),
         ("/privacy", "/privacy-policy/"),
+        ("/category/products/", "/products/"),
+        ("/category/software-development-it-rd/", "/solutions/"),
+        ("/category/business/", "/blog/"),
+        ("/my-account/", "/login"),
     ):
         resp_alias = asyncio.run(website_cms.seo_crawler_render(fake_req, alias_path))
         assert resp_alias.status_code == 301

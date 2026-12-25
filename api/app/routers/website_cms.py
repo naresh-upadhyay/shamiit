@@ -19,6 +19,7 @@ from datetime import date, datetime, time as dt_time, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from urllib.parse import unquote
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
@@ -2726,7 +2727,8 @@ async def seo_crawler_render(request: Request, path: str = Query("/")):
     _cache_host = (_req_origin.split("://", 1)[-1] if "://" in _req_origin else _req_origin) or "default"
     clean = _norm_seo_path(path)
     bare = clean.strip("/")
-    ssr_cache_key = f"seo_ssr:v1:{_cache_host}:{clean}"
+    bare_decoded = unquote(bare).lower().strip("/")
+    ssr_cache_key = f"seo_ssr:v2:{_cache_host}:{clean}"
 
     redir = await exec_one(
         """
@@ -2756,9 +2758,23 @@ async def seo_crawler_render(request: Request, path: str = Query("/")):
         "contact-us": "/contact/",
         "blogs": "/blog/",
         "faqs": "/faq/",
+        "my-account": "/login",
+        "apni-coaching-product-key-2": "/apni-coaching-product-key/",
+        "category/products": "/products/",
+        "category/software-development-it-rd": "/solutions/",
+        "category/business": "/blog/",
+        "category/research-desk": "/blog/",
+        "category/uncategorized": "/blog/",
     }
     if bare in _public_aliases:
         return RedirectResponse(url=_public_aliases[bare], status_code=301)
+    if bare_decoded == "open-source-stack-for-indian-msmes-building-a-full-digital-backbone-under-\u20b910000-per-month-2":
+        return RedirectResponse(
+            url="/open-source-stack-for-indian-msmes-building-a-full-digital-backbone-under-%e2%82%b910000-per-month/",
+            status_code=301,
+        )
+    if bare.startswith("category/"):
+        return RedirectResponse(url="/blog/", status_code=301)
 
     if os.environ.get("TESTING") != "1":
         try:
@@ -2925,17 +2941,32 @@ async def seo_crawler_render(request: Request, path: str = Query("/")):
     )
     matched_blog = None
     if bare.startswith("blog/"):
-        b_slug = bare[len("blog/"):].strip("/")
+        b_slug = unquote(bare[len("blog/"):]).lower().strip("/")
         matched_blog = next(
-            (b for b in blogs if b_slug in (b.get("slug", ""), b.get("post_key", ""))),
+            (b for b in blogs if b_slug in ((b.get("slug") or "").lower(), (b.get("post_key") or "").lower())),
             None,
         )
     elif bare and bare not in {"", "products", "solutions", "industries", "portfolio", "about", "careers", "contact", "book-a-meeting", "start-a-project", "service", "blog", "faq", "testimonial", "shop", "store"}:
         matched_blog = next(
-            (b for b in blogs if bare in (b.get("slug", ""), b.get("post_key", ""), (b.get("legacy_path") or "").strip("/"))),
+            (
+                b for b in blogs
+                if bare_decoded in (
+                    (b.get("slug") or "").lower().strip("/"),
+                    (b.get("post_key") or "").lower().strip("/"),
+                    (b.get("legacy_path") or "").lower().strip("/"),
+                    unquote(b.get("legacy_path") or "").lower().strip("/"),
+                )
+            ),
             None,
         )
 
+    _legacy_sku_aliases = {
+        "apna-school-lifetime-license-activation-key-official-product": "apna-school-lifetime-license",
+        "apni-coaching-product-key": "apni-coaching-smart-coaching-institute-management-software",
+        "meri-gym-national-product-key": "meri-gym-india-lifetime-license-key",
+        "meri-gym-global-activation-key": "meri-gym-global-lifetime-product-license-international-edition",
+    }
+    sku_lookup = _legacy_sku_aliases.get(bare, bare)
     matched_sku = None
     if bare.startswith("product/"):
         p_slug = bare[len("product/"):].strip("/")
@@ -2944,7 +2975,7 @@ async def seo_crawler_render(request: Request, path: str = Query("/")):
             None,
         )
     if not matched_sku:
-        matched_sku = next((s for s in shop_items if s.get("slug", "") == bare), None)
+        matched_sku = next((s for s in shop_items if s.get("slug", "") == sku_lookup), None)
 
     _top_level_reserved = {
         "", "products", "solutions", "industries", "portfolio", "about",
