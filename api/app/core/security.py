@@ -246,6 +246,17 @@ async def get_current_user(
     if not user or user.get("status") != "active":
         raise HTTPException(status_code=401, detail="Account inactive or not found")
 
+    # Enforce strict HQ-only access on Master Company Portal (blocks Partner-scoped accounts
+    # from using /api/auth/* or /api/* endpoints with legacy/pre-existing tokens).
+    if not bool(user.get("is_company_owner")):
+        dept_l = str(user.get("department") or "").strip().lower()
+        desig_l = str(user.get("designation") or "").strip().lower()
+        if dept_l == "b2b partner" or desig_l in ("partner owner", "partner admin", "partner staff"):
+            raise HTTPException(
+                status_code=403,
+                detail="Access denied: Partner accounts cannot access the SHAMIIT Company Portal. Please sign in at your organization's custom domain.",
+            )
+
     sess = await exec_one(
         """
         SELECT id::text, is_revoked, expires_at

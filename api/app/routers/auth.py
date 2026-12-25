@@ -260,6 +260,9 @@ async def login(body: LoginRequest, request: Request):
     if row["status"] != "active":
         raise HTTPException(status_code=403, detail="Account is suspended or inactive")
 
+    from app.services.domain_service import assert_master_hq_portal_access
+    await assert_master_hq_portal_access(request, email=email, master_row=row)
+
     # 1. Authenticate against Supabase GoTrue Auth (auto-provisioning GoTrue identity on first login if matched in pgcrypto)
     supabase_session = await gotrue_sign_in(email, body.password)
     if not supabase_session:
@@ -333,6 +336,9 @@ async def mfa_verify(body: MfaVerifyRequest, request: Request):
         raise HTTPException(status_code=401, detail="User not found")
     if str(row.get("status") or "").lower() != "active":
         raise HTTPException(status_code=403, detail="Account is suspended or inactive")
+
+    from app.services.domain_service import assert_master_hq_portal_access
+    await assert_master_hq_portal_access(request, email=row["email"], master_row=row)
 
     from app.services.mfa_sync_service import consume_single_use_mfa_token, verify_effective_mfa_code
     code = body.code.strip()
@@ -583,13 +589,17 @@ async def reset_master_password(body: MasterResetPasswordRequest, request: Reque
 
 
 @router.post("/send-login-otp")
-async def send_master_login_otp(body: MasterSendOtpRequest):
+async def send_master_login_otp(body: MasterSendOtpRequest, request: Request):
+    from app.services.domain_service import assert_master_hq_portal_access
+    await assert_master_hq_portal_access(request, email=body.identifier.strip().lower())
     _, _, expires_in = await issue_otp_challenge("master", "login", body.identifier)
     return {"success": True, "message": "Login OTP sent successfully", "expires_in": expires_in}
 
 
 @router.post("/verify-login-otp")
 async def verify_master_login_otp(body: MasterVerifyLoginOtpRequest, request: Request):
+    from app.services.domain_service import assert_master_hq_portal_access
+    await assert_master_hq_portal_access(request, email=body.identifier.strip().lower())
     row = await verify_otp_challenge(
         "master",
         "login",
@@ -598,6 +608,7 @@ async def verify_master_login_otp(body: MasterVerifyLoginOtpRequest, request: Re
         allow_verified=False,
         consume=True,
     )
+    await assert_master_hq_portal_access(request, email=row["email"], master_row=row)
     from app.services.mfa_sync_service import resolve_effective_mfa_state
     mfa_state = await resolve_effective_mfa_state(row["email"])
     if mfa_state.get("enabled"):
@@ -906,6 +917,9 @@ async def google_oauth_exchange(body: GoogleOAuthExchangeRequest, request: Reque
     if row["status"] != "active":
         raise HTTPException(status_code=403, detail="Account is suspended or inactive")
 
+    from app.services.domain_service import assert_master_hq_portal_access
+    await assert_master_hq_portal_access(request, email=email, master_row=row)
+
     # Link auth_user_id seamlessly when signing in via Google with the same verified email
     if verified.get("auth_user_id") and not row.get("auth_user_id"):
         try:
@@ -1190,24 +1204,10 @@ async def accept_partner_invite(body: PartnerAcceptInviteRequest):
     auth_uid = None
     if inv_email and len(pw) >= 8:
         auth_uid = await ensure_gotrue_user(email=inv_email, password=pw, full_name=inv_name)
-        emp_code = f"PRT-{secrets.token_hex(4).upper()}"
-        await exec_sql(
-            """
-            INSERT INTO public.master_users (employee_code, email, password_hash, full_name, phone, department, designation, role_id, is_company_owner, auth_user_id, status)
-            VALUES (%s, %s, crypt(%s, gen_salt('bf')), %s, %s, 'B2B Partner', 'Partner Owner', '10000000-0000-0000-0000-000000000002', FALSE, %s::uuid, 'active')
-            ON CONFLICT (email) DO UPDATE SET
-                password_hash = EXCLUDED.password_hash,
-                full_name = EXCLUDED.full_name,
-                phone = COALESCE(NULLIF(EXCLUDED.phone, ''), public.master_users.phone),
-                auth_user_id = COALESCE(EXCLUDED.auth_user_id, public.master_users.auth_user_id),
-                status = 'active',
-                deleted_at = NULL,
-                updated_at = NOW();
-            """,
-            (emp_code, inv_email, pw, inv_name, inv_phone, auth_uid),
-            fetch=False,
-        )
-        # Update/create institute profile so Partner 360 Users tab reflects the active Partner Owner
+        # Never provision Partner Owners into Master Company Portal tables (`master_users` or
+        # `platform_users` with `PLATFORM_SUPPORT`). Partner accounts are strictly scoped to
+        # their own organization via `profiles`, `central_identity_memberships` (`PARTNER`),
+        # and federated Edge sync below so they can only sign in on their custom domain.
         if auth_uid:
             try:
                 existing_prof = await exec_one(
@@ -1238,31 +1238,6 @@ async def accept_partner_invite(body: PartnerAcceptInviteRequest):
                     )
             except Exception:
                 pass
-            # Strictly partner-scoped platform_users record (never grants global all-institutes access)
-            try:
-                await exec_sql(
-                    """
-                    INSERT INTO public.platform_users (id, email, full_name, phone, department, designation, status, is_platform_owner, all_institutes_scope, mfa_enforced)
-                    VALUES (%s::uuid, %s, %s, %s, 'B2B Partner', 'Partner Owner', 'active', FALSE, FALSE, FALSE)
-                    ON CONFLICT (id) DO UPDATE SET
-                        email = EXCLUDED.email,
-                        full_name = EXCLUDED.full_name,
-                        phone = COALESCE(NULLIF(EXCLUDED.phone, ''), public.platform_users.phone),
-                        status = 'active',
-                        deleted_at = NULL,
-                        updated_at = NOW();
-                    INSERT INTO public.platform_user_roles (platform_user_id, role_id, is_active)
-                    SELECT %s::uuid, id, TRUE FROM public.platform_roles WHERE code = 'PLATFORM_SUPPORT'
-                    ON CONFLICT DO NOTHING;
-                    INSERT INTO public.platform_user_institute_scopes (platform_user_id, institute_id)
-                    VALUES (%s::uuid, %s::uuid)
-                    ON CONFLICT DO NOTHING;
-                    """,
-                    (auth_uid, inv_email, inv_name, inv_phone, auth_uid, auth_uid, partner_id),
-                    fetch=False,
-                )
-            except Exception:
-                pass
 
     # Mark institute_admin_invitations accepted as well
     await exec_sql(
@@ -1276,6 +1251,26 @@ async def accept_partner_invite(body: PartnerAcceptInviteRequest):
         (auth_uid, partner_id, inv_email),
         fetch=False,
     )
+
+    try:
+        from app.services.notification_hub import emit_company_usecase_notifications
+        await emit_company_usecase_notifications(
+            topic="partner_lifecycle_approvals",
+            role_codes=("PLATFORM_OWNER", "PLATFORM_SUPER_ADMIN", "PLATFORM_SUPPORT"),
+            permission_keys=("platform.institutes.read", "platform.institutes.update"),
+            title=f"Partner Activated: {comp_name}",
+            message=f"{comp_name} ({dom_to_bind or inv_email}) completed portal activation by {inv_name}.",
+            notif_type="partner_activated",
+            category="Partners",
+            priority="high",
+            reference_id=partner_id,
+            reference_type="partner",
+            action_url=f"/platform/institutes/{partner_id}",
+            institute_id=partner_id,
+            metadata={"partner_code": (partner_row or {}).get("partner_code"), "domain": dom_to_bind},
+        )
+    except Exception:
+        pass
 
     if inv_email and len(pw) >= 8:
         try:

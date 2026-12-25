@@ -289,8 +289,13 @@ async def _pick_membership_and_validate_domain(
     requested_role: Optional[str],
 ) -> tuple[Dict[str, Any], Optional[Dict[str, Any]]]:
     resolved_host, _ = extract_request_hostname(request, explicit_host=explicit_host)
+    is_reserved_hq_host = bool(
+        resolved_host
+        and not is_local_or_ip_host(resolved_host)
+        and is_reserved_platform_host(resolved_host)
+    )
     domain_org = None
-    if resolved_host and not is_local_or_ip_host(resolved_host) and not is_reserved_platform_host(resolved_host):
+    if resolved_host and not is_local_or_ip_host(resolved_host) and not is_reserved_hq_host:
         domain_org = await resolve_domain_org(resolved_host)
         if not domain_org:
             raise HTTPException(status_code=403, detail=f"Domain '{resolved_host}' is not linked to any active organization.")
@@ -309,6 +314,33 @@ async def _pick_membership_and_validate_domain(
                 status_code=403,
                 detail=f"Access denied: Your account does not belong to {domain_org.get('org_name') or 'this organization'} ({resolved_host}).",
             )
+    elif is_reserved_hq_host and str(app_code or "master").strip().lower() not in ("payment_bridge", "sms_gateway"):
+        # Strict isolation: SHAMIIT Company Portal (shamiit.com / master.shamiit.com) only
+        # allows COMPANY_HQ members. Partners and institutes MUST sign in on their own custom domain.
+        hq_memberships = [
+            m for m in memberships
+            if str(m.get("org_type") or "").upper() == "COMPANY_HQ"
+            or str(m.get("org_id") or "").lower() == settings.SHAMIIT_HQ_INSTITUTE_ID.lower()
+        ]
+        if not hq_memberships:
+            hint_dom = next(
+                (str(m.get("org_domain") or "").strip() for m in memberships if str(m.get("org_domain") or "").strip()),
+                "",
+            )
+            hint_suffix = f" (https://{hint_dom})" if hint_dom else ""
+            raise HTTPException(
+                status_code=403,
+                detail=(
+                    "Access denied: Partner and institute accounts cannot sign in to the SHAMIIT Company Portal. "
+                    f"Please sign in at your organization's custom domain{hint_suffix}."
+                ),
+            )
+        filtered = hq_memberships
+        if requested_org_id:
+            target_org_id = requested_org_id.strip().lower()
+            filtered = [m for m in filtered if str(m["org_id"]).lower() == target_org_id]
+            if not filtered:
+                raise HTTPException(status_code=403, detail="You do not belong to the requested organization on this portal.")
     elif requested_org_id:
         target_org_id = requested_org_id.strip().lower()
         filtered = [m for m in memberships if str(m["org_id"]).lower() == target_org_id]
@@ -895,13 +927,23 @@ async def central_switch_org(body: CentralSwitchOrgRequest, request: Request):
     target_org_id = body.org_id.strip()
     # Enforce domain lock: when switching on a custom tenant domain, forbid switching to any other org
     resolved_host, _ = extract_request_hostname(request, explicit_host=body.host)
+    is_reserved_hq_host = bool(
+        resolved_host
+        and not is_local_or_ip_host(resolved_host)
+        and is_reserved_platform_host(resolved_host)
+    )
     domain_org = None
-    if resolved_host and not is_local_or_ip_host(resolved_host) and not is_reserved_platform_host(resolved_host):
+    if resolved_host and not is_local_or_ip_host(resolved_host) and not is_reserved_hq_host:
         domain_org = await resolve_domain_org(resolved_host)
         if not domain_org:
             raise HTTPException(status_code=403, detail=f"Domain '{resolved_host}' is not linked to any active organization.")
         if str(domain_org["org_id"]).lower() != target_org_id.lower():
             raise HTTPException(status_code=403, detail=f"Access denied: Cannot switch to a different organization while on '{resolved_host}'.")
+    elif is_reserved_hq_host and not claims.get("is_company_owner") and target_org_id.lower() != settings.SHAMIIT_HQ_INSTITUTE_ID.lower():
+        raise HTTPException(
+            status_code=403,
+            detail="Access denied: Cannot switch to a partner or institute organization from the SHAMIIT Company Portal.",
+        )
 
     memberships = await list_identity_memberships(ident["id"])
     chosen = next((m for m in memberships if m["org_id"].lower() == target_org_id.lower()), None)

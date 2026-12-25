@@ -986,6 +986,158 @@ def assert_domain_tenant_match(
     return tenant
 
 
+def _is_partner_scoped_marker(department: Any, designation: Any) -> bool:
+    dept = str(department or "").strip().lower()
+    desig = str(designation or "").strip().lower()
+    return dept == "b2b partner" or desig in ("partner owner", "partner admin", "partner staff")
+
+
+async def _find_user_org_portal_hint(email: str) -> str:
+    clean = (email or "").strip().lower()
+    if not clean:
+        return ""
+    try:
+        from app.services.db_pool import exec_one
+        mp = await exec_one(
+            """
+            SELECT primary_domain, company_name
+            FROM public.master_partners
+            WHERE LOWER(owner_email) = %s AND deleted_at IS NULL
+              AND NULLIF(TRIM(COALESCE(primary_domain, '')), '') IS NOT NULL
+            ORDER BY created_at DESC LIMIT 1;
+            """,
+            (clean,),
+        )
+        if mp and mp.get("primary_domain"):
+            return str(mp["primary_domain"]).strip()
+        co = await exec_one(
+            """
+            SELECT o.primary_domain
+            FROM public.central_identity_memberships m
+            JOIN public.central_identities i ON i.id = m.identity_id AND i.deleted_at IS NULL
+            JOIN public.central_organizations o ON o.id = m.org_id AND o.deleted_at IS NULL
+            WHERE LOWER(i.email) = %s AND LOWER(m.status) = 'active'
+              AND o.org_type IN ('PARTNER', 'INSTITUTE')
+              AND NULLIF(TRIM(COALESCE(o.primary_domain, '')), '') IS NOT NULL
+            ORDER BY m.is_primary DESC LIMIT 1;
+            """,
+            (clean,),
+        )
+        if co and co.get("primary_domain"):
+            return str(co["primary_domain"]).strip()
+    except Exception:
+        pass
+    return ""
+
+
+async def assert_master_hq_portal_access(
+    request: Optional[Request],
+    *,
+    email: Optional[str] = None,
+    master_row: Optional[Dict[str, Any]] = None,
+    platform_identity: Optional[Dict[str, Any]] = None,
+    explicit_host: Optional[str] = None,
+) -> None:
+    """
+    Strictly isolate the SHAMIIT Company Portal (Master app on shamiit.com / master.shamiit.com):
+    1. Rejects any login attempt hitting a Partner or Institute custom domain via Master login.
+    2. Rejects any Partner-scoped or Institute-scoped user from signing into the Master Company Portal,
+       even though Central Identity is shared across the ecosystem.
+    """
+    if request is not None:
+        assert_domain_tenant_match(
+            request,
+            None,
+            is_platform_login=True,
+            explicit_host=explicit_host,
+        )
+
+    clean_email = str(
+        email
+        or (master_row or {}).get("email")
+        or (platform_identity or {}).get("email")
+        or ""
+    ).strip().lower()
+
+    def _deny_msg(hint_domain: str) -> str:
+        if hint_domain:
+            return (
+                "Access denied: Partner and institute accounts cannot sign in to the SHAMIIT Company Portal. "
+                f"Please sign in at your organization's custom domain (https://{hint_domain})."
+            )
+        return (
+            "Access denied: Partner and institute accounts cannot sign in to the SHAMIIT Company Portal. "
+            "Please sign in from your organization's custom domain."
+        )
+
+    # 1. If explicit platform identity is supplied, require Owner or global all_institutes_scope
+    if platform_identity is not None:
+        is_owner = bool(platform_identity.get("is_platform_owner"))
+        all_scope = bool(platform_identity.get("all_institutes_scope"))
+        if not is_owner and not all_scope:
+            hint = await _find_user_org_portal_hint(clean_email)
+            raise HTTPException(status_code=403, detail=_deny_msg(hint))
+        if not is_owner and _is_partner_scoped_marker(
+            platform_identity.get("department"),
+            platform_identity.get("designation"),
+        ):
+            hint = await _find_user_org_portal_hint(clean_email)
+            raise HTTPException(status_code=403, detail=_deny_msg(hint))
+
+    # 2. If explicit master_users row is supplied, reject Partner-tagged non-owner rows immediately
+    if master_row is not None and not bool(master_row.get("is_company_owner")):
+        if _is_partner_scoped_marker(
+            master_row.get("department"),
+            master_row.get("designation"),
+        ):
+            hint = await _find_user_org_portal_hint(clean_email)
+            raise HTTPException(status_code=403, detail=_deny_msg(hint))
+
+    # 3. Cross-check DB records when email is known and user is not explicitly an HQ owner
+    already_hq_owner = bool((master_row or {}).get("is_company_owner")) or bool(
+        (platform_identity or {}).get("is_platform_owner")
+    )
+    if clean_email and not already_hq_owner:
+        from app.services.db_pool import exec_one
+
+        # Check if user has an active non-owner Partner-scoped platform_users record
+        pu = await exec_one(
+            """
+            SELECT is_platform_owner, all_institutes_scope, department, designation
+            FROM public.platform_users
+            WHERE LOWER(email) = %s AND deleted_at IS NULL
+            LIMIT 1;
+            """,
+            (clean_email,),
+        )
+        if pu:
+            pu_owner = bool(pu.get("is_platform_owner"))
+            pu_all = bool(pu.get("all_institutes_scope"))
+            if (not pu_owner and not pu_all) or (
+                not pu_owner and _is_partner_scoped_marker(pu.get("department"), pu.get("designation"))
+            ):
+                hint = await _find_user_org_portal_hint(clean_email)
+                raise HTTPException(status_code=403, detail=_deny_msg(hint))
+
+        # Check central_identity_memberships: if user belongs to PARTNER/INSTITUTE with zero COMPANY_HQ membership
+        if platform_identity is None:
+            cm = await exec_one(
+                """
+                SELECT
+                    BOOL_OR(o.org_type = 'COMPANY_HQ') AS has_hq,
+                    BOOL_OR(o.org_type IN ('PARTNER', 'INSTITUTE')) AS has_tenant
+                FROM public.central_identity_memberships m
+                JOIN public.central_identities i ON i.id = m.identity_id AND i.deleted_at IS NULL
+                JOIN public.central_organizations o ON o.id = m.org_id AND o.deleted_at IS NULL
+                WHERE LOWER(i.email) = %s AND LOWER(m.status) = 'active';
+                """,
+                (clean_email,),
+            )
+            if cm and cm.get("has_tenant") and not cm.get("has_hq"):
+                hint = await _find_user_org_portal_hint(clean_email)
+                raise HTTPException(status_code=403, detail=_deny_msg(hint))
+
+
 def sync_nginx_portal_map_sync() -> bool:
     """
     Generate dynamic Nginx map file (`/app/assets/nginx_domains/portal_map.conf`)

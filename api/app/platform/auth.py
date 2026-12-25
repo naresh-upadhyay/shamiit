@@ -217,6 +217,9 @@ async def platform_login(body: PlatformLoginRequest, request: Request):
     if str(identity.get("status") or "").lower() != "active":
         raise HTTPException(status_code=403, detail="Platform account is disabled or suspended")
 
+    from app.services.domain_service import assert_master_hq_portal_access
+    await assert_master_hq_portal_access(request, email=email, platform_identity=identity)
+
     return await _finalize_platform_login_session(
         identity=identity,
         user_id=user_id,
@@ -254,6 +257,8 @@ async def platform_verify_mfa(body: PlatformMfaVerifyRequest, request: Request):
         raise HTTPException(status_code=401, detail="Invalid or expired 6-digit MFA code or backup code")
 
     identity = await call_sp("fn_platform_resolve_identity", "%s::UUID", (user_id,))
+    from app.services.domain_service import assert_master_hq_portal_access
+    await assert_master_hq_portal_access(request, email=rows[0]["email"], platform_identity=identity)
     jti = str(uuid.uuid4())
     ip, ua, dev_browser = _parse_ua(request)
     device_name, browser_name = dev_browser.split("|", 1)
@@ -296,6 +301,8 @@ async def platform_google_oauth_exchange(request: Request, body: dict):
         raise HTTPException(status_code=403, detail="This account is not authorized for Platform Administration.")
     if str(identity.get("status") or "").lower() != "active":
         raise HTTPException(status_code=403, detail="Platform account is disabled or suspended")
+    from app.services.domain_service import assert_master_hq_portal_access
+    await assert_master_hq_portal_access(request, email=email, platform_identity=identity)
     return await _finalize_platform_login_session(
         identity=identity,
         user_id=user_id,
@@ -344,8 +351,8 @@ async def platform_reset_password(body: PlatformResetPasswordRequest, request: R
 
 @router.post("/send-login-otp")
 async def platform_send_login_otp(body: PlatformSendOtpRequest, request: Request):
-    from app.services.domain_service import assert_domain_tenant_match
-    assert_domain_tenant_match(request, None, is_platform_login=True)
+    from app.services.domain_service import assert_master_hq_portal_access
+    await assert_master_hq_portal_access(request, email=body.identifier.strip().lower())
     user, _, expires_in = await issue_otp_challenge("platform", "login", body.identifier)
     await record_platform_audit(user, "PLATFORM_LOGIN_OTP_SENT", "platform_auth", user["id"], request=request)
     return {"success": True, "message": "Login OTP sent successfully", "expires_in": expires_in}
@@ -353,8 +360,8 @@ async def platform_send_login_otp(body: PlatformSendOtpRequest, request: Request
 
 @router.post("/verify-login-otp")
 async def platform_verify_login_otp(body: PlatformVerifyLoginOtpRequest, request: Request):
-    from app.services.domain_service import assert_domain_tenant_match
-    assert_domain_tenant_match(request, None, is_platform_login=True)
+    from app.services.domain_service import assert_master_hq_portal_access
+    await assert_master_hq_portal_access(request, email=body.identifier.strip().lower())
     user = await verify_otp_challenge(
         "platform",
         "login",
@@ -372,6 +379,11 @@ async def platform_verify_login_otp(body: PlatformVerifyLoginOtpRequest, request
         )
     if str(identity.get("status") or "").lower() != "active":
         raise HTTPException(status_code=403, detail="Platform account is disabled or suspended")
+    await assert_master_hq_portal_access(
+        request,
+        email=str(user["email"]).strip().lower(),
+        platform_identity=identity,
+    )
     return await _finalize_platform_login_session(
         identity=identity,
         user_id=user_id,

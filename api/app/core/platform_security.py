@@ -121,6 +121,15 @@ async def get_platform_user(request: Request) -> Dict[str, Any]:
     if str(identity.get("status") or "").lower() != "active":
         raise HTTPException(status_code=403, detail="Platform user account is disabled or suspended")
 
+    # Enforce strict HQ-only access on Master Company Portal (immediately blocks any
+    # already-issued Partner/Institute session trying to access shamiit.com/platform/*).
+    from app.services.domain_service import assert_master_hq_portal_access
+    await assert_master_hq_portal_access(
+        request,
+        email=str(identity.get("email") or payload.get("email") or "").strip().lower(),
+        platform_identity=identity,
+    )
+
     identity["master_user_id"] = raw_sub if payload.get("sid") else None
     identity["token_jti"] = token_jti
     identity["correlation_id"] = request.headers.get("X-Correlation-Id") or str(uuid.uuid4())

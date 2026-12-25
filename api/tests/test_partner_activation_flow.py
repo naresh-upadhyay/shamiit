@@ -130,7 +130,8 @@ def test_partner_registration_and_real_activation_end_to_end():
             reuse = client.get(f"/api/auth/activate-partner/{fresh_raw}")
             assert reuse.status_code == 400
 
-            # 7. Verify DB partner status = active and newly activated partner owner can log in!
+            # 7. Verify DB partner status = active and strict tenant isolation:
+            #    a) Partner Owner MUST NOT be provisioned into Master Company Portal tables (`master_users` / `platform_users`)
             mp_rows = exec_sql_sync(
                 "SELECT status, owner_name FROM public.master_partners WHERE id = %s::uuid;",
                 (created_institute_id,),
@@ -139,18 +140,69 @@ def test_partner_registration_and_real_activation_end_to_end():
             assert mp_rows[0]["owner_name"] == f"Activated Owner {suffix}"
 
             mu_rows = exec_sql_sync(
-                "SELECT auth_user_id::text FROM public.master_users WHERE LOWER(email) = %s LIMIT 1;",
+                "SELECT id::text FROM public.master_users WHERE LOWER(email) = %s AND deleted_at IS NULL LIMIT 1;",
                 (partner_email,),
             )
-            assert mu_rows
-            created_auth_uid = mu_rows[0]["auth_user_id"]
+            assert not mu_rows, "Partner owner must NOT be inserted into master_users"
 
-            partner_login = client.post(
+            pu_rows = exec_sql_sync(
+                "SELECT id::text FROM public.platform_users WHERE LOWER(email) = %s AND deleted_at IS NULL LIMIT 1;",
+                (partner_email,),
+            )
+            assert not pu_rows, "Partner owner must NOT be inserted into platform_users"
+
+            ci_rows = exec_sql_sync(
+                "SELECT auth_user_id::text FROM public.central_identities WHERE LOWER(email) = %s AND deleted_at IS NULL LIMIT 1;",
+                (partner_email,),
+            )
+            assert ci_rows, "Partner owner must exist in central_identities"
+            created_auth_uid = ci_rows[0]["auth_user_id"]
+
+            #    b) Partner Owner MUST BE BLOCKED from Master Company Portal logins (shamiit.com)
+            master_login = client.post(
                 "/api/auth/login",
                 json={"email": partner_email, "password": chosen_password},
+                headers={"Origin": "https://shamiit.com"},
             )
-            assert partner_login.status_code == 200, partner_login.text
-            assert partner_login.json()["data"]["token"]
+            assert master_login.status_code in (401, 403), master_login.text
+
+            plat_login = client.post(
+                "/api/platform/auth/login",
+                json={"email": partner_email, "password": chosen_password},
+                headers={"Origin": "https://shamiit.com"},
+            )
+            assert plat_login.status_code in (401, 403), plat_login.text
+
+            central_hq_login = client.post(
+                "/api/identity/login",
+                json={"email": partner_email, "password": chosen_password, "host": "shamiit.com"},
+            )
+            assert central_hq_login.status_code == 403, central_hq_login.text
+
+            #    c) Partner Owner MUST BE ALLOWED on their own custom domain via Central Identity
+            partner_domain_login = client.post(
+                "/api/identity/login",
+                json={
+                    "email": partner_email,
+                    "password": chosen_password,
+                    "host": partner_domain,
+                    "app_code": "edushamiit_partners",
+                },
+            )
+            assert partner_domain_login.status_code == 200, partner_domain_login.text
+            assert partner_domain_login.json()["data"]["organization"]["id"] == created_institute_id
+
+            #    d) Partner Owner MUST BE BLOCKED from any unregistered / other tenant domain
+            other_domain_login = client.post(
+                "/api/identity/login",
+                json={
+                    "email": partner_email,
+                    "password": chosen_password,
+                    "host": f"other-{suffix}.shamiit-test.example",
+                    "app_code": "edushamiit_partners",
+                },
+            )
+            assert other_domain_login.status_code == 403, other_domain_login.text
 
     finally:
         # Clean up synthetic partner + central hub + test user records cleanly

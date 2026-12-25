@@ -159,18 +159,110 @@ def test_multi_org_isolation_blocks_3rd_org_and_cross_domain_switch(monkeypatch)
     async def fake_exec_one(sql, params=()):
         return fake_ident
 
-    async def fake_list_mems(uid):
-        return memberships
-
-    monkeypatch.setattr(identity_router, "decode_central_token", lambda t: {"email": "user-a@example.org", "is_company_owner": True})
     monkeypatch.setattr(identity_router, "exec_one", fake_exec_one)
-    monkeypatch.setattr(identity_router, "list_identity_memberships", fake_list_mems)
-    sw_req = SimpleNamespace(headers={"Authorization": "Bearer fake", "origin": "https://org-a.example.org"})
+    monkeypatch.setattr(
+        identity_router,
+        "list_identity_memberships",
+        lambda _id: asyncio.sleep(0, result=memberships),
+    )
+    monkeypatch.setattr(
+        identity_router,
+        "decode_central_token",
+        lambda _t: {"email": fake_ident["email"], "jti": None, "is_company_owner": False},
+    )
     with pytest.raises(HTTPException) as exc_sw:
         asyncio.run(
             identity_router.central_switch_org(
                 identity_router.CentralSwitchOrgRequest(org_id=org_b, host="org-a.example.org"),
-                sw_req,
+                SimpleNamespace(headers={"Authorization": "Bearer fake"}),
             )
         )
     assert exc_sw.value.status_code == 403
+
+    # BLOCKED: Partner-only user cannot log in to shamiit.com Company Portal (no COMPANY_HQ membership)
+    with pytest.raises(HTTPException) as exc_hq:
+        asyncio.run(
+            identity_router._pick_membership_and_validate_domain(
+                ident=fake_ident,
+                memberships=memberships,
+                request=fake_req,
+                explicit_host="shamiit.com",
+                requested_org_id=None,
+                app_code="master",
+                requested_role=None,
+            )
+        )
+    assert exc_hq.value.status_code == 403
+
+    # BLOCKED: Partner-only user cannot spoof app_code=edushamiit_partners on shamiit.com either
+    with pytest.raises(HTTPException) as exc_hq_spoof:
+        asyncio.run(
+            identity_router._pick_membership_and_validate_domain(
+                ident=fake_ident,
+                memberships=memberships,
+                request=fake_req,
+                explicit_host="shamiit.com",
+                requested_org_id=None,
+                app_code="edushamiit_partners",
+                requested_role=None,
+            )
+        )
+    assert exc_hq_spoof.value.status_code == 403
+
+    # ALLOWED: Company HQ member can log in to shamiit.com
+    hq_memberships = [
+        {
+            "org_id": "00000000-0000-0000-0000-000000000001",
+            "org_name": "SHAMIIT HQ",
+            "org_type": "COMPANY_HQ",
+            "app_code": "master",
+            "is_primary": True,
+            "role_code": "super_admin",
+        }
+    ]
+    chosen_hq, dom_hq = asyncio.run(
+        identity_router._pick_membership_and_validate_domain(
+            ident=fake_ident,
+            memberships=hq_memberships,
+            request=fake_req,
+            explicit_host="shamiit.com",
+            requested_org_id=None,
+            app_code="master",
+            requested_role=None,
+        )
+    )
+    assert chosen_hq["org_type"] == "COMPANY_HQ" and dom_hq is None
+
+    # BLOCKED: Legacy partner-scoped master_users/platform_users rows rejected on Master Company Portal
+    from app.services import domain_service
+
+    with pytest.raises(HTTPException) as exc_pu_legacy:
+        asyncio.run(
+            domain_service.assert_master_hq_portal_access(
+                SimpleNamespace(headers={"origin": "https://shamiit.com"}),
+                email="legacy-partner@example.org",
+                platform_identity={
+                    "email": "legacy-partner@example.org",
+                    "is_platform_owner": False,
+                    "all_institutes_scope": False,
+                    "department": "B2B Partner",
+                    "designation": "Partner Owner",
+                },
+            )
+        )
+    assert exc_pu_legacy.value.status_code == 403
+
+    with pytest.raises(HTTPException) as exc_mu_legacy:
+        asyncio.run(
+            domain_service.assert_master_hq_portal_access(
+                SimpleNamespace(headers={"origin": "https://shamiit.com"}),
+                email="legacy-partner@example.org",
+                master_row={
+                    "email": "legacy-partner@example.org",
+                    "is_company_owner": False,
+                    "department": "B2B Partner",
+                    "designation": "Partner Owner",
+                },
+            )
+        )
+    assert exc_mu_legacy.value.status_code == 403
