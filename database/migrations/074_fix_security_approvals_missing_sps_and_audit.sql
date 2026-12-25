@@ -1,4 +1,4 @@
-﻿-- ============================================================================
+-- ============================================================================
 -- Migration 074: Security, Cross-Tenant IDORs, Multi-User Approval State Machines,
 -- Complete 36 Missing Student-Fee/Badge/Attendance SPs & Unified Approvals Inbox
 -- ============================================================================
