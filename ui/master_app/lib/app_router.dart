@@ -151,6 +151,26 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
         final f = state.uri.hasFragment ? '#${state.uri.fragment}' : '';
         return '$cleanPath$q$f';
       }
+      const publicAliases = <String, String>{
+        '/book-meeting': '/book-a-meeting',
+        '/book': '/book-a-meeting',
+        '/start-project': '/start-a-project',
+        '/terms': '/terms-of-service',
+        '/terms-and-conditions': '/terms-of-service',
+        '/privacy': '/privacy-policy',
+        '/refund': '/refund-policy',
+        '/refunds': '/refund-policy',
+        '/about-us': '/about',
+        '/contact-us': '/contact',
+        '/blogs': '/blog',
+        '/faqs': '/faq',
+      };
+      final aliasedTarget = publicAliases[cleanPath];
+      if (aliasedTarget != null) {
+        final q = state.uri.hasQuery ? '?${state.uri.query}' : '';
+        final f = state.uri.hasFragment ? '#${state.uri.fragment}' : '';
+        return '$aliasedTarget$q$f';
+      }
       if (cleanPath == '/login' || cleanPath == '/platform/login') {
         return isAuth ? '/platform/dashboard' : null;
       }

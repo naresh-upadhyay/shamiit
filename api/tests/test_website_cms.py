@@ -249,3 +249,13 @@ def test_seo_crawler_render_handles_dict_address_and_legal_route(monkeypatch):
     assert resp_404.status_code == 404
     assert "noindex, nofollow" in body_404
     assert "Page Not Found" in body_404
+
+    for alias_path, expected_loc in (
+        ("/book-meeting", "/book-a-meeting/"),
+        ("/start-project", "/start-a-project/"),
+        ("/terms", "/terms-of-service/"),
+        ("/privacy", "/privacy-policy/"),
+    ):
+        resp_alias = asyncio.run(website_cms.seo_crawler_render(fake_req, alias_path))
+        assert resp_alias.status_code == 301
+        assert resp_alias.headers.get("location") == expected_loc

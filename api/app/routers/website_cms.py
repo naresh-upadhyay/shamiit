@@ -2743,6 +2743,23 @@ async def seo_crawler_render(request: Request, path: str = Query("/")):
         if _norm_seo_path(tgt) != clean:
             return RedirectResponse(url=tgt, status_code=int(redir.get("http_status") or 301))
 
+    _public_aliases = {
+        "book-meeting": "/book-a-meeting/",
+        "book": "/book-a-meeting/",
+        "start-project": "/start-a-project/",
+        "terms": "/terms-of-service/",
+        "terms-and-conditions": "/terms-of-service/",
+        "privacy": "/privacy-policy/",
+        "refund": "/refund-policy/",
+        "refunds": "/refund-policy/",
+        "about-us": "/about/",
+        "contact-us": "/contact/",
+        "blogs": "/blog/",
+        "faqs": "/faq/",
+    }
+    if bare in _public_aliases:
+        return RedirectResponse(url=_public_aliases[bare], status_code=301)
+
     if os.environ.get("TESTING") != "1":
         try:
             rc = get_redis()

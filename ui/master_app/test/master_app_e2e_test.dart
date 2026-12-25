@@ -1518,6 +1518,29 @@ void main() {
       final err = tester.takeException();
       expect(err, isNull, reason: 'Route $route threw exception: $err');
     }
+
+    const aliasExpected = <String, String>{
+      '/book-meeting': '/book-a-meeting',
+      '/start-project': '/start-a-project',
+      '/terms': '/terms-of-service',
+      '/privacy': '/privacy-policy',
+      '/refund': '/refund-policy',
+      '/about-us': '/about',
+      '/contact-us': '/contact',
+      '/blogs': '/blog',
+      '/faqs': '/faq',
+    };
+    for (final entry in aliasExpected.entries) {
+      router.go(entry.key);
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(tester.takeException(), isNull, reason: 'Alias ${entry.key} threw');
+      expect(
+        router.routeInformationProvider.value.uri.path,
+        entry.value,
+        reason: 'Alias ${entry.key} should redirect to ${entry.value}',
+      );
+    }
   });
 
   testWidgets('TopBarDisplayMenuButton and TopBarShortcutsDialog work in Master top bar', (tester) async {
