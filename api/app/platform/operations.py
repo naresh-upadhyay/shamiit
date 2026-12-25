@@ -758,32 +758,17 @@ async def bulk_data_storage_action(
     ids = [str(i) for i in (payload.get("ids") or payload.get("institute_ids") or []) if i]
     if not ids:
         raise HTTPException(status_code=400, detail="Select at least one record")
-    results = []
-    if action == "backup":
-        for sid in ids:
-            res = await call_sp("fn_platform_create_backup", "%s, %s::UUID, %s, %s::INT, %s, %s::UUID", ("single_institute", sid, "manual_bulk", 30, "Bulk backup snapshot", actor["id"])) or {}
-            results.append({"id": sid, **res})
-    elif action == "recalculate":
-        res = await call_sp("fn_platform_recalculate_storage", "%s::UUID", (actor["id"],)) or {}
-        results.append(res)
-    elif action in ("verify", "drill"):
-        for bid in ids:
-            res = await call_sp("fn_platform_verify_or_drill_backup", "%s::UUID, %s, %s::UUID", (bid, action, actor["id"])) or {}
-            results.append({"id": bid, **res})
-    elif action == "delete_backups":
-        await exec_sql("DELETE FROM public.backup_records WHERE id = ANY(%s::UUID[])", (ids,), fetch=False)
-        results = [{"id": bid, "success": True} for bid in ids]
-    elif action in ("legal_hold", "release_hold", "reject", "check_dependencies"):
-        for rid in ids:
-            hold_flag = action == "legal_hold"
-            proc_act = "toggle_hold" if action in ("legal_hold", "release_hold") else action
-            res = await call_sp("fn_platform_process_deletion_request", "%s::UUID, %s, %s::BOOLEAN, %s, %s::UUID", (rid, proc_act, hold_flag, f"Bulk {action}", actor["id"])) or {}
-            results.append({"id": rid, **res})
-    else:
+    sp_res = await call_sp(
+        "fn_platform_bulk_data_storage_action",
+        "%s, %s::UUID[], %s::UUID",
+        (action, ids, actor["id"]),
+    ) or {}
+    if sp_res.get("unsupported"):
         raise HTTPException(status_code=400, detail="Unsupported data-storage bulk action")
+    results = sp_res.get("results") or []
 
     await record_platform_audit(actor, f"DATA_STORAGE_BULK_{action.upper()}", "data_storage", None, request=request, metadata={"ids": ids})
-    return {"success": True, "data": {"results": results, "processed": len(ids)}}
+    return {"success": True, "data": {"results": results, "processed": int(sp_res.get("processed") or len(ids))}}
 
 
 @router.get("/data-storage/export")
