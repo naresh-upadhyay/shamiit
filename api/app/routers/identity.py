@@ -789,6 +789,46 @@ async def central_verify_otp(body: CentralVerifyOtpRequest, request: Request):
     )
 
 
+@router.get("/api/identity/oauth/providers")
+async def central_oauth_providers(request: Request):
+    """Report centralized Google OAuth 2.0 availability from SHAMIIT Master Vault."""
+    from app.services.mfa_sync_service import resolve_google_oauth_config
+    cfg = resolve_google_oauth_config()
+    central_base = _issuer_url(request)
+    return {
+        "success": True,
+        "data": {
+            "central_auth_base_url": central_base,
+            "google": {
+                "enabled": bool(cfg["enabled"]),
+                "mode": cfg["mode"],
+                "client_id": cfg["client_id"] if cfg["enabled"] else None,
+                "authorize_url": cfg["authorize_url"],
+                "central_auth_base_url": central_base,
+                "start_url": f"{central_base}{cfg['authorize_url']}" if (cfg["enabled"] and cfg["authorize_url"]) else None,
+            },
+        },
+    }
+
+
+@router.post("/api/identity/oauth/google/verify-ticket")
+async def central_verify_google_oauth_ticket(body: dict):
+    """
+    Verify & single-use-consume a short-lived Google OAuth handoff ticket minted by
+    shamiit.com so federated portals (eduapi.shamiit.com & custom tenant domains) can
+    complete Google Sign-In without duplicating GCP secrets or local signing keys.
+    """
+    from app.services.mfa_sync_service import verify_google_oauth_token
+    oauth_ticket = str(body.get("oauth_ticket") or "").strip()
+    if not oauth_ticket:
+        raise HTTPException(status_code=400, detail="oauth_ticket is required")
+    verified = await verify_google_oauth_token(
+        oauth_ticket=oauth_ticket,
+        code_verifier=body.get("code_verifier"),
+    )
+    return {"success": True, "data": verified}
+
+
 @router.post("/api/identity/oauth/google/exchange")
 async def central_google_oauth_exchange(request: Request, body: dict):
     """Central SSO Google token exchange with same-email linking and mandatory 2FA."""

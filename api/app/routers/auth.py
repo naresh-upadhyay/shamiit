@@ -689,9 +689,31 @@ _ALLOWED_NATIVE_OAUTH_REDIRECTS = {
     "shamiit-master://oauth-callback",
     "shamiit-partners://oauth-callback",
     "shamiit-admin://oauth-callback",
+    "edushamiit://oauth-callback",
     "shamiit-payment-bridge://oauth-callback",
     "shamiit-sms-gateway://oauth-callback",
 }
+
+
+def _resolve_central_oauth_callback_base(request: Request) -> str:
+    """
+    Canonical centralized OAuth callback origin.
+    Always resolves to `https://shamiit.com` in production (or configured external
+    `CENTRAL_LOGIN_URL`) so GCP Console ONLY needs a single centralized callback URI
+    regardless of how many partner or institute custom domains are added dynamically.
+    Localhost dev requests keep their local origin.
+    """
+    from app.middleware.auth import get_central_login_base_url
+    req_origin = _resolve_request_origin(request)
+    parsed = urlparse(req_origin)
+    host_only = (parsed.hostname or "").lower()
+    if host_only in ("localhost", "127.0.0.1", "::1", "testserver"):
+        return req_origin
+    central = get_central_login_base_url()
+    c_host = (urlparse(central).hostname or "").lower()
+    if not c_host or c_host in ("localhost", "127.0.0.1", "::1"):
+        return "https://shamiit.com"
+    return central
 
 
 def _is_native_oauth_redirect(url: str) -> bool:
@@ -717,33 +739,70 @@ async def _validate_oauth_redirect_to(raw_url: str, request: Request) -> str:
         "https://shamiit.com",
         "https://www.shamiit.com",
         "https://master.shamiit.com",
+        "https://eduapi.shamiit.com",
     }
     if origin in allowed_exact or host_only in ("localhost", "127.0.0.1"):
         return cand
-    # Allow registered active custom domains in DB (zero hardcoding for tenants)
+    # 1. Check Master DB partner/institute domains (zero hardcoding for tenants)
     try:
         from app.services.domain_service import resolve_tenant_by_host
         info = await resolve_tenant_by_host(host_only)
-        if info and (info.get("is_tenant_domain") or info.get("is_partner_domain")):
+        if info and (info.get("is_tenant_domain") or info.get("is_partner_domain")) and bool(info.get("is_active", True)):
             return cand
     except Exception:
         pass
+    # 2. Check Central Identity Domain Graph (synced by EduSHAMIIT & Partner portals)
+    try:
+        from app.services.central_identity_service import resolve_domain_org
+        c_org = await resolve_domain_org(host_only)
+        if (
+            c_org
+            and bool(c_org.get("is_active", True))
+            and str(c_org.get("org_status") or "active").lower() not in ("terminated", "cancelled", "archived", "suspended")
+        ):
+            return cand
+    except Exception:
+        pass
+    # 3. Live cross-stack check to EduSHAMIIT API if newly added institute domain hasn't synced yet
+    if os.environ.get("TESTING") != "1":
+        try:
+            import httpx as _httpx
+            edu_raw = (
+                os.environ.get("EDUSHAMIIT_BACKEND_URL")
+                or os.environ.get("EDUSHAMIIT_EDGE_SYNC_URL")
+                or "https://eduapi.shamiit.com"
+            ).strip()
+            ep = urlparse(edu_raw if "://" in edu_raw else f"https://{edu_raw}")
+            edu_base = f"{ep.scheme}://{ep.netloc}".rstrip("/")
+            if edu_base:
+                async with _httpx.AsyncClient(timeout=2.5) as _c:
+                    rr = await _c.get(f"{edu_base}/api/public/tenant-by-host", params={"host": host_only})
+                if rr.status_code == 200:
+                    payload = (rr.json() or {}).get("data") or {}
+                    if payload.get("is_tenant_domain") and bool(payload.get("is_active", True)):
+                        return cand
+        except Exception:
+            pass
     return default_target
 
 
 @router.get("/oauth/providers")
-async def list_oauth_providers():
+async def list_oauth_providers(request: Request):
     """Report real configured external OAuth providers (Vault-backed first, GoTrue fallback)."""
     from app.services.mfa_sync_service import resolve_google_oauth_config
     cfg = resolve_google_oauth_config()
+    central_base = _resolve_central_oauth_callback_base(request)
     return {
         "success": True,
         "data": {
+            "central_auth_base_url": central_base,
             "google": {
                 "enabled": bool(cfg["enabled"]),
                 "mode": cfg["mode"],
                 "client_id": cfg["client_id"] if cfg["enabled"] else None,
                 "authorize_url": cfg["authorize_url"],
+                "central_auth_base_url": central_base,
+                "start_url": f"{central_base}{cfg['authorize_url']}" if (cfg["enabled"] and cfg["authorize_url"]) else None,
             }
         },
     }
@@ -774,8 +833,8 @@ async def google_oauth_start(
         )
 
     safe_redirect = await _validate_oauth_redirect_to(redirect_to, request)
-    req_origin = _resolve_request_origin(request)
-    callback_url = cfg.get("redirect_uri") or f"{req_origin}/api/auth/oauth/google/callback"
+    central_cb_base = _resolve_central_oauth_callback_base(request)
+    callback_url = cfg.get("redirect_uri") or f"{central_cb_base}/api/auth/oauth/google/callback"
     state_token = create_google_oauth_state(
         redirect_to=safe_redirect,
         callback_url=callback_url,
@@ -1271,6 +1330,51 @@ async def accept_partner_invite(body: PartnerAcceptInviteRequest):
         )
     except Exception:
         pass
+
+    try:
+        from app.services.central_identity_service import (
+            ensure_central_domain,
+            ensure_central_identity_membership,
+            ensure_central_org,
+        )
+        await ensure_central_org(
+            org_id=partner_id,
+            name=comp_name,
+            org_type="PARTNER",
+            app_code="edushamiit_partners",
+            parent_org_id=settings.SHAMIIT_HQ_INSTITUTE_ID,
+            root_partner_id=partner_id,
+            status="active",
+            primary_domain=dom_to_bind or "",
+            owner_email=inv_email or "",
+            owner_name=inv_name,
+        )
+        if dom_to_bind and "." in dom_to_bind:
+            await ensure_central_domain(
+                org_id=partner_id,
+                domain=dom_to_bind,
+                portal_type="partner",
+                app_code="edushamiit_partners",
+                is_primary=True,
+                is_active=True,
+            )
+        if inv_email and "@" in inv_email:
+            await ensure_central_identity_membership(
+                email=inv_email,
+                org_id=partner_id,
+                role_code="platform_owner",
+                portal_scope="partner",
+                app_code="edushamiit_partners",
+                full_name=inv_name,
+                phone=inv_phone,
+                auth_user_id=auth_uid,
+                external_user_id=auth_uid,
+                password=pw if len(pw) >= 8 else None,
+                source_stack="master",
+                is_primary=True,
+            )
+    except Exception as exc:
+        logger.debug("[activate-partner] central sync skipped: %s", exc)
 
     if inv_email and len(pw) >= 8:
         try:

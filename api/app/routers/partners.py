@@ -450,6 +450,49 @@ async def create_partner(
             logger.error("[create_partner] Failed to dispatch partner activation email to %s: %s", owner_email, mail_exc, exc_info=True)
             email_sent = False
 
+    try:
+        from app.services.central_identity_service import (
+            ensure_central_domain,
+            ensure_central_identity_membership,
+            ensure_central_org,
+        )
+        await ensure_central_org(
+            org_id=str(partner["id"]),
+            name=body.company_name.strip(),
+            code=code,
+            org_type="PARTNER",
+            app_code="edushamiit_partners",
+            parent_org_id=settings.SHAMIIT_HQ_INSTITUTE_ID,
+            root_partner_id=str(partner["id"]),
+            status=init_status,
+            primary_domain=domain_clean or "",
+            owner_email=owner_email,
+            owner_name=body.owner_name.strip(),
+        )
+        if domain_clean:
+            await ensure_central_domain(
+                org_id=str(partner["id"]),
+                domain=domain_clean,
+                portal_type="partner",
+                app_code="edushamiit_partners",
+                is_primary=True,
+                is_active=True,
+            )
+        if owner_email and "@" in owner_email:
+            await ensure_central_identity_membership(
+                email=owner_email,
+                org_id=str(partner["id"]),
+                role_code="platform_owner",
+                portal_scope="partner",
+                app_code="edushamiit_partners",
+                full_name=body.owner_name.strip(),
+                phone=(body.owner_phone or "").strip(),
+                source_stack="master",
+                is_primary=True,
+            )
+    except Exception as exc:
+        logger.debug("[create_partner] central org sync warning: %s", exc)
+
     await record_audit_log(
         actor_id=user["id"],
         actor_email=user["email"],

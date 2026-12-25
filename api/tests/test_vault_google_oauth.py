@@ -90,9 +90,36 @@ def test_vault_oauth_providers_start_callback_and_open_redirect_guard(monkeypatc
         ticket = frag["oauth_ticket"][0]
         assert frag["provider"] == ["google"]
 
-        # 4. Ticket verifies cleanly server-side
-        verified = mfa_sync_service.verify_google_oauth_ticket(ticket)
-        assert verified["email"] == "owner@shamiit.com"
+        # 4. Ticket verifies cleanly server-side (direct + via /api/identity/oauth/google/verify-ticket single-use endpoint)
+        v_resp = client.post("/api/identity/oauth/google/verify-ticket", json={"oauth_ticket": ticket})
+        assert v_resp.status_code == 200
+        assert v_resp.json()["data"]["email"] == "owner@shamiit.com"
+
+        # Replay of the same ticket fails closed (401)
+        replay_resp = client.post("/api/identity/oauth/google/verify-ticket", json={"oauth_ticket": ticket})
+        assert replay_resp.status_code == 401
+
+        # Dynamically onboarded partner/institute custom domains redirect back cleanly while GCP redirect_uri stays https://shamiit.com
+        from app.services import central_identity_service
+        async def fake_central_domain(host):
+            if host == "dynamic-partner.offcampuscareer.com":
+                return {
+                    "org_id": "11111111-1111-1111-1111-111111111111",
+                    "domain": host,
+                    "is_active": True,
+                    "org_status": "active",
+                }
+            return None
+        monkeypatch.setattr(central_identity_service, "resolve_domain_org", fake_central_domain)
+        dyn_start = client.get(
+            "/api/auth/oauth/google/start?redirect_to=https://dynamic-partner.offcampuscareer.com/login&app=partners",
+            headers={"X-Forwarded-Proto": "https", "Host": "master.shamiit.com"},
+            follow_redirects=False,
+        )
+        assert dyn_start.status_code == 302
+        dyn_qs = parse_qs(urlparse(dyn_start.headers["location"]).query)
+        assert dyn_qs["redirect_uri"] == ["https://shamiit.com/api/auth/oauth/google/callback"]
+        assert mfa_sync_service.verify_google_oauth_state(dyn_qs["state"][0])["redirect_to"] == "https://dynamic-partner.offcampuscareer.com/login"
 
         # 5. Tampered ticket fails closed (401)
         bad = client.post(
