@@ -770,3 +770,113 @@ def test_partner_onboarding_status_and_activation_company_notifications_e2e():
                 exec_sql_sync("DELETE FROM public.master_partners WHERE id = %s::uuid;", (partner_id,), fetch=False)
                 exec_sql_sync("DELETE FROM public.institutes WHERE id = %s::uuid;", (partner_id,), fetch=False)
 
+
+def test_action_url_column_sort_search_calendar_get_and_entity_sync_e2e():
+    tag = uuid.uuid4().hex[:8]
+    p_rows = exec_sql_sync(
+        "SELECT id::text, email FROM public.platform_users WHERE deleted_at IS NULL AND status = 'active' ORDER BY is_platform_owner DESC LIMIT 1;",
+    )
+    assert p_rows
+    plat_uid, plat_email = p_rows[0]["id"], p_rows[0]["email"]
+    jti = None
+    created_nid = None
+    cal_id = None
+    created_notifs_for_cal = False
+
+    with TestClient(app) as client:
+        try:
+            hdrs, jti = _issue_platform_session_headers(plat_uid, plat_email, is_owner=True)
+
+            # 1. Create custom platform inbox alert with explicit Slug / URL (action_url)
+            cr = client.post(
+                "/api/platform/notifications/inbox",
+                headers=hdrs,
+                json={
+                    "title": f"Slug Alert {tag}",
+                    "description": "Verify custom action_url persistence",
+                    "category": "Platform",
+                    "priority": "high",
+                    "status": "New",
+                    "action_url": "/platform/work/board?filter=urgent",
+                },
+            )
+            assert cr.status_code == 200, cr.text
+            created_nid = str(cr.json()["data"]["id"])
+            assert cr.json()["data"]["action_url"] == "/platform/work/board?filter=urgent"
+
+            # 2. Search & sort by action_url
+            ls = client.get(
+                "/api/platform/notifications/inbox",
+                headers=hdrs,
+                params={"search": "filter=urgent", "sort_by": "action_url", "sort_dir": "asc"},
+            )
+            assert ls.status_code == 200, ls.text
+            hits = [a for a in ls.json()["data"]["alerts"] if a["id"] == created_nid]
+            assert hits, "Search by action_url must return created alert"
+            assert hits[0]["action_url"] == "/platform/work/board?filter=urgent"
+
+            # 3. Edit action_url via PUT /platform/notifications/inbox/{id}
+            up = client.put(
+                f"/api/platform/notifications/inbox/{created_nid}",
+                headers=hdrs,
+                json={"title": f"Slug Alert {tag}", "action_url": "/platform/infra"},
+            )
+            assert up.status_code == 200, up.text
+            assert up.json()["data"]["action_url"] == "/platform/infra"
+
+            # 4. Verify leave routes resolve to tab=2 in DB resolver
+            lv = exec_sql_sync(
+                "SELECT public.fn_resolve_notification_action_url('leave_application', %s::uuid, 'leave_request', 'HR', 'platform', '{}'::jsonb) AS url;",
+                (str(uuid.uuid4()),),
+            )
+            assert "/platform/hr/attendance?tab=2&leave_id=" in lv[0]["url"]
+
+            # 5. Create Platform Calendar Event, fetch via BOTH GET /api/platform/calendar/{id}
+            #    and GET /api/platform/compat/schedules/{id},
+            #    then cancel/delete it -> verify matching notifications sync to Resolved + entity_deleted
+            cal_res = client.post(
+                "/api/platform/calendar",
+                headers=hdrs,
+                json={
+                    "title": f"Sync Event {tag}",
+                    "description": "Deep link verification",
+                    "event_type": "operations",
+                    "status": "scheduled",
+                    "start_at": (datetime.now(timezone.utc) + timedelta(hours=3)).isoformat(),
+                    "end_at": (datetime.now(timezone.utc) + timedelta(hours=4)).isoformat(),
+                    "all_day": False,
+                },
+            )
+            assert cal_res.status_code == 200, cal_res.text
+            cal_id = str(cal_res.json()["data"]["id"])
+            created_notifs_for_cal = True
+
+            g1 = client.get(f"/api/platform/calendar/{cal_id}", headers=hdrs)
+            assert g1.status_code == 200, g1.text
+            assert g1.json()["data"]["id"] == cal_id
+
+            g2 = client.get(f"/api/platform/compat/schedules/{cal_id}", headers=hdrs)
+            assert g2.status_code == 200, g2.text
+            assert g2.json()["data"]["id"] == cal_id
+
+            dl = client.delete(f"/api/platform/calendar/{cal_id}", headers=hdrs)
+            assert dl.status_code == 200, dl.text
+
+            synced = exec_sql_sync(
+                "SELECT status, is_read, metadata FROM public.notifications WHERE reference_id = %s::uuid AND reference_type = 'platform_calendar_event';",
+                (cal_id,),
+            )
+            for row in synced:
+                assert row["status"] == "Resolved"
+                assert row["is_read"] is True
+                assert row["metadata"].get("entity_deleted") is True
+        finally:
+            if jti:
+                exec_sql_sync("DELETE FROM public.platform_admin_sessions WHERE token_jti = %s;", (jti,), fetch=False)
+            if created_nid:
+                exec_sql_sync("DELETE FROM public.notification_read_receipts WHERE notification_id = %s::uuid;", (created_nid,), fetch=False)
+                exec_sql_sync("DELETE FROM public.notifications WHERE id = %s::uuid;", (created_nid,), fetch=False)
+            if created_notifs_for_cal and cal_id:
+                exec_sql_sync("DELETE FROM public.notifications WHERE reference_id = %s::uuid;", (cal_id,), fetch=False)
+                exec_sql_sync("DELETE FROM public.platform_calendar_events WHERE id = %s::uuid;", (cal_id,), fetch=False)
+

@@ -1,9 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:shamiit_core/shamiit_core.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  setUpAll(() {
+    GoogleFonts.config.allowRuntimeFetching = false;
+    SharedPreferences.setMockInitialValues({});
+  });
+
   group('NotificationDeepLinkResolver across Master & Portal routes', () {
     test('Resolves every major notification type to exact deep link', () {
       expect(
@@ -176,6 +183,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Urgent Lead Assigned'), findsOneWidget);
+      expect(find.text('/platform/work/board?item_id=wid-888'), findsOneWidget);
       await tester.tap(find.text('Urgent Lead Assigned'));
       await tester.pumpAndSettle();
 
@@ -200,6 +208,37 @@ void main() {
         ),
       );
       expect(find.text('Master Overlay'), findsOneWidget);
+    });
+
+    testWidgets('CalendarNotifier.focusSchedule jumps date, enables calendar pill, and preserves target', (tester) async {
+      final evDate = DateTime(2026, 12, 25, 19, 36);
+      final target = ScheduleModel(
+        id: '01904452-6c65-4c57-8842-2e3f1bc725c4',
+        instituteId: 'inst-1',
+        calendarId: 'cal-king',
+        title: 'Platform Schedule',
+        description: 'Demo review',
+        scheduleType: 'operations',
+        category: 'Operations',
+        color: const Color(0xFF10B981),
+        priority: 'normal',
+        status: 'scheduled',
+        startTime: evDate,
+        endTime: evDate.add(const Duration(hours: 1)),
+      );
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      await container.read(calendarProvider.notifier).focusSchedule(target);
+      final st = container.read(calendarProvider);
+      expect(st.selectedDate, evDate);
+      expect(st.activeFilterPills.contains('cal-king'), isTrue);
+      expect(st.schedules.any((s) => s.id == target.id), isTrue);
+
+      const att = AttendanceManagementScreen(initialTab: 2, initialLeaveId: 'lv-101');
+      const ann = AnnouncementsScreen(initialNoticeId: 'not-101');
+      expect(att.initialLeaveId, 'lv-101');
+      expect(ann.initialNoticeId, 'not-101');
     });
   });
 }

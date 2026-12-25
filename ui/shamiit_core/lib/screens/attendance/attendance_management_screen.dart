@@ -30,7 +30,12 @@ class _AttendanceTabDef {
 
 class AttendanceManagementScreen extends ConsumerStatefulWidget {
   final int initialTab;
-  const AttendanceManagementScreen({super.key, this.initialTab = 1});
+  final String? initialLeaveId;
+  const AttendanceManagementScreen({
+    super.key,
+    this.initialTab = 1,
+    this.initialLeaveId,
+  });
 
   @override
   ConsumerState<AttendanceManagementScreen> createState() =>
@@ -103,7 +108,7 @@ class _AttendanceManagementScreenState
             id: 2,
             label: 'Leave & Permissions',
             icon: Icons.beach_access_rounded,
-            builder: () => const LeavePermissionsTab()),
+            builder: () => LeavePermissionsTab(initialLeaveId: widget.initialLeaveId)),
       _AttendanceTabDef(
           id: 7,
           label: 'Corrections',

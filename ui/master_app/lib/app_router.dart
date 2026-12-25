@@ -1457,13 +1457,17 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
             path: '/platform/hr/attendance',
             pageBuilder: (_, state) {
               final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '1') ?? 1;
+              final leaveId = state.uri.queryParameters['leave_id'];
               return NoTransitionPage(
-                key: ValueKey('plat_att_$tab'),
+                key: ValueKey('plat_att_${tab}_${leaveId ?? 'all'}'),
                 child: DeferredScreen(
                   key: const ValueKey('def_d_core_96'),
                   chunkId: 'd_core',
                   loader: d_core.loadLibrary,
-                  builder: (_) => d_core.AttendanceManagementScreen(initialTab: tab),
+                  builder: (_) => d_core.AttendanceManagementScreen(
+                    initialTab: tab,
+                    initialLeaveId: leaveId,
+                  ),
                 ),
               );
             },
@@ -1902,14 +1906,20 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           ),
           GoRoute(
             path: '/platform/announcements',
-            pageBuilder: (_, __) => NoTransitionPage(
-              child: DeferredScreen(
-                key: const ValueKey('def_d_core_126'),
-                chunkId: 'd_core',
-                loader: d_core.loadLibrary,
-                builder: (_) => d_core.AnnouncementsScreen(),
-              ),
-            ),
+            pageBuilder: (_, state) {
+              final noticeId = state.uri.queryParameters['notice_id'];
+              return NoTransitionPage(
+                key: ValueKey('plat_ann_${noticeId ?? 'all'}'),
+                child: DeferredScreen(
+                  key: const ValueKey('def_d_core_126'),
+                  chunkId: 'd_core',
+                  loader: d_core.loadLibrary,
+                  builder: (_) => d_core.AnnouncementsScreen(
+                    initialNoticeId: noticeId,
+                  ),
+                ),
+              );
+            },
           ),
           GoRoute(
             path: '/platform/messages',
