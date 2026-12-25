@@ -146,7 +146,9 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
         '/platform/password-reset-success',
       };
       if (cleanPath != path) {
-        return cleanPath;
+        final q = state.uri.hasQuery ? '?${state.uri.query}' : '';
+        final f = state.uri.hasFragment ? '#${state.uri.fragment}' : '';
+        return '$cleanPath$q$f';
       }
       if (cleanPath == '/login' || cleanPath == '/platform/login') {
         return isAuth ? '/platform/dashboard' : null;

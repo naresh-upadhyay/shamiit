@@ -19,8 +19,11 @@ import 'package:shamiit_core/theme/student_theme.dart';
 import 'package:shamiit_core/widgets/desktop_viewport_scale.dart';
 import 'package:master_shamiit_com/app_router.dart';
 import 'package:master_shamiit_com/platform/platform_providers.dart';
+import 'package:master_shamiit_com/utils/oauth_callback_store.dart';
 
 void main() async {
+  // Capture OAuth callback fragment/query BEFORE usePathUrlStrategy(), Supabase, or GoRouter touch history.
+  OAuthCallbackStore.captureInitialOAuthUri();
   usePathUrlStrategy();
   WidgetsFlutterBinding.ensureInitialized();
 

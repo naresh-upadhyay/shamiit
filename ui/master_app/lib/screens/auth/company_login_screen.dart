@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:master_shamiit_com/platform/platform_providers.dart';
+import 'package:master_shamiit_com/utils/oauth_callback_store.dart';
 import 'package:shamiit_core/shamiit_core.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -61,52 +62,71 @@ class _CompanyLoginScreenState extends ConsumerState<CompanyLoginScreen> {
 
   Future<void> _consumeGoogleOAuthCallback() async {
     if (!kIsWeb) return;
-    await _handleOAuthCallbackUri(Uri.base);
+    final captured = OAuthCallbackStore.takeInitialOAuthUri();
+    await _handleOAuthCallbackUri(captured ?? Uri.base);
   }
 
   Future<void> _handleOAuthCallbackUri(Uri uri) async {
-    final oauthError = uri.queryParameters['oauth_error'];
+    if (_checkingGoogle) return;
+    final frag = uri.fragment;
+    Map<String, String> fragParams = const {};
+    if (frag.isNotEmpty &&
+        (frag.contains('oauth_ticket=') ||
+            frag.contains('oauth_error=') ||
+            frag.contains('access_token='))) {
+      try {
+        fragParams = Uri.splitQueryString(
+          frag.startsWith('?') ? frag.substring(1) : frag,
+        );
+      } catch (_) {}
+    }
+
+    final oauthError =
+        uri.queryParameters['oauth_error'] ?? fragParams['oauth_error'];
     if (oauthError != null && oauthError.trim().isNotEmpty) {
+      if (kIsWeb) OAuthCallbackStore.clearOAuthUrlFromBar(cleanPath: '/login');
       if (mounted) setState(() => _otpError = oauthError.trim());
       return;
     }
 
-    final frag = uri.fragment;
-    String? oauthTicket = uri.queryParameters['oauth_ticket'];
-    String? accessToken = uri.queryParameters['access_token'];
-    if (frag.isNotEmpty &&
-        (frag.contains('oauth_ticket=') || frag.contains('access_token='))) {
-      final fragParams = Uri.splitQueryString(
-        frag.startsWith('?') ? frag.substring(1) : frag,
-      );
-      oauthTicket ??= fragParams['oauth_ticket'];
-      accessToken ??= fragParams['access_token'];
-    }
+    final oauthTicket =
+        uri.queryParameters['oauth_ticket'] ?? fragParams['oauth_ticket'];
+    final accessToken =
+        uri.queryParameters['access_token'] ?? fragParams['access_token'];
 
     final isTicket = oauthTicket != null && oauthTicket.trim().isNotEmpty;
     final tokenToUse = isTicket ? oauthTicket : accessToken;
     if (tokenToUse == null || tokenToUse.trim().isEmpty) return;
 
+    if (kIsWeb) OAuthCallbackStore.clearOAuthUrlFromBar(cleanPath: '/login');
+
     setState(() {
       _checkingGoogle = true;
       _otpError = null;
     });
-    final ok = await ref
+    final container = ProviderScope.containerOf(context, listen: false);
+    final ok = await container
         .read(masterAuthProvider.notifier)
         .loginWithGoogleToken(tokenToUse, isTicket: isTicket);
-    if (!mounted) return;
-    setState(() => _checkingGoogle = false);
 
     if (ok) {
-      final mState = ref.read(masterAuthProvider);
+      final mState = container.read(masterAuthProvider);
       if (mState.token != null && mState.user != null) {
-        await ref
+        await container
             .read(platformAuthProvider.notifier)
             .syncFromMasterLogin(mState.token!, mState.user!);
       }
-      await ref.read(authProvider.notifier).initialize();
-      if (mounted) context.go('/platform/dashboard');
-    } else if (ref.read(masterAuthProvider).mfaRequired) {
+      await container.read(authProvider.notifier).initialize();
+      if (mounted) {
+        setState(() => _checkingGoogle = false);
+        context.go('/platform/dashboard');
+      }
+      return;
+    }
+
+    if (!mounted) return;
+    setState(() => _checkingGoogle = false);
+    if (container.read(masterAuthProvider).mfaRequired) {
       showMasterToast(
         context,
         'Google account verified. Enter your 6-digit authenticator code to continue.',
