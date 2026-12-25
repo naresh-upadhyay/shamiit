@@ -1437,7 +1437,7 @@ class _PlatformInstituteDetailScreenState
                           if (await showFeatureOverrideModal(context, instituteId: widget.instituteId, feature: f)) await _load();
                         },
                       ),
-                      Switch(value: eff, onChanged: (v) => _toggleFeatureOverride(f, v)),
+                      AppGradientSwitch(value: eff, onChanged: (v) => _toggleFeatureOverride(f, v)),
                     ],
                   ),
                 ),
@@ -1478,13 +1478,13 @@ class _PlatformInstituteDetailScreenState
             ]),
             _buildDomainSslBar(isDark),
             const SizedBox(height: 10),
-            SwitchListTile(
+            AppGradientSwitchListTile(
               value: _enable2fa,
               onChanged: (v) => setState(() => _enable2fa = v),
               contentPadding: EdgeInsets.zero,
               title: const Text('Enforce Two-Factor Authentication for Institute Admins'),
             ),
-            SwitchListTile(
+            AppGradientSwitchListTile(
               value: _renewalReminders,
               onChanged: (v) => setState(() => _renewalReminders = v),
               contentPadding: EdgeInsets.zero,

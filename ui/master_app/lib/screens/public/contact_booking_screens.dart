@@ -539,19 +539,22 @@ class _ContactScreenState extends ConsumerState<ContactScreen> {
                   ),
                 ],
               ),
-              OutlinedButton.icon(
-                onPressed: () => context.go('/book-a-meeting'),
-                style: OutlinedButton.styleFrom(
-                  backgroundColor: Colors.white,
-                  foregroundColor: ShamiitPalette.ink,
-                  side: const BorderSide(color: ShamiitPalette.borderLight),
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12)),
+              ShamiitRouteLink(
+                route: '/book-a-meeting',
+                child: OutlinedButton.icon(
+                  onPressed: () => context.go('/book-a-meeting'),
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: Colors.white,
+                    foregroundColor: ShamiitPalette.ink,
+                    side: const BorderSide(color: ShamiitPalette.borderLight),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12)),
+                  ),
+                  icon: const Icon(Icons.arrow_forward_rounded, size: 15),
+                  label: const Text('Book a Meeting'),
                 ),
-                icon: const Icon(Icons.arrow_forward_rounded, size: 15),
-                label: const Text('Book a Meeting'),
               ),
             ],
           ),

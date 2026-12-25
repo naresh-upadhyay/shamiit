@@ -376,7 +376,7 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
                       );
                     }),
                     const SizedBox(height: 10),
-                    SwitchListTile(
+                    AppGradientSwitchListTile(
                       value: isPrimary,
                       onChanged: (v) => setS(() => isPrimary = v),
                       contentPadding: EdgeInsets.zero,
@@ -384,7 +384,7 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
                       subtitle: const Text(
                           'Sets this custom hostname as the partner default portal URL'),
                     ),
-                    SwitchListTile(
+                    AppGradientSwitchListTile(
                       value: enforceHttps,
                       onChanged: (v) => setS(() => enforceHttps = v),
                       contentPadding: EdgeInsets.zero,
@@ -1217,7 +1217,7 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
           ),
           const SizedBox(height: 12),
 
-          SwitchListTile(
+          AppGradientSwitchListTile(
             value: enforceHttps,
             onChanged: (v) => _toggleDomainFlag(sel, enforceHttps: v),
             contentPadding: EdgeInsets.zero,
@@ -1231,7 +1231,7 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
               style: GoogleFonts.dmSans(fontSize: 11.5),
             ),
           ),
-          SwitchListTile(
+          AppGradientSwitchListTile(
             value: isActive,
             onChanged: (v) => _toggleDomainFlag(sel, isActive: v),
             contentPadding: EdgeInsets.zero,

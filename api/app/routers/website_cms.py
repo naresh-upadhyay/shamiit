@@ -184,6 +184,16 @@ class StatusUpdateRequest(BaseModel):
     status: str = Field(..., min_length=2, max_length=40)
     admin_notes: Optional[str] = None
     meeting_link: Optional[str] = None
+    license_key: Optional[str] = None
+    refund_status: Optional[str] = None
+    refund_amount: Optional[float] = None
+    refund_reason: Optional[str] = None
+
+
+class NewsletterSubscribeRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=180)
+    full_name: Optional[str] = Field(None, max_length=120)
+    source_page: Optional[str] = Field("careers", max_length=80)
 
 
 class RedirectUpsertRequest(BaseModel):
@@ -808,6 +818,23 @@ async def submit_shop_cart_order(body: ShopOrderCreateRequest, request: Request)
             (body.notes or "").strip() or None,
         ),
     )
+    try:
+        from app.services.notification_hub import emit_notification
+        await emit_notification(
+            title=f"New Store Order [{order_ref}]",
+            message=f"{body.customer_name.strip()} placed a store order for INR {round(subtotal, 2):,.0f} ({body.payment_method_pref.strip()}).",
+            notif_type="shop_order",
+            category="Store",
+            priority="high",
+            reference_id=str((row or {}).get("id") or "") or None,
+            reference_type="shop_order",
+            action_url="/platform/website?tab=3",
+            portal_scope="platform",
+            metadata={"order_ref": order_ref, "subtotal_inr": round(subtotal, 2)},
+            dedupe_key=f"shop_order:{order_ref}",
+        )
+    except Exception:
+        pass
     return {
         "success": True,
         "data": {
@@ -816,6 +843,75 @@ async def submit_shop_cart_order(body: ShopOrderCreateRequest, request: Request)
             "message": f"Order {order_ref} recorded! Our licensing desk (+91 95484 50539 / info@shamiit.com) will verify & dispatch your unique product activation key PDF shortly.",
         },
     }
+
+
+@router.get("/api/public/website/shop-order/track", tags=["Public Website CMS"])
+async def track_shop_order(
+    order_ref: str = Query(..., min_length=4, max_length=64),
+    email: str = Query(..., min_length=5, max_length=180),
+):
+    """Public self-service order tracker by order reference + billing email."""
+    row = await exec_one(
+        """
+        SELECT order_ref, customer_name, customer_email, organization_name,
+               subtotal_inr, status, payment_method_pref, items_json,
+               license_key, refund_status, refund_amount, refund_reason, refunded_at,
+               admin_notes, created_at, updated_at
+        FROM public.website_cart_orders
+        WHERE UPPER(order_ref) = UPPER(%s) AND LOWER(customer_email) = LOWER(%s)
+        LIMIT 1;
+        """,
+        (order_ref.strip(), email.strip()),
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Order not found for that order reference and email.")
+    return {"success": True, "data": _serialize_row(row)}
+
+
+@router.get("/api/public/website/careers/track", tags=["Public Website CMS"])
+async def track_careers_application(
+    application_reference: str = Query(..., min_length=3, max_length=80),
+    email: str = Query(..., min_length=5, max_length=180),
+):
+    """Public self-service career application tracker."""
+    rows = await exec_sql(
+        """
+        SELECT a.application_reference, a.stage AS current_stage, a.status, a.applied_date,
+               a.updated_at, j.job_title, j.department, j.location, j.employment_type,
+               c.full_name AS candidate_name
+        FROM public.recruitment_applications a
+        JOIN public.recruitment_candidates c ON c.id = a.candidate_id
+        JOIN public.recruitment_jobs j ON j.id = a.job_id
+        WHERE UPPER(a.application_reference) = UPPER(%s) AND LOWER(c.email) = LOWER(%s)
+        LIMIT 1;
+        """,
+        (application_reference.strip(), email.strip()),
+    ) or []
+    if not rows:
+        raise HTTPException(status_code=404, detail="Application not found for that reference ID and email.")
+    return {"success": True, "data": _serialize_row(rows[0])}
+
+
+@router.post("/api/public/website/newsletter", tags=["Public Website CMS"])
+async def subscribe_public_newsletter(body: NewsletterSubscribeRequest):
+    """Persist talent/product newsletter subscription."""
+    clean_email = body.email.strip().lower()
+    if "@" not in clean_email or "." not in clean_email.split("@")[-1]:
+        raise HTTPException(status_code=400, detail="Please enter a valid email address.")
+    row = await exec_one(
+        """
+        INSERT INTO public.website_newsletter_subscribers (email, full_name, source_page, status, updated_at)
+        VALUES (%s, %s, %s, 'subscribed', NOW())
+        ON CONFLICT (email) DO UPDATE SET
+            full_name = COALESCE(EXCLUDED.full_name, public.website_newsletter_subscribers.full_name),
+            source_page = EXCLUDED.source_page,
+            status = 'subscribed',
+            updated_at = NOW()
+        RETURNING id::text, email, status, created_at;
+        """,
+        (clean_email, (body.full_name or "").strip() or None, (body.source_page or "careers").strip()),
+    )
+    return {"success": True, "message": "Subscribed to SHAMIIT updates & talent alerts.", "data": _serialize_row(row)}
 
 
 class ShopRazorpayOrderRequest(BaseModel):
@@ -1153,6 +1249,24 @@ async def submit_project_enquiry(body: ProjectEnquiryCreate, request: Request):
     if work_item:
         out["work_item_id"] = work_item.get("id")
         out["work_item_code"] = work_item.get("item_code")
+    try:
+        from app.services.notification_hub import emit_notification
+        wid = str((work_item or {}).get("id") or "") or None
+        await emit_notification(
+            title=f"New Project Enquiry [{ref_no}]",
+            message=f"{body.full_name.strip()} ({comp or 'Client'}) submitted {body.project_type.strip()} project requirement.",
+            notif_type="project_enquiry",
+            category="CRM",
+            priority="high",
+            reference_id=wid or out.get("id"),
+            reference_type="platform_work_item" if wid else "project_enquiry",
+            action_url=f"/platform/work/board?item_id={wid}" if wid else "/platform/contact-queries",
+            portal_scope="platform",
+            metadata={"ref_no": ref_no, "email": str(body.email).strip().lower(), "work_item_code": (work_item or {}).get("item_code")},
+            dedupe_key=f"cms_proj:{ref_no}",
+        )
+    except Exception:
+        pass
     return {"success": True, "data": out}
 
 
@@ -1359,6 +1473,24 @@ async def book_meeting(body: MeetingBookingCreate):
     if work_item:
         out["work_item_id"] = work_item.get("id")
         out["work_item_code"] = work_item.get("item_code")
+    try:
+        from app.services.notification_hub import emit_notification
+        wid = str((work_item or {}).get("id") or "") or None
+        await emit_notification(
+            title=f"New Meeting Booked [{ref_no}]",
+            message=f"{body.full_name.strip()} booked {body.meeting_purpose.strip()} on {bd.isoformat()} at {body.time_slot.strip()}.",
+            notif_type="meeting_booking",
+            category="Calendar",
+            priority="high",
+            reference_id=wid or out.get("id"),
+            reference_type="platform_work_item" if wid else "meeting_booking",
+            action_url=f"/platform/work/board?item_id={wid}" if wid else "/platform/meetings",
+            portal_scope="platform",
+            metadata={"ref_no": ref_no, "booking_date": bd.isoformat(), "time_slot": body.time_slot.strip()},
+            dedupe_key=f"cms_mtg:{ref_no}",
+        )
+    except Exception:
+        pass
     return {"success": True, "data": out}
 
 
@@ -1491,8 +1623,13 @@ async def admin_upsert_product(
 async def admin_update_enquiry(
     enquiry_id: str,
     body: StatusUpdateRequest,
+    request: Request,
     actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
 ):
+    allowed = {"new", "contacted", "qualified", "in_progress", "proposal_sent", "won", "closed", "rejected", "archived"}
+    st = (body.status or "").strip().lower()
+    if st not in allowed:
+        raise HTTPException(status_code=400, detail=f"Invalid enquiry status '{body.status}'")
     row = await exec_one(
         """
         UPDATE public.website_project_enquiries
@@ -1500,10 +1637,11 @@ async def admin_update_enquiry(
         WHERE id = %s::uuid
         RETURNING *;
         """,
-        (body.status, body.admin_notes, enquiry_id),
+        (st, body.admin_notes, enquiry_id),
     )
     if not row:
         raise HTTPException(status_code=404, detail="Project enquiry not found.")
+    await record_platform_audit(actor, "WEBSITE_ENQUIRY_UPDATED", "website_project_enquiries", enquiry_id, reason=body.admin_notes, request=request)
     return {"success": True, "data": _serialize_row(row)}
 
 
@@ -1511,8 +1649,13 @@ async def admin_update_enquiry(
 async def admin_update_booking(
     booking_id: str,
     body: StatusUpdateRequest,
+    request: Request,
     actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
 ):
+    allowed = {"pending", "confirmed", "rescheduled", "completed", "cancelled", "no_show"}
+    st = (body.status or "").strip().lower()
+    if st not in allowed:
+        raise HTTPException(status_code=400, detail=f"Invalid booking status '{body.status}'")
     row = await exec_one(
         """
         UPDATE public.website_meeting_bookings
@@ -1523,10 +1666,11 @@ async def admin_update_booking(
         WHERE id = %s::uuid
         RETURNING *;
         """,
-        (body.status, body.admin_notes, body.meeting_link, booking_id),
+        (st, body.admin_notes, body.meeting_link, booking_id),
     )
     if not row:
         raise HTTPException(status_code=404, detail="Booking not found.")
+    await record_platform_audit(actor, "WEBSITE_BOOKING_UPDATED", "website_meeting_bookings", booking_id, reason=body.admin_notes, request=request)
     return {"success": True, "data": _serialize_row(row)}
 
 
@@ -2243,18 +2387,66 @@ async def admin_update_shop_order(
     request: Request,
     actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
 ):
+    st = (body.status or "").strip().lower()
+    if st not in ("pending_verification", "paid", "license_issued", "refund_requested", "refunded", "cancelled"):
+        raise HTTPException(status_code=400, detail=f"Invalid order status '{body.status}'")
+    gen_key = (body.license_key or "").strip() or None
+    if st == "license_issued" and not gen_key:
+        gen_key = f"SHM-LIC-{secrets.token_hex(3).upper()}-{secrets.token_hex(3).upper()}"
+    ref_status = (body.refund_status or "").strip() or ("refunded" if st == "refunded" else None)
+    if st == "refunded" and not (body.refund_reason or body.admin_notes or "").strip():
+        raise HTTPException(status_code=400, detail="Refund reason is mandatory when issuing a refund")
     row = await exec_one(
         """
         UPDATE public.website_cart_orders
-        SET status = %s, admin_notes = COALESCE(%s, admin_notes), updated_at = NOW()
+        SET status = %s,
+            admin_notes = COALESCE(%s, admin_notes),
+            license_key = COALESCE(%s, license_key),
+            refund_status = COALESCE(%s, refund_status),
+            refund_amount = COALESCE(%s, refund_amount),
+            refund_reason = COALESCE(%s, refund_reason),
+            refunded_at = CASE WHEN %s = 'refunded' THEN COALESCE(refunded_at, NOW()) ELSE refunded_at END,
+            updated_at = NOW()
         WHERE id = %s::uuid
         RETURNING *;
         """,
-        (body.status, body.admin_notes, order_id),
+        (
+            st,
+            body.admin_notes,
+            gen_key,
+            ref_status,
+            body.refund_amount,
+            body.refund_reason or (body.admin_notes if st == "refunded" else None),
+            st,
+            order_id,
+        ),
     )
     if not row:
         raise HTTPException(status_code=404, detail="Shop order not found.")
-    await record_platform_audit(actor, "WEBSITE_ORDER_UPDATED", "website_cart_orders", order_id, request=request)
+    await record_platform_audit(
+        actor,
+        "WEBSITE_ORDER_UPDATED",
+        "website_cart_orders",
+        order_id,
+        reason=body.refund_reason or body.admin_notes,
+        request=request,
+        metadata={"status": st, "license_key": bool(row.get("license_key")), "refund_amount": body.refund_amount},
+    )
+    try:
+        cust_email = str(row.get("customer_email") or "").strip()
+        if st in ("license_issued", "refunded", "cancelled") and "@" in cust_email:
+            import asyncio as _asyncio
+            from app.services.email_service import get_email_service
+            lic_html = f"<p><strong>Activation License Key:</strong> <code>{row.get('license_key')}</code></p>" if row.get("license_key") and st == "license_issued" else ""
+            ref_html = f"<p><strong>Refund Amount:</strong> INR {row.get('refund_amount') or row.get('subtotal_inr')}<br/><strong>Reason:</strong> {row.get('refund_reason') or body.admin_notes or ''}</p>" if st == "refunded" else ""
+            await _asyncio.to_thread(
+                get_email_service().send_email,
+                to_email=cust_email,
+                subject=f"SHAMIIT Store Order {row.get('order_ref')} — {st.replace('_', ' ').title()}",
+                html_content=f"<p>Hello {row.get('customer_name')},</p><p>Your order <strong>{row.get('order_ref')}</strong> has been updated to <strong>{st.replace('_', ' ').title()}</strong>.</p>{lic_html}{ref_html}",
+            )
+    except Exception:
+        pass
     return {"success": True, "data": _serialize_row(row)}
 
 

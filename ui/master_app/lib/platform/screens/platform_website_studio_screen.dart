@@ -391,7 +391,7 @@ class _PlatformWebsiteStudioScreenState
                   Text('3. Page Conversion CTA Banner (Above Footer)',
                       style: GoogleFonts.outfit(
                           fontSize: 15, fontWeight: FontWeight.w800)),
-                  SwitchListTile(
+                  AppGradientSwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     title: const Text('Show Conversion CTA Banner on this Page'),
                     value: showBanner,
@@ -457,7 +457,7 @@ class _PlatformWebsiteStudioScreenState
                       decoration:
                           const InputDecoration(labelText: 'Canonical Path')),
                   const SizedBox(height: 8),
-                  SwitchListTile(
+                  AppGradientSwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     title: const Text('Published & Visible on Public Site'),
                     value: published,
@@ -682,7 +682,7 @@ class _PlatformWebsiteStudioScreenState
                       decoration: const InputDecoration(
                           labelText: 'Detailed Showcase Description')),
                   const SizedBox(height: 6),
-                  SwitchListTile(
+                  AppGradientSwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     title: const Text('Purchasable via Software Store'),
                     subtitle: const Text(
@@ -690,7 +690,7 @@ class _PlatformWebsiteStudioScreenState
                     value: isPurchasable,
                     onChanged: (v) => setD(() => isPurchasable = v),
                   ),
-                  SwitchListTile(
+                  AppGradientSwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     title: const Text('Active on Website'),
                     value: active,
@@ -871,7 +871,7 @@ class _PlatformWebsiteStudioScreenState
                       maxLines: 2,
                       decoration: const InputDecoration(
                           labelText: 'Activation Steps (one per line)')),
-                  SwitchListTile(
+                  AppGradientSwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     title: const Text('Active in Software Store'),
                     value: isActive,
@@ -1241,7 +1241,7 @@ class _PlatformWebsiteStudioScreenState
                       maxLines: 10,
                       decoration: const InputDecoration(
                           labelText: 'Document Body (Markdown / Text)')),
-                  SwitchListTile(
+                  AppGradientSwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     title: const Text('Published'),
                     value: published,
@@ -1314,7 +1314,7 @@ class _PlatformWebsiteStudioScreenState
                     controller: aCtrl,
                     maxLines: 4,
                     decoration: const InputDecoration(labelText: 'Answer')),
-                SwitchListTile(
+                AppGradientSwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Active'),
                   value: active,
@@ -1400,7 +1400,7 @@ class _PlatformWebsiteStudioScreenState
                     controller: quoteCtrl,
                     maxLines: 3,
                     decoration: const InputDecoration(labelText: 'Quote')),
-                SwitchListTile(
+                AppGradientSwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Active'),
                   value: active,
@@ -1448,6 +1448,129 @@ class _PlatformWebsiteStudioScreenState
       await _afterMutation('Status updated to $status.');
     } catch (e) {
       if (mounted) showPlatformToast(context, e.toString(), isError: true);
+    }
+  }
+
+  Future<void> _openOrderManageDialog(
+    Map<String, dynamic> o, {
+    String? presetStatus,
+  }) async {
+    String status = presetStatus ??
+        (['pending_verification', 'paid', 'payment_confirmed', 'license_issued', 'refund_requested', 'refunded', 'cancelled'].contains(o['status'])
+            ? '${o['status']}'
+            : 'pending_verification');
+    final keyCtrl = TextEditingController(text: '${o['license_key'] ?? ''}');
+    final notesCtrl = TextEditingController(text: '${o['admin_notes'] ?? ''}');
+    final refundAmtCtrl = TextEditingController(
+      text: '${o['refund_amount'] ?? o['subtotal_inr'] ?? ''}',
+    );
+    final refundReasonCtrl = TextEditingController(text: '${o['refund_reason'] ?? ''}');
+    bool saving = false;
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: Text('Manage Order ${o['order_ref'] ?? ''}'),
+          content: SizedBox(
+            width: 460,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.only(top: 8),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('${o['customer_name'] ?? ''} (${o['customer_email'] ?? ''}) • ₹${o['subtotal_inr'] ?? 0}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    value: status,
+                    decoration: const InputDecoration(labelText: 'Order Status', border: OutlineInputBorder()),
+                    items: const [
+                      'pending_verification',
+                      'paid',
+                      'payment_confirmed',
+                      'license_issued',
+                      'refund_requested',
+                      'refunded',
+                      'cancelled',
+                    ].map((s) => DropdownMenuItem(value: s, child: Text(s))).toList(),
+                    onChanged: (v) { if (v != null) setS(() => status = v); },
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: keyCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Activation License Key (auto-generated if empty on license_issued)',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  if (status == 'refunded' || status == 'refund_requested') ...[
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: refundAmtCtrl,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'Refund Amount (INR)',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: refundReasonCtrl,
+                      maxLines: 2,
+                      decoration: const InputDecoration(
+                        labelText: 'Refund Reason *',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: notesCtrl,
+                    maxLines: 2,
+                    decoration: const InputDecoration(
+                      labelText: 'Admin Verification Notes',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: saving ? null : () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: saving
+                  ? null
+                  : () async {
+                      if (status == 'refunded' && refundReasonCtrl.text.trim().isEmpty && notesCtrl.text.trim().isEmpty) {
+                        showPlatformToast(ctx, 'Refund reason is mandatory.', isError: true);
+                        return;
+                      }
+                      setS(() => saving = true);
+                      try {
+                        await ApiService().put('/platform/website/shop-orders/${o['id']}', {
+                          'status': status,
+                          if (keyCtrl.text.trim().isNotEmpty) 'license_key': keyCtrl.text.trim(),
+                          if (notesCtrl.text.trim().isNotEmpty) 'admin_notes': notesCtrl.text.trim(),
+                          if (refundAmtCtrl.text.trim().isNotEmpty && double.tryParse(refundAmtCtrl.text.trim()) != null)
+                            'refund_amount': double.parse(refundAmtCtrl.text.trim()),
+                          if (refundReasonCtrl.text.trim().isNotEmpty) 'refund_reason': refundReasonCtrl.text.trim(),
+                        });
+                        if (ctx.mounted) Navigator.pop(ctx, true);
+                      } catch (e) {
+                        setS(() => saving = false);
+                        if (ctx.mounted) showPlatformToast(ctx, e.toString(), isError: true);
+                      }
+                    },
+              child: Text(saving ? 'Saving...' : 'Save Order'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (saved == true) {
+      await _afterMutation('Order updated & customer notified.');
     }
   }
 
@@ -1868,40 +1991,68 @@ class _PlatformWebsiteStudioScreenState
             ),
           )
         else
-          ..._shopOrders.map((o) => Card(
-                child: ListTile(
-                  title: Text(
-                      '${o['order_ref'] ?? ''} • ${o['customer_name'] ?? ''} (₹${o['subtotal_inr'] ?? 0})',
-                      style: const TextStyle(fontWeight: FontWeight.w700)),
-                  subtitle: Text(
-                      '${o['customer_email'] ?? ''} • ${o['customer_phone'] ?? ''} • ${o['organization_name'] ?? ''}'),
-                  trailing: DropdownButton<String>(
-                    value: [
-                      'pending_verification',
-                      'payment_confirmed',
-                      'license_issued',
-                      'cancelled'
-                    ].contains(o['status'])
-                        ? '${o['status']}'
-                        : 'pending_verification',
-                    items: const [
-                      'pending_verification',
-                      'payment_confirmed',
-                      'license_issued',
-                      'cancelled'
-                    ]
-                        .map((st) =>
-                            DropdownMenuItem(value: st, child: Text(st)))
-                        .toList(),
-                    onChanged: (v) {
-                      if (v != null) {
-                        _updateStatus(
-                            '/platform/website/shop-orders/${o['id']}', v);
-                      }
-                    },
-                  ),
+          ..._shopOrders.map((o) {
+            final curStatus = [
+              'pending_verification',
+              'paid',
+              'payment_confirmed',
+              'license_issued',
+              'refund_requested',
+              'refunded',
+              'cancelled'
+            ].contains(o['status'])
+                ? '${o['status']}'
+                : 'pending_verification';
+            return Card(
+              child: ListTile(
+                title: Text(
+                    '${o['order_ref'] ?? ''} • ${o['customer_name'] ?? ''} (₹${o['subtotal_inr'] ?? 0})',
+                    style: const TextStyle(fontWeight: FontWeight.w700)),
+                subtitle: Text(
+                  [
+                    '${o['customer_email'] ?? ''} • ${o['customer_phone'] ?? ''}',
+                    if ((o['organization_name'] ?? '').toString().isNotEmpty) '${o['organization_name']}',
+                    if ((o['license_key'] ?? '').toString().isNotEmpty) 'Key: ${o['license_key']}',
+                    if ((o['refund_status'] ?? '').toString().isNotEmpty) 'Refund: ${o['refund_status']} (₹${o['refund_amount'] ?? o['subtotal_inr'] ?? 0})',
+                  ].join(' • '),
                 ),
-              )),
+                trailing: Wrap(
+                  spacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.vpn_key_outlined, size: 15),
+                      label: const Text('Manage'),
+                      onPressed: () => _openOrderManageDialog(o),
+                    ),
+                    DropdownButton<String>(
+                      value: curStatus,
+                      items: const [
+                        'pending_verification',
+                        'paid',
+                        'payment_confirmed',
+                        'license_issued',
+                        'refund_requested',
+                        'refunded',
+                        'cancelled'
+                      ]
+                          .map((st) =>
+                              DropdownMenuItem(value: st, child: Text(st)))
+                          .toList(),
+                      onChanged: (v) {
+                        if (v == 'refunded') {
+                          _openOrderManageDialog(o, presetStatus: 'refunded');
+                        } else if (v != null) {
+                          _updateStatus(
+                              '/platform/website/shop-orders/${o['id']}', v);
+                        }
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }),
       ],
     );
   }

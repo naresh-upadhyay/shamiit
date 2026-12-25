@@ -458,6 +458,26 @@ async def create_partner(
         resource_id=partner["id"],
         metadata={"company_name": body.company_name, "plan": body.plan_code, "email_dispatched": email_sent},
     )
+    try:
+        from app.services.notification_hub import emit_company_usecase_notifications
+        await emit_company_usecase_notifications(
+            topic="partner_lifecycle_approvals",
+            role_codes=("PLATFORM_OWNER", "PLATFORM_SUPER_ADMIN", "PLATFORM_SUPPORT"),
+            permission_keys=("platform.institutes.read", "platform.institutes.create"),
+            title=f"Partner Created: {body.company_name}",
+            message=f"{body.company_name} ({partner.get('partner_code')}) created on {body.plan_code} plan by {user.get('full_name') or user.get('email')}.",
+            notif_type="partner_onboarded",
+            category="Partners",
+            priority="normal",
+            reference_id=str(partner["id"]),
+            reference_type="partner",
+            action_url=f"/platform/institutes/{partner['id']}",
+            institute_id=str(partner["id"]),
+            exclude_user_id=str(user["id"]),
+            metadata={"plan_code": body.plan_code, "email_dispatched": email_sent},
+        )
+    except Exception:
+        pass
     return {
         "success": True,
         "data": {
@@ -640,6 +660,25 @@ async def delete_partner(
         resource_type="partner",
         resource_id=partner_id,
     )
+    try:
+        from app.services.notification_hub import emit_company_usecase_notifications
+        await emit_company_usecase_notifications(
+            topic="partner_lifecycle_approvals",
+            role_codes=("PLATFORM_OWNER", "PLATFORM_SUPER_ADMIN", "PLATFORM_SUPPORT"),
+            permission_keys=("platform.institutes.suspend", "platform.institutes.delete"),
+            title="Partner Archived",
+            message=f"Partner {partner_id[:8]} was archived by {user.get('full_name') or user.get('email')}.",
+            notif_type="partner_status_updated",
+            category="Partners",
+            priority="high",
+            reference_id=partner_id,
+            reference_type="partner",
+            action_url=f"/platform/institutes/{partner_id}",
+            institute_id=partner_id,
+            exclude_user_id=str(user["id"]),
+        )
+    except Exception:
+        pass
     return {"success": True, "message": "Partner archived", "data": res}
 
 
@@ -672,6 +711,25 @@ async def restore_partner(
         resource_type="partner",
         resource_id=partner_id,
     )
+    try:
+        from app.services.notification_hub import emit_company_usecase_notifications
+        await emit_company_usecase_notifications(
+            topic="partner_lifecycle_approvals",
+            role_codes=("PLATFORM_OWNER", "PLATFORM_SUPER_ADMIN", "PLATFORM_SUPPORT"),
+            permission_keys=("platform.institutes.suspend", "platform.institutes.update"),
+            title="Partner Restored",
+            message=f"Archived partner {partner_id[:8]} was restored to '{res.get('status') or 'active'}'.",
+            notif_type="partner_status_updated",
+            category="Partners",
+            priority="normal",
+            reference_id=partner_id,
+            reference_type="partner",
+            action_url=f"/platform/institutes/{partner_id}",
+            institute_id=partner_id,
+            exclude_user_id=str(user["id"]),
+        )
+    except Exception:
+        pass
     return {"success": True, "message": "Partner restored", "data": res}
 
 
@@ -724,6 +782,25 @@ async def transition_partner_status(
         severity="warning" if new_status in ("suspended", "inactive", "archived") else "info",
         metadata={"reason": body.reason, **res},
     )
+    try:
+        from app.services.notification_hub import emit_company_usecase_notifications
+        await emit_company_usecase_notifications(
+            topic="partner_lifecycle_approvals",
+            role_codes=("PLATFORM_OWNER", "PLATFORM_SUPER_ADMIN", "PLATFORM_SUPPORT"),
+            permission_keys=("platform.institutes.suspend", "platform.institutes.update"),
+            title=f"Partner Status Updated: {new_status.upper()}",
+            message=f"Partner {partner_id[:8]} transitioned via '{act}'" + (f" ({body.reason})" if body.reason else "."),
+            notif_type="partner_status_updated",
+            category="Partners",
+            priority="high" if new_status in ("suspended", "archived", "expired") else "normal",
+            reference_id=partner_id,
+            reference_type="partner",
+            action_url=f"/platform/institutes/{partner_id}",
+            institute_id=partner_id,
+            exclude_user_id=str(user["id"]),
+        )
+    except Exception:
+        pass
     return {"success": True, "data": {**res, "status": new_status}}
 
 
@@ -1020,6 +1097,25 @@ async def issue_partner_invoice(
         """,
         (inv_no, body.partner_id, body.amount, tax, total, json.dumps([{"title": body.notes or "Partner Platform License", "amount": body.amount}])),
     )
+    try:
+        from app.services.notification_hub import emit_company_usecase_notifications
+        await emit_company_usecase_notifications(
+            topic="billing_and_revenue",
+            role_codes=("BILLING_MANAGER", "PLATFORM_OWNER", "PLATFORM_SUPER_ADMIN"),
+            permission_keys=("platform.billing.manage", "platform.subscriptions.manage"),
+            title=f"Partner Invoice Issued: {inv_no}",
+            message=f"Invoice {inv_no} for INR {total:.2f} issued to partner {body.partner_id[:8]}.",
+            notif_type="partner_invoice",
+            category="Billing & Finance",
+            priority="normal",
+            reference_id=(row or {}).get("id"),
+            reference_type="partner_invoice",
+            action_url=f"/platform/subscriptions?invoice_id={(row or {}).get('id') or ''}",
+            institute_id=body.partner_id,
+            exclude_user_id=str(user["id"]),
+        )
+    except Exception:
+        pass
     return {"success": True, "data": row}
 
 
@@ -1033,12 +1129,31 @@ async def mark_invoice_paid(
         UPDATE public.partner_invoices
         SET status = 'paid', paid_at = NOW(), payment_reference = COALESCE(payment_reference, %s)
         WHERE id = %s::uuid
-        RETURNING id::text, invoice_number, status, paid_at;
+        RETURNING id::text, invoice_number, status, paid_at, partner_id::text AS partner_id, total_amount;
         """,
         (f"TXN-{secrets.token_hex(4).upper()}", invoice_id),
     )
     if not row:
         raise HTTPException(status_code=404, detail="Invoice not found")
+    try:
+        from app.services.notification_hub import emit_company_usecase_notifications
+        await emit_company_usecase_notifications(
+            topic="billing_and_revenue",
+            role_codes=("BILLING_MANAGER", "PLATFORM_OWNER", "PLATFORM_SUPER_ADMIN"),
+            permission_keys=("platform.billing.manage", "platform.subscriptions.manage"),
+            title=f"Invoice Paid: {row.get('invoice_number')}",
+            message=f"Payment recorded for {row.get('invoice_number')} (INR {row.get('total_amount') or 0}).",
+            notif_type="invoice_paid",
+            category="Billing & Finance",
+            priority="normal",
+            reference_id=invoice_id,
+            reference_type="partner_invoice",
+            action_url=f"/platform/subscriptions?invoice_id={invoice_id}",
+            institute_id=row.get("partner_id"),
+            exclude_user_id=str(user["id"]),
+        )
+    except Exception:
+        pass
     return {"success": True, "data": row}
 
 

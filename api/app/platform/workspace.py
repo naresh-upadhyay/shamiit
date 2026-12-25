@@ -79,6 +79,7 @@ class PlatformProfileUpdateRequest(BaseModel):
     preferred_primary_color: Optional[str] = None
     preferred_zoom_scale: Optional[float] = None
     preferred_hide_horizontal_scrollbar: Optional[bool] = None
+    notification_topics: Optional[Dict[str, Any]] = None
 
 
 class WorkItemUpsertRequest(BaseModel):
@@ -177,8 +178,34 @@ async def update_my_platform_profile(
     )
     if not isinstance(res, dict) or not res.get("success"):
         raise HTTPException(status_code=400, detail=(res or {}).get("error", "Profile update failed"))
+    if body.notification_topics is not None:
+        t_res = await call_sp(
+            "fn_update_platform_notification_topics",
+            "%s::UUID, %s::JSONB",
+            (actor["id"], json.dumps(body.notification_topics)),
+        )
+        if isinstance(t_res, dict) and t_res.get("success") and isinstance(res.get("identity"), dict):
+            res["identity"]["notification_topics"] = t_res.get("notification_topics")
     await record_platform_audit(actor, "PLATFORM_PROFILE_UPDATED", "platform_users", actor["id"], request=request)
     return {"success": True, "data": res.get("identity")}
+
+
+@router.put("/notifications/preferences")
+async def update_my_platform_notification_topics(
+    payload: Dict[str, Any],
+    request: Request,
+    actor: dict = Depends(get_platform_user),
+):
+    topics = payload.get("notification_topics") if isinstance(payload.get("notification_topics"), dict) else payload
+    res = await call_sp(
+        "fn_update_platform_notification_topics",
+        "%s::UUID, %s::JSONB",
+        (actor["id"], json.dumps(topics or {})),
+    ) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=400, detail=res.get("error") or "Failed to update notification topics")
+    await record_platform_audit(actor, "NOTIFICATION_TOPICS_UPDATED", "platform_users", actor["id"], request=request)
+    return {"success": True, "data": {"notification_topics": res.get("notification_topics") or {}}}
 
 
 # ============================================================================
@@ -330,6 +357,24 @@ async def create_platform_vault_secret(
     await record_platform_audit(actor, "VAULT_SECRET_CREATED", "platform_vault_secrets", str(res.get("id")), request=request)
     from app.services.supabase_client import sync_vault_secrets_to_environ
     await sync_vault_secrets_to_environ()
+    try:
+        from app.services.notification_hub import emit_company_usecase_notifications
+        await emit_company_usecase_notifications(
+            topic="security_and_compliance",
+            role_codes=("TECHNICAL_ADMIN", "PLATFORM_OWNER", "PLATFORM_SUPER_ADMIN"),
+            permission_keys=("platform.security.read", "platform.configuration.manage"),
+            title=f"Vault Secret Created: {body.secret_name}",
+            message=f"{actor.get('full_name') or actor.get('email')} added secret '{body.secret_name}' ({body.environment}/{body.secret_path}).",
+            notif_type="vault_secret",
+            category="Security",
+            priority="normal",
+            reference_id=str(res.get("id") or "") or None,
+            reference_type="platform_vault_secret",
+            action_url="/platform/vault",
+            exclude_user_id=str(actor["id"]),
+        )
+    except Exception:
+        pass
     return {"success": True, "data": res}
 
 
@@ -360,6 +405,24 @@ async def rotate_platform_vault_secret(
     await record_platform_audit(actor, "VAULT_SECRET_UPDATED", "platform_vault_secrets", secret_id, request=request)
     from app.services.supabase_client import sync_vault_secrets_to_environ
     await sync_vault_secrets_to_environ()
+    try:
+        from app.services.notification_hub import emit_company_usecase_notifications
+        await emit_company_usecase_notifications(
+            topic="security_and_compliance",
+            role_codes=("TECHNICAL_ADMIN", "PLATFORM_OWNER", "PLATFORM_SUPER_ADMIN"),
+            permission_keys=("platform.security.read", "platform.configuration.manage"),
+            title=f"Vault Secret Rotated: {body.secret_name}",
+            message=f"{actor.get('full_name') or actor.get('email')} rotated secret '{body.secret_name}' in {body.environment}.",
+            notif_type="vault_secret",
+            category="Security",
+            priority="normal",
+            reference_id=secret_id,
+            reference_type="platform_vault_secret",
+            action_url="/platform/vault",
+            exclude_user_id=str(actor["id"]),
+        )
+    except Exception:
+        pass
     return {"success": True, "data": res}
 
 
@@ -545,6 +608,26 @@ async def create_platform_announcement(
     if not isinstance(res, dict) or not res.get("success"):
         raise HTTPException(status_code=400, detail=(res or {}).get("error", "Failed to publish announcement"))
     await record_platform_audit(actor, "ANNOUNCEMENT_CREATED", "platform_announcements", str(res.get("id")), request=request)
+    try:
+        if str(body.status or "").lower() in ("published", "active", "live"):
+            from app.services.notification_hub import emit_notification
+            ann_id = str(res.get("id") or "") or None
+            await emit_notification(
+                title=f"Announcement: {body.title}",
+                message=(body.body or body.title)[:280],
+                notif_type="announcement",
+                category="Announcement",
+                priority=(body.priority or "normal").lower(),
+                reference_id=ann_id,
+                reference_type="platform_announcement",
+                action_url="/platform/announcements",
+                portal_scope="platform",
+                actor_id=str(actor.get("id") or "") or None,
+                actor_name=actor.get("full_name") or actor.get("email"),
+                dedupe_key=f"plat_ann:{ann_id}" if ann_id else None,
+            )
+    except Exception:
+        pass
     return {"success": True, "data": res}
 
 

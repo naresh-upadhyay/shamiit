@@ -3,7 +3,7 @@ My Profile, Appearance Preferences (Light/Dark Theme & Accent Color) & Password 
 """
 from __future__ import annotations
 
-from typing import Optional
+from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -27,6 +27,7 @@ class ProfileUpdateRequest(BaseModel):
     preferred_primary_color: Optional[str] = None
     preferred_zoom_scale: Optional[float] = None
     preferred_hide_horizontal_scrollbar: Optional[bool] = None
+    notification_topics: Optional[Dict[str, Any]] = None
     city: Optional[str] = None
     country: Optional[str] = None
 
@@ -64,6 +65,7 @@ async def update_profile(body: ProfileUpdateRequest, user: dict = Depends(get_cu
             preferred_primary_color = COALESCE(%s, preferred_primary_color),
             preferred_zoom_scale = COALESCE(%s, preferred_zoom_scale),
             preferred_hide_horizontal_scrollbar = COALESCE(%s, preferred_hide_horizontal_scrollbar),
+            notification_topics = CASE WHEN %s::jsonb IS NOT NULL THEN COALESCE(notification_topics, '{}'::jsonb) || %s::jsonb ELSE notification_topics END,
             city = COALESCE(%s, city),
             country = COALESCE(%s, country),
             updated_at = NOW()
@@ -72,6 +74,7 @@ async def update_profile(body: ProfileUpdateRequest, user: dict = Depends(get_cu
                   timezone, language, preferred_theme, preferred_primary_color,
                   COALESCE(preferred_zoom_scale, 1.00)::float8 AS preferred_zoom_scale,
                   COALESCE(preferred_hide_horizontal_scrollbar, FALSE) AS preferred_hide_horizontal_scrollbar,
+                  COALESCE(notification_topics, '{}'::jsonb) AS notification_topics,
                   city, country;
         """,
         (
@@ -86,6 +89,8 @@ async def update_profile(body: ProfileUpdateRequest, user: dict = Depends(get_cu
             body.preferred_primary_color,
             zoom_val,
             body.preferred_hide_horizontal_scrollbar,
+            json.dumps(body.notification_topics) if body.notification_topics is not None else None,
+            json.dumps(body.notification_topics) if body.notification_topics is not None else None,
             body.city,
             body.country,
             user["id"],
@@ -98,6 +103,7 @@ async def update_profile(body: ProfileUpdateRequest, user: dict = Depends(get_cu
             body.preferred_primary_color,
             zoom_val,
             body.preferred_hide_horizontal_scrollbar,
+            body.notification_topics,
         )
     ):
         try:
@@ -108,6 +114,7 @@ async def update_profile(body: ProfileUpdateRequest, user: dict = Depends(get_cu
                     preferred_primary_color = COALESCE(NULLIF(TRIM(%s), ''), preferred_primary_color),
                     preferred_zoom_scale = COALESCE(%s, preferred_zoom_scale),
                     preferred_hide_horizontal_scrollbar = COALESCE(%s, preferred_hide_horizontal_scrollbar),
+                    notification_topics = CASE WHEN %s::jsonb IS NOT NULL THEN COALESCE(notification_topics, '{}'::jsonb) || %s::jsonb ELSE notification_topics END,
                     updated_at = NOW()
                 WHERE id = %s::uuid OR LOWER(email) = LOWER(%s);
                 """,
@@ -116,6 +123,8 @@ async def update_profile(body: ProfileUpdateRequest, user: dict = Depends(get_cu
                     body.preferred_primary_color,
                     zoom_val,
                     body.preferred_hide_horizontal_scrollbar,
+                    json.dumps(body.notification_topics) if body.notification_topics is not None else None,
+                    json.dumps(body.notification_topics) if body.notification_topics is not None else None,
                     user["id"],
                     user.get("email", ""),
                 ),

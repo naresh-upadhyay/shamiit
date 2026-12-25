@@ -669,9 +669,47 @@ async def compat_work_del_availability(sprint_id: str, availability_id: str, _: 
 
 
 @router.post("/v1-work/sprints/{sprint_id}/capacity/rebalance")
-async def compat_work_capacity_rebalance(sprint_id: str, _: dict = Depends(get_platform_user)):
+async def compat_work_capacity_rebalance(sprint_id: str, actor: dict = Depends(get_platform_user)):
     sid = _require_uuid(sprint_id, "sprint_id")
-    return {"success": True, "sprint_id": sid, "message": "Sprint workload balanced across active members."}
+    members = await exec_sql(
+        """
+        SELECT sm.user_id::text AS user_id,
+               COALESCE(sm.capacity_hours, 40)::float AS capacity_hours,
+               COALESCE(SUM(wi.estimated_hours), 0)::float AS allocated_hours
+        FROM public.platform_work_sprint_members sm
+        LEFT JOIN public.platform_work_items wi
+          ON wi.sprint_id = sm.sprint_id AND wi.assignee_id = sm.user_id AND wi.deleted_at IS NULL AND COALESCE(wi.status, '') NOT IN ('Done', 'Cancelled')
+        WHERE sm.sprint_id = %s::uuid
+        GROUP BY sm.user_id, sm.capacity_hours;
+        """,
+        (sid,),
+    ) or []
+    reassigned = 0
+    if len(members) >= 2:
+        over = [m for m in members if (m["allocated_hours"] - m["capacity_hours"]) > 0]
+        under = sorted(members, key=lambda m: m["allocated_hours"] - m["capacity_hours"])
+        target_uid = under[0]["user_id"] if under else None
+        for m in over:
+            if not target_uid or target_uid == m["user_id"]:
+                continue
+            cand = await exec_sql(
+                "SELECT id::text AS id FROM public.platform_work_items WHERE sprint_id = %s::uuid AND assignee_id = %s::uuid AND deleted_at IS NULL AND COALESCE(status,'To Do') NOT IN ('Done','Cancelled') ORDER BY COALESCE(estimated_hours,4) DESC LIMIT 1;",
+                (sid, m["user_id"]),
+            ) or []
+            if cand:
+                await exec_sql(
+                    "UPDATE public.platform_work_items SET assignee_id = %s::uuid, updated_at = NOW() WHERE id = %s::uuid;",
+                    (target_uid, cand[0]["id"]),
+                    fetch=False,
+                )
+                reassigned += 1
+    return {
+        "success": True,
+        "sprint_id": sid,
+        "reassigned_count": reassigned,
+        "member_count": len(members),
+        "message": f"Rebalanced {reassigned} work item(s) across {len(members)} active sprint members." if reassigned else "Sprint workload evaluated across active members; no overloaded items needed reassignment.",
+    }
 
 
 @router.get("/v1-work/sprints/{sprint_id}/capacity/export")

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
+import 'package:shamiit_core/services/api_service.dart';
 import 'package:shamiit_core/widgets/dropdowns/dropdowns.dart';
 import '../services/lms_api_service.dart';
 import '../widgets/lms_lesson_players.dart';
@@ -542,7 +543,7 @@ class _LmsCourseDetailScreenState extends State<LmsCourseDetailScreen> {
                         ),
                       ),
                     IconButton(
-                      onPressed: () => context.canPop() ? context.pop() : context.go('/student/lms'),
+                      onPressed: () => context.canPop() ? context.pop() : context.go(ApiService.isPlatformMode ? '/platform/lms' : '/student/lms'),
                       icon: Icon(Icons.arrow_back_rounded, color: p.text),
                       tooltip: 'Back to LMS',
                     ),

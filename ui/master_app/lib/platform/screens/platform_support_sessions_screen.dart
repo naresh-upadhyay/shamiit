@@ -255,8 +255,50 @@ class _PlatformSupportSessionsScreenState
   }
 
   Future<void> _decide(String id, String decision) async {
+    String? note;
+    if (decision == 'reject') {
+      final ctrl = TextEditingController();
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Reject Support Session Request'),
+          content: SizedBox(
+            width: 420,
+            child: TextField(
+              controller: ctrl,
+              maxLines: 3,
+              autofocus: true,
+              decoration: const InputDecoration(
+                labelText: 'Rejection Reason / Justification *',
+                hintText: 'Explain why elevated support access is declined...',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: const Color(0xFFEF4444)),
+              onPressed: () {
+                if (ctrl.text.trim().isEmpty) {
+                  showPlatformToast(ctx, 'Rejection reason is mandatory.', isError: true);
+                  return;
+                }
+                Navigator.pop(ctx, true);
+              },
+              child: const Text('Reject Session'),
+            ),
+          ],
+        ),
+      );
+      if (ok != true) return;
+      note = ctrl.text.trim();
+    }
     try {
-      await ApiService().post('/platform/support-sessions/$id/decide', {'decision': decision});
+      await ApiService().post('/platform/support-sessions/$id/decide', {
+        'decision': decision,
+        if (note != null && note.isNotEmpty) 'note': note,
+      });
       if (mounted) showPlatformToast(context, 'Session ${decision}d.');
       _load();
     } catch (e) {
@@ -276,20 +318,59 @@ class _PlatformSupportSessionsScreenState
 
   Future<void> _bulkSessionsAction(List<Map<String, dynamic>> selected, String action) async {
     if (selected.isEmpty) return;
-    final ok = await showPlatformConfirmDialog(
-      context,
-      title: '${action.toUpperCase()} ${selected.length} Support Session(s)?',
-      message: 'Apply "$action" to all selected support access sessions?',
-      confirmLabel: 'Confirm',
-      confirmColor: (action == 'reject' || action == 'revoke')
-          ? const Color(0xFFEF4444)
-          : const Color(0xFF10B981),
-    );
-    if (!ok) return;
+    String? bulkNote;
+    if (action == 'reject') {
+      final ctrl = TextEditingController();
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('Reject ${selected.length} Support Session(s)?'),
+          content: SizedBox(
+            width: 420,
+            child: TextField(
+              controller: ctrl,
+              maxLines: 3,
+              autofocus: true,
+              decoration: const InputDecoration(
+                labelText: 'Rejection Reason *',
+                hintText: 'Mandatory justification for rejecting selected sessions...',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: const Color(0xFFEF4444)),
+              onPressed: () {
+                if (ctrl.text.trim().isEmpty) {
+                  showPlatformToast(ctx, 'Rejection reason is mandatory.', isError: true);
+                  return;
+                }
+                Navigator.pop(ctx, true);
+              },
+              child: const Text('Reject Selected'),
+            ),
+          ],
+        ),
+      );
+      if (ok != true) return;
+      bulkNote = ctrl.text.trim();
+    } else {
+      final ok = await showPlatformConfirmDialog(
+        context,
+        title: '${action.toUpperCase()} ${selected.length} Support Session(s)?',
+        message: 'Apply "$action" to all selected support access sessions?',
+        confirmLabel: 'Confirm',
+        confirmColor: action == 'revoke' ? const Color(0xFFEF4444) : const Color(0xFF10B981),
+      );
+      if (!ok) return;
+    }
     try {
       await ApiService().post('/platform/support-sessions/bulk-action', {
         'session_ids': selected.map((e) => e['id']).toList(),
         'action': action,
+        if (bulkNote != null) 'note': bulkNote,
       });
       if (mounted) showPlatformToast(context, 'Applied "$action" to ${selected.length} session(s).');
       _load();

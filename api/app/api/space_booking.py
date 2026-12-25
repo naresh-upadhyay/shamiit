@@ -535,8 +535,19 @@ async def decide_booking_approval(
     decision: ApprovalDecisionSchema,
     current_user: Optional[Dict[str, Any]] = Depends(get_current_user)
 ):
+    from app.services.rbac_service import has_permission
     institute_id = get_institute_id(current_user)
     user_id = get_user_id(current_user)
+    act = (decision.action or "").strip().upper()
+    role = str((current_user or {}).get("role") or "").lower()
+    if act in ("APPROVE", "REJECT") and not (
+        (current_user or {}).get("is_system_root")
+        or role in ("super_admin", "admin", "principal", "owner", "director", "facility_manager")
+        or has_permission(current_user, "space_booking.screen.main.update")
+    ):
+        raise HTTPException(status_code=403, detail="Missing permission to approve or reject space bookings")
+    if act == "REJECT" and not (decision.comments or "").strip():
+        raise HTTPException(status_code=400, detail="Rejection reason/comments are required")
 
     sql = "SELECT public.fn_space_booking_decide_approval(%s::UUID, %s::UUID, %s::VARCHAR, %s::UUID, %s::TEXT) AS result;"
     rows = await exec_sql(sql, (booking_id, institute_id, decision.action, user_id, decision.comments))

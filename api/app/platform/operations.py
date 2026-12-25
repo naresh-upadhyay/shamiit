@@ -578,6 +578,25 @@ async def create_deletion_request(
         reason=body.reason,
         request=request,
     )
+    try:
+        from app.services.notification_hub import emit_company_usecase_notifications
+        await emit_company_usecase_notifications(
+            topic="security_and_compliance",
+            role_codes=("AUDITOR", "PLATFORM_OWNER", "PLATFORM_SUPER_ADMIN"),
+            permission_keys=("platform.compliance.read", "platform.data.manage"),
+            title=f"Data Deletion Request ({body.target_scope})",
+            message=f"DSAR submitted by {body.requester_name} ({body.requester_email}): {body.reason[:140]}",
+            notif_type="data_deletion",
+            category="Compliance",
+            priority="high",
+            reference_id=str((res or {}).get("id") or "") or None,
+            reference_type="data_deletion_request",
+            action_url="/platform/data-management/deletions",
+            institute_id=body.institute_id,
+            exclude_user_id=str(actor["id"]),
+        )
+    except Exception as exc:
+        logger.warning("[DSAR] create notification failed: %s", exc)
     return {"success": True, "data": res}
 
 
@@ -588,6 +607,9 @@ async def process_deletion_request(
     request: Request,
     actor: dict = Depends(require_platform_permission("platform.data.manage")),
 ):
+    act = (body.action or "").strip().lower()
+    if act == "reject" and not (body.legal_hold_reason or "").strip():
+        raise HTTPException(status_code=400, detail="Rejection reason is required in legal_hold_reason when rejecting a deletion request")
     res = await call_sp(
         "fn_platform_process_deletion_request",
         "%s::UUID, %s, %s::BOOLEAN, %s, %s::UUID",
@@ -604,6 +626,40 @@ async def process_deletion_request(
         request=request,
         metadata=res,
     )
+    try:
+        from app.services.notification_hub import emit_company_usecase_notifications
+        await emit_company_usecase_notifications(
+            topic="security_and_compliance",
+            role_codes=("AUDITOR", "PLATFORM_OWNER", "PLATFORM_SUPER_ADMIN"),
+            permission_keys=("platform.compliance.read", "platform.data.manage"),
+            title=f"Data Deletion {body.action.replace('_', ' ').title()}",
+            message=f"Deletion request {request_id[:8]} processed with action '{body.action}' by {actor.get('full_name') or actor.get('email')}.",
+            notif_type="data_deletion",
+            category="Compliance",
+            priority="high" if act in ("approve", "execute", "legal_hold", "reject") else "normal",
+            reference_id=request_id,
+            reference_type="data_deletion_request",
+            action_url="/platform/data-management/deletions",
+            exclude_user_id=str(actor["id"]),
+        )
+        # Notify requester via email when decided
+        if act in ("approve", "reject", "completed", "execute"):
+            drow = await exec_one("SELECT requester_name, requester_email, request_code FROM public.data_deletion_requests WHERE id = %s::UUID;", (request_id,))
+            if drow and drow.get("requester_email") and "@" in str(drow["requester_email"]):
+                import asyncio as _asyncio
+                from app.services.email_service import get_email_service
+                await _asyncio.to_thread(
+                    get_email_service().send_email,
+                    to_email=str(drow["requester_email"]),
+                    subject=f"DPDP Deletion Request {drow.get('request_code') or request_id[:8]} — {str(res.get('status') or act).title()}",
+                    html_content=(
+                        f"<p>Hello {drow.get('requester_name') or 'Requester'},</p>"
+                        f"<p>Your data deletion request <strong>{drow.get('request_code') or request_id}</strong> status is now <strong>{res.get('status') or act}</strong>.</p>"
+                        + (f"<p>Notes: {body.legal_hold_reason}</p>" if body.legal_hold_reason else "")
+                    ),
+                )
+    except Exception as exc:
+        logger.warning("[DSAR] process notification failed: %s", exc)
     return {"success": True, "data": res}
 
 
@@ -878,7 +934,45 @@ async def create_platform_ticket(
     if not res.get("success"):
         raise HTTPException(status_code=400, detail=res.get("error") or "Failed to create ticket")
     created = res.get("data") or {}
-    await record_platform_audit(actor, "TICKET_CREATED", "it_support_tickets", str(created.get("id") or ""), target_institute_id=sid, request=request)
+    tid = str(created.get("id") or "")
+    tcode = str(created.get("ticket_code") or "Support Ticket")
+    await record_platform_audit(actor, "TICKET_CREATED", "it_support_tickets", tid, target_institute_id=sid, request=request)
+    try:
+        from app.services.notification_hub import emit_company_usecase_notifications, emit_notification
+        if asg_id and asg_id != str(actor["id"]):
+            await emit_notification(
+                title=f"Ticket Assigned: {tcode} — {body.subject[:60]}",
+                message=f"You were assigned {body.priority} ticket '{body.subject}'.",
+                notif_type="support_ticket",
+                category="Support",
+                priority="high" if str(body.priority).lower() in ("high", "urgent", "critical") else "normal",
+                institute_id=sid,
+                user_id=asg_id,
+                reference_id=tid or None,
+                reference_type="it_support_ticket",
+                action_url=f"/platform/tickets?ticket_id={tid}" if tid else "/platform/tickets",
+                portal_scope="platform",
+                actor_id=str(actor["id"]),
+                actor_name=actor.get("full_name"),
+            )
+        if not asg_id or str(body.priority).lower() in ("high", "urgent", "critical"):
+            await emit_company_usecase_notifications(
+                topic="support_and_leads",
+                role_codes=("PLATFORM_SUPPORT", "PLATFORM_OWNER", "PLATFORM_SUPER_ADMIN"),
+                permission_keys=("platform.tickets.manage", "platform.tickets.read"),
+                title=f"New {body.priority} Ticket: {tcode}",
+                message=f"{body.subject[:140]} (Category: {body.category})",
+                notif_type="support_ticket",
+                category="Support",
+                priority="high" if str(body.priority).lower() in ("high", "urgent", "critical") else "normal",
+                reference_id=tid or None,
+                reference_type="it_support_ticket",
+                action_url=f"/platform/tickets?ticket_id={tid}" if tid else "/platform/tickets",
+                institute_id=sid,
+                exclude_user_id=str(actor["id"]),
+            )
+    except Exception:
+        pass
     return {"success": True, "data": created}
 
 
@@ -926,6 +1020,60 @@ async def update_platform_ticket(
         code = 404 if "not found" in err_msg.lower() else 400
         raise HTTPException(status_code=code, detail=err_msg)
     await record_platform_audit(actor, "TICKET_UPDATED", "it_support_tickets", ticket_id, request=request)
+    try:
+        from app.services.notification_hub import emit_company_usecase_notifications, emit_notification
+        tdata = res.get("data") or {}
+        tcode = tdata.get("ticket_code") or "Support Ticket"
+        subj = tdata.get("subject") or ""
+        t_url = f"/platform/tickets?ticket_id={ticket_id}"
+        if asg_uuid and asg_uuid != str(actor["id"]):
+            await emit_notification(
+                title=f"Ticket Assigned: {tcode}",
+                message=f"Assigned to you: {subj[:120]}",
+                notif_type="support_ticket",
+                category="Support",
+                priority="high" if str(body.priority or tdata.get("priority") or "").lower() in ("high", "urgent", "critical") else "normal",
+                user_id=asg_uuid,
+                reference_id=ticket_id,
+                reference_type="it_support_ticket",
+                action_url=t_url,
+                portal_scope="platform",
+                actor_id=str(actor["id"]),
+                actor_name=actor.get("full_name"),
+            )
+        if esc_uuid or (body.escalation_level and body.escalation_level > 0):
+            if esc_uuid and esc_uuid != str(actor["id"]):
+                await emit_notification(
+                    title=f"Escalated Ticket (L{body.escalation_level or 1}): {tcode}",
+                    message=f"Ticket '{subj[:120]}' was escalated to you by {actor.get('full_name') or actor.get('email')}.",
+                    notif_type="support_ticket",
+                    category="Support",
+                    priority="critical",
+                    user_id=esc_uuid,
+                    reference_id=ticket_id,
+                    reference_type="it_support_ticket",
+                    action_url=t_url,
+                    portal_scope="platform",
+                    actor_id=str(actor["id"]),
+                    actor_name=actor.get("full_name"),
+                )
+            else:
+                await emit_company_usecase_notifications(
+                    topic="support_and_leads",
+                    role_codes=("TECHNICAL_ADMIN", "PLATFORM_OWNER", "PLATFORM_SUPER_ADMIN"),
+                    permission_keys=("platform.tickets.manage",),
+                    title=f"Ticket Escalated (L{body.escalation_level or 1}): {tcode}",
+                    message=f"Ticket '{subj[:120]}' escalated and needs priority intervention.",
+                    notif_type="support_ticket",
+                    category="Support",
+                    priority="critical",
+                    reference_id=ticket_id,
+                    reference_type="it_support_ticket",
+                    action_url=t_url,
+                    exclude_user_id=str(actor["id"]),
+                )
+    except Exception:
+        pass
     return {"success": True, "data": res.get("data") or res}
 
 
@@ -1010,6 +1158,32 @@ async def post_platform_ticket_message(
         err_msg = str(res.get("error") or "Failed to post message")
         code = 404 if "not found" in err_msg.lower() else 400
         raise HTTPException(status_code=code, detail=err_msg)
+    try:
+        from app.services.notification_hub import emit_notification
+        trows = await exec_sql(
+            "SELECT ticket_code, subject, institute_id::TEXT AS institute_id, requested_by_id::TEXT AS requested_by_id, assigned_to_id::TEXT AS assigned_to_id FROM public.it_support_tickets WHERE id = %s::UUID LIMIT 1;",
+            (ticket_id,),
+        ) or []
+        if trows:
+            t = trows[0]
+            for target_uid in {t.get("requested_by_id"), t.get("assigned_to_id")}:
+                if target_uid and str(target_uid) != str(sender):
+                    await emit_notification(
+                        title=f"Ticket Message: {t.get('ticket_code') or 'Support'}",
+                        message=body.message.strip()[:160],
+                        notif_type="ticket",
+                        category="Support",
+                        priority="normal",
+                        institute_id=t.get("institute_id"),
+                        user_id=str(target_uid),
+                        reference_id=ticket_id,
+                        reference_type="it_support_ticket",
+                        portal_scope="platform",
+                        actor_id=str(actor["id"]),
+                        actor_name=actor.get("full_name"),
+                    )
+    except Exception:
+        pass
     await record_platform_audit(actor, "TICKET_MESSAGE_POSTED", "it_support_ticket_messages", ticket_id, request=request)
     return {"success": True, "data": res.get("data")}
 
@@ -1149,6 +1323,32 @@ async def reply_platform_ticket(
     res = await call_sp("fn_platform_reply_ticket", "%s::UUID, %s::UUID, %s", (ticket_id, actor["id"], body.message.strip()))
     if not isinstance(res, dict) or not res.get("success"):
         raise HTTPException(status_code=404, detail=(res or {}).get("error", "Failed to reply"))
+    try:
+        from app.services.notification_hub import emit_notification
+        trows = await exec_sql(
+            "SELECT ticket_code, subject, institute_id::TEXT AS institute_id, requested_by_id::TEXT AS requested_by_id, assigned_to_id::TEXT AS assigned_to_id FROM public.it_support_tickets WHERE id = %s::UUID LIMIT 1;",
+            (ticket_id,),
+        ) or []
+        if trows:
+            t = trows[0]
+            for target_uid in {t.get("requested_by_id"), t.get("assigned_to_id")}:
+                if target_uid and str(target_uid) != str(actor["id"]):
+                    await emit_notification(
+                        title=f"Reply on {t.get('ticket_code') or 'Support Ticket'}",
+                        message=body.message.strip()[:160],
+                        notif_type="ticket",
+                        category="Support",
+                        priority="normal",
+                        institute_id=t.get("institute_id"),
+                        user_id=str(target_uid),
+                        reference_id=ticket_id,
+                        reference_type="it_support_ticket",
+                        portal_scope="platform",
+                        actor_id=str(actor["id"]),
+                        actor_name=actor.get("full_name"),
+                    )
+    except Exception:
+        pass
     await record_platform_audit(actor, "TICKET_REPLY_SENT", "it_support_tickets", ticket_id, request=request)
     return {"success": True, "data": res}
 
@@ -1315,6 +1515,24 @@ async def upsert_breach_incident(
         ),
     )
     await record_platform_audit(actor, "BREACH_INCIDENT_SAVED", "data_breach_incidents", str((res or {}).get("id")), request=request)
+    try:
+        from app.services.notification_hub import emit_company_usecase_notifications
+        await emit_company_usecase_notifications(
+            topic="security_and_compliance",
+            role_codes=("AUDITOR", "TECHNICAL_ADMIN", "PLATFORM_OWNER", "PLATFORM_SUPER_ADMIN"),
+            permission_keys=("platform.compliance.read", "platform.security.read"),
+            title=f"DPDP Incident ({body.severity.upper()}): {body.title[:70]}",
+            message=f"Status: {body.status}. Estimated records: {body.affected_records_estimate}. {body.summary[:120]}",
+            notif_type="breach_incident",
+            category="Compliance",
+            priority="critical" if str(body.severity).lower() in ("critical", "high") else "high",
+            reference_id=str((res or {}).get("id") or "") or None,
+            reference_type="breach_incident",
+            action_url="/platform/compliance",
+            exclude_user_id=str(actor["id"]),
+        )
+    except Exception:
+        pass
     return {"success": True, "data": res}
 
 
@@ -1628,9 +1846,151 @@ async def list_platform_notifications(
     return {"success": True, "data": data or {"notifications": [], "templates": []}}
 
 
+@router.get("/notifications/inbox")
+async def get_platform_notification_inbox(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    search: Optional[str] = Query(None),
+    category: Optional[str] = Query(None),
+    priority: Optional[str] = Query(None),
+    status: Optional[str] = Query(None),
+    sort_by: str = Query("created_at"),
+    sort_dir: str = Query("desc"),
+    actor: dict = Depends(get_platform_user),
+):
+    from app.services.notification_hub import resolve_action_url
+    data = await call_sp(
+        "fn_platform_inbox_notifications",
+        "%s::UUID, %s::INT, %s::INT, %s, %s, %s, %s, %s, %s",
+        (
+            actor["id"],
+            page,
+            page_size,
+            search,
+            category,
+            priority,
+            status,
+            sort_by,
+            sort_dir,
+        ),
+    ) or {}
+    alerts = data.get("alerts") or []
+    for a in alerts:
+        if not a.get("action_url"):
+            meta = a.get("metadata") if isinstance(a.get("metadata"), dict) else {}
+            a["action_url"] = resolve_action_url(
+                reference_type=a.get("reference_type"),
+                reference_id=a.get("reference_id"),
+                notif_type=a.get("type"),
+                category=a.get("category"),
+                portal_scope=a.get("portal_scope") or "platform",
+                metadata=meta,
+            )
+    return {"success": True, "data": data}
+
+
+@router.put("/notifications/inbox/{notification_id}")
+@router.patch("/notifications/inbox/{notification_id}/read")
+async def mark_platform_inbox_notification_read(
+    notification_id: str,
+    body: Optional[Dict[str, Any]] = None,
+    actor: dict = Depends(get_platform_user),
+):
+    from app.services.notification_hub import mark_notification_read_for_user
+    payload = body or {}
+    is_read = bool(payload.get("is_read", True))
+    status_val = payload.get("status")
+    ok = await mark_notification_read_for_user(notification_id, str(actor["id"]), is_read, status_val)
+    return {"success": True, "updated": ok}
+
+
+@router.post("/notifications/inbox/bulk-update")
+async def bulk_update_platform_inbox_notifications(
+    body: Dict[str, Any],
+    actor: dict = Depends(get_platform_user),
+):
+    from app.services.db_pool import exec_sql
+    ids = [str(x) for x in (body.get("ids") or []) if x]
+    action = str(body.get("action") or "read").strip().lower()
+    uid = str(actor["id"])
+    if not ids:
+        return {"success": True}
+    if action == "delete":
+        await exec_sql(
+            "DELETE FROM public.notifications WHERE id = ANY(%s::uuid[]) AND user_id = %s::uuid;",
+            (ids, uid),
+            fetch=False,
+        )
+        await exec_sql(
+            """
+            INSERT INTO public.notification_read_receipts (notification_id, user_id, is_read, is_dismissed, read_at)
+            SELECT n.id, %s::UUID, TRUE, TRUE, NOW()
+            FROM public.notifications n
+            WHERE n.id = ANY(%s::uuid[]) AND n.user_id IS NULL
+            ON CONFLICT (notification_id, user_id) DO UPDATE SET is_dismissed = TRUE, is_read = TRUE, updated_at = NOW();
+            """,
+            (uid, ids),
+            fetch=False,
+        )
+    elif action in ("read", "resolve"):
+        status_sql = ", status = 'Resolved'" if action == "resolve" else ""
+        receipt_status = "'Resolved'" if action == "resolve" else "NULL"
+        await exec_sql(
+            f"UPDATE public.notifications SET is_read = TRUE, read_at = COALESCE(read_at, NOW()){status_sql}, updated_at = NOW() WHERE id = ANY(%s::uuid[]) AND user_id = %s::uuid;",
+            (ids, uid),
+            fetch=False,
+        )
+        await exec_sql(
+            f"""
+            INSERT INTO public.notification_read_receipts (notification_id, user_id, is_read, status, read_at)
+            SELECT n.id, %s::UUID, TRUE, {receipt_status}, NOW()
+            FROM public.notifications n
+            WHERE n.id = ANY(%s::uuid[]) AND n.user_id IS NULL
+            ON CONFLICT (notification_id, user_id) DO UPDATE SET is_read = TRUE, status = COALESCE(EXCLUDED.status, public.notification_read_receipts.status), read_at = COALESCE(public.notification_read_receipts.read_at, NOW()), updated_at = NOW();
+            """,
+            (uid, ids),
+            fetch=False,
+        )
+    elif action == "unread":
+        await exec_sql(
+            "UPDATE public.notifications SET is_read = FALSE, updated_at = NOW() WHERE id = ANY(%s::uuid[]) AND user_id = %s::uuid;",
+            (ids, uid),
+            fetch=False,
+        )
+        await exec_sql(
+            "DELETE FROM public.notification_read_receipts WHERE notification_id = ANY(%s::uuid[]) AND user_id = %s::uuid;",
+            (ids, uid),
+            fetch=False,
+        )
+    return {"success": True}
+
+
+@router.delete("/notifications/inbox/{notification_id}")
+async def dismiss_platform_inbox_notification(
+    notification_id: str,
+    actor: dict = Depends(get_platform_user),
+):
+    from app.services.db_pool import exec_sql
+    uid = str(actor["id"])
+    rows = await exec_sql("SELECT user_id FROM public.notifications WHERE id = %s::uuid LIMIT 1;", (notification_id,))
+    if rows and rows[0].get("user_id") is None:
+        await exec_sql(
+            """
+            INSERT INTO public.notification_read_receipts (notification_id, user_id, is_read, is_dismissed, read_at)
+            VALUES (%s::UUID, %s::UUID, TRUE, TRUE, NOW())
+            ON CONFLICT (notification_id, user_id) DO UPDATE SET is_dismissed = TRUE, is_read = TRUE, updated_at = NOW();
+            """,
+            (notification_id, uid),
+            fetch=False,
+        )
+    else:
+        await exec_sql("DELETE FROM public.notifications WHERE id = %s::uuid AND user_id = %s::uuid;", (notification_id, uid), fetch=False)
+    return {"success": True}
+
+
 @router.post("/notifications/mark-all-read")
 async def mark_all_platform_notifications_read(
-    actor: dict = Depends(require_platform_permission("platform.notifications.read")),
+    actor: dict = Depends(get_platform_user),
 ):
     from app.services.db_pool import exec_sql
 
@@ -1654,13 +2014,26 @@ async def mark_all_platform_notifications_read(
             urows = await exec_sql(
                 """
                 UPDATE public.notifications
-                SET is_read = TRUE, updated_at = NOW()
-                WHERE (user_id = %s::uuid OR user_id IS NULL) AND COALESCE(is_read, FALSE) = FALSE
+                SET is_read = TRUE, read_at = COALESCE(read_at, NOW()), updated_at = NOW()
+                WHERE user_id = %s::uuid AND COALESCE(is_read, FALSE) = FALSE
                 RETURNING id::text;
                 """,
                 (uid,),
             )
             marked += len(urows or [])
+            rrows = await exec_sql(
+                """
+                INSERT INTO public.notification_read_receipts (notification_id, user_id, is_read, read_at)
+                SELECT n.id, %s::UUID, TRUE, NOW()
+                FROM public.notifications n
+                WHERE n.user_id IS NULL
+                  AND COALESCE(n.portal_scope, 'all') IN ('all', 'platform')
+                ON CONFLICT (notification_id, user_id) DO UPDATE SET is_read = TRUE, read_at = COALESCE(public.notification_read_receipts.read_at, NOW()), updated_at = NOW()
+                RETURNING notification_id::text;
+                """,
+                (uid,),
+            )
+            marked += len(rrows or [])
     except Exception:
         pass
     return {"success": True, "marked_read": marked}
@@ -1785,6 +2158,15 @@ async def verify_and_enable_platform_mfa(
 class MfaDisableRequest(BaseModel):
     totp_code: str = ""
     code: str = ""
+
+
+@router.get("/approvals/pending")
+async def list_platform_pending_approvals(
+    actor: dict = Depends(get_platform_user),
+):
+    """Unified Pending Approvals inbox across Support Sessions, Module Requests, DPDP Erasure, Leaves, Vouchers, Work Reviews & Notices."""
+    data = await call_sp("fn_get_pending_approvals_inbox", "%s::UUID, %s", (actor["id"], "platform")) or {}
+    return {"success": True, "data": data}
 
 
 @router.post("/security/mfa/disable")

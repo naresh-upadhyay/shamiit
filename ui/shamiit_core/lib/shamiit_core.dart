@@ -133,6 +133,7 @@ export 'screens/attendance/models/attendance_models.dart';
 // URL & Navigation Sync
 export 'utils/tab_url_sync.dart';
 export 'utils/nav_helper.dart';
+export 'utils/notification_nav_helper.dart';
 
 // Messaging & AI Chat
 export 'screens/messaging/messaging_screen.dart';

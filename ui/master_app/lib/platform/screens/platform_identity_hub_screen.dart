@@ -508,7 +508,7 @@ class _PlatformIdentityHubScreenState
                           labelText: 'Webhook Callback URL (optional)',
                           border: OutlineInputBorder())),
                   const SizedBox(height: 8),
-                  SwitchListTile(
+                  AppGradientSwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     title: const Text('Allow Shared Parent SMS Relay'),
                     value: sharedRelay,

@@ -285,6 +285,46 @@ class DocumentPreviewPanel extends StatelessWidget {
                   ),
                 ],
 
+                // ─── Submit for Approval Banner (Draft / Rejected / None) ───
+                if (doc.approvalStatus != 'Pending' &&
+                    doc.approvalStatus != 'Approved' &&
+                    onApprovalAction != null) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: isDark ? Colors.white.withValues(alpha: 0.04) : const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: Theme.of(context).dividerColor),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                doc.approvalStatus == 'Rejected'
+                                    ? 'Returned for Revision'
+                                    : 'Ready for Review',
+                                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
+                              ),
+                              if (doc.approvalStatus == 'Rejected' && (doc.description ?? '').isNotEmpty)
+                                Text(doc.description ?? '', maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11)),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        FilledButton.icon(
+                          icon: const Icon(Icons.send_rounded, size: 14),
+                          label: const Text('Submit for Approval', style: TextStyle(fontSize: 11.5)),
+                          onPressed: () => onApprovalAction!('Pending', 'Submitted for institutional review'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+
                 // ─── Pending Approval Workflow Banner ───
                 if (doc.approvalStatus == 'Pending' &&
                     onApprovalAction != null) ...[
@@ -371,8 +411,43 @@ class DocumentPreviewPanel extends StatelessWidget {
                                     style: TextStyle(
                                         fontSize: 11.5,
                                         fontWeight: FontWeight.w700)),
-                                onPressed: () =>
-                                    onApprovalAction!('Rejected', null),
+                                onPressed: () async {
+                                  final reasonCtrl = TextEditingController();
+                                  final reason = await showDialog<String>(
+                                    context: context,
+                                    builder: (ctx) => AlertDialog(
+                                      title: const Text('Reject Document Approval'),
+                                      content: SizedBox(
+                                        width: 380,
+                                        child: TextField(
+                                          controller: reasonCtrl,
+                                          maxLines: 3,
+                                          autofocus: true,
+                                          decoration: const InputDecoration(
+                                            labelText: 'Rejection Reason *',
+                                            hintText: 'Explain changes needed before re-submission...',
+                                            border: OutlineInputBorder(),
+                                          ),
+                                        ),
+                                      ),
+                                      actions: [
+                                        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+                                        FilledButton(
+                                          style: FilledButton.styleFrom(backgroundColor: const Color(0xFFDC2626)),
+                                          onPressed: () {
+                                            if (reasonCtrl.text.trim().isNotEmpty) {
+                                              Navigator.pop(ctx, reasonCtrl.text.trim());
+                                            }
+                                          },
+                                          child: const Text('Reject'),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                  if (reason != null && reason.isNotEmpty) {
+                                    onApprovalAction!('Rejected', reason);
+                                  }
+                                },
                               ),
                             ),
                           ],

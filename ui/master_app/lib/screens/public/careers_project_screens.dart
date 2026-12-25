@@ -70,6 +70,108 @@ class _CareersScreenState extends ConsumerState<CareersScreen> {
     );
   }
 
+  Future<void> _openTrackApplicationDialog() async {
+    final refCtrl = TextEditingController();
+    final emailCtrl = TextEditingController();
+    bool busy = false;
+    String? errorMsg;
+    Map<String, dynamic>? result;
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: const Text('Track Your Job Application'),
+          content: SizedBox(
+            width: 440,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.only(top: 8),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TextField(
+                    controller: refCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Application Reference *',
+                      hintText: 'e.g. APP-2026-0001',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: emailCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Registered Email Address *',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  if (errorMsg != null) ...[
+                    const SizedBox(height: 10),
+                    Text(errorMsg!, style: const TextStyle(color: Color(0xFFDC2626), fontSize: 12.5)),
+                  ],
+                  if (result != null) ...[
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: ShamiitPalette.softBg,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: ShamiitPalette.borderLight),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('${result!['job_title'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.w800)),
+                          Text('Ref: ${result!['application_reference'] ?? ''} • Candidate: ${result!['candidate_name'] ?? ''}'),
+                          const SizedBox(height: 4),
+                          Text('Stage: ${result!['current_stage'] ?? 'Applied'} • Status: ${result!['status'] ?? 'Submitted'}', style: const TextStyle(color: ShamiitPalette.violet, fontWeight: FontWeight.w700)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+            FilledButton(
+              onPressed: busy
+                  ? null
+                  : () async {
+                      if (refCtrl.text.trim().isEmpty || emailCtrl.text.trim().isEmpty) {
+                        setS(() => errorMsg = 'Both reference ID and email are required.');
+                        return;
+                      }
+                      setS(() { busy = true; errorMsg = null; });
+                      try {
+                        final r = await MasterApiService().get(
+                          '/api/public/website/careers/track',
+                          query: {
+                            'application_reference': refCtrl.text.trim(),
+                            'email': emailCtrl.text.trim(),
+                          },
+                        );
+                        setS(() {
+                          result = r['data'] is Map ? Map<String, dynamic>.from(r['data']) : {};
+                          busy = false;
+                        });
+                      } catch (e) {
+                        setS(() {
+                          errorMsg = e.toString().replaceAll('Exception: ', '');
+                          busy = false;
+                        });
+                      }
+                    },
+              child: Text(busy ? 'Checking...' : 'Check Status'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final data = ref.watch(publicWebsiteProvider);
@@ -256,6 +358,11 @@ class _CareersScreenState extends ConsumerState<CareersScreen> {
                                       ),
                                     ),
                                   ),
+                                  OutlinedButton.icon(
+                                    onPressed: _openTrackApplicationDialog,
+                                    icon: const Icon(Icons.track_changes_rounded, size: 17),
+                                    label: const Text('Track Application'),
+                                  ),
                                 ],
                               ),
                             ],
@@ -313,6 +420,7 @@ class _CareersScreenState extends ConsumerState<CareersScreen> {
                                     children: [
                                       ShamiitGradientButton(
                                         label: 'Share Your Profile via Contact',
+                                        route: '/contact',
                                         onPressed: () => context.go('/contact'),
                                       ),
                                       OutlinedButton.icon(
@@ -320,6 +428,11 @@ class _CareersScreenState extends ConsumerState<CareersScreen> {
                                         icon: const Icon(Icons.refresh_rounded,
                                             size: 16),
                                         label: const Text('Refresh Openings'),
+                                      ),
+                                      OutlinedButton.icon(
+                                        onPressed: _openTrackApplicationDialog,
+                                        icon: const Icon(Icons.track_changes_rounded, size: 17),
+                                        label: const Text('Track Application'),
                                       ),
                                     ],
                                   ),
@@ -475,20 +588,23 @@ class _CareersScreenState extends ConsumerState<CareersScreen> {
                               ),
                             ],
                           ),
-                          ElevatedButton.icon(
-                            onPressed: () => context.go('/contact'),
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: Colors.white,
-                              foregroundColor: ShamiitPalette.ink,
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 20, vertical: 14),
-                              shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(12)),
+                          ShamiitRouteLink(
+                            route: '/contact',
+                            child: ElevatedButton.icon(
+                              onPressed: () => context.go('/contact'),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: Colors.white,
+                                foregroundColor: ShamiitPalette.ink,
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 20, vertical: 14),
+                                shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12)),
+                              ),
+                              icon: const Icon(Icons.upload_file_rounded,
+                                  size: 17),
+                              label: const Text('Send Your Resume ->',
+                                  style: TextStyle(fontWeight: FontWeight.w700)),
                             ),
-                            icon: const Icon(Icons.upload_file_rounded,
-                                size: 17),
-                            label: const Text('Send Your Resume ->',
-                                style: TextStyle(fontWeight: FontWeight.w700)),
                           ),
                         ],
                       ),

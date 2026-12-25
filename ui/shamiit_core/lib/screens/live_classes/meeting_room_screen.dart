@@ -196,7 +196,9 @@ class _MeetingRoomScreenState extends ConsumerState<MeetingRoomScreen> {
       return;
     }
     final role = ref.read(authProvider).role;
-    if (role == UserRole.teacher) {
+    if (ApiService.isPlatformMode) {
+      context.go('/platform/meetings');
+    } else if (role == UserRole.teacher) {
       context.go('/teacher/live-classes');
     } else if (role == UserRole.student || role == UserRole.parent) {
       context.go('/student/live-classes');

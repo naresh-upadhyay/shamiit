@@ -7,6 +7,7 @@ import 'package:shamiit_core/services/api_service.dart';
 import 'package:shamiit_core/theme/responsive_dialog_padding.dart';
 import 'package:shamiit_core/utils/date_formatter.dart';
 import 'package:master_shamiit_com/admin/services/hr_lookup_helper.dart';
+import 'package:shamiit_core/widgets/app_gradient_switch.dart';
 
 class AssignAssessmentDialog extends StatefulWidget {
   final String applicationId;
@@ -319,7 +320,7 @@ class _AssignAssessmentDialogState extends State<AssignAssessmentDialog> {
                                 : Colors.grey.withValues(alpha: 0.3),
                           ),
                         ),
-                        child: SwitchListTile(
+                        child: AppGradientSwitchListTile(
                           contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
                           title: const Text(
                             'Dispatch Invitation Email to Candidate',

@@ -2713,13 +2713,23 @@ class _AiChatScreenState extends ConsumerState<AiChatScreen>
       '/dashboard': '/admin/dashboard',
     };
 
-    final targetRoute = routeMap[route] ?? route;
+    String targetRoute = routeMap[route] ?? route;
+    if (ApiService.isPlatformMode && targetRoute.startsWith('/admin/')) {
+      targetRoute = targetRoute
+          .replaceFirst('/admin/student-fees', '/platform/subscriptions')
+          .replaceFirst('/admin/finance', '/platform/finance')
+          .replaceFirst('/admin/attendance', '/platform/hr/attendance')
+          .replaceFirst('/admin/documents', '/platform/documents')
+          .replaceFirst('/admin/notices', '/platform/announcements')
+          .replaceFirst('/admin/dashboard', '/platform/dashboard')
+          .replaceFirst('/admin/', '/platform/');
+    }
     try {
       context.go(targetRoute);
     } catch (e) {
       debugPrint('Navigation error for $targetRoute: $e');
       try {
-        context.go('/admin/dashboard');
+        context.go(ApiService.isPlatformMode ? '/platform/dashboard' : '/admin/dashboard');
       } catch (_) {}
     }
   }

@@ -656,7 +656,7 @@ class _PlatformSmsGatewayScreenState
                         : d['allow_shared_relay'] != true,
                   ),
                 ],
-                mobileCardBuilder: (_, d) => SwitchListTile(
+                mobileCardBuilder: (_, d) => AppGradientSwitchListTile(
                   title: Text('${d['device_name']}',
                       style: const TextStyle(fontWeight: FontWeight.w700)),
                   subtitle: Text(
@@ -733,7 +733,7 @@ class _PlatformSmsGatewayScreenState
                     label: 'Shared Relay Pool',
                     sortKey: 'allow_shared_relay',
                     width: 145,
-                    cellBuilder: (d) => Switch(
+                    cellBuilder: (d) => AppGradientSwitch(
                       value: d['allow_shared_relay'] == true,
                       onChanged: (v) => _toggleSharedRelay(d, v),
                     ),

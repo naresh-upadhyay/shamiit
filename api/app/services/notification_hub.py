@@ -1,0 +1,379 @@
+"""
+Unified Notification Hub Service for SHAMIIT Master API.
+Provides centralized, role-aware, deduplicated in-app notification emission and
+deep-link resolution across Work, Calendar, Messages, Approvals, Fees, Support,
+Inquiries, Partner Lifecycle, Announcements, and Platform Operations.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import uuid
+from typing import Any, Dict, Iterable, List, Optional
+
+from app.services.db_pool import exec_sql
+
+logger = logging.getLogger(__name__)
+
+
+def _safe_uuid(val: Any) -> Optional[str]:
+    if not val:
+        return None
+    s = str(val).strip()
+    if not s or s.lower() in ("none", "null", "undefined"):
+        return None
+    try:
+        return str(uuid.UUID(s))
+    except Exception:
+        return None
+
+
+def resolve_action_url(
+    reference_type: Optional[str] = None,
+    reference_id: Optional[str] = None,
+    notif_type: Optional[str] = None,
+    category: Optional[str] = None,
+    portal_scope: str = "all",
+    metadata: Optional[Dict[str, Any]] = None,
+) -> str:
+    meta = metadata or {}
+    explicit = str(meta.get("action_url") or "").strip()
+    if explicit:
+        return explicit
+
+    ref_type = (reference_type or "").strip().lower()
+    ntype = (notif_type or "").strip().lower()
+    cat = (category or "").strip().lower()
+    scope = (portal_scope or "all").strip().lower()
+    ref = _safe_uuid(reference_id) or str(meta.get("entity_id") or "").strip() or None
+    tab = str(meta.get("tab") or "").strip() or None
+
+    if scope == "platform":
+        if ref_type in ("platform_work_item", "platform_work_comment", "work_item", "work_dependency", "work_blocker", "work_unblocked") or ntype in ("work_assigned", "work_updated", "work_comment", "work_approval", "work_dependency", "work_blocker", "work_unblocked"):
+            return f"/platform/work/board?item_id={ref}" if ref else "/platform/work/board"
+        if ref_type in ("platform_calendar_event", "platform_calendar_rsvp", "schedule", "calendar_event") or ntype in ("calendar_schedule", "calendar_invite", "calendar_rsvp"):
+            return f"/platform/calendar?event_id={ref}" if ref else "/platform/calendar"
+        if ref_type in ("platform_message_thread", "platform_message", "message") or ntype in ("platform_message", "message", "direct_message"):
+            return f"/platform/messages?chat_id={ref}" if ref else "/platform/messages"
+        if ref_type in ("it_support_ticket", "ticket", "support_ticket") or ntype in ("ticket", "support_ticket"):
+            return f"/platform/tickets?ticket_id={ref}" if ref else "/platform/tickets"
+        if ref_type in ("support_session", "support_access_approval"):
+            return f"/platform/support-sessions/{ref}" if ref else "/platform/support-sessions"
+        if ref_type in ("contact_query", "website_enquiry", "project_enquiry") or ntype in ("contact_query", "inquiry"):
+            return f"/platform/contact-queries?query_id={ref}" if ref else "/platform/contact-queries"
+        if ref_type in ("website_meeting_booking", "meeting_booking"):
+            return "/platform/meetings"
+        if ref_type in ("infra_alert", "server_health", "infra_container") or ntype in ("infra_alert", "server_health") or cat in ("infrastructure", "infra"):
+            return "/platform/infra"
+        if ref_type in ("partner_domain", "institute_domain", "domain_ssl") or ntype in ("domain_verified", "domain_ssl"):
+            return "/platform/domains"
+        if ref_type in ("partner_invoice", "subscription_invoice", "billing_invoice") or ntype in ("partner_invoice", "billing_overdue", "invoice_paid"):
+            return f"/platform/subscriptions?invoice_id={ref}" if ref else "/platform/subscriptions"
+        if ref_type in ("breach_incident", "compliance_agreement", "retention_policy", "subprocessor") or ntype in ("breach_incident", "compliance_alert") or cat == "compliance":
+            return "/platform/compliance"
+        if ref_type in ("backup_record", "data_deletion_request", "storage_quota") or ntype in ("backup_failed", "data_deletion"):
+            return "/platform/data-backups"
+        if ref_type in ("platform_vault_secret", "vault_secret") or ntype == "vault_secret":
+            return "/platform/vault"
+        if ref_type in ("institute", "partner") or ntype in ("partner_onboarded", "partner_status_updated", "partner_activated", "partner_trial_extended"):
+            return f"/platform/institutes/{ref}" if ref else "/platform/institutes"
+        if ref_type in ("platform_announcement", "announcement") or cat == "announcement":
+            return "/platform/announcements"
+        if ref_type in ("leave_application", "leave"):
+            return f"/platform/hr/attendance?tab=1&leave_id={ref}" if ref else "/platform/hr/attendance?tab=1"
+        if ref_type in ("hr_policy", "hr_document", "document_approval"):
+            return "/platform/hr/policies"
+        if ref_type in ("recruitment", "candidate", "job_application"):
+            return "/platform/hr/recruitment"
+        return "/platform/notifications"
+
+    if ref_type in ("group_message", "direct_message", "message") or ntype in ("message", "direct_message", "group_message"):
+        return f"/admin/messaging?chat_id={ref}" if ref else "/admin/messaging"
+    if ref_type in ("live_chat", "live_chat_conversation") or ntype == "live_chat":
+        return f"/admin/live-chat?conv_id={ref}" if ref else "/admin/live-chat"
+    if ref_type in ("work_item", "work_item_comment", "work_approval", "homework") or ntype in ("work_assigned", "work_updated", "work_comment", "work_approval", "homework"):
+        return f"/admin/work?item_id={ref}" if ref else "/admin/work"
+    if ref_type in ("schedule", "calendar_event", "schedule_participant") or ntype in ("calendar_schedule", "calendar_invite", "calendar_rsvp"):
+        return f"/admin/calendar?event_id={ref}" if ref else "/admin/calendar"
+    if ref_type in ("leave_application", "leave") or ntype in ("leave_request", "leave_decision"):
+        return f"/admin/attendance?tab=1&leave_id={ref}" if ref else "/admin/attendance?tab=1"
+    if ref_type in ("document_approval", "user_document"):
+        return f"/admin/documents?doc_id={ref}" if ref else "/admin/documents"
+    if ref_type in ("hr_document", "hr_policy", "hr_acknowledgement") or cat == "hr":
+        return f"/admin/hr/policies?policy_id={ref}" if ref else "/admin/hr/policies"
+    if ref_type in ("recruitment", "candidate", "interview", "onboarding"):
+        return f"/admin/hr/recruitment?id={ref}" if ref else "/admin/hr/recruitment"
+    if ref_type in ("space_booking", "booking"):
+        return f"/admin/space-booking?booking_id={ref}" if ref else "/admin/space-booking"
+    if ref_type in ("maintenance_request",):
+        return f"/admin/maintenance?request_id={ref}" if ref else "/admin/maintenance"
+    if ref_type in ("notice", "announcement") or cat in ("announcement", "notice") or ntype in ("announcement", "notice", "notice_approval"):
+        return f"/admin/notices?notice_id={ref}" if ref else "/admin/notices"
+    if ref_type in ("student_fee_invoice", "payment_intent", "fee", "voucher", "budget") or cat in ("payments", "finance") or ntype in ("fee_pending", "fee_overdue", "payment_received", "payment_verification", "voucher_approval"):
+        q = []
+        if tab:
+            q.append(f"tab={tab}")
+        if ref:
+            q.append(f"id={ref}")
+        return f"/admin/fees{'?' + '&'.join(q) if q else ''}"
+    if ref_type in ("it_support_ticket", "ticket") or ntype in ("ticket", "support_ticket"):
+        return f"/admin/tickets?ticket_id={ref}" if ref else "/admin/tickets"
+    if ref_type in ("contact_query", "website_enquiry") or ntype in ("contact_query", "inquiry"):
+        return f"/admin/parent-requests?query_id={ref}" if ref else "/admin/parent-requests"
+    return "/admin/alerts-notifications"
+
+
+async def emit_notification(
+    *,
+    title: str,
+    message: str,
+    notif_type: str = "general",
+    category: str = "General",
+    priority: str = "normal",
+    institute_id: Optional[str] = None,
+    user_id: Optional[str] = None,
+    reference_id: Optional[str] = None,
+    reference_type: Optional[str] = None,
+    action_url: Optional[str] = None,
+    portal_scope: str = "all",
+    actor_id: Optional[str] = None,
+    actor_name: Optional[str] = None,
+    partner_id: Optional[str] = None,
+    metadata: Optional[Dict[str, Any]] = None,
+    dedupe_key: Optional[str] = None,
+) -> Optional[str]:
+    if not (title or "").strip():
+        return None
+    resolved_url = (action_url or "").strip() or resolve_action_url(
+        reference_type=reference_type,
+        reference_id=reference_id,
+        notif_type=notif_type,
+        category=category,
+        portal_scope=portal_scope,
+        metadata=metadata,
+    )
+    try:
+        rows = await exec_sql(
+            """
+            SELECT public.fn_emit_notification(
+                %s::UUID, %s::UUID, %s, %s, %s, %s, %s,
+                %s::UUID, %s, %s, %s, %s::UUID, %s, %s::UUID, %s::JSONB, %s
+            ) AS id;
+            """,
+            (
+                _safe_uuid(institute_id),
+                _safe_uuid(user_id),
+                title.strip(),
+                (message or title).strip(),
+                notif_type or "general",
+                category or "General",
+                (priority or "normal").lower(),
+                _safe_uuid(reference_id),
+                reference_type,
+                resolved_url,
+                portal_scope or "all",
+                _safe_uuid(actor_id),
+                actor_name,
+                _safe_uuid(partner_id),
+                json.dumps(metadata or {}),
+                dedupe_key,
+            ),
+        )
+        if rows and rows[0].get("id"):
+            return str(rows[0]["id"])
+    except Exception as exc:
+        logger.warning("[NotificationHub] emit_notification failed (%s): %s", notif_type, exc)
+    return None
+
+
+async def emit_role_notifications(
+    *,
+    institute_id: Optional[str],
+    roles: Iterable[str] = (),
+    permission_keys: Iterable[str] = (),
+    title: str,
+    message: str,
+    notif_type: str = "general",
+    category: str = "System",
+    priority: str = "normal",
+    reference_id: Optional[str] = None,
+    reference_type: Optional[str] = None,
+    action_url: Optional[str] = None,
+    portal_scope: str = "admin",
+    exclude_user_id: Optional[str] = None,
+    metadata: Optional[Dict[str, Any]] = None,
+) -> int:
+    if not (title or "").strip():
+        return 0
+    resolved_url = (action_url or "").strip() or resolve_action_url(
+        reference_type=reference_type,
+        reference_id=reference_id,
+        notif_type=notif_type,
+        category=category,
+        portal_scope=portal_scope,
+        metadata=metadata,
+    )
+    try:
+        rows = await exec_sql(
+            """
+            SELECT public.fn_emit_role_notifications(
+                %s::UUID, %s::TEXT[], %s::TEXT[], %s, %s, %s, %s, %s,
+                %s::UUID, %s, %s, %s, %s::UUID, %s::JSONB
+            ) AS cnt;
+            """,
+            (
+                _safe_uuid(institute_id),
+                [str(r) for r in roles if r],
+                [str(p) for p in permission_keys if p],
+                title.strip(),
+                (message or title).strip(),
+                notif_type or "general",
+                category or "System",
+                (priority or "normal").lower(),
+                _safe_uuid(reference_id),
+                reference_type,
+                resolved_url,
+                portal_scope or "admin",
+                _safe_uuid(exclude_user_id),
+                json.dumps(metadata or {}),
+            ),
+        )
+        return int(rows[0]["cnt"]) if rows and rows[0].get("cnt") is not None else 0
+    except Exception as exc:
+        logger.warning("[NotificationHub] emit_role_notifications failed (%s): %s", notif_type, exc)
+        return 0
+
+
+async def emit_company_usecase_notifications(
+    *,
+    topic: str,
+    role_codes: Iterable[str] = (),
+    permission_keys: Iterable[str] = (),
+    title: str,
+    message: str,
+    notif_type: str = "general",
+    category: str = "Platform",
+    priority: str = "normal",
+    reference_id: Optional[str] = None,
+    reference_type: Optional[str] = None,
+    action_url: Optional[str] = None,
+    institute_id: Optional[str] = None,
+    exclude_user_id: Optional[str] = None,
+    metadata: Optional[Dict[str, Any]] = None,
+    dedupe_prefix: Optional[str] = None,
+) -> int:
+    """
+    Emit role-, permission-, and topic-preference-routed notifications to internal company users
+    (`public.platform_users` with `all_institutes_scope = TRUE`).
+    Respects explicit user opt-in/mute preferences in `platform_users.notification_topics`.
+    """
+    if not (title or "").strip():
+        return 0
+    resolved_url = (action_url or "").strip() or resolve_action_url(
+        reference_type=reference_type,
+        reference_id=reference_id,
+        notif_type=notif_type,
+        category=category,
+        portal_scope="platform",
+        metadata=metadata,
+    )
+    try:
+        rows = await exec_sql(
+            """
+            SELECT public.fn_emit_platform_role_notifications(
+                %s, %s::TEXT[], %s::TEXT[], %s, %s, %s, %s, %s,
+                %s::UUID, %s, %s, %s::UUID, %s::UUID, %s::JSONB, %s
+            ) AS cnt;
+            """,
+            (
+                (topic or "").strip() or None,
+                [str(r).strip() for r in role_codes if str(r).strip()],
+                [str(p).strip() for p in permission_keys if str(p).strip()],
+                title.strip(),
+                (message or title).strip(),
+                notif_type or "general",
+                category or "Platform",
+                (priority or "normal").lower(),
+                _safe_uuid(reference_id),
+                reference_type,
+                resolved_url,
+                _safe_uuid(institute_id),
+                _safe_uuid(exclude_user_id),
+                json.dumps(metadata or {}),
+                dedupe_prefix,
+            ),
+        )
+        return int(rows[0]["cnt"]) if rows and rows[0].get("cnt") is not None else 0
+    except Exception as exc:
+        logger.warning("[NotificationHub] emit_company_usecase_notifications failed (%s/%s): %s", topic, notif_type, exc)
+        return 0
+
+
+async def emit_batch_notifications(
+    *,
+    user_ids: Iterable[str],
+    title: str,
+    message: str,
+    notif_type: str = "general",
+    category: str = "General",
+    priority: str = "normal",
+    institute_id: Optional[str] = None,
+    reference_id: Optional[str] = None,
+    reference_type: Optional[str] = None,
+    action_url: Optional[str] = None,
+    portal_scope: str = "all",
+    actor_id: Optional[str] = None,
+    actor_name: Optional[str] = None,
+    partner_id: Optional[str] = None,
+    metadata: Optional[Dict[str, Any]] = None,
+    exclude_user_id: Optional[str] = None,
+) -> int:
+    seen = set()
+    ex = _safe_uuid(exclude_user_id)
+    sent = 0
+    for raw_uid in user_ids:
+        uid = _safe_uuid(raw_uid)
+        if not uid or uid == ex or uid in seen:
+            continue
+        seen.add(uid)
+        nid = await emit_notification(
+            title=title,
+            message=message,
+            notif_type=notif_type,
+            category=category,
+            priority=priority,
+            institute_id=institute_id,
+            user_id=uid,
+            reference_id=reference_id,
+            reference_type=reference_type,
+            action_url=action_url,
+            portal_scope=portal_scope,
+            actor_id=actor_id,
+            actor_name=actor_name,
+            partner_id=partner_id,
+            metadata=metadata,
+        )
+        if nid:
+            sent += 1
+    return sent
+
+
+async def mark_notification_read_for_user(
+    notification_id: str,
+    user_id: str,
+    is_read: bool = True,
+    status: Optional[str] = None,
+) -> bool:
+    nid = _safe_uuid(notification_id)
+    uid = _safe_uuid(user_id)
+    if not nid or not uid:
+        return False
+    try:
+        rows = await exec_sql(
+            "SELECT public.fn_mark_notification_read_for_user(%s::UUID, %s::UUID, %s::BOOLEAN, %s) AS ok;",
+            (nid, uid, bool(is_read), status),
+        )
+        return bool(rows and rows[0].get("ok"))
+    except Exception as exc:
+        logger.warning("[NotificationHub] mark_read failed: %s", exc)
+        return False

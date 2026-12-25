@@ -7,6 +7,7 @@ import 'package:shamiit_core/services/api_service.dart';
 import 'package:shamiit_core/theme/responsive_dialog_padding.dart';
 import 'package:shamiit_core/utils/date_formatter.dart';
 import 'package:master_shamiit_com/admin/services/hr_lookup_helper.dart';
+import 'package:shamiit_core/widgets/app_gradient_switch.dart';
 
 class CreateJobDialog extends StatefulWidget {
   final VoidCallback onJobCreated;
@@ -429,7 +430,7 @@ class _CreateJobDialogState extends State<CreateJobDialog> {
                           padding: const EdgeInsets.all(14),
                           child: Column(
                             children: [
-                              SwitchListTile(
+                              AppGradientSwitchListTile(
                                 title: const Text('Public Visibility', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
                                 subtitle: const Text('Publish this job opening on the public /careers portal', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
                                 value: _isPublic,
@@ -459,7 +460,7 @@ class _CreateJobDialogState extends State<CreateJobDialog> {
                                   ),
                                   const SizedBox(width: 14),
                                   Expanded(
-                                    child: SwitchListTile(
+                                    child: AppGradientSwitchListTile(
                                       title: const Text('Featured Role', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
                                       subtitle: const Text('Highlight with green Featured pill', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
                                       value: _isFeatured,
@@ -472,7 +473,7 @@ class _CreateJobDialogState extends State<CreateJobDialog> {
                                 ],
                               ),
                               const Divider(height: 16),
-                              SwitchListTile(
+                              AppGradientSwitchListTile(
                                 title: const Text('Display Salary Publicly', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
                                 subtitle: const Text('Allow candidates to see the salary range on the Careers page', style: TextStyle(fontSize: 11, color: Color(0xFF64748B))),
                                 value: _isSalaryPublic,

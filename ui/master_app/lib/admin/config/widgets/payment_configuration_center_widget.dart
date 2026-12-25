@@ -2722,7 +2722,7 @@ class _PaymentConfigurationCenterWidgetState
             ],
           ),
         ),
-        Switch(
+        AppGradientSwitch(
             value: value,
             onChanged: onChanged,
             activeThumbColor: Colors.white,

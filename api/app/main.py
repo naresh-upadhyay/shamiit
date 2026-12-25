@@ -146,6 +146,12 @@ async def lifespan(app: FastAPI):
         except Exception as e:
             print(f"[WebhookOutbox] Startup skipped: {e}", flush=True)
 
+        try:
+            from app.services.reminder_worker import start_reminder_worker
+            await start_reminder_worker(60)
+        except Exception as e:
+            print(f"[ReminderWorker] Startup skipped: {e}", flush=True)
+
         asyncio.create_task(_maintenance_housekeeping_loop())
 
     _log_flusher_task = None

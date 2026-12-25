@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:shamiit_core/widgets/platform_widgets.dart';
 import 'package:shamiit_core/services/api_service.dart';
 import 'package:shamiit_core/theme/responsive_dialog_padding.dart';
+import 'package:shamiit_core/widgets/app_gradient_switch.dart';
 
 class RecordAssessmentResultDialog extends StatefulWidget {
   final String assessmentId;
@@ -280,7 +281,7 @@ class _RecordAssessmentResultDialogState extends State<RecordAssessmentResultDia
                     color: _sendEmail ? resultColor.withValues(alpha: 0.3) : Colors.grey.withValues(alpha: 0.3),
                   ),
                 ),
-                child: SwitchListTile(
+                child: AppGradientSwitchListTile(
                   contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
                   title: const Text(
                     'Email Evaluation Outcome to Candidate',

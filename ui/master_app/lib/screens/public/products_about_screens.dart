@@ -455,10 +455,13 @@ class ProductsScreen extends ConsumerWidget {
                                 ),
                               ],
                             ),
-                            FilledButton.icon(
-                              onPressed: () => context.go('/shop'),
-                              icon: const Icon(Icons.storefront_outlined, size: 17),
-                              label: const Text('Open Software Store'),
+                            ShamiitRouteLink(
+                              route: '/shop',
+                              child: FilledButton.icon(
+                                onPressed: () => context.go('/shop'),
+                                icon: const Icon(Icons.storefront_outlined, size: 17),
+                                label: const Text('Open Software Store'),
+                              ),
                             ),
                           ],
                         ),

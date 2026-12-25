@@ -521,12 +521,58 @@ async def move_work_item_status(item_id: str, status: str = Query(...), user: di
     norm = smap.get(status.lower(), status)
     if norm not in ("Backlog", "To Do", "In Progress", "Review", "Done", "Blocked", "Cancelled"):
         raise HTTPException(status_code=400, detail="Invalid work item status")
-    row = await exec_one(
-        "UPDATE public.work_items SET status = %s, updated_at = NOW() WHERE id = %s::uuid RETURNING id::text, item_number AS item_key, status;",
-        (norm, item_id),
+    inst_id = str(user.get("institute_id") or "00000000-0000-0000-0000-000000000001")
+    is_privileged = bool(
+        user.get("is_company_owner")
+        or str(user.get("role") or "").lower() in ("platform_owner", "super_admin", "admin", "manager", "director")
     )
-    if not row:
+    existing = await exec_one(
+        """
+        SELECT w.id::text, w.institute_id::text AS institute_id, w.title, w.item_number,
+               w.reporter_id::text AS reporter_id, w.approver_id::text AS approver_id,
+               EXISTS(SELECT 1 FROM public.work_item_assignees a WHERE a.work_item_id = w.id AND a.user_id = %s::uuid) AS is_assigned
+        FROM public.work_items w
+        WHERE w.id = %s::uuid
+          AND (%s OR w.institute_id = %s::uuid OR w.institute_id = '00000000-0000-0000-0000-000000000001'::uuid);
+        """,
+        (user["id"], item_id, bool(user.get("is_company_owner")), inst_id),
+    )
+    if not existing:
         raise HTTPException(status_code=404, detail="Work item not found")
+    if not is_privileged and not existing.get("is_assigned") and str(existing.get("reporter_id") or "") != str(user.get("id")):
+        raise HTTPException(status_code=403, detail="Only assignees, reporter, or managers can update work item status")
+    if norm == "Done" and existing.get("approver_id") and str(existing["approver_id"]) != str(user.get("id")) and not bool(user.get("is_company_owner")):
+        raise HTTPException(status_code=403, detail="Assigned approver must sign off before marking this work item Done")
+    row = await exec_one(
+        "UPDATE public.work_items SET status = %s, updated_by = %s::uuid, updated_at = NOW() WHERE id = %s::uuid RETURNING id::text, item_number AS item_key, status;",
+        (norm, user["id"], item_id),
+    )
+    try:
+        from app.services.notification_hub import emit_notification
+        assignees = await exec_sql("SELECT user_id::text AS uid FROM public.work_item_assignees WHERE work_item_id = %s::uuid;", (item_id,)) or []
+        recipients = {str(a["uid"]) for a in assignees if a.get("uid")}
+        if existing.get("reporter_id"):
+            recipients.add(str(existing["reporter_id"]))
+        if norm == "Review" and existing.get("approver_id"):
+            recipients.add(str(existing["approver_id"]))
+        recipients.discard(str(user.get("id")))
+        for r_uid in recipients:
+            await emit_notification(
+                title=f"Work Item {existing.get('item_number') or ''} -> {norm}",
+                message=f"'{existing.get('title')}' moved to {norm} by {user.get('full_name') or user.get('email') or 'Team'}.",
+                notif_type="work_item",
+                category="Work Management",
+                priority="high" if norm == "Review" else "normal",
+                institute_id=existing.get("institute_id"),
+                user_id=r_uid,
+                reference_id=item_id,
+                reference_type="work_item",
+                action_url=f"/platform/work-management?item_id={item_id}",
+                actor_id=user.get("id"),
+                actor_name=user.get("full_name"),
+            )
+    except Exception:
+        pass
     return {"success": True, "data": row}
 
 

@@ -1505,21 +1505,21 @@ class _EnterpriseBlogEditorDialogState
                                 ),
                               )),
                           const Divider(height: 18),
-                          SwitchListTile(
+                          AppGradientSwitchListTile(
                             dense: true,
                             contentPadding: EdgeInsets.zero,
                             title: const Text('Published Live'),
                             value: _published,
                             onChanged: (v) => setState(() => _published = v),
                           ),
-                          SwitchListTile(
+                          AppGradientSwitchListTile(
                             dense: true,
                             contentPadding: EdgeInsets.zero,
                             title: const Text('Featured Post'),
                             value: _featured,
                             onChanged: (v) => setState(() => _featured = v),
                           ),
-                          SwitchListTile(
+                          AppGradientSwitchListTile(
                             dense: true,
                             contentPadding: EdgeInsets.zero,
                             title: const Text('Allow Reader Comments & Replies'),
@@ -1545,7 +1545,7 @@ class _EnterpriseBlogEditorDialogState
                             onChanged: (v) => setState(
                                 () => _moderationMode = v ?? 'auto_publish'),
                           ),
-                          SwitchListTile(
+                          AppGradientSwitchListTile(
                             dense: true,
                             contentPadding: EdgeInsets.zero,
                             title: const Text('Notify IndexNow (Bing/Search)'),

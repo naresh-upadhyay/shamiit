@@ -7,6 +7,7 @@ import '../../auth/contact_us_screen.dart';
 import '../models/contact_models.dart';
 import '../services/contact_api_service.dart';
 
+import 'package:shamiit_core/services/api_service.dart';
 import 'package:shamiit_core/widgets/resizable_data_table.dart';
 // Shared Card Container matching EduSHAMIIT Dark & Light Theme
 Widget buildContactPanel(BuildContext context, {required Widget child, EdgeInsets padding = const EdgeInsets.all(16)}) {
@@ -306,7 +307,11 @@ class _ContactChannelsSubtabState extends State<ContactChannelsSubtab> {
                   Text('Live enquiry intake volume and Message Queue gateway health per communication channel.', style: GoogleFonts.dmSans(fontSize: 12, color: Colors.grey)),
                 ],
               ),
-              OutlinedButton.icon(onPressed: () => context.go('/admin/announcements?tab=8'), icon: const Icon(Icons.settings_ethernet, size: 16), label: const Text('Message Queue Channels')),
+              OutlinedButton.icon(
+                onPressed: () => context.go(ApiService.isPlatformMode ? '/platform/config' : '/admin/system-config'),
+                icon: const Icon(Icons.settings_ethernet, size: 16),
+                label: const Text('Message Queue Channels'),
+              ),
             ],
           ),
         ),
@@ -615,7 +620,19 @@ class _AutoRepliesTemplatesSubtabState extends State<AutoRepliesTemplatesSubtab>
                         .map((v) => ActionChip(
                               visualDensity: VisualDensity.compact,
                               label: Text('{{$v}}', style: const TextStyle(fontSize: 10.5)),
-                              onPressed: null,
+                              onPressed: () {
+                                final token = '{{$v}}';
+                                final text = bodyCtrl.text;
+                                final sel = bodyCtrl.selection;
+                                final nextText = sel.isValid && sel.start >= 0
+                                    ? text.replaceRange(sel.start, sel.end, token)
+                                    : (text.isEmpty ? token : '$text $token');
+                                final cursor = (sel.isValid && sel.start >= 0 ? sel.start : text.length + (text.isEmpty ? 0 : 1)) + token.length;
+                                bodyCtrl.value = TextEditingValue(
+                                  text: nextText,
+                                  selection: TextSelection.collapsed(offset: cursor.clamp(0, nextText.length)),
+                                );
+                              },
                             ))
                         .toList(),
                   ),

@@ -38,6 +38,116 @@ Widget _shopProductThumb(String? imageUrl, String productKey) {
   );
 }
 
+Future<void> _openTrackOrderDialog(BuildContext context) async {
+  final refCtrl = TextEditingController();
+  final emailCtrl = TextEditingController();
+  bool busy = false;
+  String? errorMsg;
+  Map<String, dynamic>? order;
+
+  await showDialog<void>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setS) => AlertDialog(
+        title: const Text('Track Store Order & License Key'),
+        content: SizedBox(
+          width: 450,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.only(top: 8),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextField(
+                  controller: refCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Order Reference *',
+                    hintText: 'e.g. SHM-ORD-123456',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: emailCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Billing Email Address *',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                if (errorMsg != null) ...[
+                  const SizedBox(height: 10),
+                  Text(errorMsg!, style: const TextStyle(color: Color(0xFFDC2626), fontSize: 12.5)),
+                ],
+                if (order != null) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: ShamiitPalette.softBg,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: ShamiitPalette.borderLight),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Order ${order!['order_ref'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.w800)),
+                        Text('Status: ${order!['status'] ?? ''} • Subtotal: ₹${order!['subtotal_inr'] ?? 0}'),
+                        if ((order!['license_key'] ?? '').toString().isNotEmpty)
+                          SelectableText(
+                            'License Key: ${order!['license_key']}',
+                            style: const TextStyle(color: Color(0xFF059669), fontWeight: FontWeight.w800),
+                          ),
+                        if ((order!['refund_status'] ?? '').toString().isNotEmpty)
+                          Text(
+                            'Refund: ${order!['refund_status']} (₹${order!['refund_amount'] ?? order!['subtotal_inr'] ?? 0}) — ${order!['refund_reason'] ?? ''}',
+                            style: const TextStyle(color: Color(0xFFDC2626), fontWeight: FontWeight.w600),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+          FilledButton(
+            onPressed: busy
+                ? null
+                : () async {
+                    if (refCtrl.text.trim().isEmpty || emailCtrl.text.trim().isEmpty) {
+                      setS(() => errorMsg = 'Order reference and billing email are required.');
+                      return;
+                    }
+                    setS(() { busy = true; errorMsg = null; });
+                    try {
+                      final r = await MasterApiService().get(
+                        '/api/public/website/shop-order/track',
+                        query: {
+                          'order_ref': refCtrl.text.trim(),
+                          'email': emailCtrl.text.trim(),
+                        },
+                      );
+                      setS(() {
+                        order = r['data'] is Map ? Map<String, dynamic>.from(r['data']) : {};
+                        busy = false;
+                      });
+                    } catch (e) {
+                      setS(() {
+                        errorMsg = e.toString().replaceAll('Exception: ', '');
+                        busy = false;
+                      });
+                    }
+                  },
+            child: Text(busy ? 'Looking up...' : 'Track Order'),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
 // ---------------------------------------------------------------------------
 // 1. SOFTWARE LICENSE STORE SCREEN (/shop)
 // ---------------------------------------------------------------------------
@@ -142,33 +252,44 @@ class ShopStoreScreen extends ConsumerWidget {
                             ],
                           ),
                         ),
-                        if (cart.totalCount > 0)
-                          ShamiitRouteLink(
-                            route: '/cart',
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 16, vertical: 10),
-                              decoration: BoxDecoration(
-                                gradient: ShamiitPalette.ctaGradient,
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const Icon(Icons.shopping_cart_checkout_rounded,
-                                      size: 18, color: Colors.white),
-                                  const SizedBox(width: 8),
-                                  Text(
-                                    'Cart (${cart.totalCount}) • ${_formatInr(cart.subtotalInr)}',
-                                    style: ShamiitPalette.sans(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w700,
-                                        color: Colors.white),
-                                  ),
-                                ],
-                              ),
+                        Wrap(
+                          spacing: 10,
+                          runSpacing: 8,
+                          children: [
+                            OutlinedButton.icon(
+                              onPressed: () => _openTrackOrderDialog(context),
+                              icon: const Icon(Icons.receipt_long_rounded, size: 17),
+                              label: const Text('Track Order / License'),
                             ),
-                          ),
+                            if (cart.totalCount > 0)
+                              ShamiitRouteLink(
+                                route: '/cart',
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 16, vertical: 10),
+                                  decoration: BoxDecoration(
+                                    gradient: ShamiitPalette.ctaGradient,
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(Icons.shopping_cart_checkout_rounded,
+                                          size: 18, color: Colors.white),
+                                      const SizedBox(width: 8),
+                                      Text(
+                                        'Cart (${cart.totalCount}) • ${_formatInr(cart.subtotalInr)}',
+                                        style: ShamiitPalette.sans(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w700,
+                                            color: Colors.white),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
                       ],
                     ),
                     const SizedBox(height: 28),

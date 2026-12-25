@@ -1667,16 +1667,37 @@ class _SharedCareersScreenState extends State<SharedCareersScreen> {
               ),
               const SizedBox(height: 10),
               ElevatedButton(
-                onPressed: () {
+                onPressed: () async {
                   final email = _newsletterController.text.trim();
-                  if (email.isNotEmpty && email.contains('@')) {
-                    _newsletterController.clear();
+                  if (email.isEmpty || !email.contains('@')) {
                     ScaffoldMessenger.of(context).showSnackBar(
                       const SnackBar(
-                        content: Text('Thank you! You have been subscribed to career notifications.'),
-                        backgroundColor: Color(0xFF059669),
+                        content: Text('Please enter a valid email address.'),
+                        backgroundColor: Color(0xFFDC2626),
                       ),
                     );
+                    return;
+                  }
+                  try {
+                    await ApiService().post('/public/website/newsletter', {
+                      'email': email,
+                      'source_page': 'careers',
+                    });
+                    _newsletterController.clear();
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Subscribed! You will receive live job alerts & engineering updates.'),
+                          backgroundColor: Color(0xFF059669),
+                        ),
+                      );
+                    }
+                  } catch (e) {
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Subscription failed: $e'), backgroundColor: const Color(0xFFDC2626)),
+                      );
+                    }
                   }
                 },
                 style: ElevatedButton.styleFrom(

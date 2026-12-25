@@ -7,6 +7,7 @@ import 'package:shamiit_core/services/api_service.dart';
 import 'package:shamiit_core/theme/responsive_dialog_padding.dart';
 import 'package:shamiit_core/utils/date_formatter.dart';
 import 'package:master_shamiit_com/admin/services/hr_lookup_helper.dart';
+import 'package:shamiit_core/widgets/app_gradient_switch.dart';
 
 class CreateTrainingDialog extends StatefulWidget {
   final VoidCallback onTrainingCreated;
@@ -386,7 +387,7 @@ class _CreateTrainingDialogState extends State<CreateTrainingDialog> {
                                       ],
                                     ),
                                   ),
-                                  Switch(
+                                  AppGradientSwitch(
                                     value: _isMandatory,
                                     activeThumbColor: Colors.white,
                                     onChanged: (v) => setState(() => _isMandatory = v),
@@ -610,7 +611,7 @@ class _CreateTrainingDialogState extends State<CreateTrainingDialog> {
                                       ],
                                     ),
                                   ),
-                                  Switch(
+                                  AppGradientSwitch(
                                     value: _hasCertificate,
                                     activeThumbColor: Colors.white,
                                     onChanged: (v) => setState(() => _hasCertificate = v),

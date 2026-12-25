@@ -386,7 +386,7 @@ class _WebsiteHeaderFooterStudioTabState
                           labelText: 'Route or URL (e.g. /shop or https://offcampuscareer.com)')),
                   if (allowExternalToggle) ...[
                     const SizedBox(height: 8),
-                    SwitchListTile(
+                    AppGradientSwitchListTile(
                       contentPadding: EdgeInsets.zero,
                       title: const Text('Open External Website in New Tab'),
                       value: external,
@@ -649,7 +649,7 @@ class _WebsiteHeaderFooterStudioTabState
                   children: [
                     SizedBox(
                       width: 300,
-                      child: SwitchListTile(
+                      child: AppGradientSwitchListTile(
                         contentPadding: EdgeInsets.zero,
                         title: const Text('Show "Store" Tab in Top Navbar'),
                         subtitle: const Text(
@@ -660,7 +660,7 @@ class _WebsiteHeaderFooterStudioTabState
                     ),
                     SizedBox(
                       width: 260,
-                      child: SwitchListTile(
+                      child: AppGradientSwitchListTile(
                         contentPadding: EdgeInsets.zero,
                         title: const Text('Show Cart Icon in Header'),
                         value: _showCartIcon,
@@ -832,7 +832,7 @@ class _WebsiteHeaderFooterStudioTabState
                 Text('Default Global Conversion CTA Banner (Above Footer)',
                     style: GoogleFonts.outfit(
                         fontSize: 15.5, fontWeight: FontWeight.w800)),
-                SwitchListTile(
+                AppGradientSwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Display Conversion CTA Banner by Default'),
                   value: _showBanner,

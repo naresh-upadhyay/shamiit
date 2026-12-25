@@ -24,11 +24,13 @@ import 'widgets/template_editor_dialog.dart';
 import 'widgets/reports_dialog.dart';
 
 class HRPoliciesScreen extends StatefulWidget {
+  final String? initialPolicyId;
   final List<Map<String, dynamic>>? initialItemsForTesting;
   final Set<String>? initialSelectedIdsForTesting;
 
   const HRPoliciesScreen({
     super.key,
+    this.initialPolicyId,
     this.initialItemsForTesting,
     this.initialSelectedIdsForTesting,
   });
@@ -148,6 +150,12 @@ class _HRPoliciesScreenState extends State<HRPoliciesScreen> {
       _fetchTableData(),
       _loadTypeLookups(true),
     ]);
+    final polId = widget.initialPolicyId?.trim() ?? '';
+    if (mounted && polId.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _openPolicyDrawer(polId);
+      });
+    }
     if (_metrics['total_templates'] == null ||
         _metrics['total_templates'] == 0) {
       try {

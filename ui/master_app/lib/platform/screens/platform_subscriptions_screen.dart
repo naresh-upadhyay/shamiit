@@ -17,6 +17,7 @@ class PlatformSubscriptionsScreen extends ConsumerStatefulWidget {
   final String? initialPlanCode;
   final String? initialPlansView;
   final int? initialBillingSubView;
+  final String? initialInvoiceId;
   const PlatformSubscriptionsScreen({
     super.key,
     this.initialTab = 1,
@@ -24,6 +25,7 @@ class PlatformSubscriptionsScreen extends ConsumerStatefulWidget {
     this.initialPlanCode,
     this.initialPlansView,
     this.initialBillingSubView,
+    this.initialInvoiceId,
   });
 
   @override
@@ -152,6 +154,35 @@ class _PlatformSubscriptionsScreenState
         _payments = _mapList(billRes['data']?['payments']);
         _loading = false;
       });
+      final invId = widget.initialInvoiceId?.trim() ?? '';
+      if (mounted && invId.isNotEmpty) {
+        final match = _invoices.where((i) => '${i['id']}' == invId).firstOrNull;
+        if (match != null) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            showDialog(
+              context: context,
+              builder: (ctx) => AlertDialog(
+                title: Text('Invoice ${match['invoice_number'] ?? ''}', style: GoogleFonts.outfit(fontWeight: FontWeight.w700)),
+                content: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Institute: ${match['institute_name'] ?? '-'}'),
+                    Text('Plan: ${match['plan_name'] ?? '-'} (${match['billing_cycle'] ?? ''})'),
+                    Text('Amount: ₹${match['total_amount'] ?? 0}'),
+                    Text('Status: ${(match['status'] ?? 'pending').toString().toUpperCase()}'),
+                    Text('Due Date: ${match['due_date'] ?? '-'}'),
+                  ],
+                ),
+                actions: [
+                  TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Close')),
+                ],
+              ),
+            );
+          });
+        }
+      }
     } catch (e) {
       setState(() {
         _loading = false;
@@ -593,6 +624,50 @@ class _PlatformSubscriptionsScreenState
     try {
       await ApiService().post('/platform/billing/invoices/${inv['id']}/remind', {});
       if (mounted) showPlatformToast(context, 'Payment dunning notice dispatched to ${inv['institute_name']}.');
+    } catch (e) {
+      if (mounted) showPlatformToast(context, e.toString(), isError: true);
+    }
+  }
+
+  Future<void> _refundInvoice(Map<String, dynamic> inv) async {
+    final reasonCtrl = TextEditingController();
+    final reason = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Refund Invoice ${inv['invoice_number'] ?? ''}'),
+        content: SizedBox(
+          width: 400,
+          child: TextField(
+            controller: reasonCtrl,
+            maxLines: 3,
+            autofocus: true,
+            decoration: const InputDecoration(
+              labelText: 'Mandatory Refund Reason *',
+              hintText: 'State reason for refund / credit adjustment...',
+              border: OutlineInputBorder(),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: const Color(0xFFEF4444)),
+            onPressed: () {
+              if (reasonCtrl.text.trim().isNotEmpty) Navigator.pop(ctx, reasonCtrl.text.trim());
+            },
+            child: const Text('Confirm Refund'),
+          ),
+        ],
+      ),
+    );
+    if (reason == null || reason.isEmpty) return;
+    try {
+      await ApiService().patch('/platform/billing/invoices/${inv['id']}/status', {
+        'status': 'refunded',
+        'notes': reason,
+      });
+      if (mounted) showPlatformToast(context, 'Invoice ${inv['invoice_number']} marked refunded.');
+      await _load();
     } catch (e) {
       if (mounted) showPlatformToast(context, e.toString(), isError: true);
     }
@@ -1632,6 +1707,12 @@ class _PlatformSubscriptionsScreenState
                                 tooltip: 'Mark Overdue',
                                 icon: const Icon(Icons.schedule_outlined, size: 18, color: Color(0xFFEF4444)),
                                 onPressed: () => _setInvoiceStatus(i, 'overdue'),
+                              ),
+                            if (st == 'paid')
+                              IconButton(
+                                tooltip: 'Issue Refund',
+                                icon: const Icon(Icons.replay_circle_filled_outlined, size: 18, color: Color(0xFFEF4444)),
+                                onPressed: () => _refundInvoice(i),
                               ),
                             if (st != 'void' && st != 'paid')
                               IconButton(

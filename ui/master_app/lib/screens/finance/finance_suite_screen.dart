@@ -3318,13 +3318,45 @@ class _FinanceTabState extends ConsumerState<FinanceSuiteScreen>
                                 _td(e['vendor_or_party']?.toString() ?? '—'),
                                 _td(_inr(total),
                                     color: isInc ? _green : _red, bold: true),
-                                _td(e['status']?.toString() ?? 'Posted'),
+                                _td(
+                                  e['status']?.toString() ?? 'Posted',
+                                  color: e['status']?.toString() == 'Pending'
+                                      ? const Color(0xFFF59E0B)
+                                      : (e['status']?.toString() == 'Rejected'
+                                          ? _red
+                                          : _green),
+                                  bold: e['status']?.toString() == 'Pending',
+                                ),
                                 Padding(
                                   padding: const EdgeInsets.symmetric(
                                       horizontal: 4, vertical: 6),
                                   child: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
+                                      if ((e['status']?.toString() ?? '').toLowerCase() == 'pending') ...[
+                                        IconButton(
+                                          tooltip: 'Approve voucher',
+                                          style: IconButton.styleFrom(
+                                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                            minimumSize: const Size(30, 30),
+                                            maximumSize: const Size(30, 30),
+                                            padding: EdgeInsets.zero,
+                                          ),
+                                          icon: const Icon(Icons.check_circle_outline_rounded, size: 16, color: _green),
+                                          onPressed: () => _decideVoucher(e['id'].toString(), 'approve'),
+                                        ),
+                                        IconButton(
+                                          tooltip: 'Reject voucher',
+                                          style: IconButton.styleFrom(
+                                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                            minimumSize: const Size(30, 30),
+                                            maximumSize: const Size(30, 30),
+                                            padding: EdgeInsets.zero,
+                                          ),
+                                          icon: const Icon(Icons.cancel_outlined, size: 16, color: _red),
+                                          onPressed: () => _decideVoucher(e['id'].toString(), 'reject'),
+                                        ),
+                                      ],
                                       IconButton(
                                         tooltip: 'Edit voucher',
                                         style: IconButton.styleFrom(
@@ -4151,7 +4183,7 @@ class _FinanceTabState extends ConsumerState<FinanceSuiteScreen>
                       ],
                     ),
                     if (entryType == 'Expense')
-                      SwitchListTile(
+                      AppGradientSwitchListTile(
                         value: isCapex,
                         contentPadding: EdgeInsets.zero,
                         title: Text(
@@ -4239,6 +4271,55 @@ class _FinanceTabState extends ConsumerState<FinanceSuiteScreen>
         },
       ),
     );
+  }
+
+  Future<void> _decideVoucher(String id, String decision) async {
+    String? reason;
+    if (decision == 'reject') {
+      final ctrl = TextEditingController();
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Reject Institutional Voucher'),
+          content: SizedBox(
+            width: 380,
+            child: TextField(
+              controller: ctrl,
+              maxLines: 3,
+              autofocus: true,
+              decoration: const InputDecoration(
+                labelText: 'Rejection Reason *',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: _red),
+              onPressed: () {
+                if (ctrl.text.trim().isNotEmpty) Navigator.pop(ctx, true);
+              },
+              child: const Text('Reject'),
+            ),
+          ],
+        ),
+      );
+      if (ok != true) return;
+      reason = ctrl.text.trim();
+    }
+    try {
+      await ApiService().post('/finance/vouchers/$id/decide', {
+        'decision': decision,
+        if (reason != null) 'reason': reason,
+      });
+      if (mounted) {
+        showPlatformToast(context, decision == 'approve' ? 'Voucher approved & posted' : 'Voucher rejected');
+      }
+      _loadAllData();
+    } catch (e) {
+      if (mounted) showPlatformToast(context, e.toString(), isError: true);
+    }
   }
 
   Future<void> _deleteVoucher(String id) async {

@@ -32,7 +32,7 @@ from psycopg2.extras import RealDictCursor, register_uuid
 register_uuid()
 
 from app.config import settings
-from app.middleware.auth import get_current_user
+from app.middleware.auth import get_current_user, require_non_student_admin
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -441,7 +441,7 @@ async def create_maintenance_request(
 @router.delete("/requests/{request_id}", summary="Delete Maintenance Request")
 async def delete_maintenance_request(
     request_id: str,
-    current_user: Optional[Dict[str, Any]] = Depends(get_current_user)
+    current_user: Optional[Dict[str, Any]] = Depends(require_non_student_admin)
 ):
     institute_id = get_institute_id(current_user)
     sql = "UPDATE public.maintenance_requests SET deleted_at = NOW() WHERE id = %s::UUID AND institute_id = %s::UUID RETURNING id;"
@@ -502,7 +502,7 @@ async def get_maintenance_request_detail(
 async def update_maintenance_request_status(
     request_id: str,
     payload: MaintenanceStatusUpdateSchema,
-    current_user: Optional[Dict[str, Any]] = Depends(get_current_user)
+    current_user: Optional[Dict[str, Any]] = Depends(require_non_student_admin)
 ):
     institute_id = get_institute_id(current_user)
     user_id = get_user_id(current_user)
@@ -526,6 +526,34 @@ async def update_maintenance_request_status(
     if not res.get("success"):
         raise HTTPException(status_code=400, detail=res.get("error", "Status update failed."))
 
+    try:
+        from app.services.notification_hub import emit_notification
+        req_info = await exec_sql(
+            "SELECT title, reported_by_user_id, assigned_to_user_id FROM public.maintenance_requests WHERE id = %s::uuid LIMIT 1;",
+            (request_id,),
+        )
+        if req_info:
+            rinfo = req_info[0]
+            for tid in {str(rinfo.get("reported_by_user_id") or ""), str(rinfo.get("assigned_to_user_id") or "")}:
+                if tid and tid != str(user_id or ""):
+                    await emit_notification(
+                        title=f"Maintenance {payload.new_status}: {rinfo.get('title') or 'Work Order'}",
+                        message=payload.remarks or f"Work order status changed to '{payload.new_status}' by {user_name}.",
+                        notif_type="maintenance_status",
+                        category="Operations",
+                        priority="normal",
+                        institute_id=institute_id,
+                        user_id=tid,
+                        reference_id=request_id,
+                        reference_type="maintenance_request",
+                        action_url=f"/admin/maintenance?request_id={request_id}",
+                        portal_scope="admin",
+                        actor_id=str(user_id or "") or None,
+                        actor_name=user_name,
+                    )
+    except Exception:
+        pass
+
     return _serialize_val(res)
 
 
@@ -537,7 +565,7 @@ async def update_maintenance_request_status(
 async def assign_maintenance_request(
     request_id: str,
     payload: MaintenanceAssignSchema,
-    current_user: Optional[Dict[str, Any]] = Depends(get_current_user)
+    current_user: Optional[Dict[str, Any]] = Depends(require_non_student_admin)
 ):
     institute_id = get_institute_id(current_user)
     user_id = get_user_id(current_user)
@@ -561,6 +589,32 @@ async def assign_maintenance_request(
     res = rows[0]["res"]
     if not res.get("success"):
         raise HTTPException(status_code=400, detail=res.get("error", "Assignment failed."))
+
+    try:
+        if payload.assigned_to_user_id:
+            from app.services.notification_hub import emit_notification
+            req_info = await exec_sql(
+                "SELECT title FROM public.maintenance_requests WHERE id = %s::uuid LIMIT 1;",
+                (request_id,),
+            )
+            m_title = req_info[0]["title"] if req_info else "Maintenance Work Order"
+            await emit_notification(
+                title=f"Maintenance Assigned: {m_title}",
+                message=payload.instructions or f"Assigned to {payload.assigned_to_name} by {user_name}.",
+                notif_type="maintenance_assigned",
+                category="Operations",
+                priority="high",
+                institute_id=institute_id,
+                user_id=str(payload.assigned_to_user_id),
+                reference_id=request_id,
+                reference_type="maintenance_request",
+                action_url=f"/admin/maintenance?request_id={request_id}",
+                portal_scope="admin",
+                actor_id=str(user_id or "") or None,
+                actor_name=user_name,
+            )
+    except Exception:
+        pass
 
     return _serialize_val(res)
 
@@ -656,7 +710,7 @@ async def list_maintenance_plans(
 @router.post("/plans", status_code=status.HTTP_201_CREATED, summary="Create Preventive Maintenance Plan")
 async def create_maintenance_plan(
     payload: MaintenancePlanCreateSchema,
-    current_user: Optional[Dict[str, Any]] = Depends(get_current_user)
+    current_user: Optional[Dict[str, Any]] = Depends(require_non_student_admin)
 ):
     institute_id = get_institute_id(current_user)
 
@@ -703,7 +757,7 @@ async def create_maintenance_plan(
 
 @router.post("/plans/generate-due", summary="Generate Work Orders for All Due Maintenance Plans")
 async def generate_due_maintenance_plans(
-    current_user: Optional[Dict[str, Any]] = Depends(get_current_user)
+    current_user: Optional[Dict[str, Any]] = Depends(require_non_student_admin)
 ):
     institute_id = get_institute_id(current_user)
     due_plans = await exec_sql(
@@ -728,7 +782,7 @@ async def generate_due_maintenance_plans(
 async def update_maintenance_plan(
     plan_id: str,
     payload: MaintenancePlanUpdateSchema,
-    current_user: Optional[Dict[str, Any]] = Depends(get_current_user)
+    current_user: Optional[Dict[str, Any]] = Depends(require_non_student_admin)
 ):
     institute_id = get_institute_id(current_user)
 
@@ -771,7 +825,7 @@ async def update_maintenance_plan(
 @router.delete("/plans/{plan_id}", summary="Delete Preventive Maintenance Plan")
 async def delete_maintenance_plan(
     plan_id: str,
-    current_user: Optional[Dict[str, Any]] = Depends(get_current_user)
+    current_user: Optional[Dict[str, Any]] = Depends(require_non_student_admin)
 ):
     institute_id = get_institute_id(current_user)
     sql = "UPDATE public.maintenance_plans SET deleted_at = NOW() WHERE id = %s::UUID AND institute_id = %s::UUID RETURNING id;"
@@ -784,7 +838,7 @@ async def delete_maintenance_plan(
 @router.post("/plans/{plan_id}/run", summary="Trigger Maintenance Plan to Generate Work Orders")
 async def trigger_single_maintenance_plan(
     plan_id: str,
-    current_user: Optional[Dict[str, Any]] = Depends(get_current_user)
+    current_user: Optional[Dict[str, Any]] = Depends(require_non_student_admin)
 ):
     institute_id = get_institute_id(current_user)
     user_id = get_user_id(current_user)
@@ -958,7 +1012,7 @@ async def list_maintenance_vendors(
 @router.post("/vendors", status_code=status.HTTP_201_CREATED, summary="Create Vendor & AMC Contract")
 async def create_maintenance_vendor(
     payload: MaintenanceVendorCreateSchema,
-    current_user: Optional[Dict[str, Any]] = Depends(get_current_user)
+    current_user: Optional[Dict[str, Any]] = Depends(require_non_student_admin)
 ):
     institute_id = get_institute_id(current_user)
 
@@ -991,7 +1045,7 @@ async def create_maintenance_vendor(
 async def update_maintenance_vendor(
     vendor_id: str,
     payload: MaintenanceVendorUpdateSchema,
-    current_user: Optional[Dict[str, Any]] = Depends(get_current_user)
+    current_user: Optional[Dict[str, Any]] = Depends(require_non_student_admin)
 ):
     institute_id = get_institute_id(current_user)
 
@@ -1028,7 +1082,7 @@ async def update_maintenance_vendor(
 @router.delete("/vendors/{vendor_id}", summary="Delete Maintenance Vendor")
 async def delete_maintenance_vendor(
     vendor_id: str,
-    current_user: Optional[Dict[str, Any]] = Depends(get_current_user)
+    current_user: Optional[Dict[str, Any]] = Depends(require_non_student_admin)
 ):
     institute_id = get_institute_id(current_user)
     sql = "UPDATE public.maintenance_vendors SET deleted_at = NOW() WHERE id = %s::UUID AND institute_id = %s::UUID RETURNING id;"

@@ -293,6 +293,9 @@ class _PlatformDataBackupsScreenState
     if (legalHold) {
       reason = await showLegalHoldReasonDialog(context);
       if (reason == null || reason.isEmpty) return;
+    } else if (action == 'reject') {
+      reason = await showDeletionRejectReasonDialog(context);
+      if (reason == null || reason.isEmpty) return;
     } else if (action == 'execute') {
       final confirmed =
           await showConfirmExecuteErasureDialog(context, req: req);
@@ -1372,7 +1375,7 @@ class _PlatformDataBackupsScreenState
                                         ? null
                                         : () => _processDeletion(d, 'approve'),
                                   ),
-                                if (!isHold)
+                                if (!isHold && status == 'approved')
                                   ElevatedButton.icon(
                                     style: ElevatedButton.styleFrom(
                                       backgroundColor: const Color(0xFFEF4444),

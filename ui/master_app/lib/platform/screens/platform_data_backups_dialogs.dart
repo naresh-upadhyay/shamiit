@@ -624,6 +624,55 @@ Future<String?> showLegalHoldReasonDialog(BuildContext context) async {
   );
 }
 
+Future<String?> showDeletionRejectReasonDialog(BuildContext context) async {
+  final reasonCtrl = TextEditingController();
+  return showDialog<String>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      insetPadding: const ResponsiveInsetPadding(),
+      title: const Row(
+        children: [
+          Icon(Icons.cancel_outlined, color: Color(0xFFEF4444)),
+          SizedBox(width: 10),
+          Flexible(child: Text('Reject Deletion Request')),
+        ],
+      ),
+      content: SizedBox(
+        width: 440,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.only(top: 10),
+          child: TextField(
+            controller: reasonCtrl,
+            maxLines: 3,
+            autofocus: true,
+            decoration: const InputDecoration(
+              labelText: 'Mandatory Rejection Reason *',
+              hintText: 'Provide lawful basis or operational justification for rejecting erasure...',
+            ),
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: const Color(0xFFEF4444),
+            foregroundColor: Colors.white,
+          ),
+          onPressed: () {
+            if (reasonCtrl.text.trim().isEmpty) {
+              showPlatformToast(ctx, 'Rejection reason is mandatory.', isError: true);
+              return;
+            }
+            Navigator.pop(ctx, reasonCtrl.text.trim());
+          },
+          child: const Text('Reject Request'),
+        ),
+      ],
+    ),
+  );
+}
+
 Future<bool> showConfirmExecuteErasureDialog(
   BuildContext context, {
   required Map<String, dynamic> req,

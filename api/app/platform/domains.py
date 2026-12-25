@@ -344,6 +344,27 @@ async def provision_domain_ssl_endpoint(
         request=request,
         metadata={"domain": match.get("domain"), "tls_status": probe.get("tls_status"), "dns_status": probe.get("dns_status")},
     )
+    try:
+        from app.services.notification_hub import emit_company_usecase_notifications
+        tls_st = str(probe.get("tls_status") or "pending").lower()
+        is_ok = tls_st == "active"
+        await emit_company_usecase_notifications(
+            topic="partner_lifecycle_approvals",
+            role_codes=("TECHNICAL_ADMIN", "PLATFORM_SUPPORT", "PLATFORM_OWNER", "PLATFORM_SUPER_ADMIN"),
+            permission_keys=("platform.domains.manage", "platform.domains.read"),
+            title=f"SSL {'Provisioned' if is_ok else 'Action Needed'}: {match.get('domain')}",
+            message=f"Domain {match.get('domain')} TLS status is '{tls_st}' (DNS: {probe.get('dns_status')}).",
+            notif_type="domain_ssl",
+            category="Domains & SSL",
+            priority="normal" if is_ok else "high",
+            reference_id=domain_id,
+            reference_type="partner_domain",
+            action_url="/platform/domains",
+            institute_id=str(match.get("institute_id") or "") or None,
+            exclude_user_id=str(actor["id"]),
+        )
+    except Exception:
+        pass
     return {
         "success": True,
         "data": _enrich_domain_item(updated, hosting_info),

@@ -18,6 +18,7 @@ import uuid
 
 from app.middleware.auth import require_permission, resolve_institute_id
 from app.services.db_pool import call_sp
+from app.services.notification_hub import emit_role_notifications
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -25,7 +26,12 @@ router = APIRouter()
 require_finance_access = require_permission(
     "fee_management.screen.student_fees.view",
     "staff_payroll.screen.staff_registry.view",
-    "dashboard.screen.main.view",
+    "accounting_finance.screen.main.view",
+)
+require_finance_manage = require_permission(
+    "fee_management.screen.student_fees.update",
+    "staff_payroll.screen.staff_registry.update",
+    "accounting_finance.screen.main.update",
 )
 
 
@@ -289,7 +295,7 @@ async def get_module_breakdown(
 
 
 @router.post("/vouchers")
-async def create_or_update_voucher(payload: dict, user=Depends(require_finance_access)):
+async def create_or_update_voucher(payload: dict, user=Depends(require_finance_manage)):
     target_institute = resolve_institute_id(user, explicit_institute_id=payload.get("institute_id"))
     actor_id = _safe_uuid(user.get("id") if isinstance(user, dict) else getattr(user, "id", None))
     try:
@@ -297,6 +303,21 @@ async def create_or_update_voucher(payload: dict, user=Depends(require_finance_a
             "fn_finance_upsert_manual_entry",
             "%s::UUID, %s::UUID, %s::JSONB",
             (target_institute, actor_id, json.dumps(payload)),
+        )
+        vid = str((row or {}).get("id") or "")
+        await emit_role_notifications(
+            institute_id=target_institute,
+            roles=("super_admin", "admin", "director", "owner", "accountant"),
+            title=f"Finance Voucher Created: {payload.get('title') or payload.get('category') or 'Voucher'}",
+            message=f"Amount: {payload.get('amount') or 0} ({payload.get('entry_type') or 'entry'}).",
+            notif_type="voucher_approval",
+            category="Finance",
+            priority="normal",
+            reference_id=vid or None,
+            reference_type="voucher",
+            action_url=f"/platform/finance?id={vid}" if vid else "/platform/finance",
+            portal_scope="platform",
+            exclude_user_id=actor_id,
         )
         return {"success": True, "data": row}
     except HTTPException:
@@ -306,7 +327,7 @@ async def create_or_update_voucher(payload: dict, user=Depends(require_finance_a
 
 
 @router.put("/vouchers/{voucher_id}")
-async def update_voucher(voucher_id: str, payload: dict, user=Depends(require_finance_access)):
+async def update_voucher(voucher_id: str, payload: dict, user=Depends(require_finance_manage)):
     target_institute = resolve_institute_id(user, explicit_institute_id=payload.get("institute_id"))
     v_uuid = _safe_uuid(voucher_id)
     if not v_uuid:
@@ -326,8 +347,27 @@ async def update_voucher(voucher_id: str, payload: dict, user=Depends(require_fi
         _raise_sp_http_error(exc, "Failed to update financial voucher")
 
 
+@router.post("/vouchers/{voucher_id}/decide")
+async def decide_voucher(voucher_id: str, payload: dict, user=Depends(require_finance_manage)):
+    target_institute = resolve_institute_id(user, explicit_institute_id=payload.get("institute_id"))
+    v_uuid = _safe_uuid(voucher_id)
+    if not v_uuid:
+        raise HTTPException(status_code=400, detail="Invalid voucher ID")
+    actor_id = _safe_uuid(user.get("id") if isinstance(user, dict) else getattr(user, "id", None))
+    action = str(payload.get("action") or payload.get("status") or "").strip()
+    reason = str(payload.get("reason") or payload.get("rejection_reason") or payload.get("comments") or "").strip() or None
+    res = await call_sp(
+        "fn_finance_decide_voucher",
+        "%s::UUID, %s::UUID, %s, %s::UUID, %s",
+        (target_institute, v_uuid, action, actor_id, reason),
+    ) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Failed to decide voucher")
+    return {"success": True, "data": res.get("data")}
+
+
 @router.delete("/vouchers/{voucher_id}")
-async def delete_voucher(voucher_id: str, user=Depends(require_finance_access)):
+async def delete_voucher(voucher_id: str, user=Depends(require_finance_manage)):
     target_institute = resolve_institute_id(user)
     v_uuid = _safe_uuid(voucher_id)
     if not v_uuid:
@@ -346,7 +386,7 @@ async def delete_voucher(voucher_id: str, user=Depends(require_finance_access)):
 
 
 @router.post("/budgets")
-async def upsert_budget(payload: dict, user=Depends(require_finance_access)):
+async def upsert_budget(payload: dict, user=Depends(require_finance_manage)):
     target_institute = resolve_institute_id(user, explicit_institute_id=payload.get("institute_id"))
     actor_id = _safe_uuid(user.get("id") if isinstance(user, dict) else getattr(user, "id", None))
     try:
@@ -354,6 +394,21 @@ async def upsert_budget(payload: dict, user=Depends(require_finance_access)):
             "fn_finance_upsert_budget",
             "%s::UUID, %s::UUID, %s::JSONB",
             (target_institute, actor_id, json.dumps(payload)),
+        )
+        bid = str((row or {}).get("id") or "")
+        await emit_role_notifications(
+            institute_id=target_institute,
+            roles=("super_admin", "admin", "director", "owner", "accountant"),
+            title=f"Budget Updated: {payload.get('department') or payload.get('category') or 'Department Budget'}",
+            message=f"Allocated amount: {payload.get('allocated_amount') or payload.get('amount') or ''}.",
+            notif_type="voucher_approval",
+            category="Finance",
+            priority="normal",
+            reference_id=bid or None,
+            reference_type="budget",
+            action_url=f"/platform/finance?id={bid}" if bid else "/platform/finance",
+            portal_scope="platform",
+            exclude_user_id=actor_id,
         )
         return {"success": True, "data": row}
     except HTTPException:

@@ -651,6 +651,27 @@ async def register_institute_and_invite(
         metadata={"institute_code": res.get("institute_code"), "plan": body.plan_code, "admin_email": body.admin_email},
     )
 
+    try:
+        from app.services.notification_hub import emit_company_usecase_notifications
+        await emit_company_usecase_notifications(
+            topic="partner_lifecycle_approvals",
+            role_codes=("PLATFORM_OWNER", "PLATFORM_SUPER_ADMIN", "PLATFORM_SUPPORT"),
+            permission_keys=("platform.institutes.read", "platform.institutes.create"),
+            title=f"New Partner Onboarded: {body.name}",
+            message=f"{body.name} ({res.get('institute_code')}) registered on plan '{body.plan_code}'. Activation invite queued for {body.admin_email}.",
+            notif_type="partner_onboarded",
+            category="Partners",
+            priority="normal",
+            reference_id=institute_id,
+            reference_type="institute",
+            action_url=f"/platform/institutes/{institute_id}",
+            institute_id=institute_id,
+            exclude_user_id=str(actor["id"]),
+            metadata={"institute_code": res.get("institute_code"), "plan_code": body.plan_code, "email_dispatched": email_sent},
+        )
+    except Exception:
+        pass
+
     domain_probe = None
     try:
         from app.services.domain_service import (
@@ -682,6 +703,26 @@ async def register_institute_and_invite(
         custom_domain=body.custom_domain,
         branding=body.branding,
     )
+
+    try:
+        from app.services.notification_hub import emit_notification
+        await emit_notification(
+            title=f"Partner Onboarded: {body.name}",
+            message=f"Organization '{body.name}' ({res.get('institute_code') or 'Partner'}) provisioned for {body.admin_email}.",
+            notif_type="partner_onboarded",
+            category="Partners",
+            priority="normal",
+            institute_id=institute_id,
+            reference_id=institute_id,
+            reference_type="partner",
+            action_url=f"/platform/institutes/{institute_id}",
+            portal_scope="platform",
+            actor_id=str(actor.get("id") or "") or None,
+            actor_name=actor.get("full_name") or actor.get("email"),
+            dedupe_key=f"partner_onboard:{institute_id}",
+        )
+    except Exception:
+        pass
 
     return {
         "success": True,
@@ -994,6 +1035,26 @@ async def extend_institute_trial_period(
     if not isinstance(res, dict) or not res.get("success"):
         raise HTTPException(status_code=400, detail=(res or {}).get("error", "Failed to extend trial"))
     await record_platform_audit(actor, "INSTITUTE_TRIAL_EXTENDED", "institute_subscriptions", institute_id, target_institute_id=institute_id, reason=body.reason, request=request, metadata=res)
+    try:
+        from app.services.notification_hub import emit_company_usecase_notifications
+        await emit_company_usecase_notifications(
+            topic="partner_lifecycle_approvals",
+            role_codes=("PLATFORM_OWNER", "PLATFORM_SUPER_ADMIN", "BILLING_MANAGER"),
+            permission_keys=("platform.subscriptions.manage", "platform.institutes.read"),
+            title=f"Partner Trial Extended (+{body.extra_days}d)",
+            message=f"Trial period extended by {body.extra_days} days" + (f": {body.reason}" if body.reason else "."),
+            notif_type="partner_trial_extended",
+            category="Partners",
+            priority="normal",
+            reference_id=institute_id,
+            reference_type="institute",
+            action_url=f"/platform/institutes/{institute_id}",
+            institute_id=institute_id,
+            exclude_user_id=str(actor["id"]),
+            metadata={"extra_days": body.extra_days, "reason": body.reason},
+        )
+    except Exception:
+        pass
     return {"success": True, "data": res}
 
 
@@ -1048,6 +1109,28 @@ async def transition_institute_status(
                 status=new_status,
                 custom_domain=str(res.get("restored_domain") or ""),
             )
+    except Exception:
+        pass
+
+    try:
+        from app.services.notification_hub import emit_company_usecase_notifications
+        new_st = str(res.get("new_status") or body.action).strip().upper()
+        await emit_company_usecase_notifications(
+            topic="partner_lifecycle_approvals",
+            role_codes=("PLATFORM_OWNER", "PLATFORM_SUPER_ADMIN", "PLATFORM_SUPPORT"),
+            permission_keys=("platform.institutes.suspend", "platform.institutes.update", "platform.institutes.read"),
+            title=f"Partner Status Updated: {new_st}",
+            message=f"Partner organization status changed via '{body.action}'" + (f" ({body.reason})" if body.reason else "."),
+            notif_type="partner_status_updated",
+            category="Partners",
+            priority="high" if new_st in ("SUSPENDED", "ARCHIVED", "TERMINATED") else "normal",
+            reference_id=institute_id,
+            reference_type="partner",
+            action_url=f"/platform/institutes/{institute_id}",
+            institute_id=institute_id,
+            exclude_user_id=str(actor.get("id") or "") or None,
+            metadata={"action": body.action, "new_status": new_st},
+        )
     except Exception:
         pass
 
@@ -1250,6 +1333,25 @@ async def soft_delete_partner(
     except Exception:
         pass
     await record_platform_audit(actor, "PARTNER_ARCHIVED", "institutes", institute_id, target_institute_id=institute_id, request=request)
+    try:
+        from app.services.notification_hub import emit_company_usecase_notifications
+        await emit_company_usecase_notifications(
+            topic="partner_lifecycle_approvals",
+            role_codes=("PLATFORM_OWNER", "PLATFORM_SUPER_ADMIN", "PLATFORM_SUPPORT"),
+            permission_keys=("platform.institutes.suspend", "platform.institutes.delete"),
+            title="Partner Organization Archived",
+            message=f"Partner {institute_id[:8]} was archived (soft-deleted) and its active domains deactivated.",
+            notif_type="partner_status_updated",
+            category="Partners",
+            priority="high",
+            reference_id=institute_id,
+            reference_type="partner",
+            action_url=f"/platform/institutes/{institute_id}",
+            institute_id=institute_id,
+            exclude_user_id=str(actor["id"]),
+        )
+    except Exception:
+        pass
     return {"success": True, "data": res}
 
 
@@ -1298,6 +1400,25 @@ async def restore_archived_partner(
     except Exception:
         pass
     await record_platform_audit(actor, "PARTNER_RESTORED", "institutes", institute_id, target_institute_id=institute_id, request=request, metadata=res)
+    try:
+        from app.services.notification_hub import emit_company_usecase_notifications
+        await emit_company_usecase_notifications(
+            topic="partner_lifecycle_approvals",
+            role_codes=("PLATFORM_OWNER", "PLATFORM_SUPER_ADMIN", "PLATFORM_SUPPORT"),
+            permission_keys=("platform.institutes.suspend", "platform.institutes.update"),
+            title="Archived Partner Restored",
+            message=f"Partner {institute_id[:8]} was restored to '{res.get('status') or 'active'}'.",
+            notif_type="partner_status_updated",
+            category="Partners",
+            priority="normal",
+            reference_id=institute_id,
+            reference_type="partner",
+            action_url=f"/platform/institutes/{institute_id}",
+            institute_id=institute_id,
+            exclude_user_id=str(actor["id"]),
+        )
+    except Exception:
+        pass
     return {"success": True, "data": res}
 
 

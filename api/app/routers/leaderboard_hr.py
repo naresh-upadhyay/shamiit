@@ -97,6 +97,22 @@ async def award_team_xp(
         "SELECT * FROM public.sp_award_team_xp(%s::uuid, %s::uuid, %s, %s, %s, 'manual', NULL);",
         (body.user_id, user["id"], body.category, body.title.strip(), body.xp_delta),
     )
+    try:
+        from app.services.notification_hub import emit_notification
+        await emit_notification(
+            title=f"XP Awarded (+{body.xp_delta} XP): {body.title.strip()}",
+            message=f"{user.get('full_name') or user.get('email')} awarded you {body.xp_delta} XP ({body.category}).",
+            notif_type="leaderboard_xp",
+            category="Recognition",
+            priority="normal",
+            user_id=body.user_id,
+            action_url="/platform/leaderboard",
+            portal_scope="platform",
+            actor_id=str(user["id"]),
+            actor_name=user.get("full_name"),
+        )
+    except Exception:
+        pass
     return {"success": True, "data": res}
 
 
@@ -121,6 +137,23 @@ async def add_hr_employee(body: HrEmployeeRequest, user: dict = Depends(require_
         """,
         (code, body.full_name.strip(), body.email.strip().lower(), body.department, body.designation, body.employment_type, body.monthly_salary),
     )
+    try:
+        from app.services.notification_hub import emit_company_usecase_notifications
+        await emit_company_usecase_notifications(
+            topic="hr_and_approvals",
+            role_codes=("PLATFORM_OWNER", "PLATFORM_SUPER_ADMIN"),
+            title=f"New Team Member Added: {body.full_name.strip()}",
+            message=f"{body.full_name.strip()} joined {body.department} as {body.designation} ({code}).",
+            notif_type="hr_onboarding",
+            category="HR",
+            priority="normal",
+            reference_id=(row or {}).get("id"),
+            reference_type="hr_document",
+            action_url="/platform/hr/overview",
+            exclude_user_id=str(user["id"]),
+        )
+    except Exception:
+        pass
     return {"success": True, "data": row}
 
 
@@ -149,4 +182,21 @@ async def create_hr_policy(body: HrPolicyRequest, user: dict = Depends(require_p
         """,
         (pcode, body.title.strip(), body.category, body.version, body.summary),
     )
+    try:
+        from app.services.notification_hub import emit_company_usecase_notifications
+        await emit_company_usecase_notifications(
+            topic="hr_and_approvals",
+            role_codes=("PLATFORM_OWNER", "PLATFORM_SUPER_ADMIN", "AUDITOR", "TECHNICAL_ADMIN", "BILLING_MANAGER", "PLATFORM_SUPPORT"),
+            title=f"Company Policy Published: {body.title.strip()}",
+            message=f"{pcode} v{body.version} ({body.category}) is now active for review.",
+            notif_type="hr_policy",
+            category="HR",
+            priority="normal",
+            reference_id=(row or {}).get("id"),
+            reference_type="hr_policy",
+            action_url="/platform/hr/policies",
+            exclude_user_id=str(user["id"]),
+        )
+    except Exception:
+        pass
     return {"success": True, "data": row}

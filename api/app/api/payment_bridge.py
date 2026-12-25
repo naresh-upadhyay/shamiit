@@ -2179,6 +2179,14 @@ async def get_review_required_queue(request: Request):
     return {"reviews": serialize_rows(rows)}
 
 
+async def _require_bridge_admin(request: Request) -> str:
+    from app.middleware.auth import get_current_user, resolve_institute_id as _auth_resolve_institute_id
+    user = await get_current_user(request)
+    if not (user.get("is_company_owner") or user.get("is_partner_owner") or str(user.get("role") or "").lower() in _ALLOWED_BRIDGE_ADMIN_ROLES):
+        raise HTTPException(status_code=403, detail="Admin privileges required for Payment Bridge administration")
+    return _auth_resolve_institute_id(user)
+
+
 @router.post("/reconciliation/{notification_id}/match", tags=["Reconciliation"])
 async def manual_match_notification(
     notification_id: str,
@@ -2186,7 +2194,7 @@ async def manual_match_notification(
     request: Request,
 ):
     """Clerk manually associates an unmatched notification with a payment intent."""
-    institute_id = await resolve_institute_id(request)
+    institute_id = await _require_bridge_admin(request)
 
     ev_rows = await exec_sql(
         "SELECT * FROM public.payment_notification_events WHERE id = %s AND institute_id = %s",
@@ -2225,7 +2233,7 @@ async def manual_match_notification(
 
 @router.post("/reconciliation/{notification_id}/ignore", tags=["Reconciliation"])
 async def ignore_notification(notification_id: str, request: Request):
-    institute_id = await resolve_institute_id(request)
+    institute_id = await _require_bridge_admin(request)
     await exec_sql(
         "UPDATE public.payment_notification_events SET candidate_match_status = 'IGNORED' WHERE id = %s AND institute_id = %s",
         (notification_id, institute_id),
@@ -2474,7 +2482,7 @@ async def get_settings(request: Request):
 
 @router.put("/settings", tags=["Settings"])
 async def update_settings(req: SettingsUpdateRequest, request: Request):
-    institute_id = await resolve_institute_id(request)
+    institute_id = await _require_bridge_admin(request)
     existing = await exec_sql(
         "SELECT id FROM public.payment_bridge_settings WHERE institute_id = %s",
         (institute_id,),
@@ -2564,7 +2572,7 @@ async def list_monitored_apps(request: Request):
 
 @router.post("/monitored-apps", tags=["Settings"])
 async def add_monitored_app(req: MonitoredAppCreate, request: Request):
-    institute_id = await resolve_institute_id(request)
+    institute_id = await _require_bridge_admin(request)
     try:
         inserted = await exec_sql(
             """
@@ -2598,7 +2606,7 @@ async def add_monitored_app(req: MonitoredAppCreate, request: Request):
 
 @router.put("/monitored-apps/{app_id}", tags=["Settings"])
 async def toggle_monitored_app(app_id: str, request: Request, is_enabled: bool = Query(...)):
-    institute_id = await resolve_institute_id(request)
+    institute_id = await _require_bridge_admin(request)
     await exec_sql(
         "UPDATE public.payment_bridge_monitored_apps SET is_enabled = %s WHERE id = %s AND institute_id = %s::uuid",
         (is_enabled, app_id, institute_id),
@@ -2609,7 +2617,7 @@ async def toggle_monitored_app(app_id: str, request: Request, is_enabled: bool =
 
 @router.delete("/monitored-apps/{app_id}", tags=["Settings"])
 async def delete_monitored_app(app_id: str, request: Request):
-    institute_id = await resolve_institute_id(request)
+    institute_id = await _require_bridge_admin(request)
     await exec_sql(
         "DELETE FROM public.payment_bridge_monitored_apps WHERE id = %s AND institute_id = %s::uuid",
         (app_id, institute_id),
@@ -2824,10 +2832,21 @@ async def trigger_sync(request: Request):
 
 
 @router.post("/sync/test", tags=["Diagnostics"])
-async def test_sync_connectivity(_: dict = Depends(get_current_user)):
+async def test_sync_connectivity(current_user: dict = Depends(get_current_user)):
+    """Verify real PostgreSQL + Payment Bridge schema connectivity."""
+    t0 = datetime.now(timezone.utc)
+    inst_id = _auth_resolve_or_default(current_user) if callable(globals().get("_auth_resolve_or_default")) else (current_user.get("institute_id") or "00000000-0000-0000-0000-000000000001")
+    rows = await exec_sql(
+        "SELECT 1 AS ok, (SELECT COUNT(*) FROM public.payment_bridge_devices WHERE institute_id = %s::uuid) AS device_count;",
+        (str(inst_id),),
+    ) or []
+    latency_ms = round((datetime.now(timezone.utc) - t0).total_seconds() * 1000.0, 2)
     return {
-        "status": "SUCCESS",
-        "message": "Connection to SHAMIIT Payment Bridge backend verified",
+        "status": "SUCCESS" if rows and rows[0].get("ok") == 1 else "FAILED",
+        "message": "Live PostgreSQL + Payment Bridge connectivity verified",
+        "db_connected": bool(rows),
+        "device_count": int((rows[0] or {}).get("device_count") or 0) if rows else 0,
+        "latency_ms": latency_ms,
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 

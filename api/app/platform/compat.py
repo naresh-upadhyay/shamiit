@@ -934,8 +934,20 @@ async def compat_lookup_delete(
 
 
 @router.get("/lookups/{lookup_id}/audit-logs")
-async def compat_lookup_audit_logs(_: str, __: dict = Depends(get_platform_user)):
-    return {"success": True, "data": []}
+async def compat_lookup_audit_logs(lookup_id: str, _: dict = Depends(get_platform_user)):
+    from app.services.db_pool import exec_sql
+    rows = await exec_sql(
+        """
+        SELECT id::TEXT, action, resource, resource_id, actor_email, actor_name,
+               reason, metadata, status, created_at::TEXT
+        FROM public.platform_audit_logs
+        WHERE (resource_id = %s OR resource ILIKE '%%lookup%%')
+        ORDER BY created_at DESC
+        LIMIT 100;
+        """,
+        (lookup_id,),
+    ) or []
+    return {"success": True, "data": rows}
 
 
 @router.post("/lookups/{lookup_id}/values/bulk-action")
@@ -1394,8 +1406,16 @@ async def compat_work_lookups(_: dict = Depends(get_platform_user)):
 
 
 @router.get("/v1-work/academic-options")
-async def compat_work_academic_options(_: dict = Depends(get_platform_user)):
-    return {"success": True, "classes": [], "sections": [], "subjects": []}
+async def compat_work_academic_options(actor: dict = Depends(get_platform_user)):
+    from app.services.db_pool import exec_sql
+    inst_id = str(actor.get("institute_id") or "00000000-0000-0000-0000-000000000001")
+    subjects = await exec_sql(
+        "SELECT id::TEXT, name, class AS class_name FROM public.subjects WHERE institute_id = %s::uuid OR %s ORDER BY name ASC LIMIT 200;",
+        (inst_id, bool(actor.get("is_company_owner"))),
+    ) or []
+    class_names = sorted({str(s.get("class_name") or "").strip() for s in subjects if str(s.get("class_name") or "").strip()})
+    classes = [{"id": c, "name": c} for c in class_names]
+    return {"success": True, "classes": classes, "sections": [], "subjects": subjects}
 
 
 @router.get("/v1-work/xp-defaults")
@@ -1986,13 +2006,25 @@ async def compat_cal_assignable_roles(_: dict = Depends(get_platform_user)):
 
 
 @router.get("/calendar/assignable-classes")
-async def compat_cal_assignable_classes(_: dict = Depends(get_platform_user)):
-    return {"success": True, "data": []}
+async def compat_cal_assignable_classes(actor: dict = Depends(get_platform_user)):
+    from app.services.db_pool import exec_sql
+    inst_id = str(actor.get("institute_id") or "00000000-0000-0000-0000-000000000001")
+    rows = await exec_sql(
+        "SELECT DISTINCT class AS name FROM public.subjects WHERE (institute_id = %s::uuid OR %s) AND class IS NOT NULL AND TRIM(class) <> '' ORDER BY class ASC LIMIT 100;",
+        (inst_id, bool(actor.get("is_company_owner"))),
+    ) or []
+    return {"success": True, "data": [{"id": r["name"], "name": r["name"]} for r in rows]}
 
 
 @router.get("/calendar/transport-routes")
-async def compat_cal_transport_routes(_: dict = Depends(get_platform_user)):
-    return {"success": True, "data": []}
+async def compat_cal_transport_routes(actor: dict = Depends(get_platform_user)):
+    from app.services.db_pool import exec_sql
+    inst_id = str(actor.get("institute_id") or "00000000-0000-0000-0000-000000000001")
+    rows = await exec_sql(
+        "SELECT id::TEXT, route_code, route_name, area_zone, status FROM public.transport_routes WHERE (institute_id = %s::uuid OR %s) ORDER BY route_name ASC LIMIT 200;",
+        (inst_id, bool(actor.get("is_company_owner"))),
+    ) or []
+    return {"success": True, "data": rows}
 
 
 # ============================================================================
@@ -2034,8 +2066,16 @@ async def compat_msg_delete(message_id: str, _: dict = Depends(get_platform_user
 
 
 @router.post("/messages/clear")
-async def compat_msg_clear(_: dict = Depends(get_platform_user)):
-    return {"success": True}
+async def compat_msg_clear(payload: Optional[dict] = None, actor: dict = Depends(get_platform_user)):
+    from app.services.db_pool import exec_sql
+    thread_id = _safe_uuid((payload or {}).get("chat_id") or (payload or {}).get("thread_id"))
+    if thread_id:
+        await exec_sql(
+            "UPDATE public.platform_messages SET deleted_at = NOW() WHERE thread_id = %s::UUID AND sender_id = %s::UUID AND deleted_at IS NULL;",
+            (thread_id, actor["id"]),
+            fetch=False,
+        )
+    return {"success": True, "cleared_thread_id": thread_id}
 
 
 @router.get("/messages/contact-details/{contact_id}")
@@ -2051,8 +2091,22 @@ async def compat_users_search(q: str = Query(""), actor: dict = Depends(get_plat
 
 
 @router.get("/users/blocked")
-async def compat_users_blocked(_: dict = Depends(get_platform_user)):
-    return {"success": True, "data": []}
+async def compat_users_blocked(actor: dict = Depends(get_platform_user)):
+    from app.services.db_pool import exec_sql
+    rows = await exec_sql(
+        """
+        SELECT b.id::TEXT, b.blocked_id::TEXT AS user_id, b.created_at::TEXT,
+               COALESCE(pu.full_name, pr.full_name, '') AS full_name,
+               COALESCE(pu.email, pr.email, '') AS email
+        FROM public.blocked_users b
+        LEFT JOIN public.platform_users pu ON pu.id = b.blocked_id
+        LEFT JOIN public.profiles pr ON pr.id = b.blocked_id
+        WHERE b.blocker_id = %s::UUID
+        ORDER BY b.created_at DESC;
+        """,
+        (actor["id"],),
+    ) or []
+    return {"success": True, "data": rows}
 
 
 @router.get("/groups")

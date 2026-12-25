@@ -1666,7 +1666,7 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
         } else if (title == "Audience Groups") {
           _showAudienceGroupsDialog();
         } else if (title == "Notification Settings") {
-          context.go('/admin/alerts-notifications');
+          context.go(ApiService.isPlatformMode ? '/platform/notifications' : '/admin/alerts-notifications');
         }
       },
       child: Container(

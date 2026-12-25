@@ -781,7 +781,42 @@ class _ModuleToggleScreenState extends State<ModuleToggleScreen> {
     });
   }
 
-  Future<void> _updateRequestStatus(String requestId, String status) async {
+  Future<void> _updateRequestStatus(String requestId, String status, {String? reason}) async {
+    String? effectiveReason = reason;
+    if (status == 'Rejected' && (effectiveReason == null || effectiveReason.trim().isEmpty)) {
+      final ctrl = TextEditingController();
+      final res = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Reject Module Request'),
+          content: SizedBox(
+            width: 380,
+            child: TextField(
+              controller: ctrl,
+              maxLines: 3,
+              autofocus: true,
+              decoration: const InputDecoration(
+                labelText: 'Rejection Reason *',
+                hintText: 'Explain why this module cannot be enabled...',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: const Color(0xFFEF4444)),
+              onPressed: () {
+                if (ctrl.text.trim().isNotEmpty) Navigator.pop(ctx, ctrl.text.trim());
+              },
+              child: const Text('Reject Request'),
+            ),
+          ],
+        ),
+      );
+      if (res == null || res.trim().isEmpty) return;
+      effectiveReason = res.trim();
+    }
     setState(() {
       _isLoading = true;
     });
@@ -789,6 +824,7 @@ class _ModuleToggleScreenState extends State<ModuleToggleScreen> {
       final res =
           await ApiService().put('/platform/modules/requests/$requestId', {
         'status': status,
+        if (effectiveReason != null && effectiveReason.isNotEmpty) 'rejection_reason': effectiveReason,
       });
       if (res['success'] == true) {
         _showSnackBar('Request status updated to $status successfully.');
@@ -802,6 +838,102 @@ class _ModuleToggleScreenState extends State<ModuleToggleScreen> {
         _isLoading = false;
       });
       _showSnackBar('Failed to update request: $e', isError: true);
+    }
+  }
+
+  Future<void> _openCreateModuleRequestDialog() async {
+    if (_modules.isEmpty || _institutes.isEmpty) {
+      _showSnackBar('Modules and Partner Organizations are required to raise a request.', isError: true);
+      return;
+    }
+    String selectedModuleId = '${_modules.first['id']}';
+    String selectedInstituteId = '${_institutes.first['id']}';
+    String priority = 'Medium';
+    final reasonCtrl = TextEditingController();
+    final usersCtrl = TextEditingController();
+    bool saving = false;
+
+    final created = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: const Text('Request Module Entitlement'),
+          content: SizedBox(
+            width: 440,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.only(top: 10),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  DropdownButtonFormField<String>(
+                    value: selectedInstituteId,
+                    decoration: const InputDecoration(labelText: 'Partner / Institute *', border: OutlineInputBorder()),
+                    items: _institutes.map((s) => DropdownMenuItem(value: '${s['id']}', child: Text('${s['name'] ?? s['company_name'] ?? s['id']}'))).toList(),
+                    onChanged: (v) { if (v != null) setS(() => selectedInstituteId = v); },
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    value: selectedModuleId,
+                    decoration: const InputDecoration(labelText: 'Module *', border: OutlineInputBorder()),
+                    items: _modules.map((m) => DropdownMenuItem(value: '${m['id']}', child: Text('${m['name'] ?? m['id']}'))).toList(),
+                    onChanged: (v) { if (v != null) setS(() => selectedModuleId = v); },
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    value: priority,
+                    decoration: const InputDecoration(labelText: 'Priority', border: OutlineInputBorder()),
+                    items: const ['Low', 'Medium', 'High', 'Urgent'].map((p) => DropdownMenuItem(value: p, child: Text(p))).toList(),
+                    onChanged: (v) { if (v != null) setS(() => priority = v); },
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: usersCtrl,
+                    decoration: const InputDecoration(labelText: 'Expected Users / Cohort', border: OutlineInputBorder()),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: reasonCtrl,
+                    maxLines: 3,
+                    decoration: const InputDecoration(labelText: 'Business Justification *', border: OutlineInputBorder()),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: saving ? null : () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: saving
+                  ? null
+                  : () async {
+                      if (reasonCtrl.text.trim().isEmpty) {
+                        _showSnackBar('Justification is required.', isError: true);
+                        return;
+                      }
+                      setS(() => saving = true);
+                      try {
+                        await ApiService().post('/platform/modules/requests', {
+                          'module_id': selectedModuleId,
+                          'institute_id': selectedInstituteId,
+                          'priority': priority,
+                          'expected_users': usersCtrl.text.trim(),
+                          'reason': reasonCtrl.text.trim(),
+                        });
+                        if (ctx.mounted) Navigator.pop(ctx, true);
+                      } catch (e) {
+                        setS(() => saving = false);
+                        _showSnackBar('Failed: $e', isError: true);
+                      }
+                    },
+              child: Text(saving ? 'Submitting...' : 'Submit Request'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (created == true) {
+      _showSnackBar('Module entitlement request submitted.');
+      await _fetchData();
     }
   }
 
@@ -5247,6 +5379,14 @@ class _ModuleToggleScreenState extends State<ModuleToggleScreen> {
                     textPrimary: textPrimary,
                     textSecondary: textSecondary,
                     width: 150,
+                  ),
+                  SizedBox(
+                    height: 38,
+                    child: FilledButton.icon(
+                      onPressed: _openCreateModuleRequestDialog,
+                      icon: const Icon(Icons.add_rounded, size: 16),
+                      label: const Text('Request Module'),
+                    ),
                   ),
                   // Reset Button
                   if (hasActiveFilters)

@@ -1933,6 +1933,27 @@ async def schedule_interview(
             fetch=False
         )
 
+    try:
+        from app.services.notification_hub import emit_batch_notifications
+        await emit_batch_notifications(
+            user_ids=panel_ids,
+            exclude_user_id=str(user.get("id") or ""),
+            title=f"Interview Scheduled: {app['full_name']}",
+            message=f"Assigned as panelist for {data.interview_round} ({app['job_title']}) on {data.scheduled_date} at {data.scheduled_time_start}.",
+            notif_type="interview_scheduled",
+            category="HR",
+            priority="high",
+            institute_id=institute_id,
+            reference_id=str(itw["id"]),
+            reference_type="recruitment",
+            action_url=f"/admin/hr/recruitment?id={itw['id']}",
+            portal_scope="admin",
+            actor_id=str(user.get("id") or "") or None,
+            actor_name=user.get("full_name") or user.get("email"),
+        )
+    except Exception:
+        pass
+
     # Resolve interviewer names
     interviewers = []
     if panel_ids:
@@ -2584,6 +2605,25 @@ async def accept_offer(
         f"Candidate accepted job offer (Offer ID: {id})",
         candidate_id=str(offer["candidate_id"]), job_id=str(offer["job_id"]), user_id=user.get("id")
     )
+    try:
+        from app.services.notification_hub import emit_company_usecase_notifications
+        await emit_company_usecase_notifications(
+            topic="hr_and_recruitment",
+            role_codes=("HR_MANAGER", "ADMIN", "SUPER_ADMIN", "PLATFORM_OWNER"),
+            permission_keys=("hr.manage", "recruitment.manage"),
+            title="Job Offer Accepted",
+            message=f"Candidate accepted Offer #{id} — ready to initiate onboarding.",
+            notif_type="recruitment_offer",
+            category="Recruitment",
+            priority="high",
+            reference_id=str(offer.get("application_id") or id),
+            reference_type="recruitment_offer",
+            action_url=f"/platform/hr/recruitment?offer_id={id}",
+            institute_id=institute_id,
+            exclude_user_id=str(user.get("id") or ""),
+        )
+    except Exception:
+        pass
     return {"success": True, "message": "Offer marked as accepted.", "data": _serialize_datetime(offer)}
 
 
@@ -2610,6 +2650,25 @@ async def reject_offer(
         f"Candidate declined job offer: {reason or 'No reason provided'}",
         candidate_id=str(offer["candidate_id"]), job_id=str(offer["job_id"]), user_id=user.get("id")
     )
+    try:
+        from app.services.notification_hub import emit_company_usecase_notifications
+        await emit_company_usecase_notifications(
+            topic="hr_and_recruitment",
+            role_codes=("HR_MANAGER", "ADMIN", "SUPER_ADMIN", "PLATFORM_OWNER"),
+            permission_keys=("hr.manage", "recruitment.manage"),
+            title="Job Offer Declined",
+            message=f"Offer #{id} declined: {reason or 'No reason provided'}",
+            notif_type="recruitment_offer",
+            category="Recruitment",
+            priority="normal",
+            reference_id=str(offer.get("application_id") or id),
+            reference_type="recruitment_offer",
+            action_url=f"/platform/hr/recruitment?offer_id={id}",
+            institute_id=institute_id,
+            exclude_user_id=str(user.get("id") or ""),
+        )
+    except Exception:
+        pass
     return {"success": True, "message": "Offer marked as declined/rejected.", "data": _serialize_datetime(offer)}
 
 
@@ -3313,6 +3372,25 @@ async def submit_public_application(data: PublicApplicationSubmit):
             candidate_id=candidate_id, job_id=data.job_id
         )
 
+    try:
+        from app.services.notification_hub import emit_company_usecase_notifications
+        await emit_company_usecase_notifications(
+            topic="hr_and_recruitment",
+            role_codes=("HR_MANAGER", "ADMIN", "SUPER_ADMIN", "PLATFORM_OWNER"),
+            permission_keys=("hr.manage", "recruitment.manage"),
+            title=f"New Application [{app_ref}]",
+            message=f"{data.full_name} applied for '{job['job_title']}'.",
+            notif_type="recruitment_application",
+            category="Recruitment",
+            priority="normal",
+            reference_id=app_ref,
+            reference_type="recruitment_application",
+            action_url=f"/platform/hr/recruitment?ref={app_ref}",
+            institute_id=institute_id,
+        )
+    except Exception:
+        pass
+
     return {
         "success": True,
         "message": "Application submitted successfully.",
@@ -3325,6 +3403,31 @@ async def submit_public_application(data: PublicApplicationSubmit):
             "instructions": "Your application has been received and forwarded to our HR Recruitment team. Communication regarding next steps will be sent to your registered email address."
         }
     }
+
+
+@public_router.get("/track")
+async def track_public_application(
+    application_reference: str = Query(..., min_length=3, max_length=80),
+    email: str = Query(..., min_length=5, max_length=180),
+):
+    """Public candidate application status lookup by reference number & registered email."""
+    rows = await exec_sql(
+        """
+        SELECT a.application_reference, a.stage AS current_stage, a.status, a.applied_date,
+               a.updated_at, j.job_title, j.department, j.location, j.employment_type,
+               c.full_name AS candidate_name
+        FROM public.recruitment_applications a
+        JOIN public.recruitment_candidates c ON c.id = a.candidate_id
+        JOIN public.recruitment_jobs j ON j.id = a.job_id
+        WHERE UPPER(a.application_reference) = UPPER(%s)
+          AND LOWER(c.email) = LOWER(%s)
+        LIMIT 1;
+        """,
+        (application_reference.strip(), email.strip()),
+    ) or []
+    if not rows:
+        raise HTTPException(status_code=404, detail="No matching application found for this reference ID and email.")
+    return {"success": True, "data": _serialize_datetime(rows[0])}
 
 
 # Include public router on the recruitment router as well

@@ -28,7 +28,7 @@ from psycopg2.extras import RealDictCursor, register_uuid
 register_uuid()
 
 from app.config import settings
-from app.middleware.auth import get_current_user, resolve_institute_id
+from app.middleware.auth import get_current_user, resolve_institute_id, require_non_student_admin
 from app.api.payment_bridge import ws_manager
 from app.services.email_service import get_email_service
 
@@ -67,6 +67,26 @@ def _current_month_str() -> str:
 
 def _get_institute_id(current_user: Any) -> str:
     return resolve_institute_id(current_user)
+
+
+_FINANCE_ADMIN_ROLES = {
+    "company_owner", "partner_owner", "platform_owner", "super_admin", "admin",
+    "director", "principal", "accountant", "finance_manager", "finance_officer", "registrar", "hr", "hr_manager",
+}
+
+
+def _require_finance_admin(current_user: Any) -> dict:
+    if not isinstance(current_user, dict):
+        raise HTTPException(status_code=403, detail="Finance administrator privileges required")
+    if current_user.get("is_company_owner") or current_user.get("is_partner_owner"):
+        return current_user
+    role = str(current_user.get("role") or "").strip().lower()
+    if role in _FINANCE_ADMIN_ROLES:
+        return current_user
+    perms = current_user.get("permissions") or []
+    if isinstance(perms, list) and any(str(p).startswith(("finance.", "payroll.", "fees.")) for p in perms):
+        return current_user
+    raise HTTPException(status_code=403, detail="Finance/Admin privileges required for this financial operation")
 
 
 def _clean_str(val: Any, default: str = "") -> str:
@@ -717,7 +737,7 @@ async def get_student_fee_history(
 @router.post("/student-fees/invoices", status_code=status.HTTP_201_CREATED)
 async def generate_student_invoice(
     payload: GenerateStudentInvoicePayload,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_non_student_admin)
 ):
     """Generate a single invoice for a student via Stored Procedure."""
     institute_id = _get_institute_id(current_user)
@@ -770,7 +790,7 @@ async def generate_student_invoice(
 @router.post("/student-fees/invoices/bulk", status_code=status.HTTP_201_CREATED)
 async def bulk_generate_student_invoices(
     payload: BulkStudentInvoicePayload,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_non_student_admin)
 ):
     """Generate invoices in bulk for students by class via Stored Procedure."""
     institute_id = _get_institute_id(current_user)
@@ -1285,7 +1305,7 @@ async def get_target_students_preview(
 @router.post("/student-fees/invoices/bulk-generate", status_code=status.HTTP_201_CREATED)
 async def bulk_generate_student_invoices_v2(
     payload: EnhancedBulkInvoicePayload,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_non_student_admin)
 ):
     """Enhanced on-demand bulk student invoice generator with multi-section targeting,
     automatic student advance credit wallet deductions, and parent email dispatch."""
@@ -1370,7 +1390,7 @@ async def list_fee_schedule_rules(
 @router.post("/student-fees/schedules", status_code=status.HTTP_201_CREATED)
 async def create_fee_schedule_rule(
     payload: CreateFeeScheduleRulePayload,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_non_student_admin)
 ):
     """Create a new automated recurring invoice generation rule."""
     institute_id = _get_institute_id(current_user)
@@ -1422,7 +1442,7 @@ async def create_fee_schedule_rule(
 async def update_fee_schedule_rule(
     rule_id: str,
     payload: UpdateFeeScheduleRulePayload,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_non_student_admin)
 ):
     """Update configuration of an automated invoice rule."""
     institute_id = _get_institute_id(current_user)
@@ -1505,7 +1525,7 @@ async def update_fee_schedule_rule(
 @router.patch("/student-fees/schedules/{rule_id}/toggle")
 async def toggle_fee_schedule_rule(
     rule_id: str,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_non_student_admin)
 ):
     """Toggle a rule between Active and Paused."""
     institute_id = _get_institute_id(current_user)
@@ -1534,7 +1554,7 @@ async def toggle_fee_schedule_rule(
 @router.delete("/student-fees/schedules/{rule_id}")
 async def delete_fee_schedule_rule(
     rule_id: str,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_non_student_admin)
 ):
     """Delete a schedule rule."""
     institute_id = _get_institute_id(current_user)
@@ -1553,7 +1573,7 @@ async def delete_fee_schedule_rule(
 @router.post("/student-fees/schedules/{rule_id}/run")
 async def execute_fee_schedule_rule_manually(
     rule_id: str,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_non_student_admin)
 ):
     """Manually trigger immediate execution of a scheduled invoice rule with advance deductions and email dispatch."""
     institute_id = _get_institute_id(current_user)
@@ -1630,7 +1650,7 @@ async def list_fee_schedule_runs(
 
 @router.post("/student-fees/schedules/process-due")
 async def trigger_due_fee_schedules_check(
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_non_student_admin)
 ):
     """Trigger on-demand check and execution of all due fee schedule rules."""
     res = await process_due_fee_schedules_internal()
@@ -1640,7 +1660,7 @@ async def trigger_due_fee_schedules_check(
 @router.post("/student-fees/schedules/batch-from-cohort", status_code=status.HTTP_201_CREATED)
 async def batch_schedule_fee_cohort_alias(
     payload: dict,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_non_student_admin)
 ):
     """Batch-generate cohort fee invoices directly from cohort parameters."""
     due_payload = BulkGenerateDueHeadsPayload(
@@ -1660,7 +1680,7 @@ async def batch_schedule_fee_cohort_alias(
 @router.post("/student-fees/payments", status_code=status.HTTP_201_CREATED)
 async def collect_student_fee_payment(
     payload: CollectStudentPaymentPayload,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_non_student_admin)
 ):
     """Collect and record a payment receipt for a student invoice via Stored Procedure."""
     institute_id = _get_institute_id(current_user)
@@ -1717,6 +1737,7 @@ async def refund_student_fee(
     current_user: dict = Depends(get_current_user)
 ):
     """Refund student overpayment or fee surplus via Stored Procedure."""
+    _require_finance_admin(current_user)
     institute_id = _get_institute_id(current_user)
     user_id = _clean_uuid(current_user.get("id"))
     user_name = current_user.get("full_name")
@@ -1757,6 +1778,24 @@ async def refund_student_fee(
         res = rows[0]["result"]
         if not res.get("success"):
             raise HTTPException(status_code=400, detail=res.get("message", "Refund failed"))
+        try:
+            from app.services.notification_hub import emit_notification
+            await emit_notification(
+                title=f"Fee Refund Processed (INR {payload.amount:,.2f})",
+                message=payload.reason or "Overpayment refund credited.",
+                notif_type="fee_refund",
+                category="Finance",
+                priority="normal",
+                institute_id=institute_id,
+                user_id=sid,
+                reference_id=inv_id or pay_id or sid,
+                reference_type="fee_refund",
+                action_url="/admin/payments?tab=refunds",
+                actor_id=user_id,
+                actor_name=user_name,
+            )
+        except Exception:
+            pass
         return res
     return {"success": True, "message": "Refund processed successfully"}
 
@@ -1767,6 +1806,7 @@ async def apply_student_fee_concession(
     current_user: dict = Depends(get_current_user)
 ):
     """Apply scholarship or concession waiver via Stored Procedure."""
+    _require_finance_admin(current_user)
     institute_id = _get_institute_id(current_user)
     user_id = _clean_uuid(current_user.get("id"))
     user_name = current_user.get("full_name") or "Admin"
@@ -1792,6 +1832,7 @@ async def delete_student_fee_concession(
     current_user: dict = Depends(get_current_user)
 ):
     """Reverse a concession waiver and restore the invoice total and balance via Stored Procedure."""
+    _require_finance_admin(current_user)
     institute_id = _get_institute_id(current_user)
     cid = _clean_uuid(concession_id)
     if not cid:
@@ -1812,6 +1853,7 @@ async def add_student_fee_penalty(
     current_user: dict = Depends(get_current_user)
 ):
     """Add fine or late fee penalty via Stored Procedure."""
+    _require_finance_admin(current_user)
     institute_id = _get_institute_id(current_user)
     user_id = _clean_uuid(current_user.get("id"))
     user_name = current_user.get("full_name") or "Admin"
@@ -1837,6 +1879,7 @@ async def delete_student_fee_penalty(
     current_user: dict = Depends(get_current_user)
 ):
     """Reverse a penalty fine and adjust invoice balance via Stored Procedure."""
+    _require_finance_admin(current_user)
     institute_id = _get_institute_id(current_user)
     pid = _clean_uuid(penalty_id)
     if not pid:
@@ -1878,6 +1921,7 @@ async def create_student_fee_structure(
     current_user: dict = Depends(get_current_user)
 ):
     """Create a new fee structure template with section, frequency, and due fine rules."""
+    _require_finance_admin(current_user)
     institute_id = _get_institute_id(current_user)
     rows = await exec_sql(
         """
@@ -1905,6 +1949,7 @@ async def delete_student_fee_structure(
     current_user: dict = Depends(get_current_user)
 ):
     """Delete a fee structure template via Stored Procedure."""
+    _require_finance_admin(current_user)
     institute_id = _get_institute_id(current_user)
     sid = _clean_uuid(structure_id)
     rows = await exec_sql(
@@ -1923,6 +1968,7 @@ async def update_student_fee_structure(
     current_user: dict = Depends(get_current_user)
 ):
     """Update a fee structure template via Stored Procedure."""
+    _require_finance_admin(current_user)
     institute_id = _get_institute_id(current_user)
     sid = _clean_uuid(structure_id)
     rows = await exec_sql(
@@ -1951,6 +1997,7 @@ async def clone_student_fee_structures(
     current_user: dict = Depends(get_current_user)
 ):
     """Clone an entire fee structure from one class/section to another cohort with optional markup."""
+    _require_finance_admin(current_user)
     institute_id = _get_institute_id(current_user)
     user_id = _clean_uuid(current_user.get("id"))
     user_name = current_user.get("full_name") or current_user.get("email") or "Finance Officer"
@@ -2038,6 +2085,7 @@ async def delete_student_invoice(
     invoice_id: str,
     current_user: dict = Depends(get_current_user)
 ):
+    _require_finance_admin(current_user)
     institute_id = _get_institute_id(current_user)
     await exec_sql("DELETE FROM public.student_fee_invoices WHERE id = %s::UUID AND institute_id = %s::UUID;", (invoice_id, institute_id), fetch=False)
     return {"success": True, "message": "Invoice voided and deleted successfully"}
@@ -2066,6 +2114,7 @@ async def update_student_payment_status(
     current_user: dict = Depends(get_current_user)
 ):
     """Allows Registrar/Admin to update payment status (SUCCESS, WAITING_CONFIRMATION, PENDING_MANUAL_VERIFICATION, FAILED, REFUNDED) via Stored Procedure."""
+    _require_finance_admin(current_user)
     institute_id = _get_institute_id(current_user)
     pid = _clean_uuid(payment_id)
     if not pid:
@@ -2089,7 +2138,7 @@ async def update_student_payment_status(
 @router.post("/student-fees/invoices/{invoice_id}/settle-from-advance")
 async def settle_invoice_from_advance(
     invoice_id: str,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_non_student_admin)
 ):
     """Settle a student invoice balance using their available advance credit wallet."""
     institute_id = _get_institute_id(current_user)
@@ -2116,7 +2165,7 @@ async def settle_invoice_from_advance(
 @router.post("/student-fees/students/{student_id}/settle-advance")
 async def settle_all_student_invoices_from_advance(
     student_id: str,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_non_student_admin)
 ):
     """Auto-settle all pending invoices for a student using their advance credit wallet balance."""
     institute_id = _get_institute_id(current_user)
@@ -2146,6 +2195,7 @@ async def void_student_fee_payment(
     current_user: dict = Depends(get_current_user)
 ):
     """Safely void only uncompleted payments. Prevents deletion of completed receipts for audit protection."""
+    _require_finance_admin(current_user)
     institute_id = _get_institute_id(current_user)
     user_id = _clean_uuid(current_user.get("id"))
     user_name = current_user.get("full_name") or "Finance Officer"
@@ -2168,7 +2218,7 @@ async def void_student_fee_payment(
 @router.post("/student-fees/bulk-actions")
 async def execute_student_fee_bulk_action(
     payload: BulkActionPayload,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_non_student_admin)
 ):
     """Executes bulk operations (reminders, mass settlement, voiding) via Stored Procedure."""
     institute_id = _get_institute_id(current_user)
@@ -2615,7 +2665,7 @@ async def get_unconfigured_staff_for_salary(
 async def auto_generate_monthly_payroll(
     payload: AutoPayrollRunPayload,
     background_tasks: BackgroundTasks,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_non_student_admin)
 ):
     """Trigger institutional automated monthly payroll disbursal and payslip generation with email notification."""
     institute_id = _get_institute_id(current_user)
@@ -2650,7 +2700,7 @@ async def auto_generate_monthly_payroll(
 @router.post("/staff-salary/payouts", status_code=status.HTTP_201_CREATED)
 async def process_staff_salary_payout(
     payload: ProcessStaffPayoutPayload,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_non_student_admin)
 ):
     """Process or record individual salary payout via Stored Procedure."""
     institute_id = _get_institute_id(current_user)
@@ -2734,7 +2784,7 @@ async def process_staff_salary_payout(
 @router.post("/staff-salary/payouts/bulk", status_code=status.HTTP_201_CREATED)
 async def bulk_process_staff_payroll(
     payload: BulkStaffPayrollPayload,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_non_student_admin)
 ):
     """Disburse salaries in bulk for all active staff in one click via Stored Procedure."""
     institute_id = _get_institute_id(current_user)
@@ -2763,7 +2813,7 @@ async def bulk_process_staff_payroll(
 @router.post("/staff-salary/structures", status_code=status.HTTP_201_CREATED)
 async def create_staff_salary_structure(
     payload: StaffSalaryStructurePayload,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_non_student_admin)
 ):
     """Assign or update base salary compensation structure via Stored Procedure."""
     institute_id = _get_institute_id(current_user)
@@ -2795,7 +2845,7 @@ async def create_staff_salary_structure(
 async def update_staff_salary_structure(
     staff_id: str,
     payload: StaffSalaryStructurePayload,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_non_student_admin)
 ):
     """Update base pay breakdown for an employee via Stored Procedure."""
     institute_id = _get_institute_id(current_user)
@@ -2894,7 +2944,7 @@ async def list_staff_payslips(
 @router.post("/staff-salary/advances", status_code=status.HTTP_201_CREATED)
 async def request_staff_salary_advance(
     payload: StaffSalaryAdvancePayload,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_non_student_admin)
 ):
     """Record salary advance request via Stored Procedure."""
     institute_id = _get_institute_id(current_user)
@@ -2953,7 +3003,7 @@ async def list_staff_salary_advances(
 async def settle_staff_salary_advance(
     advance_id: str,
     payload: SettleStaffAdvancePayload,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_non_student_admin)
 ):
     """Early settlement / repayment of a staff salary advance via Stored Procedure."""
     institute_id = _get_institute_id(current_user)
@@ -2982,19 +3032,42 @@ async def update_staff_salary_advance_status(
     current_user: dict = Depends(get_current_user)
 ):
     """Update status of salary advance via Stored Procedure."""
+    _require_finance_admin(current_user)
     institute_id = _get_institute_id(current_user)
     user_id = _clean_uuid(current_user.get("id"))
     aid = _clean_uuid(advance_id)
     if not aid:
         raise HTTPException(status_code=400, detail="Invalid advance_id UUID")
+    if (payload.status or "").strip().lower() == "rejected" and not (payload.remarks or "").strip():
+        raise HTTPException(status_code=400, detail="Rejection reason/remarks required when rejecting salary advance")
 
     rows = await exec_sql(
         "SELECT public.fn_update_staff_salary_advance_status(%s::UUID, %s::UUID, %s, %s, %s::UUID) AS result;",
         (institute_id, aid, payload.status, payload.remarks, user_id)
     )
-    if rows and rows[0].get("result"):
-        return rows[0]["result"]
-    return {"success": True, "message": f"Advance status updated to {payload.status}"}
+    res = rows[0]["result"] if (rows and rows[0].get("result")) else {"success": True, "message": f"Advance status updated to {payload.status}"}
+    try:
+        adv_rows = await exec_sql("SELECT staff_id::TEXT AS staff_id, amount FROM public.staff_salary_advances WHERE id = %s::UUID LIMIT 1;", (aid,)) or []
+        if adv_rows and adv_rows[0].get("staff_id"):
+            from app.services.notification_hub import emit_notification
+            await emit_notification(
+                title=f"Salary Advance {str(payload.status).title()}",
+                message=payload.remarks or f"Your salary advance request (INR {adv_rows[0].get('amount')}) was marked {payload.status}.",
+                notif_type="salary_advance",
+                category="Payroll",
+                priority="high" if str(payload.status).lower() == "rejected" else "normal",
+                institute_id=institute_id,
+                user_id=str(adv_rows[0]["staff_id"]),
+                reference_id=aid,
+                reference_type="salary_advance",
+                action_url="/profile?tab=payslips",
+                actor_id=user_id,
+                actor_name=current_user.get("full_name"),
+                dedupe_key=f"adv_status:{aid}:{payload.status}",
+            )
+    except Exception:
+        pass
+    return res
 
 
 @router.delete("/staff-salary/advances/{advance_id}")
@@ -3002,6 +3075,7 @@ async def delete_staff_salary_advance(
     advance_id: str,
     current_user: dict = Depends(get_current_user)
 ):
+    _require_finance_admin(current_user)
     institute_id = _get_institute_id(current_user)
     await exec_sql("DELETE FROM public.staff_salary_advances WHERE id = %s::UUID AND institute_id = %s::UUID;", (advance_id, institute_id), fetch=False)
     return {"success": True, "message": "Salary advance record deleted successfully"}
@@ -3013,6 +3087,7 @@ async def update_staff_payout_status(
     current_user: dict = Depends(get_current_user)
 ):
     """Update staff salary payout status via Stored Procedure."""
+    _require_finance_admin(current_user)
     institute_id = _get_institute_id(current_user)
     sid = _clean_uuid(payload.staff_id)
     if not sid:
@@ -3039,6 +3114,7 @@ async def delete_staff_payout(
     payout_id: str,
     current_user: dict = Depends(get_current_user)
 ):
+    _require_finance_admin(current_user)
     institute_id = _get_institute_id(current_user)
     await exec_sql("DELETE FROM public.staff_salary_payouts WHERE id = %s::UUID AND institute_id = %s::UUID;", (payout_id, institute_id), fetch=False)
     return {"success": True, "message": "Salary payout record deleted successfully"}
@@ -3050,6 +3126,7 @@ async def execute_staff_salary_bulk_action(
     current_user: dict = Depends(get_current_user)
 ):
     """Executes bulk operations (mass disbursal, hold) via Stored Procedure."""
+    _require_finance_admin(current_user)
     institute_id = _get_institute_id(current_user)
     user_id = _clean_uuid(current_user.get("id"))
     target_month = payload.month_str or _current_month_str()
@@ -3238,7 +3315,7 @@ async def generate_unique_amount_paise(institute_id: str, base_amount_paise: int
 @router.post("/student-fees/payment-intents", status_code=status.HTTP_201_CREATED)
 async def create_student_fee_payment_intent(
     payload: CreatePaymentIntentPayload,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_non_student_admin)
 ):
     """
     Generate dynamic UPI QR payment intent via Stored Procedure with concurrency-safe
@@ -3440,7 +3517,7 @@ async def submit_intent_utr(
 @router.post("/student-fees/simulate-bridge-payment")
 async def simulate_bridge_payment_notification(
     payload: SimulateBridgePaymentPayload,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_non_student_admin)
 ):
     """
     Simulates incoming Payment Bridge notification match for automated testing & live demo.
@@ -3604,7 +3681,7 @@ async def get_institution_payment_configuration(
 @router.post("/config/general")
 async def update_payment_general_settings(
     payload: UpdateGeneralSettingsPayload,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_non_student_admin)
 ):
     """Save General Payment Settings in System Configuration."""
     institute_id = _get_institute_id(current_user)
@@ -3657,7 +3734,7 @@ async def update_payment_general_settings(
 @router.post("/config/qr-behaviour")
 async def update_qr_behaviour_settings(
     payload: UpdateQrBehaviourPayload,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_non_student_admin)
 ):
     """Save QR Expiry & Unique-Paise Engine Settings."""
     institute_id = _get_institute_id(current_user)
@@ -3692,7 +3769,7 @@ async def update_qr_behaviour_settings(
 @router.post("/config/upi-accounts", status_code=status.HTTP_201_CREATED)
 async def create_institute_upi_account(
     payload: CreateUpiAccountPayload,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_non_student_admin)
 ):
     """Add a new institutional UPI receiving account."""
     institute_id = _get_institute_id(current_user)
@@ -3722,7 +3799,7 @@ async def create_institute_upi_account(
 @router.post("/config/upi-accounts/{account_id}/set-default")
 async def set_default_upi_account(
     account_id: str,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_non_student_admin)
 ):
     """Mark an account as default receiving UPI VPA."""
     institute_id = _get_institute_id(current_user)
@@ -3736,7 +3813,7 @@ async def set_default_upi_account(
 async def update_institute_upi_account(
     account_id: str,
     payload: CreateUpiAccountPayload,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_non_student_admin)
 ):
     """Update details of an institutional UPI receiving account."""
     institute_id = _get_institute_id(current_user)
@@ -3771,7 +3848,7 @@ async def update_institute_upi_account(
 @router.delete("/config/upi-accounts/{account_id}")
 async def deactivate_upi_account(
     account_id: str,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_non_student_admin)
 ):
     """Deactivate a UPI account."""
     institute_id = _get_institute_id(current_user)
@@ -3783,7 +3860,7 @@ async def deactivate_upi_account(
 @router.post("/config/bank-accounts", status_code=status.HTTP_201_CREATED)
 async def create_institute_bank_account(
     payload: CreateBankAccountPayload,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_non_student_admin)
 ):
     """Add a new institutional receiving bank account."""
     institute_id = _get_institute_id(current_user)
@@ -3813,7 +3890,7 @@ async def create_institute_bank_account(
 @router.post("/config/bank-accounts/{account_id}/set-default")
 async def set_default_bank_account(
     account_id: str,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_non_student_admin)
 ):
     """Mark an account as default receiving bank account."""
     institute_id = _get_institute_id(current_user)
@@ -3827,7 +3904,7 @@ async def set_default_bank_account(
 async def update_institute_bank_account(
     account_id: str,
     payload: CreateBankAccountPayload,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_non_student_admin)
 ):
     """Update details of an institutional receiving bank account."""
     institute_id = _get_institute_id(current_user)
@@ -3874,7 +3951,7 @@ async def update_institute_bank_account(
 @router.delete("/config/bank-accounts/{account_id}")
 async def deactivate_bank_account(
     account_id: str,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_non_student_admin)
 ):
     """Deactivate a bank account."""
     institute_id = _get_institute_id(current_user)
@@ -3885,7 +3962,7 @@ async def deactivate_bank_account(
 
 @router.post("/config/bridge/test-connection")
 async def test_payment_bridge_connection(
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_non_student_admin)
 ):
     """Test ping connection to Payment Bridge background listener."""
     institute_id = _get_institute_id(current_user)
@@ -4128,7 +4205,7 @@ class BulkGenerateDueHeadsPayload(BaseModel):
 @router.post("/student-fees/invoices/bulk-generate-due-heads", status_code=status.HTTP_201_CREATED)
 async def bulk_generate_cohort_due_heads(
     payload: BulkGenerateDueHeadsPayload,
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(require_non_student_admin)
 ):
     """
     1-Click Intelligent Bulk Due Head Generator:

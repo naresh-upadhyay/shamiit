@@ -783,14 +783,14 @@ class _PlatformInstituteRegisterScreenState
             }).toList(),
           ),
           const SizedBox(height: 10),
-          SwitchListTile(
+          AppGradientSwitchListTile(
             value: _seedDemoData,
             onChanged: (v) => setState(() => _seedDemoData = v),
             contentPadding: EdgeInsets.zero,
             title: const Text('Pre-seed Starter Partner Sandbox & Sample Institute Templates'),
             subtitle: const Text('Helps new partners provision demo institutes immediately upon portal activation'),
           ),
-          SwitchListTile(
+          AppGradientSwitchListTile(
             value: _sendRenewalReminders,
             onChanged: (v) => setState(() => _sendRenewalReminders = v),
             contentPadding: EdgeInsets.zero,

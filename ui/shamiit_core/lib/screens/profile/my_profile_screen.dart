@@ -23,6 +23,7 @@ import '../../providers/user_appearance_provider.dart';
 import '../../utils/nav_helper.dart';
 import '../../utils/download_helper.dart';
 import '../../widgets/app_gradient_switch.dart';
+import '../payment_management/widgets/salary/dialogs/staff_payslip_dialog.dart';
 
 import 'package:shamiit_core/widgets/resizable_table.dart';
 /// Unified Universal Profile Screen for EduSHAMIIT
@@ -117,6 +118,8 @@ class _MyProfileScreenState extends ConsumerState<MyProfileScreen>
   bool _smsAlerts = false;
   bool _pushNotifications = true;
   bool _weeklyReports = true;
+  bool _isCompanyPlatformUser = false;
+  Map<String, dynamic> _notificationTopics = {};
 
   // Activity Log Filter
   String _selectedLogModule = 'All';
@@ -168,9 +171,9 @@ class _MyProfileScreenState extends ConsumerState<MyProfileScreen>
   void initState() {
     super.initState();
     _tabController = TabController(
-      length: 6,
+      length: 7,
       vsync: this,
-      initialIndex: widget.initialTab.clamp(0, 5),
+      initialIndex: widget.initialTab.clamp(0, 6),
     );
     final currentAppearance = ref.read(userAppearanceProvider);
     _selectedTheme = normalizeVisualMode(currentAppearance.themeMode);
@@ -185,7 +188,7 @@ class _MyProfileScreenState extends ConsumerState<MyProfileScreen>
   void didUpdateWidget(covariant MyProfileScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.initialTab != widget.initialTab) {
-      final target = widget.initialTab.clamp(0, 5);
+      final target = widget.initialTab.clamp(0, 6);
       if (_tabController.index != target) {
         _tabController.animateTo(target);
       }
@@ -445,6 +448,19 @@ class _MyProfileScreenState extends ConsumerState<MyProfileScreen>
           _smsAlerts = profileData['sms_alerts'] ?? false;
           _pushNotifications = profileData['push_notifications'] ?? true;
           _weeklyReports = profileData['weekly_reports'] ?? true;
+          _isCompanyPlatformUser =
+              profileData['is_platform_user'] == true &&
+              profileData['all_institutes_scope'] != false;
+          final rawTopics = profileData['notification_topics'];
+          if (rawTopics is Map) {
+            _notificationTopics = Map<String, dynamic>.from(
+              rawTopics.map((k, v) => MapEntry(k.toString(), v)),
+            );
+            if (_notificationTopics.isNotEmpty &&
+                profileData['all_institutes_scope'] != false) {
+              _isCompanyPlatformUser = true;
+            }
+          }
 
           _isLoading = false;
         });
@@ -584,6 +600,7 @@ class _MyProfileScreenState extends ConsumerState<MyProfileScreen>
     String? primaryColor,
     double? zoomScale,
     bool? hideHorizontalScrollbar,
+    Map<String, dynamic>? notificationTopics,
   }) async {
     final normalizedZoom =
         zoomScale != null ? normalizeZoomScale(zoomScale) : null;
@@ -599,6 +616,7 @@ class _MyProfileScreenState extends ConsumerState<MyProfileScreen>
       if (normalizedZoom != null) 'preferredZoomScale': normalizedZoom,
       if (hideHorizontalScrollbar != null)
         'preferredHideHorizontalScrollbar': hideHorizontalScrollbar,
+      if (notificationTopics != null) 'notificationTopics': notificationTopics,
     };
 
     try {
@@ -2729,6 +2747,9 @@ class _MyProfileScreenState extends ConsumerState<MyProfileScreen>
               Tab(
                   icon: Icon(Icons.history_rounded, size: 16),
                   text: 'Activity Log'),
+              Tab(
+                  icon: Icon(Icons.receipt_long_rounded, size: 16),
+                  text: 'My Payslips'),
             ],
           ),
           AnimatedBuilder(
@@ -2747,6 +2768,8 @@ class _MyProfileScreenState extends ConsumerState<MyProfileScreen>
                   return _buildPreferencesTab(isDark);
                 case 5:
                   return _buildActivityLogTab(isDark);
+                case 6:
+                  return _buildMyPayslipsTab(isDark);
                 default:
                   return _buildPersonalInfoTab(isDark);
               }
@@ -3915,9 +3938,105 @@ class _MyProfileScreenState extends ConsumerState<MyProfileScreen>
               _updateQuickPreferences(weekly: val);
             },
           ),
+          if (_isCompanyPlatformUser || _notificationTopics.isNotEmpty) ...[
+            const SizedBox(height: 24),
+            Divider(
+                color: isDark
+                    ? const Color(0xFF334155)
+                    : const Color(0xFFE2E8F0)),
+            const SizedBox(height: 16),
+            Text(
+              'Company Role & Use-Case Alert Subscriptions',
+              style: GoogleFonts.outfit(
+                fontSize: 15,
+                fontWeight: FontWeight.bold,
+                color: isDark ? Colors.white : const Color(0xFF0F172A),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Subscribe to or mute company operational notification streams tailored to your role and responsibilities.',
+              style: GoogleFonts.inter(fontSize: 12, color: Colors.grey),
+            ),
+            const SizedBox(height: 12),
+            ..._buildCompanyTopicSwitches(isDark),
+          ],
         ],
       ),
     );
+  }
+
+  List<Widget> _buildCompanyTopicSwitches(bool isDark) {
+    final bool isOwner = _profile['is_platform_owner'] == true;
+    final topics = <Map<String, dynamic>>[
+      {
+        'key': 'server_health_alerts',
+        'title': 'Server Health & High Resource Usage Alerts',
+        'desc':
+            'Notify on high host CPU/RAM/disk usage, unhealthy containers, Redis outages, or HTTP 5xx spikes.',
+        'default': isOwner,
+      },
+      {
+        'key': 'partner_lifecycle_approvals',
+        'title': 'Partner Onboarding, Activation & Approvals',
+        'desc':
+            'Notify when partners onboard, activate portals, change status, extend trials, or update custom domains/SSL.',
+        'default': true,
+      },
+      {
+        'key': 'work_and_dependencies',
+        'title': 'Work Assignments, Blockers & Dependencies',
+        'desc':
+            'Notify on task assignments, blocked workflows, pending reviews, and unblocked prerequisite dependencies.',
+        'default': true,
+      },
+      {
+        'key': 'billing_and_revenue',
+        'title': 'Partner Billing & Revenue Invoices',
+        'desc':
+            'Notify when partner invoices are issued, nearing due date, overdue, or marked paid.',
+        'default': isOwner,
+      },
+      {
+        'key': 'support_and_leads',
+        'title': 'Support Tickets, Escalations & Website Leads',
+        'desc':
+            'Notify on urgent tickets, ticket escalations, project enquiries, contact queries, and scheduled meetings.',
+        'default': true,
+      },
+      {
+        'key': 'hr_and_approvals',
+        'title': 'Company HR, Leave & Policy Reviews',
+        'desc':
+            'Notify on team onboarding, internal HR policies, XP awards, and leave/document approvals.',
+        'default': true,
+      },
+      {
+        'key': 'security_and_compliance',
+        'title': 'Security Vault, Data Deletion & DPDP Compliance',
+        'desc':
+            'Notify on Vault secret rotations, data deletion / legal hold actions, and DPDP breach incidents.',
+        'default': isOwner,
+      },
+    ];
+
+    return topics.map((t) {
+      final k = t['key'] as String;
+      final dynamic rawVal = _notificationTopics[k];
+      final bool enabled = rawVal is bool ? rawVal : (t['default'] == true);
+      return _buildPreferenceSwitch(
+        isDark,
+        t['title'] as String,
+        t['desc'] as String,
+        enabled,
+        (val) {
+          final next = Map<String, dynamic>.from(_notificationTopics);
+          next[k] = val;
+          setState(() => _notificationTopics = next);
+          _updateQuickPreferences(notificationTopics: next);
+        },
+      );
+    }).toList();
   }
 
   // ── Tab 6: Activity Log ────────────────────────────────────────────────────
@@ -4938,6 +5057,113 @@ class _MyProfileScreenState extends ConsumerState<MyProfileScreen>
                 );
               },
             ),
+        ],
+      ),
+    );
+  }
+
+  List<Map<String, dynamic>> _myPayslips = [];
+  bool _loadingPayslips = false;
+  bool _payslipsLoaded = false;
+
+  Future<void> _loadMyPayslips() async {
+    if (_loadingPayslips) return;
+    setState(() => _loadingPayslips = true);
+    try {
+      final email = '${_profile['email'] ?? ''}'.trim();
+      final res = await ApiService().get(
+        '/payments-management/staff-salary/payslips',
+        query: {
+          if (email.isNotEmpty) 'search': email,
+          'page': '1',
+          'page_size': '25',
+        },
+        useCache: false,
+      );
+      final raw = res['payslips'] ?? (res['data'] is Map ? res['data']['payslips'] : null) ?? [];
+      if (mounted) {
+        setState(() {
+          _myPayslips = raw is List ? raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList() : [];
+          _payslipsLoaded = true;
+          _loadingPayslips = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _payslipsLoaded = true;
+          _loadingPayslips = false;
+        });
+      }
+    }
+  }
+
+  Widget _buildMyPayslipsTab(bool isDark) {
+    if (!_payslipsLoaded && !_loadingPayslips) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _loadMyPayslips());
+    }
+    return Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('My Salary Payslips', style: GoogleFonts.outfit(fontSize: 16, fontWeight: FontWeight.bold, color: isDark ? Colors.white : const Color(0xFF0F172A))),
+                  Text('View and download verified monthly payslips issued by Payroll.', style: GoogleFonts.inter(fontSize: 12, color: isDark ? Colors.white60 : const Color(0xFF64748B))),
+                ],
+              ),
+              OutlinedButton.icon(
+                onPressed: _loadingPayslips ? null : _loadMyPayslips,
+                icon: const Icon(Icons.refresh_rounded, size: 16),
+                label: const Text('Refresh'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          if (_loadingPayslips)
+            const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()))
+          else if (_myPayslips.isEmpty)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(28),
+              decoration: BoxDecoration(
+                color: isDark ? Colors.white.withValues(alpha: 0.04) : const Color(0xFFF8FAFC),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: isDark ? Colors.white10 : const Color(0xFFE2E8F0)),
+              ),
+              child: const Center(child: Text('No salary payslips available yet.')),
+            )
+          else
+            ..._myPayslips.map((ps) {
+              return Card(
+                margin: const EdgeInsets.only(bottom: 10),
+                elevation: 0,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  side: BorderSide(color: isDark ? Colors.white12 : const Color(0xFFE2E8F0)),
+                ),
+                child: ListTile(
+                  leading: const CircleAvatar(child: Icon(Icons.receipt_long_rounded, size: 18)),
+                  title: Text('${ps['payslip_number'] ?? 'Payslip'} • ${ps['month_str'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.w700)),
+                  subtitle: Text('Net Salary: ₹${ps['net_salary'] ?? ps['net_pay'] ?? 0} • Status: ${ps['payment_status'] ?? ps['status'] ?? 'Paid'}'),
+                  trailing: FilledButton.icon(
+                    onPressed: () {
+                      showDialog(
+                        context: context,
+                        builder: (_) => StaffPayslipDialog(payslip: ps),
+                      );
+                    },
+                    icon: const Icon(Icons.visibility_outlined, size: 15),
+                    label: const Text('View / Download'),
+                  ),
+                ),
+              );
+            }),
         ],
       ),
     );
