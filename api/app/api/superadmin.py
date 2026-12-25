@@ -1335,6 +1335,26 @@ async def list_institutes(
 
     return {"success": True, "data": {"institutes": institutes, "count": len(institutes)}}
 
+@router.post("/onboard-complete")
+async def onboard_complete_institute_compat(
+    payload: dict,
+    user=Depends(require_super_admin_or_director),
+):
+    """Compat endpoint for unified onboarding wizard; delegates to create_institute."""
+    res = await create_institute(payload=payload, user=user)
+    data = (res or {}).get("data") or {}
+    inst = data.get("institute")
+    row = inst[0] if isinstance(inst, list) and inst else (inst if isinstance(inst, dict) else {})
+    return {
+        "success": True,
+        "data": {
+            "institute_id": row.get("id") or data.get("institute_id"),
+            "institute_name": row.get("name") or payload.get("name") or "",
+            **data,
+        },
+    }
+
+
 @router.post("")
 async def create_institute(
     payload: dict,

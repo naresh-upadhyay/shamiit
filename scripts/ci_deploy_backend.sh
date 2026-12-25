@@ -129,8 +129,11 @@ run_ssh_retry "Starting/updating backend & Supabase services without building on
 run_ssh_retry "Running live Master E2E pytest suite inside deployed VPS container (with guaranteed cleanup)" \
   ssh $SSH_OPTS "root@$TARGET_HOST" '
     set +e
-    docker exec -e TESTING=1 -e PYTHONPATH=/app shamiit-master-api python -m pytest tests/test_master_security_unit.py tests/test_website_cms.py tests/test_partner_activation_flow.py tests/test_central_identity_payment_sms_hub.py tests/test_master_e2e.py tests/test_all_master_endpoints_exhaustive.py -v
-    TEST_EC=$?
+    docker exec -e TESTING=1 -e PYTHONPATH=/app shamiit-master-api python -m pytest tests/test_master_security_unit.py tests/test_website_cms.py tests/test_partner_activation_flow.py tests/test_central_identity_payment_sms_hub.py tests/test_master_e2e.py -v
+    TEST_EC1=$?
+    docker exec -e TESTING=1 -e PYTHONPATH=/app shamiit-master-api python -m pytest tests/test_all_master_endpoints_exhaustive.py -v
+    TEST_EC2=$?
+    TEST_EC=$((TEST_EC1 != 0 ? TEST_EC1 : TEST_EC2))
     set -e
     echo ">>> Purging post-E2E synthetic test rows & flushing SSR cache (test_exit=${TEST_EC})..."
     cd /root/shamiit-master

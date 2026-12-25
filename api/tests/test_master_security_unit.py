@@ -180,3 +180,36 @@ def test_infra_monitor_uses_docker_proxy_without_unix_socket(monkeypatch):
     assert len(d["servers"]) == 2
     assert d["supabase_health"]["auth_healthy"] is True
     assert d["redis_health"]["connected"] is True
+
+
+def test_newly_added_endpoints_and_proxy_ip_extraction():
+    from types import SimpleNamespace
+    from app.main import _extract_client_ip_for_log
+
+    req_real = SimpleNamespace(headers={"x-real-ip": "203.0.113.9"}, client=SimpleNamespace(host="127.0.0.1"))
+    assert _extract_client_ip_for_log(req_real) == "203.0.113.9"
+    req_xff = SimpleNamespace(headers={"x-forwarded-for": "198.51.100.7, 10.0.0.1"}, client=SimpleNamespace(host="127.0.0.1"))
+    assert _extract_client_ip_for_log(req_xff) == "198.51.100.7"
+
+    route_methods = {}
+    for r in app.routes:
+        path = getattr(r, "path", None)
+        methods = getattr(r, "methods", set()) or set()
+        if path:
+            route_methods.setdefault(path, set()).update(methods)
+
+    assert "GET" in route_methods.get("/api/gis/route-geometry", set())
+    assert "POST" in route_methods.get("/api/admin/institutes/onboard-complete", set())
+    assert "POST" in route_methods.get("/api/platform/notifications/mark-all-read", set())
+    assert "POST" in route_methods.get("/api/public/website/shop-order/create-razorpay-order", set())
+
+    client = TestClient(app)
+    assert client.get("/api/gis/route-geometry?waypoints=77.2,28.6;77.3,28.7").status_code == 401
+    assert client.post("/api/admin/institutes/onboard-complete", json={}).status_code == 401
+    assert client.post("/api/platform/notifications/mark-all-read").status_code == 401
+    # Unknown order UUID fails cleanly (never 500)
+    rzp_resp = client.post(
+        "/api/public/website/shop-order/create-razorpay-order",
+        json={"order_id": "00000000-0000-0000-0000-000000000000"},
+    )
+    assert rzp_resp.status_code in (400, 404, 422)

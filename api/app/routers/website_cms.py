@@ -2757,6 +2757,11 @@ async def seo_crawler_render(request: Request, path: str = Query("/")):
             None,
         )
     )
+    if not matched_product and bare == "game-development":
+        matched_product = next(
+            (p for p in products if p.get("product_key") == "shamiit-games"),
+            None,
+        )
     if matched_sku and not matched_product:
         matched_product = next(
             (p for p in products if p.get("product_key") == matched_sku.get("product_key")),
@@ -2968,7 +2973,7 @@ async def seo_crawler_render(request: Request, path: str = Query("/")):
             ),
             None,
         )
-        if not matched_page and clean == "/software-development/":
+        if not matched_page and clean in ("/software-development/", "/game-development/"):
             matched_page = pages_by_key.get("service") or pages_by_key.get("solutions")
         if not matched_page:
             status_code = 404

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shamiit_core/services/master_api_service.dart';
+import 'package:shamiit_core/shamiit_core.dart' show openRazorpayCheckout;
 import 'package:shamiit_core/widgets/master_ui_kit.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -484,6 +485,7 @@ class _CartCheckoutScreenState extends ConsumerState<CartCheckoutScreen> {
   String _country = 'India';
   String _paymentPref = 'UPI / Razorpay / Net Banking';
   bool _submitting = false;
+  bool _payingOnline = false;
   Map<String, dynamic>? _submittedOrder;
 
   @override
@@ -528,10 +530,86 @@ class _CartCheckoutScreenState extends ConsumerState<CartCheckoutScreen> {
       });
       showMasterToast(
           context, 'Order ${orderData['order_ref'] ?? ''} submitted!');
+      if (_paymentPref.toLowerCase().contains('razorpay')) {
+        await _payOrderOnline(orderData);
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() => _submitting = false);
       showMasterToast(context, e.toString(), isError: true);
+    }
+  }
+
+  Future<void> _payOrderOnline(Map<String, dynamic> orderData) async {
+    final orderRef = '${orderData['order_ref'] ?? ''}'.trim();
+    final email = '${orderData['customer_email'] ?? ''}'.trim();
+    if (orderRef.isEmpty || email.isEmpty) return;
+    setState(() => _payingOnline = true);
+    try {
+      final gwOrderRes = await MasterApiService().post(
+        '/api/public/website/shop-order/create-razorpay-order',
+        {'order_ref': orderRef, 'customer_email': email},
+      );
+      final gw = Map<String, dynamic>.from(gwOrderRes['data'] as Map? ?? {});
+      final keyId = '${gw['key_id'] ?? ''}'.trim();
+      final rzpOrderId = '${gw['order_id'] ?? ''}'.trim();
+      final amountPaise = (gw['amount_paise'] as num?)?.toInt() ?? 0;
+      if (keyId.isEmpty || rzpOrderId.isEmpty || amountPaise <= 0) {
+        if (mounted) setState(() => _payingOnline = false);
+        return;
+      }
+      final prefill = Map<String, dynamic>.from(gw['prefill'] as Map? ?? {});
+      final result = await openRazorpayCheckout(
+        keyId: keyId,
+        orderId: rzpOrderId,
+        amountPaise: amountPaise,
+        currency: '${gw['currency'] ?? 'INR'}',
+        companyName: 'SHAMIIT — Shami Innovation & Technologies LLP',
+        description: 'Software License Order $orderRef',
+        prefillName: prefill['name']?.toString(),
+        prefillEmail: prefill['email']?.toString(),
+      );
+      if (result['status'] == 'success') {
+        final verifyRes = await MasterApiService().post(
+          '/api/public/website/shop-order/verify-razorpay',
+          {
+            'order_ref': orderRef,
+            'razorpay_order_id': result['razorpay_order_id'],
+            'razorpay_payment_id': result['razorpay_payment_id'],
+            'razorpay_signature': result['razorpay_signature'],
+          },
+        );
+        final verified = Map<String, dynamic>.from(verifyRes['data'] as Map? ?? {});
+        if (!mounted) return;
+        setState(() {
+          _submittedOrder = {
+            ...orderData,
+            ...verified,
+            'status': 'paid',
+            'message':
+                'Payment verified! Order $orderRef is paid — our licensing team will email your signed License Certificate PDF shortly.',
+          };
+          _payingOnline = false;
+        });
+        showMasterToast(context, 'Payment verified for $orderRef!');
+      } else {
+        if (!mounted) return;
+        setState(() => _payingOnline = false);
+        final err = result['error']?.toString() ?? '';
+        if (err.isNotEmpty) {
+          showMasterToast(context, err, isError: result['status'] == 'failed');
+        }
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _payingOnline = false);
+      // Graceful fallback if Razorpay Vault keys are not yet configured
+      if (!e.toString().contains('503')) {
+        showMasterToast(
+          context,
+          'Online checkout unavailable right now; your order $orderRef is saved for assisted verification.',
+        );
+      }
     }
   }
 
@@ -712,6 +790,14 @@ class _CartCheckoutScreenState extends ConsumerState<CartCheckoutScreen> {
             spacing: 12,
             runSpacing: 10,
             children: [
+              if ('${order['status'] ?? ''}'.toLowerCase() != 'paid')
+                ElevatedButton.icon(
+                  onPressed: _payingOnline ? null : () => _payOrderOnline(order),
+                  icon: const Icon(Icons.payment_rounded, size: 17),
+                  label: Text(
+                    _payingOnline ? 'Opening Razorpay...' : 'Pay Now Online (UPI / Cards)',
+                  ),
+                ),
               ShamiitGradientButton(
                 label: 'Return to Store',
                 route: '/shop',

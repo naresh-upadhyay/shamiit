@@ -61,6 +61,7 @@ export 'utils/math_formatter.dart';
 export 'utils/l10n.dart';
 export 'utils/download_helper.dart';
 export 'utils/osm_routing_helper.dart';
+export 'utils/js_helper.dart';
 
 // Widgets
 export 'widgets/permission_gate.dart';

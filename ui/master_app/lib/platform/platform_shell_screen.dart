@@ -63,6 +63,8 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
   StreamSubscription<TabSyncEvent>? _tabSyncSub;
   String? _lastPlatformRoute;
   String? _lastFullUri;
+  int _unreadAlertsCount = 0;
+  List<TopBarAlertItem> _recentAlerts = const [];
 
   static const List<_PlatformNavItem> _items = [
     // 1. COMPANY COMMAND
@@ -475,7 +477,55 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
       } else {
         ref.read(platformAuthProvider.notifier).restore();
       }
+      _fetchMasterAlerts();
     });
+  }
+
+  Future<void> _fetchMasterAlerts() async {
+    try {
+      final res = await ApiService().get(
+        '/platform/notifications',
+        query: {'page': 1, 'page_size': 6},
+        useCache: false,
+      );
+      if (!mounted) return;
+      final rawData = res['data'];
+      List<dynamic> list = const [];
+      int unread = 0;
+      if (rawData is Map) {
+        final rawList = rawData['items'] ?? rawData['notifications'] ?? rawData['alerts'];
+        if (rawList is List) list = rawList;
+        unread = (rawData['unread_count'] as num?)?.toInt() ?? 0;
+      } else if (rawData is List) {
+        list = rawData;
+      }
+      final parsed = <TopBarAlertItem>[];
+      int computedUnread = 0;
+      for (final raw in list.take(6)) {
+        if (raw is! Map) continue;
+        final isRead = raw['is_read'] == true ||
+            (raw['status']?.toString().toLowerCase() == 'read');
+        if (!isRead) computedUnread++;
+        parsed.add(
+          TopBarAlertItem(
+            id: (raw['id'] ?? '').toString(),
+            title: (raw['title'] ?? raw['subject'] ?? 'Platform Notification').toString(),
+            subtitle: (raw['message'] ?? raw['body'] ?? '').toString(),
+            severity: (raw['priority'] ?? raw['severity'] ?? 'info').toString(),
+            timeLabel: raw['created_at'] != null
+                ? DateFormatter.formatDateTime(raw['created_at'], fallback: '')
+                : '',
+            isRead: isRead,
+            route: '/platform/notifications',
+          ),
+        );
+      }
+      if (unread <= 0) unread = computedUnread;
+      setState(() {
+        _recentAlerts = parsed;
+        _unreadAlertsCount = unread;
+      });
+    } catch (_) {}
   }
 
   @override
@@ -1467,7 +1517,7 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
           final availW = constraints.maxWidth.isFinite ? constraints.maxWidth : screenW;
           final compactSearch = (!isDesktop && screenW < 680) || availW < 540;
           final showQuickChatBtns = isDesktop && availW >= 900;
-          final showShortcutBtn = isDesktop && availW >= 960;
+          final showShortcutBtn = isDesktop && availW >= 900;
           final showNameAndRole = isDesktop && availW >= 820;
           final compactDisplay = compactSearch || availW < 880;
           return Container(
@@ -1562,7 +1612,7 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
                       ),
                     ),
                   ),
-                SizedBox(width: isDesktop ? 16 : 8),
+                SizedBox(width: compactSearch ? 4 : (isDesktop ? 16 : 8)),
                 if (compactSearch) ...[
                   Semantics(
                     button: true,
@@ -1572,7 +1622,7 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
                       onTap: _openGlobalSearch,
                     ),
                   ),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: 2),
                 ] else ...[
                   Expanded(
                     child: Align(
@@ -1602,7 +1652,11 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
                     child: IconButton(
                       tooltip: 'Team Messages',
                       onPressed: () => shamiitSmartNavigate(context, '/platform/messages'),
-                      icon: const Icon(Icons.chat_bubble_outline_rounded, size: 19),
+                      icon: Icon(
+                        Icons.chat_bubble_outline_rounded,
+                        size: 19,
+                        color: isDark ? const Color(0xFFCBD5E1) : const Color(0xFF475569),
+                      ),
                     ),
                   ),
                 ],
@@ -1613,18 +1667,45 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
                       context: context,
                       builder: (_) => const TopBarShortcutsDialog(),
                     ),
-                    icon: const Icon(Icons.keyboard_rounded, size: 19),
-                  ),
-                if (isDesktop)
-                  ShamiitRouteLink(
-                    route: '/platform/announcements',
-                    child: IconButton(
-                      tooltip: 'Announcements & Notifications',
-                      onPressed: () => shamiitSmartNavigate(context, '/platform/announcements'),
-                      icon: const Icon(Icons.notifications_none_rounded, size: 21),
+                    icon: Icon(
+                      Icons.keyboard_rounded,
+                      size: 19,
+                      color: isDark ? const Color(0xFFCBD5E1) : const Color(0xFF475569),
                     ),
                   ),
-                const SizedBox(width: 4),
+                TopBarNotificationPopoverButton(
+                  compact: !isDesktop || availW < 920,
+                  unreadCount: _unreadAlertsCount,
+                  alerts: _recentAlerts,
+                  onRefresh: _fetchMasterAlerts,
+                  onMarkAllRead: () async {
+                    try {
+                      await ApiService().post('/platform/notifications/mark-all-read', {});
+                    } catch (_) {}
+                    if (mounted) {
+                      setState(() {
+                        _unreadAlertsCount = 0;
+                        _recentAlerts = [
+                          for (final a in _recentAlerts)
+                            TopBarAlertItem(
+                              id: a.id,
+                              title: a.title,
+                              subtitle: a.subtitle,
+                              severity: a.severity,
+                              timeLabel: a.timeLabel,
+                              isRead: true,
+                              route: a.route,
+                            ),
+                        ];
+                      });
+                    }
+                  },
+                  onOpenAll: (route) => shamiitSmartNavigate(
+                    context,
+                    route ?? '/platform/notifications',
+                  ),
+                ),
+                SizedBox(width: compactSearch ? 2 : 4),
                 TopBarDisplayMenuButton(
                   compact: compactDisplay,
                   onSavePreferences: _saveQuickDisplayPreferences,
@@ -1641,7 +1722,11 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
                     await ref.read(userAppearanceProvider.notifier).setThemeMode(next);
                     await _saveQuickDisplayPreferences(themeMode: next);
                   },
-                  icon: Icon(isDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded, size: 20),
+                  icon: Icon(
+                    isDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
+                    size: 20,
+                    color: isDark ? const Color(0xFFFBBF24) : const Color(0xFF475569),
+                  ),
                 ),
                 SizedBox(width: compactSearch ? 4 : 6),
                 ShamiitRouteLink(

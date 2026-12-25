@@ -130,7 +130,12 @@ class _AuditLogScreenState extends State<AuditLogScreen> {
       final st = results[3] as List<String>;
       setState(() {
         if (usersRes['success'] == true) {
-          _users = usersRes['data'] ?? [];
+          final dynamic rawUsers = usersRes['data'];
+          _users = rawUsers is List
+              ? rawUsers
+              : (rawUsers is Map
+                  ? ((rawUsers['users'] ?? rawUsers['items'] ?? const []) as List<dynamic>)
+                  : const <dynamic>[]);
         }
         if (ev.isNotEmpty) _eventTypes = ['All Event Types', ...ev];
         if (mods.isNotEmpty) _modules = ['All Modules', ...mods];

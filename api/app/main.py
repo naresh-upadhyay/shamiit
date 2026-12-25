@@ -47,6 +47,7 @@ from app.api import (
     device_management,
     documents,
     finance,
+    gis,
     hr_documents,
     hr_overview,
     hr_training,
@@ -202,13 +203,25 @@ async def _flush_api_log_batch(drain: bool = False) -> None:
         from app.services.db_pool import exec_many
         await exec_many(
             """
-            INSERT INTO public.api_request_logs (path, method, status_code, response_time_ms, ip_address, user_id)
-            VALUES (%s, %s, %s, %s, %s, %s::uuid);
+            INSERT INTO public.api_request_logs (
+                path, method, status_code, response_time_ms, ip_address, user_id,
+                partner_id, institute_id, request_host
+            )
+            VALUES (%s, %s, %s, %s, %s, %s::uuid, %s::uuid, %s::uuid, %s);
             """,
             batch,
         )
     except Exception:
-        _SUPABASE_LOGGING_DISABLED_UNTIL = time.time() + 120
+        try:
+            await exec_many(
+                """
+                INSERT INTO public.api_request_logs (path, method, status_code, response_time_ms, ip_address, user_id)
+                VALUES (%s, %s, %s, %s, %s, %s::uuid);
+                """,
+                [row[:6] for row in batch],
+            )
+        except Exception:
+            _SUPABASE_LOGGING_DISABLED_UNTIL = time.time() + 120
 
 
 async def _api_log_flusher_loop() -> None:
@@ -243,12 +256,57 @@ async def _maintenance_housekeeping_loop() -> None:
             pass
 
 
+def _extract_client_ip_for_log(request: Request) -> str:
+    """Resolve real client IP from trusted proxy headers with safe fallback."""
+    real_ip = (request.headers.get("x-real-ip") or "").strip()
+    if real_ip:
+        return real_ip[:64]
+    xff = (request.headers.get("x-forwarded-for") or "").strip()
+    if xff:
+        first_hop = xff.split(",")[0].strip()
+        if first_hop:
+            return first_hop[:64]
+    return (request.client.host if request.client else "unknown")[:64]
+
+
+def _safe_uuid_for_log(val: object) -> str | None:
+    if not val:
+        return None
+    s = str(val).strip()
+    if len(s) != 36:
+        return None
+    try:
+        import uuid as _uuid
+        _uuid.UUID(s)
+        return s
+    except Exception:
+        return None
+
+
 async def log_api_request_to_db(
-    path: str, method: str, status_code: int, response_time_ms: float, ip_address: str, user_id: str = None
+    path: str,
+    method: str,
+    status_code: int,
+    response_time_ms: float,
+    ip_address: str,
+    user_id: str | None = None,
+    partner_id: str | None = None,
+    institute_id: str | None = None,
+    request_host: str | None = None,
 ):
     if os.environ.get("TESTING") == "1" or time.time() < _SUPABASE_LOGGING_DISABLED_UNTIL:
         return
-    item = (path[:255], method[:12], status_code, round(response_time_ms, 2), ip_address[:64], user_id)
+    item = (
+        path[:255],
+        method[:12],
+        status_code,
+        round(response_time_ms, 2),
+        ip_address[:64],
+        _safe_uuid_for_log(user_id),
+        _safe_uuid_for_log(partner_id),
+        _safe_uuid_for_log(institute_id),
+        (request_host or "")[:120] or None,
+    )
     try:
         _API_LOG_QUEUE.put_nowait(item)
     except asyncio.QueueFull:
@@ -277,19 +335,32 @@ async def api_gateway_logging_middleware(request: Request, call_next):
     finally:
         if os.environ.get("TESTING") != "1":
             elapsed_ms = (time.time() - start_time) * 1000.0
-            ip_address = request.client.host if request.client else "unknown"
+            ip_address = _extract_client_ip_for_log(request)
+            request_host = (request.headers.get("host") or request.url.netloc or "").split(":")[0].lower().strip()
             user_id = None
+            partner_id = None
+            institute_id = None
             try:
                 auth_header = request.headers.get("Authorization") or ""
                 if auth_header.startswith("Bearer "):
                     from jose import jwt as jose_jwt
                     claims = jose_jwt.get_unverified_claims(auth_header[7:].strip())
-                    sub = claims.get("sub")
-                    if sub and len(str(sub)) == 36:
-                        user_id = str(sub)
+                    user_id = _safe_uuid_for_log(claims.get("sub"))
+                    partner_id = _safe_uuid_for_log(claims.get("partner_id"))
+                    institute_id = _safe_uuid_for_log(claims.get("institute_id"))
             except Exception:
                 pass
-            await log_api_request_to_db(path, request.method, status_code, elapsed_ms, ip_address, user_id)
+            await log_api_request_to_db(
+                path,
+                request.method,
+                status_code,
+                elapsed_ms,
+                ip_address,
+                user_id,
+                partner_id=partner_id,
+                institute_id=institute_id,
+                request_host=request_host,
+            )
 
 
 @app.middleware("http")
@@ -544,6 +615,8 @@ app.include_router(leaderboard_xp.router, prefix="/api/xp", tags=["Leaderboard &
 app.include_router(leaderboard_xp_modules.router, prefix="/api/v1/xp", tags=["Leaderboard & XP Modules v1"])
 app.include_router(leaderboard_xp_modules.router, prefix="/api/xp", tags=["Leaderboard & XP Modules"])
 app.include_router(leaderboard_xp_modules.router, prefix="/api/v1", tags=["Leaderboard & XP Direct v1"])
+app.include_router(gis.router, prefix="/api/gis", tags=["GIS Routing"])
+app.include_router(gis.router, prefix="/api/v1/gis", tags=["GIS Routing v1"])
 app.include_router(platform_router, prefix="/api/platform", tags=["Platform Owner Administration"])
 app.include_router(platform_router, prefix="/api/v1/platform", tags=["Platform Owner Administration v1"])
 

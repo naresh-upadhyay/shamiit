@@ -135,10 +135,11 @@ jobs:
           flutter pub get
           flutter analyze --no-pub --no-fatal-infos
           flutter test --no-pub test/master_app_e2e_test.dart
-          flutter build web --release --base-href=/
+          flutter build web --release --base-href=/ --no-tree-shake-icons
           test -s build/web/index.html
           test -s build/web/main.dart.js
           test -s build/web/flutter_bootstrap.js
+          python3 -c 'import json, os; p="build/web/assets/FontManifest.json"; v=os.environ.get("GITHUB_SHA","v2")[:8]; data=json.load(open(p)); [f.__setitem__("asset", f["asset"].split("?")[0] + "?v=" + v) for fam in data for f in fam.get("fonts", []) if "asset" in f]; json.dump(data, open(p, "w"), separators=(",", ":"))'
           tar -czf ../../master-web-dist.tar.gz -C build/web .
           ls -lh ../../master-web-dist.tar.gz
 

@@ -1587,6 +1587,67 @@ void main() {
     expect(find.text('Keyboard Shortcuts'), findsOneWidget);
     expect(find.text('Open Global Search & Command Palette'), findsOneWidget);
   });
+
+  testWidgets('PlatformShellScreen top bar renders visible high-contrast Keyboard Shortcuts icon button', (tester) async {
+    for (final brightness in [Brightness.light, Brightness.dark]) {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+
+      final testRouter = GoRouter(
+        initialLocation: '/platform/institutes/register',
+        routes: [
+          ShellRoute(
+            builder: (_, __, child) => PlatformShellScreen(child: child),
+            routes: [
+              GoRoute(
+                path: '/platform/institutes/register',
+                builder: (_, __) => const Center(child: Text('Body')),
+              ),
+            ],
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp.router(
+            theme: getStudentTheme(brightness: Brightness.light),
+            darkTheme: getStudentTheme(brightness: Brightness.dark),
+            themeMode: brightness == Brightness.dark ? ThemeMode.dark : ThemeMode.light,
+            routerConfig: testRouter,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final expectedIconColor = brightness == Brightness.dark
+          ? const Color(0xFFCBD5E1)
+          : const Color(0xFF475569);
+
+      final shortcutFinder = find.descendant(
+        of: find.byTooltip('Keyboard Shortcuts (?)'),
+        matching: find.byType(Icon),
+      );
+      expect(shortcutFinder, findsOneWidget);
+      final shortcutIcon = tester.widget<Icon>(shortcutFinder);
+      expect(shortcutIcon.color, expectedIconColor);
+
+      final chatIcon = tester.widget<Icon>(
+        find.descendant(
+          of: find.byTooltip('Team Messages'),
+          matching: find.byType(Icon),
+        ),
+      );
+      expect(chatIcon.color, expectedIconColor);
+
+      await tester.tap(shortcutFinder);
+      await tester.pumpAndSettle();
+      expect(find.text('Keyboard Shortcuts'), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.close_rounded));
+      await tester.pumpAndSettle();
+    }
+  });
 }
 
 class _FixedPublicWebsiteNotifier extends PublicWebsiteNotifier {
