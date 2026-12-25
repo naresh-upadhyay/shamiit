@@ -704,6 +704,16 @@ async def register_institute_and_invite(
         branding=body.branding,
     )
 
+    private_workspace = None
+    try:
+        private_workspace = await call_sp(
+            "fn_provision_institute_private_workspace",
+            "%s::UUID",
+            (institute_id,),
+        )
+    except Exception as ws_exc:
+        logger.warning("[partner_register] private workspace provisioning warning for %s: %s", institute_id, ws_exc)
+
     try:
         from app.services.notification_hub import emit_notification
         await emit_notification(
@@ -739,6 +749,7 @@ async def register_institute_and_invite(
             "portal_login_url": portal_login_url,
             "domain_probe": domain_probe,
             "owner_credentials_sync": owner_credentials_sync,
+            "private_workspace": private_workspace,
         },
     }
 
