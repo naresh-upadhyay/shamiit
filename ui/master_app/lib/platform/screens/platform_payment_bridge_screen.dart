@@ -412,12 +412,21 @@ class _PlatformPaymentBridgeScreenState
                               child: AppSearchableDropdown<String>(
                                 value: entityType,
                                 label: 'Entity Type',
-                                items: const [
-                                  'partner_invoice',
-                                  'subscription',
-                                  'student_fee',
-                                  'custom'
-                                ],
+                                items: (() {
+                                  final opts = ref
+                                      .read(platformLookupsProvider)
+                                      .optionsFor('PB_ENTITY_TYPE')
+                                      .map((e) => e.code)
+                                      .toList();
+                                  return opts.isNotEmpty
+                                      ? opts
+                                      : const [
+                                          'partner_invoice',
+                                          'subscription',
+                                          'student_fee',
+                                          'custom'
+                                        ];
+                                })(),
                                 onChanged: (v) {
                                   if (v != null) setS(() => entityType = v);
                                 },

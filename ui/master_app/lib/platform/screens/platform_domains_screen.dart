@@ -847,7 +847,13 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
           child: AppSearchableDropdown<String>(
             value: _tlsFilter,
             label: 'HTTPS / SSL',
-            items: const ['all', 'active', 'pending'],
+            items: SystemLookupService.instance.cachedCodes(
+              'DOMAIN_SSL_STATUS',
+              includeAll: true,
+              allValue: 'all',
+              platformMode: true,
+              fallback: const ['active', 'pending'],
+            ),
             itemLabel: (v) => v == 'all' ? 'All SSL' : (v == 'active' ? 'HTTPS Active' : 'SSL Pending'),
             onChanged: (v) {
               if (v != null) {

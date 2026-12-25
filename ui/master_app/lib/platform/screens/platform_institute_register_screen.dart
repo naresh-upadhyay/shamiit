@@ -520,13 +520,22 @@ class _PlatformInstituteRegisterScreenState
               pinAllOption: false,
               onChanged: (v) => setState(() => _board = v ?? _board),
             ),
-            AppSearchableDropdown<String>(
-              label: 'Partner Tier Model',
-              value: _instituteType,
-              items: const ['Regional Network', 'EdTech Reseller', 'Trust / Group Operator', 'Enterprise Alliance'],
-              compact: false,
-              pinAllOption: false,
-              onChanged: (v) => setState(() => _instituteType = v ?? _instituteType),
+            Builder(
+              builder: (_) {
+                final tierOpts = ref.watch(platformLookupsProvider).optionsFor('PARTNER_TIER_MODEL');
+                final tierItems = tierOpts.isNotEmpty
+                    ? tierOpts.map((e) => e.label).toSet().toList()
+                    : const ['Regional Network', 'EdTech Reseller', 'Trust / Group Operator', 'Enterprise Alliance'];
+                final curTier = tierItems.contains(_instituteType) ? _instituteType : tierItems.first;
+                return AppSearchableDropdown<String>(
+                  label: 'Partner Tier Model',
+                  value: curTier,
+                  items: tierItems,
+                  compact: false,
+                  pinAllOption: false,
+                  onChanged: (v) => setState(() => _instituteType = v ?? curTier),
+                );
+              },
             ),
             TextFormField(
               controller: _udiseCtrl,

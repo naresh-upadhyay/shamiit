@@ -1933,13 +1933,12 @@ class _DeviceAuditLogsSubviewState extends State<DeviceAuditLogsSubview> {
                             _selectedUser,
                             [
                               'All Users',
-                              'Admin',
-                              'Priya Verma',
-                              'Rohan Mehta',
-                              'Neha Kapoor',
-                              'Vikas Singh',
+                              ...{
+                                for (final l in _auditLogs)
+                                  if (l.user.trim().isNotEmpty) l.user.trim(),
+                              },
                               'System'
-                            ],
+                            ].toSet().toList(),
                             (v) => setState(() => _selectedUser = v!)))),
                 SizedBox(
                     width: 130,
@@ -2048,13 +2047,12 @@ class _DeviceAuditLogsSubviewState extends State<DeviceAuditLogsSubview> {
                           _selectedUser,
                           [
                             'All Users',
-                            'Admin',
-                            'Priya Verma',
-                            'Rohan Mehta',
-                            'Neha Kapoor',
-                            'Vikas Singh',
+                            ...{
+                              for (final l in _auditLogs)
+                                if (l.user.trim().isNotEmpty) l.user.trim(),
+                            },
                             'System'
-                          ],
+                          ].toSet().toList(),
                           (v) => setState(() => _selectedUser = v!)))),
               const SizedBox(width: 8),
               Expanded(

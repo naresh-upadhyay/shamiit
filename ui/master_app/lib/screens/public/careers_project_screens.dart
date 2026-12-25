@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shamiit_core/services/master_api_service.dart';
+import 'package:shamiit_core/services/system_lookup_service.dart';
 
 import 'public_website_provider.dart';
 import 'widgets/shamiit_design_tokens.dart';
@@ -1075,7 +1076,7 @@ class _StartProjectScreenState extends ConsumerState<StartProjectScreen> {
   String? _refNo;
   String? _errorText;
 
-  static const _types = [
+  static const _defaultTypes = [
     'Custom Software Development',
     'Web & Mobile Application',
     'AI Agents & Workflow Automation',
@@ -1085,7 +1086,7 @@ class _StartProjectScreenState extends ConsumerState<StartProjectScreen> {
     'UI/UX Design & Digital Growth',
   ];
 
-  static const _timelines = [
+  static const _defaultTimelines = [
     'Immediate (< 1 Month)',
     '1 - 3 Months',
     '3 - 6 Months',
@@ -1093,13 +1094,46 @@ class _StartProjectScreenState extends ConsumerState<StartProjectScreen> {
     'Exploratory / Discovery',
   ];
 
-  static const _budgets = [
+  static const _defaultBudgets = [
     'To Be Discussed',
     'Under ₹5L / \$6K',
     '₹5L - ₹15L / \$6K - \$18K',
     '₹15L - ₹40L / \$18K - \$50K',
     '₹40L+ / Enterprise Scope',
   ];
+
+  List<String> _types = List<String>.from(_defaultTypes);
+  List<String> _timelines = List<String>.from(_defaultTimelines);
+  List<String> _budgets = List<String>.from(_defaultBudgets);
+
+  @override
+  void initState() {
+    super.initState();
+    _loadPublicDropdowns();
+  }
+
+  Future<void> _loadPublicDropdowns() async {
+    final results = await Future.wait([
+      SystemLookupService.instance.getLabels('ENQUIRY_PROJECT_TYPE', isPublic: true, fallback: _defaultTypes),
+      SystemLookupService.instance.getLabels('ENQUIRY_TIMELINE', isPublic: true, fallback: _defaultTimelines),
+      SystemLookupService.instance.getLabels('ENQUIRY_BUDGET_RANGE', isPublic: true, fallback: _defaultBudgets),
+    ]);
+    if (!mounted) return;
+    setState(() {
+      if (results[0].isNotEmpty) {
+        _types = results[0];
+        if (!_types.contains(_projectType)) _projectType = _types.first;
+      }
+      if (results[1].isNotEmpty) {
+        _timelines = results[1];
+        if (!_timelines.contains(_timeline)) _timeline = _timelines.first;
+      }
+      if (results[2].isNotEmpty) {
+        _budgets = results[2];
+        if (!_budgets.contains(_budget)) _budget = _budgets.first;
+      }
+    });
+  }
 
   @override
   void dispose() {

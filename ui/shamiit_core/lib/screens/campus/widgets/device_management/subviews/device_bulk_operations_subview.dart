@@ -1,4 +1,4 @@
-﻿import 'package:shamiit_core/widgets/dropdowns/dropdowns.dart';
+import 'package:shamiit_core/widgets/dropdowns/dropdowns.dart';
 // ignore_for_file: deprecated_member_use
 import 'dart:convert';
 import 'dart:math' as math;
@@ -644,7 +644,7 @@ class _DeviceBulkOperationsSubviewState
       ),
       const BulkOperationTemplateItem(
         id: 'tmpl-2',
-        templateName: 'Set AC to 24Â°C (Academic Block)',
+        templateName: 'Set AC to 24°C (Academic Block)',
         operationType: 'control',
         targetType: 'locations',
         icon: 'tune',
@@ -718,7 +718,7 @@ class _DeviceBulkOperationsSubviewState
     ];
     _profilesList = [
       {'id': 'p-1', 'name': 'Classroom Lighting (Block A)'},
-      {'id': 'p-2', 'name': 'Eco Air Conditioning (24Â°C)'},
+      {'id': 'p-2', 'name': 'Eco Air Conditioning (24°C)'},
       {'id': 'p-3', 'name': 'Night Energy Shutdown'},
       {'id': 'p-4', 'name': 'Examination Silence Profile'},
     ];
@@ -3694,7 +3694,7 @@ class _DeviceBulkOperationsSubviewState
           items: const [
             'Turn OFF all devices',
             'Turn ON default lighting & AC',
-            'Set Eco Temperature (24Â°C)',
+            'Set Eco Temperature (24°C)',
             'Apply Night Energy Shutdown Profile',
             'Run Morning Campus Startup Scene',
           ],

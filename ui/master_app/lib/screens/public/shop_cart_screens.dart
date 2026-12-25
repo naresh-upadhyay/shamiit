@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shamiit_core/services/master_api_service.dart';
+import 'package:shamiit_core/services/system_lookup_service.dart';
 import 'package:shamiit_core/shamiit_core.dart' show openRazorpayCheckout;
 import 'package:shamiit_core/widgets/master_ui_kit.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -603,11 +604,40 @@ class _CartCheckoutScreenState extends ConsumerState<CartCheckoutScreen> {
   final _orgCtrl = TextEditingController();
   final _cityCtrl = TextEditingController();
   final _notesCtrl = TextEditingController();
+  static const _defaultCountries = ['India', 'International / Global'];
+  static const _defaultPaymentPrefs = [
+    'UPI / Razorpay / Net Banking',
+    'NEFT / IMPS Bank Transfer',
+    'International Card / Wire Transfer',
+  ];
+  List<String> _countries = List<String>.from(_defaultCountries);
+  List<String> _paymentPrefs = List<String>.from(_defaultPaymentPrefs);
   String _country = 'India';
   String _paymentPref = 'UPI / Razorpay / Net Banking';
   bool _submitting = false;
   bool _payingOnline = false;
   Map<String, dynamic>? _submittedOrder;
+
+  @override
+  void initState() {
+    super.initState();
+    Future.wait([
+      SystemLookupService.instance.getLabels('CHECKOUT_REGION', isPublic: true, fallback: _defaultCountries),
+      SystemLookupService.instance.getLabels('CHECKOUT_PAYMENT_MODE', isPublic: true, fallback: _defaultPaymentPrefs),
+    ]).then((res) {
+      if (!mounted) return;
+      setState(() {
+        if (res[0].isNotEmpty) {
+          _countries = res[0];
+          if (!_countries.contains(_country)) _country = _countries.first;
+        }
+        if (res[1].isNotEmpty) {
+          _paymentPrefs = res[1];
+          if (!_paymentPrefs.contains(_paymentPref)) _paymentPref = _paymentPrefs.first;
+        }
+      });
+    });
+  }
 
   @override
   void dispose() {
@@ -1163,42 +1193,31 @@ class _CartCheckoutScreenState extends ConsumerState<CartCheckoutScreen> {
                 const SizedBox(width: 10),
                 Expanded(
                   child: DropdownButtonFormField<String>(
-                    initialValue: _country,
+                    initialValue: _countries.contains(_country) ? _country : _countries.first,
                     decoration: const InputDecoration(
                         labelText: 'Country',
                         filled: true,
                         fillColor: Colors.white),
-                    items: const [
-                      DropdownMenuItem(value: 'India', child: Text('India')),
-                      DropdownMenuItem(
-                          value: 'International / Global',
-                          child: Text('International / Global')),
-                    ],
-                    onChanged: (v) => setState(() => _country = v ?? 'India'),
+                    items: _countries
+                        .map((c) => DropdownMenuItem(value: c, child: Text(c)))
+                        .toList(),
+                    onChanged: (v) => setState(() => _country = v ?? _countries.first),
                   ),
                 ),
               ],
             ),
             const SizedBox(height: 12),
             DropdownButtonFormField<String>(
-              initialValue: _paymentPref,
+              initialValue: _paymentPrefs.contains(_paymentPref) ? _paymentPref : _paymentPrefs.first,
               decoration: const InputDecoration(
                   labelText: 'Preferred Payment Mode',
                   filled: true,
                   fillColor: Colors.white),
-              items: const [
-                DropdownMenuItem(
-                    value: 'UPI / Razorpay / Net Banking',
-                    child: Text('UPI / Razorpay / Net Banking')),
-                DropdownMenuItem(
-                    value: 'NEFT / IMPS Bank Transfer',
-                    child: Text('NEFT / IMPS Bank Transfer')),
-                DropdownMenuItem(
-                    value: 'International Card / Wire Transfer',
-                    child: Text('International Card / Wire Transfer')),
-              ],
+              items: _paymentPrefs
+                  .map((p) => DropdownMenuItem(value: p, child: Text(p)))
+                  .toList(),
               onChanged: (v) =>
-                  setState(() => _paymentPref = v ?? 'UPI / Razorpay / Net Banking'),
+                  setState(() => _paymentPref = v ?? _paymentPrefs.first),
             ),
             const SizedBox(height: 12),
             TextFormField(

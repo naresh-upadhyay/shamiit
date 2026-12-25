@@ -1199,13 +1199,17 @@ class _PlatformIdentityHubScreenState
                         child: AppSearchableDropdown<String>(
                           value: _simAppCode,
                           label: 'Target App Code',
-                          items: const [
-                            'master',
-                            'edushamiit_partners',
-                            'edushamiit_admin',
-                            'shamiit_payment_bridge',
-                            'shamiit_sms_gateway',
-                          ],
+                          items: SystemLookupService.instance.cachedCodes(
+                            'CENTRAL_APP_CODE',
+                            platformMode: true,
+                            fallback: const [
+                              'master',
+                              'edushamiit_partners',
+                              'edushamiit_admin',
+                              'shamiit_payment_bridge',
+                              'shamiit_sms_gateway',
+                            ],
+                          ),
                           onChanged: (v) {
                             if (v != null) setState(() => _simAppCode = v);
                           },

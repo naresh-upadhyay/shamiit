@@ -257,7 +257,11 @@ class _PlatformSubscriptionsScreenState
                           AppSearchableDropdown<String>(
                             label: 'Type',
                             value: planType,
-                            items: const ['erp', 'mail'],
+                            items: SystemLookupService.instance.cachedCodes(
+                              'PLAN_TYPE',
+                              platformMode: true,
+                              fallback: const ['erp', 'mail'],
+                            ),
                             itemLabel: (v) => v.toUpperCase(),
                             compact: false,
                             pinAllOption: false,
@@ -274,7 +278,11 @@ class _PlatformSubscriptionsScreenState
                               child: AppSearchableDropdown<String>(
                                 label: 'Type',
                                 value: planType,
-                                items: const ['erp', 'mail'],
+                                items: SystemLookupService.instance.cachedCodes(
+                                  'PLAN_TYPE',
+                                  platformMode: true,
+                                  fallback: const ['erp', 'mail'],
+                                ),
                                 itemLabel: (v) => v.toUpperCase(),
                                 compact: false,
                                 pinAllOption: false,

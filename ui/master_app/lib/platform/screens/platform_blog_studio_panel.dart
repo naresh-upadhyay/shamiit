@@ -399,7 +399,14 @@ class _PlatformBlogStudioPanelState extends State<PlatformBlogStudioPanel> {
             ),
             DropdownButton<String>(
               value: _statusFilter,
-              items: const ['All', 'Published', 'Draft']
+              items: SystemLookupService.instance
+                  .cachedLabels(
+                    'BLOG_POST_STATUS',
+                    includeAll: true,
+                    allLabel: 'All',
+                    platformMode: true,
+                    fallback: const ['Published', 'Draft'],
+                  )
                   .map((s) => DropdownMenuItem(value: s, child: Text(s)))
                   .toList(),
               onChanged: (v) => setState(() => _statusFilter = v ?? 'All'),

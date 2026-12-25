@@ -4892,7 +4892,7 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
                                 const SizedBox(width: 8),
                                 Expanded(
                                   child: Text(
-                                    'Cannot create user: The selected institute/institute is currently suspended.',
+                                    'Cannot create user: The selected institute is currently suspended.',
                                     style: GoogleFonts.dmSans(
                                       color: const Color(0xFFB91C1C),
                                       fontSize: 11,
@@ -5382,7 +5382,7 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
                                 const SizedBox(width: 8),
                                 Expanded(
                                   child: Text(
-                                    'Cannot update user: The selected institute/institute is currently suspended.',
+                                    'Cannot update user: The selected institute is currently suspended.',
                                     style: GoogleFonts.dmSans(
                                       color: const Color(0xFFB91C1C),
                                       fontSize: 11,

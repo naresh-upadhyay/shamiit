@@ -380,7 +380,16 @@ class _PlatformSmsGatewayScreenState
                 AppSearchableDropdown<String>(
                   value: priority,
                   label: 'Priority',
-                  items: const ['URGENT', 'HIGH', 'NORMAL', 'LOW'],
+                  items: (() {
+                    final opts = ref
+                        .read(platformLookupsProvider)
+                        .optionsFor('SMS_PRIORITY')
+                        .map((e) => e.code)
+                        .toList();
+                    return opts.isNotEmpty
+                        ? opts
+                        : const ['URGENT', 'HIGH', 'NORMAL', 'LOW'];
+                  })(),
                   onChanged: (v) {
                     if (v != null) setS(() => priority = v);
                   },

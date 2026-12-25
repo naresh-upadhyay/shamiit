@@ -799,13 +799,17 @@ class _PlatformConfigScreenState extends ConsumerState<PlatformConfigScreen>
                   child: AppSearchableDropdownFormField<String>(
                     value: '${acad['default_timezone'] ?? 'Asia/Kolkata'}',
                     labelText: 'Default Timezone',
-                    items: const [
-                      'Asia/Kolkata',
-                      'UTC',
-                      'Asia/Singapore',
-                      'Asia/Dubai',
-                      'America/New_York',
-                    ],
+                    items: SystemLookupService.instance.cachedCodes(
+                      'TIMEZONE',
+                      platformMode: true,
+                      fallback: const [
+                        'Asia/Kolkata',
+                        'UTC',
+                        'Asia/Singapore',
+                        'Asia/Dubai',
+                        'America/New_York',
+                      ],
+                    ),
                     onChanged: (v) {
                       if (v != null) setState(() => acad['default_timezone'] = v);
                     },
@@ -816,11 +820,15 @@ class _PlatformConfigScreenState extends ConsumerState<PlatformConfigScreen>
                   child: AppSearchableDropdownFormField<String>(
                     value: '${acad['default_date_format'] ?? 'DD/MM/YYYY'}',
                     labelText: 'Date Format',
-                    items: const [
-                      'DD/MM/YYYY',
-                      'YYYY-MM-DD',
-                      'MM/DD/YYYY',
-                    ],
+                    items: SystemLookupService.instance.cachedCodes(
+                      'DATE_FORMAT',
+                      platformMode: true,
+                      fallback: const [
+                        'DD/MM/YYYY',
+                        'YYYY-MM-DD',
+                        'MM/DD/YYYY',
+                      ],
+                    ),
                     onChanged: (v) {
                       if (v != null) {
                         setState(() => acad['default_date_format'] = v);
@@ -1047,7 +1055,11 @@ class _PlatformConfigScreenState extends ConsumerState<PlatformConfigScreen>
                       child: AppSearchableDropdownFormField<String>(
                         value: '${pay['provider'] ?? 'RAZORPAY'}',
                         labelText: 'Gateway Provider',
-                        items: const ['RAZORPAY', 'STRIPE', 'CASHFREE'],
+                        items: SystemLookupService.instance.cachedCodes(
+                          'PAYMENT_GATEWAY',
+                          platformMode: true,
+                          fallback: const ['RAZORPAY', 'STRIPE', 'CASHFREE'],
+                        ),
                         onChanged: (v) {
                           if (v != null) setState(() => pay['provider'] = v);
                         },
@@ -1058,7 +1070,11 @@ class _PlatformConfigScreenState extends ConsumerState<PlatformConfigScreen>
                       child: AppSearchableDropdownFormField<String>(
                         value: '${pay['mode'] ?? 'test'}',
                         labelText: 'Environment Mode',
-                        items: const ['test', 'live'],
+                        items: SystemLookupService.instance.cachedCodes(
+                          'GATEWAY_ENV_MODE',
+                          platformMode: true,
+                          fallback: const ['test', 'live'],
+                        ),
                         onChanged: (v) {
                           if (v != null) setState(() => pay['mode'] = v);
                         },
@@ -1197,11 +1213,15 @@ class _PlatformConfigScreenState extends ConsumerState<PlatformConfigScreen>
                       child: AppSearchableDropdownFormField<String>(
                         value: '${ai['model'] ?? 'gemini-2.5-flash'}',
                         labelText: 'Shami AI Default Model',
-                        items: const [
-                          'gemini-2.5-flash',
-                          'gemini-2.5-pro',
-                          'gemini-2.0-flash',
-                        ],
+                        items: SystemLookupService.instance.cachedCodes(
+                          'AI_MODEL',
+                          platformMode: true,
+                          fallback: const [
+                            'gemini-2.5-flash',
+                            'gemini-2.5-pro',
+                            'gemini-2.0-flash',
+                          ],
+                        ),
                         onChanged: (v) {
                           if (v != null) setState(() => ai['model'] = v);
                         },

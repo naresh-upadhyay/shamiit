@@ -153,8 +153,25 @@ async def caddy_tls_ask(domain: str = Query(...)):
 
 @router.get("/lookups/{key_code}")
 async def get_public_lookup_options(key_code: str):
-    """Read-only lookup values for public Company & Partner onboarding dropdowns."""
-    allowed = {"COMPANY_INQUIRY_TYPE", "PARTNER_REGION", "INSTITUTE_BOARD", "BILLING_CYCLE"}
+    """Read-only lookup values for public Company, Website & Partner onboarding dropdowns."""
+    allowed = {
+        "COMPANY_INQUIRY_TYPE",
+        "PARTNER_REGION",
+        "PARTNER_TIER_MODEL",
+        "INSTITUTE_BOARD",
+        "INSTITUTE_TYPE",
+        "BILLING_CYCLE",
+        "ENQUIRY_PROJECT_TYPE",
+        "ENQUIRY_TIMELINE",
+        "ENQUIRY_BUDGET_RANGE",
+        "BOOKING_PURPOSE_PUBLIC",
+        "CHECKOUT_REGION",
+        "CHECKOUT_PAYMENT_MODE",
+        "BANK_NAME",
+        "GENDER",
+        "FAQ_CATEGORY",
+        "SUPPORTED_LANGUAGE",
+    }
     clean_key = (key_code or "").strip().upper()
     if clean_key not in allowed:
         raise HTTPException(status_code=403, detail="Lookup key not public")

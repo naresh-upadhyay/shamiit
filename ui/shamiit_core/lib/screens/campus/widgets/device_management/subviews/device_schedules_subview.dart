@@ -1,4 +1,4 @@
-﻿import 'package:shamiit_core/widgets/dropdowns/dropdowns.dart';
+import 'package:shamiit_core/widgets/dropdowns/dropdowns.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
@@ -4176,7 +4176,7 @@ class _CreateEditScheduleDialogState extends State<_CreateEditScheduleDialog> {
                       DropdownMenuItem(
                           value: 'Heating (Heat)', child: Text('Heating')),
                       DropdownMenuItem(
-                          value: 'Eco Saver (24Â°C)', child: Text('Eco Saver')),
+                          value: 'Eco Saver (24°C)', child: Text('Eco Saver')),
                       DropdownMenuItem(
                           value: 'Auto Climate', child: Text('Auto Climate')),
                     ],

@@ -592,13 +592,18 @@ class _PlatformWebsiteStudioScreenState
                               : 'Live',
                           decoration:
                               const InputDecoration(labelText: 'Status'),
-                          items: const [
-                            'Live',
-                            'In Development',
-                            'R&D',
-                            'Research',
-                            'Archived'
-                          ]
+                          items: SystemLookupService.instance
+                              .cachedLabels(
+                                'PRODUCT_STATUS',
+                                platformMode: true,
+                                fallback: const [
+                                  'Live',
+                                  'In Development',
+                                  'R&D',
+                                  'Research',
+                                  'Archived'
+                                ],
+                              )
                               .map((s) =>
                                   DropdownMenuItem(value: s, child: Text(s)))
                               .toList(),
@@ -1485,15 +1490,22 @@ class _PlatformWebsiteStudioScreenState
                   DropdownButtonFormField<String>(
                     value: status,
                     decoration: const InputDecoration(labelText: 'Order Status', border: OutlineInputBorder()),
-                    items: const [
-                      'pending_verification',
-                      'paid',
-                      'payment_confirmed',
-                      'license_issued',
-                      'refund_requested',
-                      'refunded',
-                      'cancelled',
-                    ].map((s) => DropdownMenuItem(value: s, child: Text(s))).toList(),
+                    items: SystemLookupService.instance
+                        .cachedCodes(
+                          'ORDER_STATUS',
+                          platformMode: true,
+                          fallback: const [
+                            'pending_verification',
+                            'paid',
+                            'payment_confirmed',
+                            'license_issued',
+                            'refund_requested',
+                            'refunded',
+                            'cancelled',
+                          ],
+                        )
+                        .map((s) => DropdownMenuItem(value: s, child: Text(s)))
+                        .toList(),
                     onChanged: (v) { if (v != null) setS(() => status = v); },
                   ),
                   const SizedBox(height: 10),
@@ -2447,13 +2459,18 @@ class _PlatformWebsiteStudioScreenState
                     ].contains(b['status'])
                         ? '${b['status']}'
                         : 'confirmed',
-                    items: const [
-                      'pending',
-                      'confirmed',
-                      'rescheduled',
-                      'completed',
-                      'cancelled'
-                    ]
+                    items: SystemLookupService.instance
+                        .cachedCodes(
+                          'DEMO_BOOKING_STATUS',
+                          platformMode: true,
+                          fallback: const [
+                            'pending',
+                            'confirmed',
+                            'rescheduled',
+                            'completed',
+                            'cancelled'
+                          ],
+                        )
                         .map((st) =>
                             DropdownMenuItem(value: st, child: Text(st)))
                         .toList(),
@@ -2500,7 +2517,12 @@ class _PlatformWebsiteStudioScreenState
               ].contains(e['status'])
                   ? '${e['status']}'
                   : 'new',
-              items: const ['new', 'reviewing', 'proposal_sent', 'won', 'archived']
+              items: SystemLookupService.instance
+                  .cachedCodes(
+                    'ENQUIRY_STATUS',
+                    platformMode: true,
+                    fallback: const ['new', 'reviewing', 'proposal_sent', 'won', 'archived'],
+                  )
                   .map((st) => DropdownMenuItem(value: st, child: Text(st)))
                   .toList(),
               onChanged: (v) {

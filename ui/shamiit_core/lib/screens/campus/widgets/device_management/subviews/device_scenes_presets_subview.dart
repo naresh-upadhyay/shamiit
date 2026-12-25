@@ -1,4 +1,4 @@
-﻿import 'package:shamiit_core/widgets/dropdowns/dropdowns.dart';
+import 'package:shamiit_core/widgets/dropdowns/dropdowns.dart';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
@@ -3059,7 +3059,7 @@ class _CreateEditScenePresetDialogState
         const DeviceSceneStep(
           order: 2,
           targetName: 'Air Conditioners (HVAC)',
-          action: 'Cooling 24Â°C, Auto Fan',
+          action: 'Cooling 24°C, Auto Fan',
           icon: 'ac_unit',
           delaySeconds: 2,
         ),

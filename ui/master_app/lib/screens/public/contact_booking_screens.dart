@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:shamiit_core/services/master_api_service.dart';
+import 'package:shamiit_core/services/system_lookup_service.dart';
 import 'package:shamiit_core/widgets/platform_widgets.dart';
 
 import 'public_website_provider.dart';
@@ -34,7 +35,7 @@ class _ContactScreenState extends ConsumerState<ContactScreen> {
   String? _referenceNo;
   String? _errorText;
 
-  static const _projectTypes = [
+  static const _defaultProjectTypes = [
     'Custom Software Development',
     'AI Agents & Workflow Automation',
     'Web & Mobile Application',
@@ -43,6 +44,22 @@ class _ContactScreenState extends ConsumerState<ContactScreen> {
     'Cloud & DevOps Modernization',
     'General Communication',
   ];
+
+  List<String> _projectTypes = List<String>.from(_defaultProjectTypes);
+
+  @override
+  void initState() {
+    super.initState();
+    SystemLookupService.instance
+        .getLabels('COMPANY_INQUIRY_TYPE', isPublic: true, fallback: _defaultProjectTypes)
+        .then((opts) {
+      if (!mounted || opts.isEmpty) return;
+      setState(() {
+        _projectTypes = opts;
+        if (!_projectTypes.contains(_inquiryType)) _inquiryType = _projectTypes.first;
+      });
+    });
+  }
 
   @override
   void dispose() {
@@ -709,6 +726,15 @@ class _BookMeetingScreenState extends ConsumerState<BookMeetingScreen> {
       notes: widget.initialNotes,
     );
     _loadAvailability();
+    SystemLookupService.instance
+        .getLabels('BOOKING_PURPOSE_PUBLIC', isPublic: true, fallback: _purposes)
+        .then((opts) {
+      if (!mounted || opts.isEmpty) return;
+      setState(() {
+        _purposes = opts;
+        if (!_purposes.contains(_selectedPurpose)) _selectedPurpose = _purposes.first;
+      });
+    });
   }
 
   @override
