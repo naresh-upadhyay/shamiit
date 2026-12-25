@@ -80,18 +80,11 @@ class EnterpriseMqttService:
         logger.warning(f"[MQTT] Disconnected from broker (rc={rc})")
 
     def _persist_to_db(self, sql: str, params: tuple):
-        """Execute database write in background thread without blocking MQTT loop."""
+        """Execute database write in background thread via shared db_pool without blocking MQTT loop."""
         def _write():
             try:
-                import psycopg2
-                from app.config import settings
-                conn = psycopg2.connect(settings.DATABASE_URL, connect_timeout=3)
-                try:
-                    with conn.cursor() as cur:
-                        cur.execute(sql, params)
-                        conn.commit()
-                finally:
-                    conn.close()
+                from app.services.db_pool import exec_sql_sync
+                exec_sql_sync(sql, params, fetch=False)
             except Exception as e:
                 logger.warning(f"[MQTT DB Persistence Warning]: {e}")
 
