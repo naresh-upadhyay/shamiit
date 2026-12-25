@@ -178,11 +178,6 @@ async def bulk_action_support_sessions(
     act = (body.action or "").strip().lower()
     if act not in ("approve", "reject", "end", "revoke"):
         raise HTTPException(status_code=400, detail="Unsupported support session action")
-    results = []
-    for sid in body.session_ids:
-        if act in ("approve", "reject"):
-            res = await call_sp("fn_platform_decide_support_session", "%s::UUID, %s::UUID, %s, %s", (sid, actor["id"], act, body.note)) or {}
-        else:
-            res = await call_sp("fn_platform_end_support_session", "%s::UUID, %s::UUID, %s, %s", (sid, actor["id"], act, body.note or f"Bulk {act}")) or {}
-        results.append({"session_id": sid, **res})
-    return {"success": True, "data": {"results": results, "processed": len(results)}}
+    sp_res = await call_sp("fn_platform_bulk_action_support_sessions", "%s::UUID[], %s, %s, %s::UUID", (body.session_ids, act, body.note, actor["id"])) or {}
+    results = sp_res.get("results") or []
+    return {"success": True, "data": {"results": results, "processed": int(sp_res.get("processed") or len(results))}}

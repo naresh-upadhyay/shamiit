@@ -244,13 +244,8 @@ async def bulk_action_plans(
     action = str(payload.get("action") or "").strip().lower()
     if not plan_ids or action not in ("activate", "deactivate", "delete"):
         raise HTTPException(status_code=400, detail="plan_ids and valid action required")
-    results = []
-    for pid in plan_ids:
-        if action in ("activate", "deactivate"):
-            res = await call_sp("fn_platform_toggle_plan_status", "%s::UUID, %s::BOOLEAN", (pid, action == "activate")) or {}
-        else:
-            res = await call_sp("fn_platform_delete_plan", "%s::UUID", (pid,)) or {}
-        results.append({"plan_id": pid, **res})
+    sp_res = await call_sp("fn_platform_bulk_action_plans", "%s::UUID[], %s", (plan_ids, action)) or {}
+    results = sp_res.get("results") or []
     await record_platform_audit(actor, f"PLANS_BULK_{action.upper()}", "subscription_plans", None, request=request, metadata={"plan_ids": plan_ids})
     return {"success": True, "data": {"results": results}}
 
@@ -266,14 +261,10 @@ async def bulk_action_subscriptions(
     reason = str(payload.get("reason") or f"Bulk subscription {action}")
     if not institute_ids or action not in ("activate", "suspend", "extend_trial"):
         raise HTTPException(status_code=400, detail="institute_ids and valid action required")
-    results = []
     for sid in institute_ids:
         enforce_platform_institute_scope(actor, sid)
-        if action == "extend_trial":
-            res = await call_sp("fn_platform_extend_institute_trial", "%s::UUID, %s::INT, %s, %s::UUID", (sid, 14, reason, actor["id"])) or {}
-        else:
-            res = await call_sp("fn_platform_change_institute_subscription", "%s::UUID, %s, %s, %s, %s, %s::UUID", (sid, action, None, None, reason, actor["id"])) or {}
-        results.append({"institute_id": sid, **res})
+    sp_res = await call_sp("fn_platform_bulk_action_subscriptions", "%s::UUID[], %s, %s, %s::UUID", (institute_ids, action, reason, actor["id"])) or {}
+    results = sp_res.get("results") or []
     await record_platform_audit(actor, f"SUBSCRIPTIONS_BULK_{action.upper()}", "institute_subscriptions", None, reason=reason, request=request, metadata={"institute_ids": institute_ids})
     return {"success": True, "data": {"results": results}}
 
