@@ -10,6 +10,7 @@ import '../../models/campus_models.dart';
 import '../../services/campus_api_service.dart';
 import '../../services/campus_lookup_helper.dart';
 
+import 'package:shamiit_core/services/system_lookup_service.dart';
 class AddEditBuildingDialog extends StatefulWidget {
   final BuildingModel? building;
   final VoidCallback onSaved;
@@ -612,12 +613,7 @@ class _AddEditBuildingDialogState extends State<AddEditBuildingDialog> {
                               isExpanded: true,
                               decoration:
                                   const InputDecoration(labelText: 'Unit'),
-                              items: const [
-                                DropdownMenuItem(
-                                    value: 'sq ft', child: Text('sq ft')),
-                                DropdownMenuItem(
-                                    value: 'sq m', child: Text('sq m')),
-                              ],
+                              items: SystemLookupService.instance.cachedOptions('AREA_UNIT', platformMode: false, fallback: const [SystemLookupOption(code: 'sq ft', label: 'sq ft'), SystemLookupOption(code: 'sq m', label: 'sq m')]).map((o) => DropdownMenuItem(value: o.code, child: Text(o.label, overflow: TextOverflow.ellipsis))).toList(),
                               onChanged: (v) =>
                                   setState(() => _areaUnit = v ?? _areaUnit),
                             ),
@@ -675,12 +671,7 @@ class _AddEditBuildingDialogState extends State<AddEditBuildingDialog> {
                                     isExpanded: true,
                                     decoration: const InputDecoration(
                                         labelText: 'Unit'),
-                                    items: const [
-                                      DropdownMenuItem(
-                                          value: 'sq ft', child: Text('sq ft')),
-                                      DropdownMenuItem(
-                                          value: 'sq m', child: Text('sq m')),
-                                    ],
+                                    items: SystemLookupService.instance.cachedOptions('AREA_UNIT', platformMode: false, fallback: const [SystemLookupOption(code: 'sq ft', label: 'sq ft'), SystemLookupOption(code: 'sq m', label: 'sq m')]).map((o) => DropdownMenuItem(value: o.code, child: Text(o.label, overflow: TextOverflow.ellipsis))).toList(),
                                     onChanged: (v) => setState(
                                         () => _areaUnit = v ?? _areaUnit),
                                   ),

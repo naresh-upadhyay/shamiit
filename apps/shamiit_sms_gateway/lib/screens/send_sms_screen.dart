@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../services/mobile_lookup_service.dart';
 import 'package:flutter/services.dart';
 import '../core/platform_bridge.dart';
 import '../core/sms_utils.dart';
@@ -507,12 +508,18 @@ class _SendSmsScreenState extends State<SendSmsScreen> {
                   DropdownButton<String>(
                     value: _priority,
                     underline: const SizedBox.shrink(),
-                    items: const [
-                      DropdownMenuItem(value: 'NORMAL', child: Text('Normal')),
-                      DropdownMenuItem(value: 'HIGH', child: Text('High')),
-                      DropdownMenuItem(value: 'URGENT', child: Text('Urgent')),
-                      DropdownMenuItem(value: 'LOW', child: Text('Low')),
-                    ],
+                    items: MobileLookupService.instance
+                        .cached(
+                          'SMS_PRIORITY',
+                          fallback: const [
+                            MobileLookupOption(code: 'NORMAL', label: 'Normal'),
+                            MobileLookupOption(code: 'HIGH', label: 'High'),
+                            MobileLookupOption(code: 'URGENT', label: 'Urgent'),
+                            MobileLookupOption(code: 'LOW', label: 'Low'),
+                          ],
+                        )
+                        .map((o) => DropdownMenuItem(value: o.code, child: Text(o.label)))
+                        .toList(),
                     onChanged: (v) => setState(() => _priority = v ?? 'NORMAL'),
                   ),
                 ],

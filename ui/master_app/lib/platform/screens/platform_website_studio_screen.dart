@@ -2039,15 +2039,20 @@ class _PlatformWebsiteStudioScreenState
                     ),
                     DropdownButton<String>(
                       value: curStatus,
-                      items: const [
-                        'pending_verification',
-                        'paid',
-                        'payment_confirmed',
-                        'license_issued',
-                        'refund_requested',
-                        'refunded',
-                        'cancelled'
-                      ]
+                      items: SystemLookupService.instance
+                          .cachedCodes(
+                            'ORDER_STATUS',
+                            platformMode: true,
+                            fallback: const [
+                              'pending_verification',
+                              'paid',
+                              'payment_confirmed',
+                              'license_issued',
+                              'refund_requested',
+                              'refunded',
+                              'cancelled',
+                            ],
+                          )
                           .map((st) =>
                               DropdownMenuItem(value: st, child: Text(st)))
                           .toList(),

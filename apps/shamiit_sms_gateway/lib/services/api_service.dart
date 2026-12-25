@@ -7,6 +7,7 @@ import '../core/platform_bridge.dart';
 import '../models/sms_models.dart';
 import 'secure_token_store.dart';
 import 'websocket_service.dart';
+import 'mobile_lookup_service.dart';
 
 enum GatewayConnectionState { online, offline, connecting, authError }
 
@@ -92,6 +93,13 @@ class ApiService {
 
     if (_authToken.isNotEmpty) {
       registerDeviceWithBackend().catchError((_) => false);
+    }
+    final apiOrigin = Uri.tryParse(_baseUrl)?.origin ?? _baseUrl;
+    if (apiOrigin.isNotEmpty) {
+      MobileLookupService.instance.preload(
+        apiOrigin,
+        const ['SMS_PRIORITY', 'SMS_DIRECTION'],
+      );
     }
   }
 

@@ -609,12 +609,20 @@ class _PlatformBlogStudioPanelState extends State<PlatformBlogStudioPanel> {
             ),
             DropdownButton<String>(
               value: _commentStatusFilter,
-              items: const [
-                DropdownMenuItem(value: 'all', child: Text('All Statuses')),
-                DropdownMenuItem(value: 'approved', child: Text('Approved')),
-                DropdownMenuItem(value: 'pending', child: Text('Pending Review')),
-                DropdownMenuItem(value: 'hidden', child: Text('Hidden')),
-                DropdownMenuItem(value: 'spam', child: Text('Spam')),
+              items: [
+                const DropdownMenuItem(value: 'all', child: Text('All Statuses')),
+                ...SystemLookupService.instance
+                    .cachedOptions(
+                      'BLOG_COMMENT_STATUS',
+                      platformMode: true,
+                      fallback: const [
+                        SystemLookupOption(code: 'approved', label: 'Approved'),
+                        SystemLookupOption(code: 'pending', label: 'Pending Review'),
+                        SystemLookupOption(code: 'hidden', label: 'Hidden'),
+                        SystemLookupOption(code: 'spam', label: 'Spam'),
+                      ],
+                    )
+                    .map((o) => DropdownMenuItem(value: o.code, child: Text(o.label))),
               ],
               onChanged: (v) {
                 setState(() {
@@ -1541,14 +1549,17 @@ class _EnterpriseBlogEditorDialogState
                               isDense: true,
                               border: OutlineInputBorder(),
                             ),
-                            items: const [
-                              DropdownMenuItem(
-                                  value: 'auto_publish',
-                                  child: Text('Auto-Publish Reader Comments')),
-                              DropdownMenuItem(
-                                  value: 'pre_moderate',
-                                  child: Text('Pre-Moderate Before Live')),
-                            ],
+                            items: SystemLookupService.instance
+                                .cachedOptions(
+                                  'BLOG_MODERATION_POLICY',
+                                  platformMode: true,
+                                  fallback: const [
+                                    SystemLookupOption(code: 'auto_publish', label: 'Auto-Publish Reader Comments'),
+                                    SystemLookupOption(code: 'pre_moderate', label: 'Pre-Moderate Before Live'),
+                                  ],
+                                )
+                                .map((o) => DropdownMenuItem(value: o.code, child: Text(o.label)))
+                                .toList(),
                             onChanged: (v) => setState(
                                 () => _moderationMode = v ?? 'auto_publish'),
                           ),

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../services/mobile_lookup_service.dart';
 import 'package:intl/intl.dart';
 import '../core/theme.dart';
 import '../models/sms_models.dart';
@@ -142,10 +143,17 @@ class LogsScreenState extends State<LogsScreen> {
             DropdownButtonFormField<String>(
               initialValue: dirDraft,
               decoration: const InputDecoration(labelText: 'Message Direction'),
-              items: const [
-                DropdownMenuItem(value: 'ALL', child: Text('All Directions')),
-                DropdownMenuItem(value: 'OUTBOUND', child: Text('Outbound (Sent)')),
-                DropdownMenuItem(value: 'INBOUND', child: Text('Inbound (Received)')),
+              items: [
+                const DropdownMenuItem(value: 'ALL', child: Text('All Directions')),
+                ...MobileLookupService.instance
+                    .cached(
+                      'SMS_DIRECTION',
+                      fallback: const [
+                        MobileLookupOption(code: 'OUTBOUND', label: 'Outbound (Sent)'),
+                        MobileLookupOption(code: 'INBOUND', label: 'Inbound (Received)'),
+                      ],
+                    )
+                    .map((o) => DropdownMenuItem(value: o.code, child: Text(o.label))),
               ],
               onChanged: (v) => setSheet(() => dirDraft = v ?? 'ALL'),
             ),

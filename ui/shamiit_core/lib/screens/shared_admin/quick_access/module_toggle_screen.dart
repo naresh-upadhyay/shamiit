@@ -303,7 +303,7 @@ class _ModuleToggleScreenState extends State<ModuleToggleScreen> {
                 AppSearchableDropdownFormField<String>.fromMenuItems(
                   initialValue: status,
                   decoration: const InputDecoration(labelText: 'Status'),
-                  items: ['Active', 'Inactive'].map((s) {
+                  items: SystemLookupService.instance.cachedLabels('RECORD_STATUS', platformMode: false, fallback: const ['Active', 'Inactive']).map((s) {
                     return DropdownMenuItem(value: s, child: Text(s));
                   }).toList(),
                   onChanged: (val) {
@@ -882,7 +882,7 @@ class _ModuleToggleScreenState extends State<ModuleToggleScreen> {
                   DropdownButtonFormField<String>(
                     value: priority,
                     decoration: const InputDecoration(labelText: 'Priority', border: OutlineInputBorder()),
-                    items: const ['Low', 'Medium', 'High', 'Urgent'].map((p) => DropdownMenuItem(value: p, child: Text(p))).toList(),
+                    items: SystemLookupService.instance.cachedLabels('ALERT_PRIORITY', platformMode: false, fallback: const ['Low', 'Medium', 'High', 'Urgent']).map((p) => DropdownMenuItem(value: p, child: Text(p))).toList(),
                     onChanged: (v) { if (v != null) setS(() => priority = v); },
                   ),
                   const SizedBox(height: 12),

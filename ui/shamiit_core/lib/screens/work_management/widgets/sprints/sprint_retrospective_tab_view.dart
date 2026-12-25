@@ -12,6 +12,7 @@ import '../../utils/work_sprint_date_helper.dart';
 import '../work_searchable_dropdown.dart';
 
 import 'package:shamiit_core/widgets/resizable_data_table.dart';
+import 'package:shamiit_core/services/system_lookup_service.dart';
 class SprintRetrospectiveTabView extends ConsumerStatefulWidget {
   final String sprintId;
   final String? selectedTeam;
@@ -3948,7 +3949,7 @@ class _SprintRetrospectiveTabViewState
                             AppSearchableDropdownFormField<
                                 String>.fromMenuItems(
                               initialValue: priority,
-                              items: ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']
+                              items: SystemLookupService.instance.cachedCodes('WORK_PRIORITY', platformMode: false, fallback: const ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'])
                                   .map((p) => DropdownMenuItem(
                                       value: p,
                                       child: Text(p,
@@ -4887,7 +4888,7 @@ class _SprintRetrospectiveTabViewState
                 const SizedBox(height: 4),
                 AppSearchableDropdownFormField<String>.fromMenuItems(
                   initialValue: status,
-                  items: ['OPEN', 'PLANNED', 'IN_PROGRESS', 'COMPLETED']
+                  items: SystemLookupService.instance.cachedCodes('RETRO_ACTION_STATUS', platformMode: false, fallback: const ['OPEN', 'PLANNED', 'IN_PROGRESS', 'COMPLETED'])
                       .map((s) => DropdownMenuItem(value: s, child: Text(s)))
                       .toList(),
                   onChanged: (v) =>
@@ -4915,7 +4916,7 @@ class _SprintRetrospectiveTabViewState
                 const SizedBox(height: 4),
                 AppSearchableDropdownFormField<String>.fromMenuItems(
                   initialValue: priority,
-                  items: ['URGENT', 'HIGH', 'MEDIUM', 'LOW']
+                  items: SystemLookupService.instance.cachedCodes('WORK_PRIORITY', platformMode: false, fallback: const ['URGENT', 'HIGH', 'MEDIUM', 'LOW'])
                       .map((s) => DropdownMenuItem(value: s, child: Text(s)))
                       .toList(),
                   onChanged: (v) =>
@@ -5055,12 +5056,7 @@ class _SprintRetrospectiveTabViewState
                             AppSearchableDropdownFormField<
                                 String>.fromMenuItems(
                               initialValue: status,
-                              items: [
-                                'IN_PROGRESS',
-                                'COMPLETED',
-                                'SCHEDULED',
-                                'PAUSED'
-                              ]
+                              items: SystemLookupService.instance.cachedCodes('SPRINT_STATUS', platformMode: false, fallback: const ['IN_PROGRESS', 'COMPLETED', 'SCHEDULED', 'PAUSED'])
                                   .map((s) => DropdownMenuItem(
                                       value: s,
                                       child: Text(s,
@@ -5716,15 +5712,7 @@ class _SprintRetrospectiveTabViewState
                 const SizedBox(height: 4),
                 AppSearchableDropdownFormField<String>.fromMenuItems(
                   initialValue: selectedRole,
-                  items: [
-                    'Developer',
-                    'Senior Developer',
-                    'QA Engineer',
-                    'UI/UX Designer',
-                    'DevOps Engineer',
-                    'System Analyst',
-                    'Member'
-                  ]
+                  items: SystemLookupService.instance.cachedLabels('RETRO_MEMBER_ROLE', platformMode: false, fallback: const ['Developer', 'Senior Developer', 'QA Engineer', 'UI/UX Designer', 'DevOps Engineer', 'System Analyst', 'Member'])
                       .map((r) => DropdownMenuItem(
                           value: r,
                           child: Text(r, style: const TextStyle(fontSize: 12))))
@@ -5805,13 +5793,7 @@ class _SprintRetrospectiveTabViewState
               const SizedBox(height: 4),
               AppSearchableDropdownFormField<String>.fromMenuItems(
                 initialValue: category,
-                items: [
-                  'Team Collaboration',
-                  'Planning',
-                  'Workload',
-                  'Process',
-                  'Tools'
-                ]
+                items: SystemLookupService.instance.cachedLabels('RETRO_CATEGORY', platformMode: false, fallback: const ['Team Collaboration', 'Planning', 'Workload', 'Process', 'Tools'])
                     .map((c) => DropdownMenuItem(value: c, child: Text(c)))
                     .toList(),
                 onChanged: (v) =>
@@ -5926,13 +5908,7 @@ class _SprintRetrospectiveTabViewState
                   ].contains(category)
                       ? category
                       : 'Team Collaboration',
-                  items: [
-                    'Team Collaboration',
-                    'Planning',
-                    'Workload',
-                    'Process',
-                    'Tools'
-                  ]
+                  items: SystemLookupService.instance.cachedLabels('RETRO_CATEGORY', platformMode: false, fallback: const ['Team Collaboration', 'Planning', 'Workload', 'Process', 'Tools'])
                       .map((c) => DropdownMenuItem(value: c, child: Text(c)))
                       .toList(),
                   onChanged: (v) => setDialogState(
@@ -6704,7 +6680,7 @@ class _RetroActionItemDetailDrawerState
                               ].contains(_priority)
                                   ? _priority
                                   : 'MEDIUM',
-                              items: ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']
+                              items: SystemLookupService.instance.cachedCodes('WORK_PRIORITY', platformMode: false, fallback: const ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'])
                                   .map((p) => DropdownMenuItem(
                                       value: p, child: Text(p)))
                                   .toList(),
@@ -6742,12 +6718,7 @@ class _RetroActionItemDetailDrawerState
                               ].contains(_status)
                                   ? _status
                                   : 'OPEN',
-                              items: [
-                                'OPEN',
-                                'PLANNED',
-                                'IN_PROGRESS',
-                                'COMPLETED'
-                              ]
+                              items: SystemLookupService.instance.cachedCodes('RETRO_ACTION_STATUS', platformMode: false, fallback: const ['OPEN', 'PLANNED', 'IN_PROGRESS', 'COMPLETED'])
                                   .map((s) => DropdownMenuItem(
                                       value: s, child: Text(s)))
                                   .toList(),
@@ -7741,7 +7712,7 @@ class _LinkOrConvertWorkItemDialogState
                   const SizedBox(height: 4),
                   AppSearchableDropdownFormField<String>.fromMenuItems(
                     initialValue: _workType,
-                    items: ['TASK', 'STORY', 'BUG', 'ISSUE']
+                    items: SystemLookupService.instance.cachedCodes('WORK_TYPE', platformMode: false, fallback: const ['TASK', 'STORY', 'BUG', 'ISSUE'])
                         .map((t) => DropdownMenuItem(value: t, child: Text(t)))
                         .toList(),
                     onChanged: (v) {
@@ -7770,7 +7741,7 @@ class _LinkOrConvertWorkItemDialogState
                   const SizedBox(height: 4),
                   AppSearchableDropdownFormField<String>.fromMenuItems(
                     initialValue: _priority,
-                    items: ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']
+                    items: SystemLookupService.instance.cachedCodes('WORK_PRIORITY', platformMode: false, fallback: const ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'])
                         .map((p) => DropdownMenuItem(value: p, child: Text(p)))
                         .toList(),
                     onChanged: (v) {

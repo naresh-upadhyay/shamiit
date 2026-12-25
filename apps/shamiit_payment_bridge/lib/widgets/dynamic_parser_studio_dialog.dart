@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import '../services/mobile_lookup_service.dart';
 import '../core/theme.dart';
 import '../core/platform_bridge.dart';
 import '../services/api_service.dart';
@@ -1541,10 +1542,16 @@ class _DynamicParserStudioDialogState extends State<DynamicParserStudioDialog>
                               ? AppColors.primaryBlue
                               : Colors.purple,
                         ),
-                        items: const [
-                          DropdownMenuItem(value: 'AND', child: Text('AND')),
-                          DropdownMenuItem(value: 'OR', child: Text('OR')),
-                        ],
+                        items: MobileLookupService.instance
+                            .cached(
+                              'LOGICAL_OPERATOR',
+                              fallback: const [
+                                MobileLookupOption(code: 'AND', label: 'AND'),
+                                MobileLookupOption(code: 'OR', label: 'OR'),
+                              ],
+                            )
+                            .map((o) => DropdownMenuItem(value: o.code, child: Text(o.label)))
+                            .toList(),
                         onChanged: (val) {
                           setState(() => clause.logicalOp = val ?? 'AND');
                           _runParserTest();
@@ -1589,20 +1596,20 @@ class _DynamicParserStudioDialogState extends State<DynamicParserStudioDialog>
                       contentPadding: const EdgeInsets.symmetric(
                           horizontal: 8, vertical: 8),
                     ),
-                    items: const [
-                      DropdownMenuItem(
-                          value: 'title_or_body',
-                          child: Text('Title or Body',
-                              style: TextStyle(fontSize: 11.5))),
-                      DropdownMenuItem(
-                          value: 'body',
-                          child: Text('Body Only',
-                              style: TextStyle(fontSize: 11.5))),
-                      DropdownMenuItem(
-                          value: 'title',
-                          child: Text('Title Only',
-                              style: TextStyle(fontSize: 11.5))),
-                    ],
+                    items: MobileLookupService.instance
+                        .cached(
+                          'PARSER_MATCH_FIELD',
+                          fallback: const [
+                            MobileLookupOption(code: 'title_or_body', label: 'Title or Body'),
+                            MobileLookupOption(code: 'body', label: 'Body Only'),
+                            MobileLookupOption(code: 'title', label: 'Title Only'),
+                          ],
+                        )
+                        .map((o) => DropdownMenuItem(
+                              value: o.code,
+                              child: Text(o.label, style: const TextStyle(fontSize: 11.5)),
+                            ))
+                        .toList(),
                     onChanged: (val) {
                       setState(() => clause.field = val ?? 'body');
                       _runParserTest();
@@ -1623,41 +1630,31 @@ class _DynamicParserStudioDialogState extends State<DynamicParserStudioDialog>
                       contentPadding: const EdgeInsets.symmetric(
                           horizontal: 8, vertical: 8),
                     ),
-                    items: const [
-                      DropdownMenuItem(
-                          value: 'CONTAINS',
-                          child: Text('Contains',
-                              style: TextStyle(fontSize: 11.5))),
-                      DropdownMenuItem(
-                          value: 'NOT_CONTAINS',
-                          child: Text('Does Not Contain',
-                              style: TextStyle(
-                                  fontSize: 11.5, color: AppColors.errorRed))),
-                      DropdownMenuItem(
-                          value: 'EQUALS',
-                          child:
-                              Text('Equals', style: TextStyle(fontSize: 11.5))),
-                      DropdownMenuItem(
-                          value: 'NOT_EQUALS',
-                          child: Text('Does Not Equal',
-                              style: TextStyle(fontSize: 11.5))),
-                      DropdownMenuItem(
-                          value: 'STARTS_WITH',
-                          child: Text('Starts With',
-                              style: TextStyle(fontSize: 11.5))),
-                      DropdownMenuItem(
-                          value: 'ENDS_WITH',
-                          child: Text('Ends With',
-                              style: TextStyle(fontSize: 11.5))),
-                      DropdownMenuItem(
-                          value: 'REGEX',
-                          child: Text('Matches Regex',
-                              style: TextStyle(fontSize: 11.5))),
-                      DropdownMenuItem(
-                          value: 'NOT_REGEX',
-                          child: Text('No Regex Match',
-                              style: TextStyle(fontSize: 11.5))),
-                    ],
+                    items: MobileLookupService.instance
+                        .cached(
+                          'PARSER_MATCH_OPERATOR',
+                          fallback: const [
+                            MobileLookupOption(code: 'CONTAINS', label: 'Contains'),
+                            MobileLookupOption(code: 'NOT_CONTAINS', label: 'Does Not Contain'),
+                            MobileLookupOption(code: 'EQUALS', label: 'Equals'),
+                            MobileLookupOption(code: 'NOT_EQUALS', label: 'Does Not Equal'),
+                            MobileLookupOption(code: 'STARTS_WITH', label: 'Starts With'),
+                            MobileLookupOption(code: 'ENDS_WITH', label: 'Ends With'),
+                            MobileLookupOption(code: 'REGEX', label: 'Matches Regex'),
+                            MobileLookupOption(code: 'NOT_REGEX', label: 'No Regex Match'),
+                          ],
+                        )
+                        .map((o) => DropdownMenuItem(
+                              value: o.code,
+                              child: Text(
+                                o.label,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: o.code == 'NOT_CONTAINS' ? AppColors.errorRed : null,
+                                ),
+                              ),
+                            ))
+                        .toList(),
                     onChanged: (val) {
                       setState(() => clause.operator = val ?? 'CONTAINS');
                       _runParserTest();

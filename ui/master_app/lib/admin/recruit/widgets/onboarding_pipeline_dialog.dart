@@ -10,6 +10,7 @@ import 'package:master_shamiit_com/admin/services/hr_lookup_helper.dart';
 import 'onboarding_detail_drawer.dart';
 
 import 'package:shamiit_core/widgets/resizable_data_table.dart';
+import 'package:shamiit_core/services/system_lookup_service.dart';
 class OnboardingPipelineDialog extends StatefulWidget {
   final String initialStage;
   final String? initialDepartment;
@@ -151,7 +152,7 @@ class _OnboardingPipelineDialogState extends State<OnboardingPipelineDialog> {
                 AppSearchableDropdownFormField<String>.fromMenuItems(
                   initialValue: targetStage,
                   decoration: const InputDecoration(border: OutlineInputBorder(), contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 8)),
-                  items: ['Offer Accepted', 'Document Collection', 'Orientation', 'IT Setup', 'Training', 'Completed']
+                  items: SystemLookupService.instance.cachedLabels('ONBOARDING_STAGE', platformMode: false, fallback: const ['Offer Accepted', 'Document Collection', 'Orientation', 'IT Setup', 'Training', 'Completed'])
                       .map((s) => DropdownMenuItem(value: s, child: Text(s, style: const TextStyle(fontSize: 13))))
                       .toList(),
                   onChanged: (val) {
@@ -488,7 +489,7 @@ class _OnboardingPipelineDialogState extends State<OnboardingPipelineDialog> {
                           isExpanded: true,
                           dropdownColor: isDark ? const Color(0xFF13182C) : Colors.white,
                           style: TextStyle(fontSize: 12, color: isDark ? Colors.white : const Color(0xFF0F172A)),
-                          items: ['All', 'In Progress', 'Completed', 'Pending']
+                          items: SystemLookupService.instance.cachedLabels('ONBOARDING_STATUS', platformMode: false, includeAll: true, allLabel: 'All', fallback: const ['In Progress', 'Completed', 'Pending'])
                               .map((st) => DropdownMenuItem(value: st, child: Text(st == 'All' ? 'All Status' : st)))
                               .toList(),
                           onChanged: (val) {

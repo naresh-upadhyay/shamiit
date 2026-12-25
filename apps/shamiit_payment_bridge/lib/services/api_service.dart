@@ -8,6 +8,7 @@ import '../models/dashboard_model.dart';
 import '../models/notification_model.dart';
 import '../models/transaction_model.dart';
 import '../models/settings_model.dart';
+import 'mobile_lookup_service.dart';
 import '../models/analytics_model.dart';
 import 'secure_token_store.dart';
 import 'websocket_service.dart';
@@ -94,6 +95,13 @@ class ApiService {
     }
 
     await PlatformBridge.setServerUrl(_baseUrl);
+    final apiOrigin = Uri.tryParse(_baseUrl)?.origin ?? _baseUrl;
+    if (apiOrigin.isNotEmpty) {
+      MobileLookupService.instance.preload(
+        apiOrigin,
+        const ['LOGICAL_OPERATOR', 'PARSER_MATCH_FIELD', 'PARSER_MATCH_OPERATOR'],
+      );
+    }
     await PlatformBridge.saveCredentials(
       authToken: _authToken,
       deviceToken: _deviceToken,
@@ -127,6 +135,13 @@ class ApiService {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(AppConstants.prefsServerUrlKey, _baseUrl);
     await PlatformBridge.setServerUrl(_baseUrl);
+    final apiOrigin = Uri.tryParse(_baseUrl)?.origin ?? _baseUrl;
+    if (apiOrigin.isNotEmpty) {
+      MobileLookupService.instance.preload(
+        apiOrigin,
+        const ['LOGICAL_OPERATOR', 'PARSER_MATCH_FIELD', 'PARSER_MATCH_OPERATOR'],
+      );
+    }
     WebSocketService().connect();
     debugPrint('[ApiService] Authoritative Server URL updated to: $_baseUrl');
   }

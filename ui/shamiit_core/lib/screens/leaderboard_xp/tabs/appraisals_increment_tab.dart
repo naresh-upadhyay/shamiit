@@ -4,6 +4,7 @@ import '../providers/leaderboard_xp_provider.dart';
 import '../widgets/xp_theme_and_header.dart';
 
 import 'package:shamiit_core/widgets/resizable_data_table.dart';
+import 'package:shamiit_core/services/system_lookup_service.dart';
 class AppraisalsIncrementTab extends ConsumerStatefulWidget {
   final bool canManage;
   final VoidCallback onChanged;
@@ -231,12 +232,7 @@ class _AppraisalsIncrementTabState
                       ? status
                       : 'PENDING',
                   decoration: xpInputDecoration(c, 'Decision Status'),
-                  items: const [
-                    DropdownMenuItem(value: 'PENDING', child: Text('Pending')),
-                    DropdownMenuItem(
-                        value: 'APPROVED', child: Text('Approved')),
-                    DropdownMenuItem(value: 'HOLD', child: Text('On Hold')),
-                  ],
+                  items: SystemLookupService.instance.cachedOptions('XP_APPRAISAL_STATUS', platformMode: false, fallback: const [SystemLookupOption(code: 'PENDING', label: 'Pending'), SystemLookupOption(code: 'APPROVED', label: 'Approved'), SystemLookupOption(code: 'HOLD', label: 'On Hold')]).map((o) => DropdownMenuItem(value: o.code, child: Text(o.label, overflow: TextOverflow.ellipsis))).toList(),
                   onChanged: (v) => setS(() => status = v ?? 'PENDING'),
                 ),
                 const SizedBox(height: 12),

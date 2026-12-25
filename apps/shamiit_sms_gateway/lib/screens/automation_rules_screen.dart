@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../services/mobile_lookup_service.dart';
 import '../core/theme.dart';
 import '../models/sms_models.dart';
 import '../services/api_service.dart';
@@ -135,11 +136,17 @@ class _AutomationRulesScreenState extends State<AutomationRulesScreen> {
                   child: DropdownButtonFormField<String>(
                     initialValue: priority,
                     decoration: const InputDecoration(labelText: 'Priority'),
-                    items: const [
-                      DropdownMenuItem(value: 'NORMAL', child: Text('Normal')),
-                      DropdownMenuItem(value: 'HIGH', child: Text('High')),
-                      DropdownMenuItem(value: 'URGENT', child: Text('Urgent')),
-                    ],
+                    items: MobileLookupService.instance
+                        .cached(
+                          'SMS_PRIORITY',
+                          fallback: const [
+                            MobileLookupOption(code: 'NORMAL', label: 'Normal'),
+                            MobileLookupOption(code: 'HIGH', label: 'High'),
+                            MobileLookupOption(code: 'URGENT', label: 'Urgent'),
+                          ],
+                        )
+                        .map((o) => DropdownMenuItem(value: o.code, child: Text(o.label)))
+                        .toList(),
                     onChanged: (v) => setSheet(() => priority = v ?? 'NORMAL'),
                   ),
                 ),
