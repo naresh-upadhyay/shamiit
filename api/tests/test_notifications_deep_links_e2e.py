@@ -577,7 +577,7 @@ def test_server_health_high_usage_alert_emission_e2e():
         "alerts": [],
     }
     try:
-        cnt1 = asyncio.run(evaluate_infra_health_alerts_from_snapshot(snap, window_seconds=3600))
+        cnt1 = asyncio.run(evaluate_infra_health_alerts_from_snapshot(snap, window_seconds=3600, sustained_checks=1))
         assert cnt1 >= 4
         rows = exec_sql_sync(
             "SELECT title, action_url, type FROM public.notifications WHERE user_id = %s::uuid AND type = 'server_health' AND created_at > NOW() - INTERVAL '5 minutes';",
@@ -592,7 +592,7 @@ def test_server_health_high_usage_alert_emission_e2e():
 
         # Second call inside same window must deduplicate against active alerts
         before_cnt = len(rows)
-        asyncio.run(evaluate_infra_health_alerts_from_snapshot(snap, window_seconds=3600))
+        asyncio.run(evaluate_infra_health_alerts_from_snapshot(snap, window_seconds=3600, sustained_checks=1))
         after_rows = exec_sql_sync(
             "SELECT id FROM public.notifications WHERE user_id = %s::uuid AND type = 'server_health' AND created_at > NOW() - INTERVAL '5 minutes';",
             (owner_uid,),
@@ -879,4 +879,68 @@ def test_action_url_column_sort_search_calendar_get_and_entity_sync_e2e():
             if created_notifs_for_cal and cal_id:
                 exec_sql_sync("DELETE FROM public.notifications WHERE reference_id = %s::uuid;", (cal_id,), fetch=False)
                 exec_sql_sync("DELETE FROM public.platform_calendar_events WHERE id = %s::uuid;", (cal_id,), fetch=False)
+
+
+def test_e2e_testing_isolation_and_sre_dedup():
+    """
+    Verify TESTING=1 notifications auto-stamp `_e2e_test: true`, stay hidden from live
+    non-testing `fn_platform_inbox_notifications`, and `rem:sre:%` deduplicates across read state.
+    """
+    from app.services.db_pool import _borrow_conn
+    p_rows = exec_sql_sync(
+        "SELECT id::text FROM public.platform_users WHERE deleted_at IS NULL AND status = 'active' ORDER BY is_platform_owner DESC LIMIT 1;"
+    )
+    assert p_rows
+    plat_uid = p_rows[0]["id"]
+    dedupe_key = f"rem:sre:test-mem:{uuid.uuid4().hex[:8]}"
+    created_ids = []
+    try:
+        r1 = exec_sql_sync(
+            """
+            SELECT public.fn_emit_notification(
+                NULL, %s::uuid, %s,
+                'Sustained check 1', 'server_health', 'Infrastructure', 'high',
+                NULL, 'infra_alert', '/platform/infra', 'platform',
+                NULL, NULL, NULL, '{}'::jsonb, %s
+            ) AS id;
+            """,
+            (plat_uid, "High Container Memory (94.3%): shamiit-master-api", dedupe_key),
+        )
+        nid = str(r1[0]["id"])
+        created_ids.append(nid)
+
+        meta_row = exec_sql_sync("SELECT metadata FROM public.notifications WHERE id = %s::uuid;", (nid,))
+        assert meta_row and meta_row[0]["metadata"].get("_e2e_test") is True
+
+        # Mark read, then emit again with the same rem:sre: dedupe_key -> must update in-place, not insert duplicate
+        exec_sql_sync("UPDATE public.notifications SET is_read = TRUE, status = 'Resolved' WHERE id = %s::uuid;", (nid,), fetch=False)
+        r2 = exec_sql_sync(
+            """
+            SELECT public.fn_emit_notification(
+                NULL, %s::uuid, %s,
+                'Sustained check 2', 'server_health', 'Infrastructure', 'high',
+                NULL, 'infra_alert', '/platform/infra', 'platform',
+                NULL, NULL, NULL, '{}'::jsonb, %s
+            ) AS id;
+            """,
+            (plat_uid, "High Container Memory (94.5%): shamiit-master-api", dedupe_key),
+        )
+        assert str(r2[0]["id"]) == nid
+
+        # Live non-testing caller (app.is_testing = '0') must NOT see _e2e_test notifications in inbox
+        pool, conn = _borrow_conn()
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT set_config('app.is_testing', '0', true);")
+                cur.execute("SELECT public.fn_platform_inbox_notifications(%s::uuid, 1, 50, %s, NULL, NULL, NULL, 'created_at', 'DESC') AS inbox;", (plat_uid, "High Container Memory (94.5%)"))
+                inbox = cur.fetchone()[0]
+                conn.commit()
+        finally:
+            pool.putconn(conn)
+        live_ids = {str(a.get("id")) for a in (inbox.get("alerts") or [])}
+        assert nid not in live_ids
+    finally:
+        for cid in created_ids:
+            exec_sql_sync("DELETE FROM public.notification_read_receipts WHERE notification_id = %s::uuid;", (cid,), fetch=False)
+            exec_sql_sync("DELETE FROM public.notifications WHERE id = %s::uuid;", (cid,), fetch=False)
 

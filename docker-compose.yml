@@ -488,14 +488,16 @@ services:
       SMTP_PASSWORD: ${SMTP_PASSWORD:-${SMTP_PASS:-}}
       EMAIL_FROM: ${EMAIL_FROM:-${SMTP_USER:-support@shamiit.com}}
       SMTP_SENDER_NAME: ${SMTP_SENDER_NAME:-SHAMIIT}
+      INFRA_ALERT_COOLDOWN_SECONDS: ${INFRA_ALERT_COOLDOWN_SECONDS:-3600}
+      INFRA_ALERT_SUSTAINED_CHECKS: ${INFRA_ALERT_SUSTAINED_CHECKS:-2}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     deploy:
       resources:
         limits:
-          memory: ${API_MEMORY_LIMIT:-900M}
+          memory: ${API_MEMORY_LIMIT:-1536M}
         reservations:
-          memory: 256M
+          memory: 384M
     depends_on:
       master-db:
         condition: service_healthy

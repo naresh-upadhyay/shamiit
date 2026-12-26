@@ -961,7 +961,8 @@ WHERE institute_id IN (SELECT id FROM _tmp_synth_institutes)
 
 DELETE FROM public.platform_system_alerts
 WHERE (title = 'Platform Alert' AND COALESCE(message, '') = '' AND COALESCE(body, '') = '')
-   OR COALESCE(title, '') ~* '^(scan_|CRUD_|E2E|Sweep)'
+   OR COALESCE(title, '') ~* '^(scan_|CRUD_|E2E|Sweep|Reg Inc |New (Low|High|Medium|Critical|Urgent|Support) Ticket: .*RegTicket)'
+   OR COALESCE(message, '') ~* '(RegTicket|Reg Inc |Platform Schedule \()'
    OR target_institute_id IN (SELECT id FROM _tmp_synth_institutes);
 
 DELETE FROM public.data_access_requests
@@ -1080,9 +1081,40 @@ WHERE institute_id IN (SELECT id FROM _tmp_synth_institutes)
    OR user_id IN (SELECT id FROM _tmp_synth_master_users)
    OR user_id IN (SELECT id FROM _tmp_synth_platform_users);
 
-DELETE FROM public.notifications
-WHERE institute_id IN (SELECT id FROM _tmp_synth_institutes)
-   OR to_jsonb(notifications)::text ~* '(scan_|CRUD_|E2E )';
+DELETE FROM public.notification_read_receipts
+WHERE notification_id IN (
+    SELECT n.id FROM public.notifications n
+    WHERE n.institute_id IN (SELECT id FROM _tmp_synth_institutes)
+       OR n.user_id IN (SELECT id FROM _tmp_synth_profiles)
+       OR n.user_id IN (SELECT id FROM _tmp_synth_platform_users)
+       OR COALESCE((n.metadata ->> '_e2e_test')::boolean, FALSE) = TRUE
+       OR COALESCE(n.title, '') ~* '^(scan_|CRUD_|E2E |Sweep )'
+       OR COALESCE(n.message, '') ~* '(RegTicket|Reg Inc |RegPlan|bot-qa\.test|shamiit-qa\.local|@bot\.local|@shamiit\.test|@example\.)'
+       OR COALESCE(n.title, '') = 'Platform Calendar Event: Platform Schedule'
+       OR COALESCE(n.message, '') ~* '^Platform Schedule \('
+       OR (COALESCE(n.reference_type, '') = 'it_support_ticket' AND n.reference_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.it_support_tickets t WHERE t.id = n.reference_id))
+       OR (COALESCE(n.reference_type, '') = 'breach_incident' AND n.reference_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.data_breach_incidents b WHERE b.id = n.reference_id))
+       OR (COALESCE(n.reference_type, '') = 'platform_calendar_event' AND n.reference_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.platform_calendar_events e WHERE e.id = n.reference_id))
+       OR (COALESCE(n.reference_type, '') = 'platform_work_item' AND n.reference_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.platform_work_items w WHERE w.id = n.reference_id))
+       OR (COALESCE(n.reference_type, '') = 'work_item' AND n.reference_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.work_items w WHERE w.id = n.reference_id))
+       OR to_jsonb(n)::text ~* '(scan_|CRUD_|E2E |RegTicket|Reg Inc |@bot-qa\.test|@shamiit-qa\.local)'
+);
+
+DELETE FROM public.notifications n
+WHERE n.institute_id IN (SELECT id FROM _tmp_synth_institutes)
+   OR n.user_id IN (SELECT id FROM _tmp_synth_profiles)
+   OR n.user_id IN (SELECT id FROM _tmp_synth_platform_users)
+   OR COALESCE((n.metadata ->> '_e2e_test')::boolean, FALSE) = TRUE
+   OR COALESCE(n.title, '') ~* '^(scan_|CRUD_|E2E |Sweep )'
+   OR COALESCE(n.message, '') ~* '(RegTicket|Reg Inc |RegPlan|bot-qa\.test|shamiit-qa\.local|@bot\.local|@shamiit\.test|@example\.)'
+   OR COALESCE(n.title, '') = 'Platform Calendar Event: Platform Schedule'
+   OR COALESCE(n.message, '') ~* '^Platform Schedule \('
+   OR (COALESCE(n.reference_type, '') = 'it_support_ticket' AND n.reference_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.it_support_tickets t WHERE t.id = n.reference_id))
+   OR (COALESCE(n.reference_type, '') = 'breach_incident' AND n.reference_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.data_breach_incidents b WHERE b.id = n.reference_id))
+   OR (COALESCE(n.reference_type, '') = 'platform_calendar_event' AND n.reference_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.platform_calendar_events e WHERE e.id = n.reference_id))
+   OR (COALESCE(n.reference_type, '') = 'platform_work_item' AND n.reference_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.platform_work_items w WHERE w.id = n.reference_id))
+   OR (COALESCE(n.reference_type, '') = 'work_item' AND n.reference_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.work_items w WHERE w.id = n.reference_id))
+   OR to_jsonb(n)::text ~* '(scan_|CRUD_|E2E |RegTicket|Reg Inc |@bot-qa\.test|@shamiit-qa\.local)';
 
 DELETE FROM public.hr_document_activity
 WHERE institute_id IN (SELECT id FROM _tmp_synth_institutes)

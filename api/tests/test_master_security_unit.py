@@ -213,3 +213,55 @@ def test_newly_added_endpoints_and_proxy_ip_extraction():
         json={"order_id": "00000000-0000-0000-0000-000000000000"},
     )
     assert rzp_resp.status_code in (400, 404, 422)
+
+
+def test_sre_sustained_memory_streak_recovery_and_pytest_suppression(monkeypatch):
+    import asyncio
+    from app.services import reminder_worker
+
+    reminder_worker._RESOURCE_BREACH_STREAKS.clear()
+    emitted = []
+    resolved = []
+
+    async def _fake_emit(**kwargs):
+        emitted.append(kwargs)
+        return 1
+
+    async def _fake_resolve(keys):
+        resolved.extend(keys)
+
+    monkeypatch.setattr(reminder_worker, "emit_company_usecase_notifications", _fake_emit)
+    monkeypatch.setattr(reminder_worker, "_auto_resolve_recovered_sre_keys", _fake_resolve)
+
+    high_snap = {
+        "gauges": {"cpu": 25.0, "memory": 45.0, "disk": 30.0},
+        "metrics": {"requests_24h": 100, "error_rate_pct": 0.0},
+        "redis_health": {"connected": True},
+        "containers": [{"name": "shamiit-master-api", "health": "healthy", "memory_pct": 94.3, "memory_mb": 848.5}],
+        "alerts": [],
+    }
+    low_snap = {
+        "gauges": {"cpu": 25.0, "memory": 40.0, "disk": 30.0},
+        "metrics": {"requests_24h": 100, "error_rate_pct": 0.0},
+        "redis_health": {"connected": True},
+        "containers": [{"name": "shamiit-master-api", "health": "healthy", "memory_pct": 45.0, "memory_mb": 407.0}],
+        "alerts": [],
+    }
+
+    # Tick 1 transient spike -> suppressed (< sustained_checks=2)
+    assert asyncio.run(reminder_worker.evaluate_infra_health_alerts_from_snapshot(high_snap, sustained_checks=2)) == 0
+    assert len(emitted) == 0
+
+    # Tick 2 sustained spike -> emits exactly once
+    assert asyncio.run(reminder_worker.evaluate_infra_health_alerts_from_snapshot(high_snap, sustained_checks=2)) == 1
+    assert len(emitted) == 1
+    assert "High Container Memory (94.3%)" in emitted[0]["title"]
+    assert emitted[0]["dedupe_prefix"].startswith("rem:sre:container-mem-shamiit-master-api:")
+
+    # Recovery (< threshold - 5) -> clears streak & triggers auto-resolve
+    assert asyncio.run(reminder_worker.evaluate_infra_health_alerts_from_snapshot(low_snap, sustained_checks=2)) == 0
+    assert "container-mem-shamiit-master-api" in resolved
+    assert "container-mem-shamiit-master-api" not in reminder_worker._RESOURCE_BREACH_STREAKS
+
+    # While TESTING=1, live server-health collector returns 0 cleanly
+    assert asyncio.run(reminder_worker._collect_server_health_alerts()) == 0

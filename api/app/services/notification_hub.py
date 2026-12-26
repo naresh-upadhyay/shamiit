@@ -8,12 +8,20 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import uuid
 from typing import Any, Dict, Iterable, List, Optional
 
 from app.services.db_pool import exec_sql
 
 logger = logging.getLogger(__name__)
+
+
+def _with_testing_meta(metadata: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    meta = dict(metadata) if isinstance(metadata, dict) else {}
+    if os.environ.get("TESTING") == "1":
+        meta["_e2e_test"] = True
+    return meta
 
 
 def _safe_uuid(val: Any) -> Optional[str]:
@@ -175,7 +183,7 @@ async def emit_notification(
                 _safe_uuid(actor_id),
                 actor_name,
                 _safe_uuid(partner_id),
-                json.dumps(metadata or {}),
+                json.dumps(_with_testing_meta(metadata)),
                 dedupe_key,
             ),
         )
@@ -235,7 +243,7 @@ async def emit_role_notifications(
                 resolved_url,
                 portal_scope or "admin",
                 _safe_uuid(exclude_user_id),
-                json.dumps(metadata or {}),
+                json.dumps(_with_testing_meta(metadata)),
             ),
         )
         return int(rows[0]["cnt"]) if rows and rows[0].get("cnt") is not None else 0
@@ -299,7 +307,7 @@ async def emit_company_usecase_notifications(
                 resolved_url,
                 _safe_uuid(institute_id),
                 _safe_uuid(exclude_user_id),
-                json.dumps(metadata or {}),
+                json.dumps(_with_testing_meta(metadata)),
                 dedupe_prefix,
             ),
         )

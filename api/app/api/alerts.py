@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from typing import Optional, List, Dict, Any
 from datetime import datetime, timezone
 import asyncio
+import os
 import uuid
 import psycopg2
 from psycopg2.extras import RealDictCursor
@@ -184,6 +185,10 @@ async def get_system_alerts(
         base_clauses.append(
             "(n.user_id IS NOT NULL OR NOT COALESCE(nrr.is_dismissed, FALSE))"
         )
+        if os.environ.get("TESTING") != "1":
+            base_clauses.append(
+                "COALESCE((n.metadata ->> '_e2e_test')::boolean, FALSE) = FALSE"
+            )
         base_where = " AND ".join(base_clauses) if base_clauses else "TRUE"
 
         # Effective per-user read & status expression (supports broadcast read receipts)

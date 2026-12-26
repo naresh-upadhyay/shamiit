@@ -44,12 +44,15 @@ def _get_pool() -> pg_pool.ThreadedConnectionPool:
             maxconn = max(10, int(os.getenv("DB_POOL_MAXCONN", "40")))
             stmt_ms = max(5000, int(os.getenv("DB_STATEMENT_TIMEOUT_MS", "30000")))
             lock_ms = max(1000, int(os.getenv("DB_LOCK_TIMEOUT_MS", "5000")))
+            opts = f"-c statement_timeout={stmt_ms} -c lock_timeout={lock_ms}"
+            if os.environ.get("TESTING") == "1":
+                opts += " -c app.is_testing=1"
             _pool = pg_pool.ThreadedConnectionPool(
                 minconn=2,
                 maxconn=maxconn,
                 dsn=settings.DATABASE_URL,
                 connect_timeout=8,
-                options=f"-c statement_timeout={stmt_ms} -c lock_timeout={lock_ms}",
+                options=opts,
             )
     return _pool
 

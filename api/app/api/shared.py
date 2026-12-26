@@ -503,7 +503,13 @@ async def get_notifications(
 ):
     from app.services.db_pool import exec_sql as _exec_sql
     from app.services.notification_hub import resolve_action_url
+    import os as _os
     uid = str(user["id"])
+    e2e_filter = (
+        ""
+        if _os.environ.get("TESTING") == "1"
+        else "AND COALESCE((n.metadata ->> '_e2e_test')::boolean, FALSE) = FALSE"
+    )
     read_filter = ""
     if is_read == "true":
         read_filter = "AND (CASE WHEN n.user_id IS NULL THEN COALESCE(nrr.is_read, FALSE) ELSE COALESCE(n.is_read, FALSE) END) = TRUE"
@@ -522,6 +528,7 @@ async def get_notifications(
               n.user_id = %s::uuid
               OR (n.user_id IS NULL AND NOT COALESCE(nrr.is_dismissed, FALSE) AND LOWER(COALESCE(n.category, '')) IN ('announcement', 'system_alert', 'general'))
           )
+          {e2e_filter}
           {read_filter}
         ORDER BY n.created_at DESC
         LIMIT 50;

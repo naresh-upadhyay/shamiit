@@ -32,6 +32,52 @@ from app.services.notification_hub import (
 
 logger = logging.getLogger(__name__)
 
+_RESOURCE_BREACH_STREAKS: Dict[str, int] = {}
+
+
+def _has_active_pytest_process() -> bool:
+    if os.path.exists("/tmp/.shamiit_e2e_running") or os.path.exists("/root/shamiit-master/.backend_deploy_active"):
+        return True
+    try:
+        for pid_name in os.listdir("/proc"):
+            if not pid_name.isdigit():
+                continue
+            try:
+                with open(f"/proc/{pid_name}/cmdline", "rb") as fh:
+                    raw = fh.read()
+                if b"pytest" in raw:
+                    return True
+            except OSError:
+                continue
+    except OSError:
+        pass
+    return False
+
+
+async def _auto_resolve_recovered_sre_keys(keys: List[str]) -> None:
+    if not keys:
+        return
+    try:
+        patterns = [f"rem:sre:{k}:%" for k in keys if k]
+        if not patterns:
+            return
+        await exec_sql(
+            """
+            UPDATE public.notifications
+            SET status = 'Resolved',
+                is_read = TRUE,
+                read_at = COALESCE(read_at, NOW()),
+                updated_at = NOW()
+            WHERE dedupe_key LIKE ANY(%s::TEXT[])
+              AND (COALESCE(is_read, FALSE) = FALSE OR LOWER(COALESCE(status, 'new')) <> 'resolved')
+              AND created_at > NOW() - INTERVAL '7 days';
+            """,
+            (patterns,),
+            fetch=False,
+        )
+    except Exception as exc:
+        logger.debug("[ReminderWorker] auto-resolve recovered SRE alerts skipped: %s", exc)
+
 
 async def _collect_upcoming_schedules() -> int:
     count = 0
@@ -423,7 +469,8 @@ async def _collect_overdue_partner_invoices(today_tag: str) -> int:
 async def evaluate_infra_health_alerts_from_snapshot(
     infra_payload: Dict[str, Any],
     *,
-    window_seconds: int = 900,
+    window_seconds: Optional[int] = None,
+    sustained_checks: Optional[int] = None,
 ) -> int:
     """
     Evaluate host CPU/RAM/Disk, Docker container health/memory, Redis connectivity,
@@ -434,13 +481,22 @@ async def evaluate_infra_health_alerts_from_snapshot(
     if not isinstance(data, dict):
         return 0
 
+    eff_window = max(
+        60,
+        int(window_seconds if window_seconds is not None else os.getenv("INFRA_ALERT_COOLDOWN_SECONDS", "3600")),
+    )
+    eff_sustained = max(
+        1,
+        int(sustained_checks if sustained_checks is not None else os.getenv("INFRA_ALERT_SUSTAINED_CHECKS", "2")),
+    )
+
     cpu_thr = float(os.getenv("INFRA_ALERT_CPU_PCT", "85"))
     mem_thr = float(os.getenv("INFRA_ALERT_MEM_PCT", "85"))
     disk_thr = float(os.getenv("INFRA_ALERT_DISK_PCT", "85"))
     c_mem_thr = float(os.getenv("INFRA_ALERT_CONTAINER_MEM_PCT", "85"))
     err_rate_thr = float(os.getenv("INFRA_ALERT_5XX_PCT", "5.0"))
 
-    bucket = int(time.time() // max(60, int(window_seconds)))
+    bucket = int(time.time() // eff_window)
     gauges = data.get("gauges") or {}
     metrics = data.get("metrics") or {}
     redis_health = data.get("redis_health") or {}
@@ -448,31 +504,41 @@ async def evaluate_infra_health_alerts_from_snapshot(
     alerts = data.get("alerts") or []
 
     findings: List[Dict[str, Any]] = []
+    recovered_keys: List[str] = []
     cpu_pct = float(gauges.get("cpu") or 0.0)
     mem_pct = float(gauges.get("memory") or 0.0)
     disk_pct = float(gauges.get("disk") or 0.0)
 
-    if cpu_pct >= cpu_thr:
+    def _track_sustained(key: str, val: float, thr: float) -> bool:
+        if val >= thr:
+            _RESOURCE_BREACH_STREAKS[key] = _RESOURCE_BREACH_STREAKS.get(key, 0) + 1
+            return _RESOURCE_BREACH_STREAKS[key] >= eff_sustained
+        if val < max(0.0, thr - 5.0) and key in _RESOURCE_BREACH_STREAKS:
+            _RESOURCE_BREACH_STREAKS.pop(key, None)
+            recovered_keys.append(key)
+        return False
+
+    if _track_sustained("host-cpu", cpu_pct, cpu_thr):
         findings.append({
             "key": "host-cpu",
             "title": f"High Server CPU Usage: {cpu_pct:.1f}%",
-            "message": f"Host CPU utilization reached {cpu_pct:.1f}% (threshold {cpu_thr:.0f}%). Inspect running workloads on Infra Monitor.",
+            "message": f"Host CPU utilization sustained at {cpu_pct:.1f}% (threshold {cpu_thr:.0f}%). Inspect running workloads on Infra Monitor.",
             "priority": "critical" if cpu_pct >= 95.0 else "high",
             "meta": {"metric": "cpu", "value": cpu_pct, "threshold": cpu_thr},
         })
-    if mem_pct >= mem_thr:
+    if _track_sustained("host-memory", mem_pct, mem_thr):
         findings.append({
             "key": "host-memory",
             "title": f"High Server Memory Usage: {mem_pct:.1f}%",
-            "message": f"Cluster RAM utilization reached {mem_pct:.1f}% (threshold {mem_thr:.0f}%). Review heavy containers on Infra Monitor.",
+            "message": f"Cluster RAM utilization sustained at {mem_pct:.1f}% (threshold {mem_thr:.0f}%). Review heavy containers on Infra Monitor.",
             "priority": "critical" if mem_pct >= 95.0 else "high",
             "meta": {"metric": "memory", "value": mem_pct, "threshold": mem_thr},
         })
-    if disk_pct >= disk_thr:
+    if _track_sustained("host-disk", disk_pct, disk_thr):
         findings.append({
             "key": "host-disk",
             "title": f"High Server Disk Usage: {disk_pct:.1f}%",
-            "message": f"Root filesystem storage reached {disk_pct:.1f}% (threshold {disk_thr:.0f}%). Clean old logs/artifacts or expand disk.",
+            "message": f"Root filesystem storage sustained at {disk_pct:.1f}% (threshold {disk_thr:.0f}%). Clean old logs/artifacts or expand disk.",
             "priority": "critical" if disk_pct >= 92.0 else "high",
             "meta": {"metric": "disk", "value": disk_pct, "threshold": disk_thr},
         })
@@ -512,13 +578,23 @@ async def evaluate_infra_health_alerts_from_snapshot(
                 "meta": {"container": cname, "health": chealth, "state": c.get("state")},
             })
         elif cmem >= c_mem_thr:
-            findings.append({
-                "key": f"container-mem-{cname}",
-                "title": f"High Container Memory ({cmem:.1f}%): {cname}",
-                "message": f"Container {cname} is consuming {cmem:.1f}% of allocated memory ({c.get('memory_mb', 0)} MB).",
-                "priority": "high",
-                "meta": {"container": cname, "memory_pct": cmem},
-            })
+            c_key = f"container-mem-{cname}"
+            if _track_sustained(c_key, cmem, c_mem_thr):
+                findings.append({
+                    "key": c_key,
+                    "title": f"High Container Memory ({cmem:.1f}%): {cname}",
+                    "message": f"Container {cname} has sustained {cmem:.1f}% of allocated memory ({c.get('memory_mb', 0)} MB).",
+                    "priority": "critical" if cmem >= 95.0 else "high",
+                    "meta": {"container": cname, "memory_pct": cmem},
+                })
+        else:
+            c_key = f"container-mem-{cname}"
+            if cmem < max(0.0, c_mem_thr - 5.0) and c_key in _RESOURCE_BREACH_STREAKS:
+                _RESOURCE_BREACH_STREAKS.pop(c_key, None)
+                recovered_keys.append(c_key)
+
+    if recovered_keys:
+        await _auto_resolve_recovered_sre_keys(recovered_keys)
 
     for db_alert in alerts:
         if not isinstance(db_alert, dict) or db_alert.get("source") != "database":
@@ -557,6 +633,8 @@ async def evaluate_infra_health_alerts_from_snapshot(
 
 
 async def _collect_server_health_alerts() -> int:
+    if os.environ.get("TESTING") == "1" or _has_active_pytest_process():
+        return 0
     try:
         from app.platform.infra_telemetry import build_infra_payload
         payload = await build_infra_payload(force_refresh=False)
@@ -587,7 +665,7 @@ async def run_reminder_cycle_once() -> Dict[str, int]:
 
 async def start_reminder_worker(interval_seconds: int = 60) -> None:
     async def _loop() -> None:
-        await asyncio.sleep(30)
+        await asyncio.sleep(90)
         while True:
             try:
                 await run_reminder_cycle_once()
