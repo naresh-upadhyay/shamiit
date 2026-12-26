@@ -559,6 +559,48 @@ class _PlatformSubscriptionsScreenState
     }
   }
 
+  Future<void> _showSmartCollectBankDialog(Map<String, dynamic> inv) async {
+    try {
+      final res = await ApiService().post('/platform/billing/razorpay/create-virtual-account', {
+        'institute_id': '${inv['institute_id']}',
+        'invoice_id': '${inv['id']}',
+        'billing_cycle': '${inv['billing_cycle'] ?? 'monthly'}',
+      });
+      final va = (res['data'] as Map<String, dynamic>?) ?? {};
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('Smart Collect (RTGS/NEFT/IMPS) • ${inv['invoice_number'] ?? ''}'),
+          content: SizedBox(
+            width: 440,
+            child: SelectableText(
+              'Account Number: ${va['account_number'] ?? '-'}\n'
+              'IFSC Code: ${va['ifsc'] ?? '-'}\n'
+              'Bank Name: ${va['bank_name'] ?? '-'}\n'
+              'Beneficiary: ${va['beneficiary_name'] ?? '-'}\n'
+              'Amount Expected: ${formatInr(inv['total_amount'] as num?)}\n'
+              '${'${va['vpa'] ?? ''}'.isNotEmpty ? 'Virtual UPI ID: ${va['vpa']}\n' : ''}\n'
+              'Transfer via RTGS, NEFT, or IMPS for lowest settlement fees. Invoice marks Paid automatically via Razorpay webhook.',
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+            ElevatedButton(
+              onPressed: () {
+                Navigator.pop(ctx);
+                _load();
+              },
+              child: const Text('Refresh Invoice Status'),
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (mounted) showPlatformToast(context, e.toString(), isError: true);
+    }
+  }
+
   Future<void> _payOnlineWithRazorpay(Map<String, dynamic> inv) async {
     try {
       final orderRes = await ApiService().post('/platform/billing/razorpay/create-order', {
@@ -1699,6 +1741,11 @@ class _PlatformSubscriptionsScreenState
                                 label: const Text('Pay Online', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
                                 style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4), minimumSize: Size.zero, tapTargetSize: MaterialTapTargetSize.shrinkWrap),
                               ),
+                              IconButton(
+                                tooltip: 'RTGS / NEFT Virtual Account (Smart Collect)',
+                                icon: const Icon(Icons.account_balance_rounded, size: 17),
+                                onPressed: () => _showSmartCollectBankDialog(i),
+                              ),
                               TextButton(
                                 onPressed: () => _recordManualPayment(i),
                                 child: const Text('Record'),
@@ -1748,6 +1795,7 @@ class _PlatformSubscriptionsScreenState
                             runSpacing: 8,
                             children: [
                               PlatformPageHeader.primaryButton(onPressed: () => _payOnlineWithRazorpay(i), icon: Icons.lock_outline_rounded, label: 'Pay Online (Razorpay)'),
+                              PlatformPageHeader.secondaryButton(context: context, onPressed: () => _showSmartCollectBankDialog(i), icon: Icons.account_balance_rounded, label: 'RTGS / NEFT VA'),
                               PlatformPageHeader.secondaryButton(context: context, onPressed: () => _recordManualPayment(i), icon: Icons.payments_outlined, label: 'Record Offline'),
                             ],
                           )

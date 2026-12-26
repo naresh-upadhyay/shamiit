@@ -1396,7 +1396,7 @@ async def initiate_partner_payment(
         raise HTTPException(status_code=400, detail="Select a partner plan before initiating payment")
 
     method = body.payment_method.strip().lower()
-    if method not in ("upi", "card", "netbanking", "razorpay", "bank_transfer"):
+    if method not in ("upi", "card", "netbanking", "razorpay", "bank_transfer", "smart_collect"):
         raise HTTPException(status_code=400, detail="Invalid payment_method")
 
     pricing = await _compute_server_pricing(
@@ -1416,8 +1416,41 @@ async def initiate_partner_payment(
     gateway_order_id = f"order_local_{secrets.token_hex(8)}"
     gateway_name = "upi_direct"
     gateway_error = None
+    virtual_account: Optional[Dict[str, Any]] = None
+    gateway_va_id: Optional[str] = None
     amount_paise = max(100, int(round(pricing["total_payable"] * 100)))
-    if gw["razorpay_key_id"] and gw["razorpay_secret"]:
+    applicant_name = (
+        curr.get("legal_business_name")
+        or curr.get("authorized_representative")
+        or curr.get("full_name")
+        or "Partner Applicant"
+    )
+
+    if method in ("smart_collect", "bank_transfer") and gw["razorpay_key_id"] and gw["razorpay_secret"]:
+        try:
+            from app.platform.subscriptions import create_razorpay_smart_collect_virtual_account
+            virtual_account = await create_razorpay_smart_collect_virtual_account(
+                scope="partner_onboarding",
+                reference_id=body.application_id,
+                amount_inr=pricing["total_payable"],
+                description=f"EduSHAMIIT Partner {curr['application_code']} ({tx_ref})",
+                customer_name=str(applicant_name),
+                notes={
+                    "application_id": body.application_id,
+                    "application_code": curr["application_code"],
+                    "transaction_ref": tx_ref,
+                },
+            )
+            gateway_va_id = (virtual_account.get("gateway_va_id") or None)
+            if gateway_va_id:
+                gateway_name = "razorpay_smart_collect"
+        except HTTPException as exc:
+            gateway_error = str(exc.detail)
+            logger.warning("[partner_payment] Smart Collect VA fallback notice: %s", exc.detail)
+        except Exception as exc:
+            gateway_error = "Razorpay Smart Collect temporarily unavailable; use direct UTR transfer."
+            logger.warning("[partner_payment] Smart Collect error: %s", exc)
+    elif gw["razorpay_key_id"] and gw["razorpay_secret"]:
         try:
             async with httpx.AsyncClient(timeout=12.0) as client:
                 resp = await client.post(
@@ -1448,7 +1481,7 @@ async def initiate_partner_payment(
             logger.warning("[partner_payment] Razorpay order fallback to direct UPI intent: %s", exc)
 
     upi_qr = generate_upi_qr_data(
-        merchant_id=upi_vpa,
+        merchant_id=(virtual_account or {}).get("vpa") or upi_vpa,
         merchant_name=merchant_name,
         amount=pricing["total_payable"],
         transaction_id=tx_ref,
@@ -1459,11 +1492,11 @@ async def initiate_partner_payment(
         INSERT INTO public.partner_payments (
             transaction_ref, application_id, plan_code, base_amount, zone_surcharge,
             tax_amount, discount_amount, total_amount, payment_method, gateway_name,
-            gateway_order_id, upi_qr_data, idempotency_key, status
+            gateway_order_id, gateway_virtual_account_id, virtual_account_json, upi_qr_data, idempotency_key, status
         ) VALUES (
-            %s, %s::uuid, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'pending'
+            %s, %s::uuid, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, 'pending'
         )
-        RETURNING id::text, transaction_ref, total_amount::float8, payment_method, gateway_name, gateway_order_id, upi_qr_data, status, created_at;
+        RETURNING id::text, transaction_ref, total_amount::float8, payment_method, gateway_name, gateway_order_id, gateway_virtual_account_id, virtual_account_json, upi_qr_data, status, created_at;
         """,
         (
             tx_ref,
@@ -1477,6 +1510,8 @@ async def initiate_partner_payment(
             method,
             gateway_name,
             gateway_order_id,
+            gateway_va_id,
+            json.dumps(virtual_account or {}),
             upi_qr,
             idem_key,
         ),
@@ -1491,19 +1526,15 @@ async def initiate_partner_payment(
             reason=f"Payment order {tx_ref} initiated ({method.upper()}).",
         )
 
-    applicant_name = (
-        curr.get("legal_business_name")
-        or curr.get("authorized_representative")
-        or curr.get("full_name")
-        or "Partner Applicant"
-    )
     return {
         "success": True,
         "data": {
             "payment": pay,
             "pricing": pricing,
-            "upi_vpa": upi_vpa,
+            "upi_vpa": (virtual_account or {}).get("vpa") or upi_vpa,
+            "virtual_account": virtual_account,
             "razorpay_configured": gateway_name == "razorpay",
+            "smart_collect_active": bool(gateway_va_id),
             "razorpay_key_id": gw["razorpay_key_id"] or None,
             "amount_paise": amount_paise,
             "currency": "INR",
@@ -1699,14 +1730,19 @@ async def partner_payment_signed_webhook(
         if dup:
             return {"success": True, "duplicate_ignored": True}
 
+    va_entity = (((payload.get("payload") or {}).get("virtual_account") or {}).get("entity") or {})
+    pay_entity = (((payload.get("payload") or {}).get("payment") or {}).get("entity") or {})
+    va_id = str(payload.get("virtual_account_id") or va_entity.get("id") or "")
     order_id = str(
         payload.get("order_id")
-        or ((payload.get("payload") or {}).get("payment") or {}).get("entity", {}).get("order_id")
+        or pay_entity.get("order_id")
         or ""
     )
     gw_pay_id = str(
         payload.get("payment_id")
-        or ((payload.get("payload") or {}).get("payment") or {}).get("entity", {}).get("id")
+        or pay_entity.get("id")
+        or ((pay_entity.get("acquirer_data") or {}).get("utr"))
+        or va_id
         or ""
     )
     tx_ref = str(payload.get("transaction_ref") or "")
@@ -1716,11 +1752,12 @@ async def partner_payment_signed_webhook(
         SELECT id::text, application_id::text, partner_id::text, transaction_ref, plan_code,
                base_amount::float8, zone_surcharge::float8, tax_amount::float8, total_amount::float8, status
         FROM public.partner_payments
-        WHERE (NULLIF(%s, '') IS NOT NULL AND gateway_order_id = %s)
+        WHERE (NULLIF(%s, '') IS NOT NULL AND gateway_virtual_account_id = %s)
+           OR (NULLIF(%s, '') IS NOT NULL AND gateway_order_id = %s)
            OR (NULLIF(%s, '') IS NOT NULL AND transaction_ref = %s)
         LIMIT 1;
         """,
-        (order_id, order_id, tx_ref, tx_ref),
+        (va_id, va_id, order_id, order_id, tx_ref, tx_ref),
     )
     if not pay:
         raise HTTPException(status_code=404, detail="Referenced partner payment order not found")

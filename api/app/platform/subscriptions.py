@@ -117,6 +117,134 @@ class RazorpayVerifyPaymentRequest(BaseModel):
     amount: Optional[float] = None
 
 
+class RazorpayVirtualAccountRequest(BaseModel):
+    institute_id: Optional[str] = None
+    invoice_id: Optional[str] = None
+    plan_code: Optional[str] = None
+    billing_cycle: str = "monthly"
+    amount: Optional[float] = None
+
+
+def _extract_bank_and_vpa_from_va(va_data: Dict[str, Any]) -> Dict[str, Any]:
+    bank_info: Dict[str, Any] = {}
+    vpa_info: Dict[str, Any] = {}
+    for rcv in (va_data.get("receivers") or []):
+        if not isinstance(rcv, dict):
+            continue
+        ent = rcv.get("entity")
+        if ent == "bank_account" or rcv.get("account_number"):
+            bank_info = rcv
+        elif ent == "vpa" or rcv.get("address"):
+            vpa_info = rcv
+    return {
+        "gateway_va_id": str(va_data.get("id") or ""),
+        "status": str(va_data.get("status") or "active"),
+        "account_number": str(bank_info.get("account_number") or ""),
+        "ifsc": str(bank_info.get("ifsc") or ""),
+        "bank_name": str(bank_info.get("bank_name") or "Razorpay Smart Collect Virtual Bank"),
+        "beneficiary_name": str(bank_info.get("name") or va_data.get("name") or "Shami Innovation and Technologies LLP"),
+        "vpa": str(vpa_info.get("address") or ""),
+        "amount_expected": float(va_data.get("amount_expected") or 0) / 100.0 if va_data.get("amount_expected") else 0.0,
+        "close_by": va_data.get("close_by"),
+    }
+
+
+async def create_razorpay_smart_collect_virtual_account(
+    *,
+    scope: str,
+    reference_id: str,
+    amount_inr: float,
+    description: str,
+    customer_name: str,
+    notes: Dict[str, Any],
+    institute_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Create a dedicated Razorpay Smart Collect Virtual Account (NEFT/RTGS/IMPS/VPA)."""
+    import httpx
+    from datetime import datetime, timedelta, timezone
+
+    creds = _resolve_razorpay_credentials()
+    if not creds["key_id"] or not creds["key_secret"]:
+        raise HTTPException(
+            status_code=503,
+            detail="Razorpay API credentials are not configured in Platform Vault.",
+        )
+
+    amount_paise = max(100, int(round(float(amount_inr) * 100)))
+    close_by = int((datetime.now(timezone.utc) + timedelta(days=7)).timestamp())
+    payload = {
+        "receivers": {"types": ["bank_account", "vpa"]},
+        "description": f"{description[:220]}",
+        "amount_expected": amount_paise,
+        "close_by": close_by,
+        "notes": {
+            "scope": scope,
+            "reference_id": reference_id,
+            **{str(k): str(v or "") for k, v in notes.items()},
+        },
+    }
+
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        resp = await client.post(
+            "https://api.razorpay.com/v1/virtual_accounts",
+            auth=(creds["key_id"], creds["key_secret"]),
+            json=payload,
+        )
+        if resp.status_code == 400 and "vpa" in resp.text.lower():
+            payload["receivers"] = {"types": ["bank_account"]}
+            resp = await client.post(
+                "https://api.razorpay.com/v1/virtual_accounts",
+                auth=(creds["key_id"], creds["key_secret"]),
+                json=payload,
+            )
+
+    if resp.status_code not in (200, 201):
+        err_msg = ""
+        try:
+            err_msg = str((resp.json().get("error") or {}).get("description") or resp.text[:200])
+        except Exception:
+            err_msg = resp.text[:200]
+        raise HTTPException(
+            status_code=502 if resp.status_code >= 500 else 400,
+            detail=f"Smart Collect Virtual Account unavailable: {err_msg}",
+        )
+
+    va_raw = resp.json()
+    parsed = _extract_bank_and_vpa_from_va(va_raw)
+    if parsed["gateway_va_id"]:
+        inst_uuid = None
+        if institute_id:
+            try:
+                inst_uuid = str(uuid.UUID(str(institute_id)))
+            except Exception:
+                inst_uuid = None
+        await exec_sql(
+            """
+            INSERT INTO public.razorpay_virtual_accounts (
+                gateway_va_id, scope, reference_id, institute_id,
+                account_number, ifsc, bank_name, beneficiary_name, vpa,
+                amount_expected, raw_payload
+            ) VALUES (%s, %s, %s, %s::uuid, %s, %s, %s, %s, %s, %s, %s::jsonb)
+            ON CONFLICT (gateway_va_id) DO NOTHING;
+            """,
+            (
+                parsed["gateway_va_id"],
+                scope,
+                reference_id,
+                inst_uuid,
+                parsed["account_number"],
+                parsed["ifsc"],
+                parsed["bank_name"],
+                parsed["beneficiary_name"] or customer_name,
+                parsed["vpa"],
+                round(float(amount_inr), 2),
+                json.dumps(va_raw),
+            ),
+            fetch=False,
+        )
+    return parsed
+
+
 def _resolve_razorpay_credentials() -> Dict[str, str]:
     try:
         from app.services.supabase_client import load_active_vault_secrets_sync, apply_vault_secrets_to_env
@@ -759,6 +887,58 @@ async def verify_razorpay_subscription_payment(
     return {"success": True, "data": res}
 
 
+@router.post("/billing/razorpay/create-virtual-account")
+async def create_razorpay_invoice_virtual_account(
+    body: RazorpayVirtualAccountRequest,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.billing.manage")),
+):
+    eff_inst = (body.institute_id or "").strip() or None
+    if eff_inst:
+        enforce_platform_institute_scope(actor, eff_inst)
+
+    inv_id = (body.invoice_id or "").strip() or None
+    amount_inr = float(body.amount or 0)
+    inv_num = inv_id or f"INV-{secrets.token_hex(4).upper()}"
+    if inv_id:
+        inv_rows = await exec_sql(
+            "SELECT id::text, invoice_number, institute_id::text, total_amount, status FROM public.subscription_invoices WHERE id = %s::UUID LIMIT 1;",
+            (inv_id,),
+        )
+        if not inv_rows:
+            raise HTTPException(status_code=404, detail="Invoice not found")
+        inv = inv_rows[0]
+        if str(inv.get("status") or "").lower() == "paid":
+            raise HTTPException(status_code=400, detail="Invoice is already paid")
+        eff_inst = eff_inst or inv["institute_id"]
+        inv_num = str(inv.get("invoice_number") or inv_id)
+        if amount_inr <= 0:
+            amount_inr = float(inv.get("total_amount") or 0)
+
+    if amount_inr <= 0:
+        raise HTTPException(status_code=400, detail="Valid positive payable amount is required")
+
+    va = await create_razorpay_smart_collect_virtual_account(
+        scope="subscription_invoice",
+        reference_id=inv_id or inv_num,
+        institute_id=eff_inst,
+        amount_inr=amount_inr,
+        description=f"SHAMIIT Invoice {inv_num} (RTGS/NEFT/IMPS)",
+        customer_name=str(actor.get("full_name") or "Partner Organization"),
+        notes={"institute_id": eff_inst or "", "invoice_id": inv_id or "", "invoice_number": inv_num},
+    )
+    await record_platform_audit(
+        actor,
+        "RAZORPAY_SMART_COLLECT_VA_CREATED",
+        "subscription_payments",
+        va["gateway_va_id"] or inv_num,
+        target_institute_id=eff_inst,
+        request=request,
+        metadata={"amount_inr": amount_inr, "invoice_id": inv_id, "account_number": va.get("account_number")},
+    )
+    return {"success": True, "data": {**va, "amount_inr": amount_inr, "invoice_number": inv_num}}
+
+
 @router.post("/billing/webhooks/razorpay")
 async def razorpay_subscription_webhook(
     request: Request,
@@ -788,24 +968,59 @@ async def razorpay_subscription_webhook(
 
     event_name = str(payload.get("event") or "")
     pay_entity = (((payload.get("payload") or {}).get("payment") or {}).get("entity") or {})
-    notes = pay_entity.get("notes") or {}
+    va_entity = (((payload.get("payload") or {}).get("virtual_account") or {}).get("entity") or {})
+    va_id = str(va_entity.get("id") or "")
+    notes = {**(va_entity.get("notes") or {}), **(pay_entity.get("notes") or {})}
     institute_id = notes.get("institute_id")
     invoice_id = notes.get("invoice_id")
     payment_id = pay_entity.get("id") or str(payload.get("event_id") or "")
     order_id = pay_entity.get("order_id") or ""
-    amount = float(pay_entity.get("amount") or 0) / 100.0
-    if not institute_id and (notes.get("application_id") or order_id):
+    amount = float(pay_entity.get("amount") or va_entity.get("amount_paid") or 0) / 100.0
+    utr = str(((pay_entity.get("acquirer_data") or {}).get("utr") or ""))
+
+    if va_id:
+        from app.services.db_pool import exec_one as _exec_one, exec_sql as _exec_sql
+        va_rec = await _exec_one(
+            "SELECT id::text, scope, reference_id, institute_id::text FROM public.razorpay_virtual_accounts WHERE gateway_va_id = %s LIMIT 1;",
+            (va_id,),
+        )
+        await _exec_sql(
+            """
+            UPDATE public.razorpay_virtual_accounts
+            SET amount_paid = COALESCE(amount_paid, 0) + %s,
+                status = CASE WHEN %s >= COALESCE(NULLIF(amount_expected, 0), %s) THEN 'paid' ELSE 'partially_paid' END,
+                last_payment_id = COALESCE(NULLIF(%s, ''), last_payment_id),
+                last_utr = COALESCE(NULLIF(%s, ''), last_utr)
+            WHERE gateway_va_id = %s;
+            """,
+            (amount, amount, amount, str(payment_id), utr, va_id),
+            fetch=False,
+        )
+        if va_rec:
+            if va_rec["scope"] == "subscription_invoice":
+                institute_id = institute_id or va_rec.get("institute_id")
+                invoice_id = invoice_id or va_rec.get("reference_id")
+            elif va_rec["scope"] == "shop_order":
+                await _exec_sql(
+                    "UPDATE public.website_cart_orders SET status = 'paid', payment_method_pref = CONCAT('Smart Collect NEFT/RTGS (', %s, ')'), updated_at = NOW() WHERE order_ref = %s;",
+                    (str(utr or payment_id or va_id), va_rec["reference_id"]),
+                    fetch=False,
+                )
+                return {"success": True, "routed_to": "shop_order_smart_collect", "order_ref": va_rec["reference_id"]}
+
+    if not institute_id and (notes.get("application_id") or order_id or va_id):
         from app.services.db_pool import exec_one as _exec_one, exec_sql as _exec_sql
         p_pay = await _exec_one(
             """
             SELECT id::text, application_id::text, partner_id::text, transaction_ref, plan_code,
                    base_amount::float8, zone_surcharge::float8, tax_amount::float8, total_amount::float8, status
             FROM public.partner_payments
-            WHERE (NULLIF(%s, '') IS NOT NULL AND gateway_order_id = %s)
+            WHERE (NULLIF(%s, '') IS NOT NULL AND gateway_virtual_account_id = %s)
+               OR (NULLIF(%s, '') IS NOT NULL AND gateway_order_id = %s)
                OR (NULLIF(%s, '') IS NOT NULL AND application_id::text = %s)
             ORDER BY created_at DESC LIMIT 1;
             """,
-            (order_id, order_id, str(notes.get("application_id") or ""), str(notes.get("application_id") or "")),
+            (va_id, va_id, order_id, order_id, str(notes.get("application_id") or ""), str(notes.get("application_id") or "")),
         )
         if p_pay:
             if "failed" in event_name.lower():
@@ -816,8 +1031,8 @@ async def razorpay_subscription_webhook(
                 )
                 return {"success": True, "routed_to": "partner_onboarding", "payment_status": "failed"}
             from app.routers.partner_onboarding import _finalize_verified_payment
-            res_onb = await _finalize_verified_payment(pay_row=p_pay, gateway_payment_id=str(payment_id), sig_verified=True)
-            return {"success": True, "routed_to": "partner_onboarding", "data": res_onb}
+            res_onb = await _finalize_verified_payment(pay_row=p_pay, gateway_payment_id=str(payment_id or utr or va_id), sig_verified=True)
+            return {"success": True, "routed_to": "partner_onboarding_smart_collect" if va_id else "partner_onboarding", "data": res_onb}
 
     if not institute_id and notes.get("order_ref") and "captured" in event_name.lower():
         from app.services.db_pool import exec_sql as _exec_sql

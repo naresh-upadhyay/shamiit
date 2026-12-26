@@ -617,6 +617,7 @@ class _CartCheckoutScreenState extends ConsumerState<CartCheckoutScreen> {
   bool _submitting = false;
   bool _payingOnline = false;
   Map<String, dynamic>? _submittedOrder;
+  Map<String, dynamic>? _smartCollectVa;
 
   @override
   void initState() {
@@ -683,11 +684,37 @@ class _CartCheckoutScreenState extends ConsumerState<CartCheckoutScreen> {
           context, 'Order ${orderData['order_ref'] ?? ''} submitted!');
       if (_paymentPref.toLowerCase().contains('razorpay')) {
         await _payOrderOnline(orderData);
+      } else if (_paymentPref.toLowerCase().contains('neft') ||
+          _paymentPref.toLowerCase().contains('bank') ||
+          _paymentPref.toLowerCase().contains('rtgs')) {
+        await _generateSmartCollectVa(orderData);
       }
     } catch (e) {
       if (!mounted) return;
       setState(() => _submitting = false);
       showMasterToast(context, e.toString(), isError: true);
+    }
+  }
+
+  Future<void> _generateSmartCollectVa(Map<String, dynamic> orderData) async {
+    final orderRef = '${orderData['order_ref'] ?? ''}'.trim();
+    final email = '${orderData['customer_email'] ?? ''}'.trim();
+    if (orderRef.isEmpty || email.isEmpty) return;
+    setState(() => _payingOnline = true);
+    try {
+      final res = await MasterApiService().post(
+        '/api/public/website/shop-order/create-smart-collect',
+        {'order_ref': orderRef, 'customer_email': email},
+      );
+      final va = Map<String, dynamic>.from(res['data'] as Map? ?? {});
+      if (!mounted) return;
+      setState(() {
+        _smartCollectVa = va;
+        _payingOnline = false;
+      });
+      showMasterToast(context, 'Dedicated RTGS/NEFT/IMPS Virtual Account ready!');
+    } catch (_) {
+      if (mounted) setState(() => _payingOnline = false);
     }
   }
 
@@ -936,12 +963,44 @@ class _CartCheckoutScreenState extends ConsumerState<CartCheckoutScreen> {
               ],
             ),
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: 16),
+          if (_smartCollectVa != null &&
+              '${_smartCollectVa?['account_number'] ?? ''}'.isNotEmpty) ...[
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: const Color(0xFFECFDF5),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: const Color(0xFF10B981)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Razorpay Smart Collect Virtual Bank Account (RTGS / NEFT / IMPS)',
+                      style: ShamiitPalette.sans(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w800,
+                          color: const Color(0xFF065F46))),
+                  const SizedBox(height: 6),
+                  Text('Account Number: ${_smartCollectVa?['account_number'] ?? ''}',
+                      style: ShamiitPalette.sans(fontSize: 13, fontWeight: FontWeight.w700)),
+                  Text('IFSC Code: ${_smartCollectVa?['ifsc'] ?? ''}',
+                      style: ShamiitPalette.sans(fontSize: 13, fontWeight: FontWeight.w700)),
+                  Text('Bank: ${_smartCollectVa?['bank_name'] ?? ''}',
+                      style: ShamiitPalette.sans(fontSize: 13)),
+                  if ('${_smartCollectVa?['vpa'] ?? ''}'.isNotEmpty)
+                    Text('Virtual UPI: ${_smartCollectVa?['vpa']}',
+                        style: ShamiitPalette.sans(fontSize: 13)),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+          ],
           Wrap(
             spacing: 12,
             runSpacing: 10,
             children: [
-              if ('${order['status'] ?? ''}'.toLowerCase() != 'paid')
+              if ('${order['status'] ?? ''}'.toLowerCase() != 'paid') ...[
                 ElevatedButton.icon(
                   onPressed: _payingOnline ? null : () => _payOrderOnline(order),
                   icon: const Icon(Icons.payment_rounded, size: 17),
@@ -949,6 +1008,12 @@ class _CartCheckoutScreenState extends ConsumerState<CartCheckoutScreen> {
                     _payingOnline ? 'Opening Razorpay...' : 'Pay Now Online (UPI / Cards)',
                   ),
                 ),
+                OutlinedButton.icon(
+                  onPressed: _payingOnline ? null : () => _generateSmartCollectVa(order),
+                  icon: const Icon(Icons.account_balance_rounded, size: 17),
+                  label: const Text('RTGS / NEFT Virtual Account'),
+                ),
+              ],
               ShamiitGradientButton(
                 label: 'Return to Store',
                 route: '/shop',

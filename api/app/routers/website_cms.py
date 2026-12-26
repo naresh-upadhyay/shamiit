@@ -1000,6 +1000,40 @@ async def create_shop_razorpay_order(body: ShopRazorpayOrderRequest):
     }
 
 
+@router.post("/api/public/website/shop-order/create-smart-collect", tags=["Public Website CMS"])
+async def create_shop_smart_collect_va(body: ShopRazorpayOrderRequest):
+    """Create a dedicated Razorpay Smart Collect Virtual Account (NEFT/RTGS/IMPS) for a Store order."""
+    from app.platform.subscriptions import create_razorpay_smart_collect_virtual_account
+
+    order_row = await exec_one(
+        """
+        SELECT id::text, order_ref, customer_name, customer_email, customer_phone, subtotal_inr, status
+        FROM public.website_cart_orders
+        WHERE order_ref = %s AND LOWER(customer_email) = LOWER(%s)
+        LIMIT 1;
+        """,
+        (body.order_ref.strip(), body.customer_email.strip()),
+    )
+    if not order_row:
+        raise HTTPException(status_code=404, detail="Store order not found for that order reference & email.")
+    if str(order_row.get("status") or "").lower() in ("paid", "fulfilled", "completed"):
+        raise HTTPException(status_code=400, detail="Order is already paid.")
+
+    amount_inr = float(order_row.get("subtotal_inr") or 0)
+    if amount_inr <= 0:
+        raise HTTPException(status_code=400, detail="Order amount must be positive for Smart Collect.")
+
+    va = await create_razorpay_smart_collect_virtual_account(
+        scope="shop_order",
+        reference_id=str(order_row["order_ref"]),
+        amount_inr=amount_inr,
+        description=f"SHAMIIT Store Order {order_row['order_ref']} (NEFT/RTGS/IMPS)",
+        customer_name=str(order_row.get("customer_name") or "SHAMIIT Customer"),
+        notes={"order_ref": str(order_row["order_ref"]), "customer_email": str(order_row["customer_email"])},
+    )
+    return {"success": True, "data": {**va, "order_ref": order_row["order_ref"], "amount_inr": amount_inr}}
+
+
 @router.post("/api/public/website/shop-order/verify-razorpay", tags=["Public Website CMS"])
 async def verify_shop_razorpay_payment(body: ShopRazorpayVerifyRequest):
     """Verify HMAC-SHA256 Razorpay signature and mark website_cart_orders record as paid."""

@@ -1640,6 +1640,7 @@ class _PartnerPaymentActivationScreenState
   bool _verifying = false;
   bool _submittingLoan = false;
   Map<String, dynamic>? _paymentOrder;
+  Map<String, dynamic>? _virtualAccount;
   String? _upiVpa;
   String? _razorpayKeyId;
   int _amountPaise = 0;
@@ -1664,6 +1665,7 @@ class _PartnerPaymentActivationScreenState
       final prefill = (res['prefill'] as Map?)?.cast<String, dynamic>() ?? {};
       setState(() {
         _paymentOrder = pay;
+        _virtualAccount = (res['virtual_account'] as Map?)?.cast<String, dynamic>();
         _upiVpa = res['upi_vpa']?.toString();
         _razorpayKeyId = keyId;
         _amountPaise = paise;
@@ -1913,12 +1915,14 @@ class _PartnerPaymentActivationScreenState
                 value: _method,
                 options: const [
                   ('upi', 'UPI QR / VPA', Icons.qr_code_2_rounded),
+                  ('smart_collect', 'RTGS / NEFT / IMPS (Lowest Fee)', Icons.account_balance_rounded),
                   ('card', 'Credit / Debit Card', Icons.credit_card_rounded),
-                  ('netbanking', 'Net Banking', Icons.account_balance_rounded),
+                  ('netbanking', 'Net Banking', Icons.language_rounded),
                 ],
                 onChanged: (v) => setState(() {
                   _method = v;
                   _paymentOrder = null;
+                  _virtualAccount = null;
                 }),
               ),
               const SizedBox(height: 16),
@@ -1984,6 +1988,57 @@ class _PartnerPaymentActivationScreenState
                                       .round(),
                               prefill: _prefill,
                             ),
+                          ),
+                        ),
+                      ],
+                      if (_virtualAccount != null &&
+                          '${_virtualAccount?['account_number'] ?? ''}'
+                              .isNotEmpty) ...[
+                        const SizedBox(height: 12),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: const Color(0xFF10B981)),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  const Icon(Icons.verified_rounded,
+                                      size: 16, color: Color(0xFF10B981)),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Text(
+                                      'Smart Collect Dedicated Virtual Bank Account (RTGS / NEFT / IMPS)',
+                                      style: ShamiitPalette.sans(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w800,
+                                          color: const Color(0xFF065F46)),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              _PriceRow('Account Number',
+                                  '${_virtualAccount?['account_number'] ?? ''}'),
+                              _PriceRow('IFSC Code',
+                                  '${_virtualAccount?['ifsc'] ?? ''}'),
+                              _PriceRow('Bank Name',
+                                  '${_virtualAccount?['bank_name'] ?? ''}'),
+                              _PriceRow('Beneficiary',
+                                  '${_virtualAccount?['beneficiary_name'] ?? ''}'),
+                              const SizedBox(height: 6),
+                              Text(
+                                'Transfer exact total via RTGS/NEFT/IMPS for automatic lowest-fee webhook reconciliation, or submit your UTR below.',
+                                style: ShamiitPalette.sans(
+                                    fontSize: 11.5,
+                                    color: ShamiitPalette.inkMuted),
+                              ),
+                            ],
                           ),
                         ),
                       ],

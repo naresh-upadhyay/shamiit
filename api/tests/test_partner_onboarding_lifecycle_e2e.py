@@ -581,3 +581,141 @@ def test_partner_onboarding_self_funded_loan_zone_plan_and_security(monkeypatch)
             emails=[email_sf, email_loan],
             plan_codes=plan_codes,
         )
+
+
+def test_smart_collect_virtual_account_and_webhook_e2e(monkeypatch):
+    suffix = secrets.token_hex(4)
+    digits = "".join(str(ord(c) % 10) for c in suffix[:4])
+    email_va = f"va_partner_{suffix}@example.com"
+    phone_va = f"+91983333{digits}"
+    app_ids: list[str] = []
+    partner_ids: list[str] = []
+    va_id = f"va_test_{suffix}"
+    captured_otps: dict[str, str] = {}
+
+    class _FakeEmailSvc:
+        def send_email(self, to_email: str, subject: str, html_content: str, **_kw):
+            m = re.search(r"OTP is\s+(\d{6})\b", html_content)
+            if m:
+                captured_otps[f"email:{to_email.lower()}"] = m.group(1)
+            return True
+
+    async def _fake_wa(phone: str, msg: str):
+        m = re.search(r"OTP is\s+(\d{6})\b", msg)
+        if m:
+            captured_otps[f"mobile:{phone}"] = m.group(1)
+        return {"success": True}
+
+    async def _fake_va_create(*, scope, reference_id, amount_inr, description, customer_name, notes, institute_id=None):
+        exec_sql_sync(
+            """
+            INSERT INTO public.razorpay_virtual_accounts (
+                gateway_va_id, scope, reference_id, account_number, ifsc, bank_name, beneficiary_name, amount_expected
+            ) VALUES (%s, %s, %s, %s, 'RAZR0000001', 'Yes Bank Virtual', %s, %s)
+            ON CONFLICT (gateway_va_id) DO NOTHING;
+            """,
+            (va_id, scope, reference_id, f"222333{digits}", customer_name, amount_inr),
+            fetch=False,
+        )
+        return {
+            "gateway_va_id": va_id,
+            "status": "active",
+            "account_number": f"222333{digits}",
+            "ifsc": "RAZR0000001",
+            "bank_name": "Yes Bank Virtual",
+            "beneficiary_name": customer_name,
+            "vpa": "",
+            "amount_expected": amount_inr,
+        }
+
+    monkeypatch.setattr("app.routers.partner_onboarding.get_email_service", lambda: _FakeEmailSvc())
+    monkeypatch.setattr("app.services.whatsapp_service.send_whatsapp_message", _fake_wa)
+    monkeypatch.setattr("app.platform.subscriptions.create_razorpay_smart_collect_virtual_account", _fake_va_create)
+    monkeypatch.setattr(
+        "app.routers.partner_onboarding._resolve_gateway_secrets",
+        lambda: {"razorpay_key_id": f"rzp_test_{suffix}", "razorpay_secret": f"sec_{suffix}", "webhook_secret": f"whsec_{suffix}"},
+    )
+    monkeypatch.setattr(
+        "app.platform.subscriptions._resolve_razorpay_credentials",
+        lambda: {"key_id": f"rzp_test_{suffix}", "key_secret": f"sec_{suffix}", "webhook_secret": f"whsec_{suffix}"},
+    )
+
+    try:
+        with TestClient(app) as client:
+            c = client.post("/api/v1/partners/applications", json={"registration_type": "individual"})
+            assert c.status_code == 200
+            aid = c.json()["data"]["id"]
+            hdr = {"X-Onboarding-Token": c.json()["data"]["resume_token"]}
+            app_ids.append(aid)
+
+            assert client.put(
+                f"/api/v1/partners/applications/{aid}/personal-details",
+                headers=hdr,
+                json={
+                    "registration_type": "individual",
+                    "full_name": f"SmartCollect Partner {suffix}",
+                    "email": email_va,
+                    "phone": phone_va,
+                    "address": "Sector 62, Noida",
+                    "country": "India",
+                    "state": "Uttar Pradesh",
+                    "pincode": "201301",
+                    "pan_number": "ABCDE1234F",
+                    "aadhaar_number": "456789012345",
+                    "declarations_accepted": True,
+                    "terms_accepted": True,
+                },
+            ).status_code == 200
+            assert client.post("/api/v1/partners/verification/send-otp", headers=hdr, json={"application_id": aid, "channel": "email", "target_value": email_va}).status_code == 200
+            assert client.post("/api/v1/partners/verification/verify-otp", headers=hdr, json={"application_id": aid, "channel": "email", "otp_code": captured_otps[f"email:{email_va.lower()}"]}).status_code == 200
+            assert client.post("/api/v1/partners/verification/send-otp", headers=hdr, json={"application_id": aid, "channel": "mobile", "target_value": phone_va}).status_code == 200
+            assert client.post("/api/v1/partners/verification/verify-otp", headers=hdr, json={"application_id": aid, "channel": "mobile", "otp_code": captured_otps[f"mobile:{phone_va}"]}).status_code == 200
+
+            assert client.put(
+                f"/api/v1/partners/financial/{aid}",
+                headers=hdr,
+                json={"earning_type": "Business Owner", "annual_income_range": "25-50L", "investment_budget": "2-5L", "funding_type": "self_funded"},
+            ).status_code == 200
+            assert client.put("/api/v1/partners/zones/select", headers=hdr, json={"application_id": aid, "wants_dedicated_zone": False}).status_code == 200
+            assert client.put("/api/v1/partners/plans/select", headers=hdr, json={"application_id": aid, "plan_code": "edushamiit_starter"}).status_code == 200
+
+            pinit = client.post(
+                "/api/v1/partners/payments/initiate",
+                headers=hdr,
+                json={"application_id": aid, "payment_method": "smart_collect"},
+            )
+            assert pinit.status_code == 200, pinit.text
+            pdata = pinit.json()["data"]
+            assert pdata["smart_collect_active"] is True
+            assert pdata["virtual_account"]["gateway_va_id"] == va_id
+
+            # Simulate Razorpay Smart Collect `virtual_account.credited` webhook on unified webhook endpoint
+            wh_payload = json.dumps({
+                "event": "virtual_account.credited",
+                "payload": {
+                    "virtual_account": {
+                        "entity": {"id": va_id, "amount_paid": 11682000, "notes": {"application_id": aid}}
+                    },
+                    "payment": {
+                        "entity": {"id": f"pay_rtgs_{suffix}", "amount": 11682000, "method": "bank_transfer", "acquirer_data": {"utr": f"RTGS{suffix.upper()}"}}
+                    },
+                },
+            }).encode()
+            sig = hmac.new(f"whsec_{suffix}".encode(), wh_payload, hashlib.sha256).hexdigest()
+            wh = client.post(
+                "/api/platform/billing/webhooks/razorpay",
+                content=wh_payload,
+                headers={"X-Razorpay-Signature": sig, "Content-Type": "application/json"},
+            )
+            assert wh.status_code == 200, wh.text
+            wh_data = wh.json()
+            assert wh_data["routed_to"] == "partner_onboarding_smart_collect"
+            pid = wh_data["data"]["activation"]["partner_id"]
+            assert pid
+            partner_ids.append(pid)
+    finally:
+        try:
+            exec_sql_sync("DELETE FROM public.razorpay_virtual_accounts WHERE gateway_va_id = %s;", (va_id,), fetch=False)
+        except Exception:
+            pass
+        _cleanup_onboarding_test_artifacts(app_ids=app_ids, partner_ids=partner_ids, zone_ids=[], emails=[email_va], plan_codes=[])
