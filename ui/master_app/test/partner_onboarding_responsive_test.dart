@@ -22,7 +22,7 @@ void main() {
     });
   });
 
-  Future<void> _pumpAndVerifyNoOverflow(
+  Future<void> pumpAndVerifyNoOverflow(
     WidgetTester tester,
     Size viewport,
     Widget child,
@@ -57,7 +57,7 @@ void main() {
   testWidgets('Partner Step 1 Personal/Business toggle & responsive layout on Desktop and Mobile',
       (tester) async {
     for (final vp in const [Size(1440, 900), Size(390, 844)]) {
-      await _pumpAndVerifyNoOverflow(tester, vp, const PartnerPersonalDetailsScreen());
+      await pumpAndVerifyNoOverflow(tester, vp, const PartnerPersonalDetailsScreen());
       expect(find.textContaining('Individual Partner'), findsOneWidget);
       expect(find.textContaining('Business Entity'), findsOneWidget);
       await tester.ensureVisible(find.text('Business Entity'));
@@ -70,25 +70,25 @@ void main() {
   testWidgets('Partner Financial, Zone, Payment, Loan Submitted & Tracker screens render with zero overflow',
       (tester) async {
     for (final vp in const [Size(1440, 900), Size(390, 844)]) {
-      await _pumpAndVerifyNoOverflow(tester, vp, const PartnerFinancialDetailsScreen());
+      await pumpAndVerifyNoOverflow(tester, vp, const PartnerFinancialDetailsScreen());
       expect(find.text('Self Funded'), findsOneWidget);
       expect(find.text('Partner Loan'), findsOneWidget);
 
-      await _pumpAndVerifyNoOverflow(tester, vp, const PartnerZoneSelectionScreen());
+      await pumpAndVerifyNoOverflow(tester, vp, const PartnerZoneSelectionScreen());
       expect(find.textContaining('Do you want a dedicated sales territory?'), findsOneWidget);
 
-      await _pumpAndVerifyNoOverflow(tester, vp, const PartnerPaymentActivationScreen());
-      await _pumpAndVerifyNoOverflow(tester, vp, const PartnerLoanSubmittedScreen(loanRef: 'LOAN-ESH-2026-TEST'));
+      await pumpAndVerifyNoOverflow(tester, vp, const PartnerPaymentActivationScreen());
+      await pumpAndVerifyNoOverflow(tester, vp, const PartnerLoanSubmittedScreen(loanRef: 'LOAN-ESH-2026-TEST'));
       expect(find.textContaining('LOAN-ESH-2026-TEST'), findsOneWidget);
 
-      await _pumpAndVerifyNoOverflow(tester, vp, const PartnerApplicationTrackerScreen());
+      await pumpAndVerifyNoOverflow(tester, vp, const PartnerApplicationTrackerScreen());
       expect(find.textContaining('Track Your EduSHAMIIT Partner Application'), findsOneWidget);
     }
   });
 
   testWidgets('Admin Partner Management Hub & Global Search entries exist cleanly',
       (tester) async {
-    await _pumpAndVerifyNoOverflow(
+    await pumpAndVerifyNoOverflow(
       tester,
       const Size(1440, 900),
       const Scaffold(body: PlatformPartnerManagementScreen()),

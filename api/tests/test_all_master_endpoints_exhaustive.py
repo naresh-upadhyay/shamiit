@@ -90,6 +90,12 @@ _PUBLIC_PATH_PREFIXES = (
     "/api/v1/lms/certificates/verify",
     "/api/broadcasts/",
     "/api/v1/broadcasts/",
+    "/api/v1/partners/public",
+    "/api/v1/partners/zones/available",
+    "/api/v1/partners/zones/check",
+    "/api/v1/partners/plans",
+    "/api/v1/partners/payments/webhook",
+    "/api/v1/partners/tracking",
 )
 
 _DESTRUCTIVE_WRITE_SUBSTRINGS = (

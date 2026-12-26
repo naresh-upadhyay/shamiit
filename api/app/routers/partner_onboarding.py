@@ -1414,7 +1414,9 @@ async def initiate_partner_payment(
     gw = _resolve_gateway_secrets()
 
     gateway_order_id = f"order_local_{secrets.token_hex(8)}"
-    gateway_name = "razorpay" if (gw["razorpay_key_id"] and gw["razorpay_secret"]) else "upi_direct"
+    gateway_name = "upi_direct"
+    gateway_error = None
+    amount_paise = max(100, int(round(pricing["total_payable"] * 100)))
     if gw["razorpay_key_id"] and gw["razorpay_secret"]:
         try:
             async with httpx.AsyncClient(timeout=12.0) as client:
@@ -1422,16 +1424,27 @@ async def initiate_partner_payment(
                     "https://api.razorpay.com/v1/orders",
                     auth=(gw["razorpay_key_id"], gw["razorpay_secret"]),
                     json={
-                        "amount": int(round(pricing["total_payable"] * 100)),
+                        "amount": amount_paise,
                         "currency": "INR",
                         "receipt": tx_ref[:40],
-                        "notes": {"application_id": body.application_id, "application_code": curr["application_code"]},
+                        "payment_capture": 1,
+                        "notes": {
+                            "application_id": body.application_id,
+                            "application_code": curr["application_code"],
+                            "transaction_ref": tx_ref,
+                        },
                     },
                 )
             if resp.status_code in (200, 201):
-                gateway_order_id = str(resp.json().get("id") or gateway_order_id)
-                gateway_name = "razorpay"
+                rzp_id = str(resp.json().get("id") or "")
+                if rzp_id:
+                    gateway_order_id = rzp_id
+                    gateway_name = "razorpay"
+            else:
+                gateway_error = f"Razorpay order creation returned HTTP {resp.status_code}"
+                logger.warning("[partner_payment] %s", gateway_error)
         except Exception as exc:
+            gateway_error = "Razorpay gateway temporarily unreachable; UPI fallback ready."
             logger.warning("[partner_payment] Razorpay order fallback to direct UPI intent: %s", exc)
 
     upi_qr = generate_upi_qr_data(
@@ -1478,13 +1491,28 @@ async def initiate_partner_payment(
             reason=f"Payment order {tx_ref} initiated ({method.upper()}).",
         )
 
+    applicant_name = (
+        curr.get("legal_business_name")
+        or curr.get("authorized_representative")
+        or curr.get("full_name")
+        or "Partner Applicant"
+    )
     return {
         "success": True,
         "data": {
             "payment": pay,
             "pricing": pricing,
             "upi_vpa": upi_vpa,
+            "razorpay_configured": gateway_name == "razorpay",
             "razorpay_key_id": gw["razorpay_key_id"] or None,
+            "amount_paise": amount_paise,
+            "currency": "INR",
+            "prefill": {
+                "name": str(applicant_name),
+                "email": str(curr.get("email") or ""),
+                "contact": str(curr.get("phone") or ""),
+            },
+            **({"gateway_error": gateway_error} if gateway_error else {}),
         },
     }
 

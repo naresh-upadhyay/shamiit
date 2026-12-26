@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+import 'package:shamiit_core/shamiit_core.dart' show openRazorpayCheckout;
 import 'package:shamiit_core/widgets/master_ui_kit.dart';
 
 import '../widgets/shamiit_design_tokens.dart';
@@ -1640,6 +1641,9 @@ class _PartnerPaymentActivationScreenState
   bool _submittingLoan = false;
   Map<String, dynamic>? _paymentOrder;
   String? _upiVpa;
+  String? _razorpayKeyId;
+  int _amountPaise = 0;
+  Map<String, dynamic> _prefill = {};
   final _utrCtrl = TextEditingController();
   final _loanNotesCtrl = TextEditingController();
 
@@ -1649,19 +1653,99 @@ class _PartnerPaymentActivationScreenState
     _sess.ensureLoaded(refreshApp: true);
   }
 
-  Future<void> _initiatePayment() async {
+  Future<void> _initiatePayment({bool launchRazorpay = true}) async {
     setState(() => _initiating = true);
     try {
       final res = await _sess.initiatePayment(_method);
       if (!mounted) return;
+      final pay = (res['payment'] as Map?)?.cast<String, dynamic>();
+      final keyId = res['razorpay_key_id']?.toString();
+      final paise = (res['amount_paise'] as num?)?.toInt() ?? 0;
+      final prefill = (res['prefill'] as Map?)?.cast<String, dynamic>() ?? {};
       setState(() {
-        _paymentOrder = (res['payment'] as Map?)?.cast<String, dynamic>();
+        _paymentOrder = pay;
         _upiVpa = res['upi_vpa']?.toString();
+        _razorpayKeyId = keyId;
+        _amountPaise = paise;
+        _prefill = prefill;
       });
+      if (res['gateway_error'] != null) {
+        showMasterToast(context, '${res['gateway_error']}', isError: true);
+      }
+      final gwName = '${pay?['gateway_name'] ?? ''}';
+      final gwOrderId = '${pay?['gateway_order_id'] ?? ''}';
+      if (launchRazorpay &&
+          gwName == 'razorpay' &&
+          keyId != null &&
+          keyId.isNotEmpty &&
+          gwOrderId.startsWith('order_')) {
+        await _openRazorpayModal(
+          paymentId: '${pay?['id'] ?? ''}',
+          keyId: keyId,
+          orderId: gwOrderId,
+          amountPaise: paise > 0
+              ? paise
+              : (((pay?['total_amount'] as num?) ?? 0) * 100).round(),
+          prefill: prefill,
+        );
+      }
     } catch (e) {
       if (mounted) showMasterToast(context, e.toString(), isError: true);
     } finally {
       if (mounted) setState(() => _initiating = false);
+    }
+  }
+
+  Future<void> _openRazorpayModal({
+    required String paymentId,
+    required String keyId,
+    required String orderId,
+    required int amountPaise,
+    required Map<String, dynamic> prefill,
+  }) async {
+    setState(() => _verifying = true);
+    try {
+      final result = await openRazorpayCheckout(
+        keyId: keyId,
+        orderId: orderId,
+        amountPaise: amountPaise,
+        currency: 'INR',
+        companyName: 'SHAMIIT — Shami Innovation & Technologies LLP',
+        description:
+            'EduSHAMIIT Partner Activation (${_sess.applicationCode ?? 'Partner'})',
+        prefillName: prefill['name']?.toString(),
+        prefillEmail: prefill['email']?.toString(),
+        prefillContact: prefill['contact']?.toString(),
+      );
+      if (!mounted) return;
+      if (result['status'] == 'success') {
+        final verified = await _sess.verifyPayment(
+          paymentId: paymentId,
+          gatewayOrderId: result['razorpay_order_id']?.toString(),
+          gatewayPaymentId: result['razorpay_payment_id']?.toString(),
+          gatewaySignature: result['razorpay_signature']?.toString(),
+        );
+        if (!mounted) return;
+        if (verified['payment_status'] == 'successful') {
+          showMasterToast(
+              context, 'Razorpay payment verified! Partner account active.');
+          context.go('/partner/onboarding/success');
+          return;
+        }
+      } else {
+        final err = result['error']?.toString() ?? 'Checkout cancelled';
+        if (err.isNotEmpty) {
+          showMasterToast(
+            context,
+            err,
+            isError: result['status'] == 'failed',
+          );
+        }
+      }
+    } catch (e) {
+      if (mounted) showMasterToast(context, e.toString(), isError: true);
+    } finally {
+      if (mounted) setState(() => _verifying = false);
     }
   }
 
@@ -1850,10 +1934,11 @@ class _PartnerPaymentActivationScreenState
                       child: const Text('← Zone & Plan'),
                     ),
                     _primaryCtaButton(
-                      label:
-                          'Generate ${_method.toUpperCase()} Payment Order →',
-                      loading: _initiating,
-                      onPressed: _initiatePayment,
+                      label: _sess.programData['razorpay_enabled'] == true
+                          ? 'Pay & Activate via Razorpay (${_method.toUpperCase()}) →'
+                          : 'Generate ${_method.toUpperCase()} Payment Order →',
+                      loading: _initiating || _verifying,
+                      onPressed: () => _initiatePayment(),
                     ),
                   ],
                 )
@@ -1874,6 +1959,34 @@ class _PartnerPaymentActivationScreenState
                         style: ShamiitPalette.sans(
                             fontSize: 14, fontWeight: FontWeight.w800),
                       ),
+                      if ('${_paymentOrder?['gateway_name'] ?? ''}' ==
+                              'razorpay' &&
+                          (_razorpayKeyId ?? '').isNotEmpty &&
+                          '${_paymentOrder?['gateway_order_id'] ?? ''}'
+                              .startsWith('order_')) ...[
+                        const SizedBox(height: 12),
+                        SizedBox(
+                          width: double.infinity,
+                          child: _primaryCtaButton(
+                            label:
+                                'Open Razorpay Checkout Now (UPI / Cards / NetBanking) →',
+                            loading: _verifying,
+                            onPressed: () => _openRazorpayModal(
+                              paymentId: '${_paymentOrder?['id'] ?? ''}',
+                              keyId: _razorpayKeyId!,
+                              orderId:
+                                  '${_paymentOrder?['gateway_order_id'] ?? ''}',
+                              amountPaise: _amountPaise > 0
+                                  ? _amountPaise
+                                  : (((_paymentOrder?['total_amount'] as num?) ??
+                                              0) *
+                                          100)
+                                      .round(),
+                              prefill: _prefill,
+                            ),
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 10),
                       if ('${_paymentOrder?['upi_qr_data'] ?? ''}'.isNotEmpty)
                         Center(

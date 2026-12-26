@@ -792,8 +792,42 @@ async def razorpay_subscription_webhook(
     institute_id = notes.get("institute_id")
     invoice_id = notes.get("invoice_id")
     payment_id = pay_entity.get("id") or str(payload.get("event_id") or "")
-    order_id = pay_entity.get("order_id")
+    order_id = pay_entity.get("order_id") or ""
     amount = float(pay_entity.get("amount") or 0) / 100.0
+    if not institute_id and (notes.get("application_id") or order_id):
+        from app.services.db_pool import exec_one as _exec_one, exec_sql as _exec_sql
+        p_pay = await _exec_one(
+            """
+            SELECT id::text, application_id::text, partner_id::text, transaction_ref, plan_code,
+                   base_amount::float8, zone_surcharge::float8, tax_amount::float8, total_amount::float8, status
+            FROM public.partner_payments
+            WHERE (NULLIF(%s, '') IS NOT NULL AND gateway_order_id = %s)
+               OR (NULLIF(%s, '') IS NOT NULL AND application_id::text = %s)
+            ORDER BY created_at DESC LIMIT 1;
+            """,
+            (order_id, order_id, str(notes.get("application_id") or ""), str(notes.get("application_id") or "")),
+        )
+        if p_pay:
+            if "failed" in event_name.lower():
+                await _exec_sql(
+                    "UPDATE public.partner_payments SET status = 'failed', failure_reason = %s, updated_at = NOW() WHERE id = %s::uuid;",
+                    (str(pay_entity.get("error_description") or "Gateway payment failed"), p_pay["id"]),
+                    fetch=False,
+                )
+                return {"success": True, "routed_to": "partner_onboarding", "payment_status": "failed"}
+            from app.routers.partner_onboarding import _finalize_verified_payment
+            res_onb = await _finalize_verified_payment(pay_row=p_pay, gateway_payment_id=str(payment_id), sig_verified=True)
+            return {"success": True, "routed_to": "partner_onboarding", "data": res_onb}
+
+    if not institute_id and notes.get("order_ref") and "captured" in event_name.lower():
+        from app.services.db_pool import exec_sql as _exec_sql
+        await _exec_sql(
+            "UPDATE public.website_cart_orders SET status = 'paid', payment_method_pref = CONCAT('Razorpay Paid (', %s, ')'), updated_at = NOW() WHERE order_ref = %s;",
+            (str(payment_id), str(notes["order_ref"])),
+            fetch=False,
+        )
+        return {"success": True, "routed_to": "shop_order", "order_ref": str(notes["order_ref"])}
+
     if not institute_id or not payment_id:
         raise HTTPException(status_code=400, detail="Webhook missing institute_id note or payment id")
 
