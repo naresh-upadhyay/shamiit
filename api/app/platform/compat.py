@@ -32,8 +32,12 @@ from app.core.platform_security import (
 from app.platform.infra_telemetry import (
     build_infra_payload,
     control_docker_container,
+    delete_saved_container_config,
     fetch_docker_container_logs,
+    inspect_docker_container_config,
+    reapply_saved_container_configs,
     run_safe_infra_diagnostic,
+    update_docker_container_config,
 )
 from app.services.db_pool import call_sp
 from app.services.supabase_client import get_supabase
@@ -88,6 +92,70 @@ async def compat_infra_stats(
         inst_sort_by=inst_sort_by,
         inst_sort_dir=inst_sort_dir,
     )
+
+
+@router.get("/admin-institutes/infra/containers/{container_name}/config")
+async def compat_infra_container_config_get(
+    container_name: str,
+    _: dict = Depends(require_platform_permission("platform.dashboard.read")),
+):
+    res = await inspect_docker_container_config(container_name)
+    if not res.get("success"):
+        raise HTTPException(status_code=404, detail=res.get("error") or "Container configuration unavailable")
+    return {"success": True, "data": res}
+
+
+@router.put("/admin-institutes/infra/containers/{container_name}/config")
+@router.patch("/admin-institutes/infra/containers/{container_name}/config")
+async def compat_infra_container_config_update(
+    container_name: str,
+    payload: dict,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+):
+    body = dict(payload or {})
+    save_profile = bool(body.pop("save_profile", True))
+    res = await update_docker_container_config(container_name, body, actor=actor, save_profile=save_profile)
+    if not res.get("success"):
+        raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Container update failed")
+    await record_platform_audit(
+        actor,
+        "INFRA_CONTAINER_CONFIG_UPDATED",
+        "docker_containers",
+        res.get("container") or container_name,
+        request=request,
+        metadata={"previous": res.get("previous_config"), "applied": res.get("applied_config"), "warnings": res.get("warnings")},
+    )
+    return {"success": True, "data": res, "message": res.get("message")}
+
+
+@router.delete("/admin-institutes/infra/containers/{container_name}/config")
+async def compat_infra_container_config_delete(
+    container_name: str,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+):
+    res = await delete_saved_container_config(container_name)
+    await record_platform_audit(actor, "INFRA_CONTAINER_CONFIG_DELETED", "docker_containers", container_name, request=request)
+    return {"success": True, "data": res, "message": f"Cleared saved resource profile for '{container_name}'."}
+
+
+@router.post("/admin-institutes/infra/containers/apply-saved")
+async def compat_infra_container_configs_reapply(
+    request: Request,
+    container_name: Optional[str] = Query(None),
+    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+):
+    res = await reapply_saved_container_configs(container_name=container_name, actor=actor)
+    await record_platform_audit(
+        actor,
+        "INFRA_CONTAINER_CONFIGS_REAPPLIED",
+        "docker_containers",
+        container_name or "all",
+        request=request,
+        metadata={"applied": res.get("applied"), "failed": res.get("failed")},
+    )
+    return {"success": res.get("success", False), "data": res, "message": res.get("message")}
 
 
 @router.get("/admin-institutes/infra/containers/{container_name}/logs")

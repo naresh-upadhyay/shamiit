@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:shamiit_core/shamiit_core.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'docker_container_config_dialog.dart';
 
 
 class AdminInfraMonitorScreen extends StatefulWidget {
@@ -456,6 +457,53 @@ class _AdminInfraMonitorScreenState extends State<AdminInfraMonitorScreen>
         );
       },
     );
+  }
+
+  Future<void> _openContainerConfig(Map<String, dynamic> ct) async {
+    final name = '${ct['name'] ?? ''}';
+    if (name.isEmpty) return;
+    final updated = await DockerContainerConfigDialog.show(
+      context,
+      containerName: name,
+      initialSummary: ct,
+      apiPrefix: '/admin/institutes/infra/containers',
+    );
+    if (updated && mounted) {
+      await _fetchStats(showLoading: false, force: true);
+    }
+  }
+
+  Future<void> _reapplySavedConfigs() async {
+    setState(() => _isRefreshing = true);
+    try {
+      final res = await ApiService().post(
+        '/admin/institutes/infra/containers/apply-saved',
+        {},
+      );
+      if (!mounted) return;
+      final ok = res['success'] == true;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            res['message']?.toString() ??
+                (ok ? 'Saved container configs re-applied.' : 'Re-apply failed.'),
+          ),
+          backgroundColor: ok ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+        ),
+      );
+      await _fetchStats(showLoading: false, force: true);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Re-apply error: $e'),
+            backgroundColor: const Color(0xFFEF4444),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isRefreshing = false);
+    }
   }
 
   Future<void> _controlContainer(String containerName, String action) async {
@@ -1500,6 +1548,11 @@ class _AdminInfraMonitorScreenState extends State<AdminInfraMonitorScreen>
                     label: const Text('Stop'),
                   ),
                 OutlinedButton.icon(
+                  onPressed: () => _openContainerConfig(node),
+                  icon: const Icon(Icons.tune_rounded, size: 16),
+                  label: const Text('Resources'),
+                ),
+                OutlinedButton.icon(
                   onPressed: () => _showLogsModal(name),
                   icon: const Icon(Icons.article_outlined, size: 16),
                   label: const Text('Stream Logs'),
@@ -1831,6 +1884,16 @@ class _AdminInfraMonitorScreenState extends State<AdminInfraMonitorScreen>
                 },
               ),
             ),
+            if (_containers.any((c) => c['has_saved_config'] == true))
+              OutlinedButton.icon(
+                onPressed: _isRefreshing ? null : _reapplySavedConfigs,
+                icon: const Icon(Icons.sync_rounded, size: 16),
+                label: Text(
+                  _containers.any((c) => c['sync_status'] == 'drifted')
+                      ? 'Re-apply Drifted'
+                      : 'Re-apply Saved',
+                ),
+              ),
           ],
           child: filteredContainers.isEmpty
               ? const PlatformEmptyState(
@@ -1876,6 +1939,11 @@ class _AdminInfraMonitorScreenState extends State<AdminInfraMonitorScreen>
                                     spacing: 8,
                                     runSpacing: 6,
                                     children: [
+                                      OutlinedButton.icon(
+                                        onPressed: () => _openContainerConfig(ct),
+                                        icon: const Icon(Icons.tune_rounded, size: 14),
+                                        label: const Text('Config'),
+                                      ),
                                       OutlinedButton.icon(
                                         onPressed: () => _showLogsModal(name),
                                         icon: const Icon(Icons.article_outlined, size: 14),
@@ -1981,13 +2049,48 @@ class _AdminInfraMonitorScreenState extends State<AdminInfraMonitorScreen>
                                     ],
                                   ),
                                 ),
-                                DataCell(Text('${_num(ct['cpu_pct']).toStringAsFixed(1)}%')),
-                                DataCell(Text('${_num(ct['memory_mb']).toStringAsFixed(0)} MB (${_num(ct['memory_pct']).toStringAsFixed(1)}%)')),
+                                DataCell(Text(
+                                  _num(ct['cpus_limit']) > 0
+                                      ? '${_num(ct['cpu_pct']).toStringAsFixed(1)}% / ${_num(ct['cpus_limit']).toStringAsFixed(1)}C'
+                                      : '${_num(ct['cpu_pct']).toStringAsFixed(1)}%',
+                                )),
+                                DataCell(
+                                  Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    crossAxisAlignment: CrossAxisAlignment.end,
+                                    children: [
+                                      Text(
+                                        _num(ct['memory_limit_configured_mb']) > 0
+                                            ? '${_num(ct['memory_mb']).toStringAsFixed(0)} / ${_num(ct['memory_limit_configured_mb']).toStringAsFixed(0)} MB'
+                                            : '${_num(ct['memory_mb']).toStringAsFixed(0)} MB (${_num(ct['memory_pct']).toStringAsFixed(1)}%)',
+                                      ),
+                                      if (ct['sync_status'] == 'drifted' ||
+                                          ct['sync_status'] == 'synced')
+                                        Text(
+                                          ct['sync_status'] == 'drifted'
+                                              ? 'Config drifted'
+                                              : 'Custom saved',
+                                          style: TextStyle(
+                                            fontSize: 9.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: ct['sync_status'] == 'drifted'
+                                                ? const Color(0xFFF59E0B)
+                                                : const Color(0xFF10B981),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
                                 DataCell(Text('${_num(ct['net_rx_mb']).toStringAsFixed(1)} / ${_num(ct['net_tx_mb']).toStringAsFixed(1)} MB')),
                                 DataCell(
                                   Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
+                                      IconButton(
+                                        tooltip: 'Configure CPU / RAM / Limits',
+                                        icon: const Icon(Icons.tune_rounded, size: 17),
+                                        onPressed: () => _openContainerConfig(ct),
+                                      ),
                                       IconButton(
                                         tooltip: 'View Live Logs',
                                         icon: const Icon(Icons.article_outlined, size: 17),
