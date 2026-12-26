@@ -51,6 +51,7 @@ _PUBLIC_PATH_PREFIXES = (
     "/api/auth/oauth/",
     "/.well-known/",
     "/api/identity/.well-known/",
+    "/api/identity/oauth/",
     "/api/platform/auth/login",
     "/api/platform/auth/verify-mfa",
     "/api/platform/auth/send-login-otp",
