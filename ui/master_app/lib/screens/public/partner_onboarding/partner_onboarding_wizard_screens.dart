@@ -1934,7 +1934,7 @@ class _PartnerPaymentActivationScreenState
                       child: const Text('← Zone & Plan'),
                     ),
                     _primaryCtaButton(
-                      label: _sess.programData['razorpay_enabled'] == true
+                      label: _sess.isRazorpayEnabled
                           ? 'Pay & Activate via Razorpay (${_method.toUpperCase()}) →'
                           : 'Generate ${_method.toUpperCase()} Payment Order →',
                       loading: _initiating || _verifying,

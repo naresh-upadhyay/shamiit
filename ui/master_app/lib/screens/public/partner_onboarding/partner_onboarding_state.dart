@@ -119,7 +119,9 @@ class PartnerOnboardingSession extends ChangeNotifier {
           .toList();
       final configs = (data['configs'] as Map?)?.cast<String, dynamic>() ?? {};
       financialRanges =
-          (configs['financial_ranges'] as Map?)?.cast<String, dynamic>() ?? {};
+          (data['financial_criteria'] as Map?)?.cast<String, dynamic>() ??
+              (configs['financial_ranges'] as Map?)?.cast<String, dynamic>() ??
+              {};
 
       final zRes = await MasterApiService().get('/api/v1/partners/zones/available');
       catalogZones = ((zRes['data'] as List?) ?? [])
@@ -131,6 +133,10 @@ class PartnerOnboardingSession extends ChangeNotifier {
       lastError = e.toString();
     }
   }
+
+  bool get isRazorpayEnabled =>
+      (programData['support'] as Map?)?['razorpay_enabled'] == true ||
+      programData['razorpay_enabled'] == true;
 
   Future<void> ensureDraftCreated({String registrationType = 'individual'}) async {
     await ensureLoaded();
