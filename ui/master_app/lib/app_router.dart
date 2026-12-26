@@ -18,6 +18,7 @@ import 'package:master_shamiit_com/platform/screens/platform_domains_screen.dart
 import 'package:master_shamiit_com/platform/screens/platform_institute_detail_screen.dart' deferred as d_inst_det;
 import 'package:master_shamiit_com/platform/screens/platform_institute_register_screen.dart' deferred as d_inst_reg;
 import 'package:master_shamiit_com/platform/screens/platform_institutes_screen.dart' deferred as d_insts;
+import 'package:master_shamiit_com/platform/screens/platform_partner_management_screen.dart' deferred as d_partner_hub;
 import 'package:master_shamiit_com/platform/screens/platform_login_screen.dart' deferred as d_plat_login;
 import 'package:master_shamiit_com/platform/screens/platform_subscriptions_screen.dart' deferred as d_subs;
 import 'package:master_shamiit_com/platform/screens/platform_support_sessions_screen.dart' deferred as d_supp;
@@ -41,6 +42,7 @@ import 'screens/public/products_about_screens.dart' deferred as d_pub_prod;
 import 'screens/public/contact_booking_screens.dart' deferred as d_pub_cnt;
 import 'screens/public/careers_project_screens.dart' deferred as d_pub_car;
 import 'screens/public/shop_cart_screens.dart' deferred as d_pub_shop;
+import 'screens/public/partner_onboarding/partner_onboarding.dart' deferred as d_partner_onb;
 import 'screens/auth/company_login_screen.dart' deferred as d_login;
 import 'screens/auth/partner_activation_screen.dart' deferred as d_activate;
 
@@ -137,6 +139,16 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
         '/shamiit-leadership-team-founders-of-shami-innovation-and-technologies-llp',
         '/shamiit-story-how-shami-innovation-and-technologies-llp-built-a-self-funded-business-ecosystem-from-scratch',
         '/activate-partner',
+        '/partner-program',
+        '/partner/login',
+        '/partner/activate',
+        '/partner/onboarding/personal-details',
+        '/partner/onboarding/financial-details',
+        '/partner/onboarding/zone-selection',
+        '/partner/onboarding/payment',
+        '/partner/onboarding/success',
+        '/partner/onboarding/loan-submitted',
+        '/partner/application/track',
         '/forgot-password',
         '/otp-verification',
         '/reset-password',
@@ -187,7 +199,7 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           cleanPath != openSourceCanonical) {
         return openSourceCanonical;
       }
-      if (cleanPath == '/login' || cleanPath == '/platform/login') {
+      if (cleanPath == '/login' || cleanPath == '/platform/login' || cleanPath == '/partner/login') {
         return isAuth ? '/platform/dashboard' : null;
       }
       if (cleanPath.isEmpty ||
@@ -1036,6 +1048,131 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           ),
         )),
       ),
+      GoRoute(
+        path: '/partner/activate',
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
+          key: const ValueKey('def_d_activate_64b'),
+          chunkId: 'd_activate',
+          loader: d_activate.loadLibrary,
+          builder: (_) => d_activate.PartnerActivationScreen(
+            initialToken: state.uri.queryParameters['token'],
+          ),
+        )),
+      ),
+      GoRoute(
+        path: '/partner/login',
+        pageBuilder: (_, state) => NoTransitionPage(
+          key: state.pageKey,
+          child: DeferredScreen(
+            key: const ValueKey('def_d_partner_login'),
+            chunkId: 'd_login',
+            loader: d_login.loadLibrary,
+            builder: (_) => d_login.CompanyLoginScreen(),
+          ),
+        ),
+      ),
+      GoRoute(
+        path: '/partner-program',
+        pageBuilder: (_, state) => NoTransitionPage(
+          key: state.pageKey,
+          child: DeferredScreen(
+            key: const ValueKey('def_d_partner_prog'),
+            chunkId: 'd_partner_onb',
+            loader: d_partner_onb.loadLibrary,
+            builder: (_) => d_partner_onb.PublicPartnerProgramScreen(),
+          ),
+        ),
+      ),
+      GoRoute(
+        path: '/partner/onboarding/personal-details',
+        pageBuilder: (_, state) => NoTransitionPage(
+          key: state.pageKey,
+          child: DeferredScreen(
+            key: const ValueKey('def_d_onb_step1'),
+            chunkId: 'd_partner_onb',
+            loader: d_partner_onb.loadLibrary,
+            builder: (_) => d_partner_onb.PartnerPersonalDetailsScreen(
+              preselectedPlanCode: state.uri.queryParameters['plan'],
+            ),
+          ),
+        ),
+      ),
+      GoRoute(
+        path: '/partner/onboarding/financial-details',
+        pageBuilder: (_, state) => NoTransitionPage(
+          key: state.pageKey,
+          child: DeferredScreen(
+            key: const ValueKey('def_d_onb_step2'),
+            chunkId: 'd_partner_onb',
+            loader: d_partner_onb.loadLibrary,
+            builder: (_) => d_partner_onb.PartnerFinancialDetailsScreen(),
+          ),
+        ),
+      ),
+      GoRoute(
+        path: '/partner/onboarding/zone-selection',
+        pageBuilder: (_, state) => NoTransitionPage(
+          key: state.pageKey,
+          child: DeferredScreen(
+            key: const ValueKey('def_d_onb_step3'),
+            chunkId: 'd_partner_onb',
+            loader: d_partner_onb.loadLibrary,
+            builder: (_) => d_partner_onb.PartnerZoneSelectionScreen(),
+          ),
+        ),
+      ),
+      GoRoute(
+        path: '/partner/onboarding/payment',
+        pageBuilder: (_, state) => NoTransitionPage(
+          key: state.pageKey,
+          child: DeferredScreen(
+            key: const ValueKey('def_d_onb_step4'),
+            chunkId: 'd_partner_onb',
+            loader: d_partner_onb.loadLibrary,
+            builder: (_) => d_partner_onb.PartnerPaymentActivationScreen(),
+          ),
+        ),
+      ),
+      GoRoute(
+        path: '/partner/onboarding/success',
+        pageBuilder: (_, state) => NoTransitionPage(
+          key: state.pageKey,
+          child: DeferredScreen(
+            key: const ValueKey('def_d_onb_success'),
+            chunkId: 'd_partner_onb',
+            loader: d_partner_onb.loadLibrary,
+            builder: (_) => d_partner_onb.PartnerPaymentSuccessScreen(),
+          ),
+        ),
+      ),
+      GoRoute(
+        path: '/partner/onboarding/loan-submitted',
+        pageBuilder: (_, state) => NoTransitionPage(
+          key: state.pageKey,
+          child: DeferredScreen(
+            key: const ValueKey('def_d_onb_loan'),
+            chunkId: 'd_partner_onb',
+            loader: d_partner_onb.loadLibrary,
+            builder: (_) => d_partner_onb.PartnerLoanSubmittedScreen(
+              loanRef: state.uri.queryParameters['ref'],
+            ),
+          ),
+        ),
+      ),
+      GoRoute(
+        path: '/partner/application/track',
+        pageBuilder: (_, state) => NoTransitionPage(
+          key: state.pageKey,
+          child: DeferredScreen(
+            key: const ValueKey('def_d_onb_track'),
+            chunkId: 'd_partner_onb',
+            loader: d_partner_onb.loadLibrary,
+            builder: (_) => d_partner_onb.PartnerApplicationTrackerScreen(
+              initialRef: state.uri.queryParameters['ref'],
+            ),
+          ),
+        ),
+      ),
       ShellRoute(
         navigatorKey: platformShellKey,
         builder: (_, __, child) => DeferredScreen(
@@ -1067,6 +1204,25 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
                 builder: (_) => d_insts.PlatformInstitutesScreen(),
               ),
             ),
+          ),
+          GoRoute(
+            path: '/platform/partners/hub',
+            pageBuilder: (_, state) {
+              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
+              return NoTransitionPage(
+                key: ValueKey('plat_partner_hub_$tab'),
+                child: DeferredScreen(
+                  key: ValueKey('def_d_partner_hub_$tab'),
+                  chunkId: 'd_partner_hub',
+                  loader: d_partner_hub.loadLibrary,
+                  builder: (_) => d_partner_hub.PlatformPartnerManagementScreen(
+                    initialTab: tab,
+                    initialAppId: state.uri.queryParameters['app_id'],
+                    initialLoanId: state.uri.queryParameters['loan_id'],
+                  ),
+                ),
+              );
+            },
           ),
           GoRoute(
             path: '/platform/institutes/register',

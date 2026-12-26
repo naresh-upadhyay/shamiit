@@ -214,6 +214,14 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
 
     // 3. PARTNERS & ECOSYSTEM
     _PlatformNavItem(
+      label: 'Partner Management Hub',
+      route: '/platform/partners/hub',
+      icon: Icons.hub_rounded,
+      section: 'PARTNERS & ECOSYSTEM',
+      permission: 'platform.institutes.read',
+      keywords: 'partner onboarding kyc loan reviews zones plans activation hub',
+    ),
+    _PlatformNavItem(
       label: 'Partner Directory',
       route: '/platform/institutes',
       icon: Icons.apartment_rounded,

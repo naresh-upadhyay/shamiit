@@ -83,6 +83,10 @@ def resolve_action_url(
             return "/platform/data-backups"
         if ref_type in ("platform_vault_secret", "vault_secret") or ntype == "vault_secret":
             return "/platform/vault"
+        if ref_type in ("partner_loan", "partner_loan_application") or ntype in ("partner_loan_submitted", "partner_loan_review"):
+            return f"/platform/partners/hub?tab=3&loan_id={ref}" if ref else "/platform/partners/hub?tab=3"
+        if ref_type in ("partner_application", "partner_kyc") or ntype in ("partner_document_uploaded", "partner_kyc_updated"):
+            return f"/platform/partners/hub?tab=1&app_id={ref}" if ref else "/platform/partners/hub?tab=1"
         if ref_type in ("institute", "partner") or ntype in ("partner_onboarded", "partner_status_updated", "partner_activated", "partner_trial_extended"):
             return f"/platform/institutes/{ref}" if ref else "/platform/institutes"
         if ref_type in ("platform_announcement", "announcement") or cat == "announcement":

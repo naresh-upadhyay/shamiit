@@ -749,12 +749,23 @@ class _FocusedProductDetail extends ConsumerWidget {
                 ),
               );
             }),
-            if (key.contains('edushamiit'))
+            if (key.contains('edushamiit')) ...[
               ShamiitGradientButton(
-                label: 'Become EduSHAMIIT Partner',
-                route: '/activate-partner',
-                onPressed: () => context.go('/activate-partner'),
+                label: 'Become EduSHAMIIT Partner →',
+                route: '/partner-program',
+                onPressed: () => context.go('/partner-program'),
               ),
+              OutlinedButton.icon(
+                onPressed: () => context.go('/partner/onboarding/personal-details'),
+                icon: const Icon(Icons.rocket_launch_outlined, size: 16),
+                label: const Text('Start Partner Onboarding'),
+              ),
+              TextButton.icon(
+                onPressed: () => context.go('/partner/application/track'),
+                icon: const Icon(Icons.track_changes_rounded, size: 16),
+                label: const Text('Track Application'),
+              ),
+            ],
             if ('${product['external_url'] ?? ''}'.trim().isNotEmpty)
               ShamiitGradientButton(
                 label: '${product['external_label'] ?? ''}'.trim().isNotEmpty

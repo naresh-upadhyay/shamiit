@@ -25,6 +25,7 @@ from app.routers import (
     identity as central_identity,
     leaderboard_hr,
     operations,
+    partner_onboarding,
     partners,
     profile as master_profile,
     storage as master_storage,
@@ -623,6 +624,7 @@ app.include_router(leaderboard_xp_modules.router, prefix="/api/xp", tags=["Leade
 app.include_router(leaderboard_xp_modules.router, prefix="/api/v1", tags=["Leaderboard & XP Direct v1"])
 app.include_router(gis.router, prefix="/api/gis", tags=["GIS Routing"])
 app.include_router(gis.router, prefix="/api/v1/gis", tags=["GIS Routing v1"])
+app.include_router(partner_onboarding.router, tags=["Partner Onboarding & Admin Lifecycle"])
 app.include_router(platform_router, prefix="/api/platform", tags=["Platform Owner Administration"])
 app.include_router(platform_router, prefix="/api/v1/platform", tags=["Platform Owner Administration v1"])
 

@@ -36,13 +36,14 @@ class MasterApiService {
     onUnauthorized?.call();
   }
 
-  Future<Map<String, String>> _headers() async {
+  Future<Map<String, String>> _headers([Map<String, String>? extra]) async {
     final prefs = await SharedPreferences.getInstance();
     final token = prefs.getString(MasterConfig.tokenKey);
     return {
       'Content-Type': 'application/json',
       'Accept': 'application/json',
       if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
+      ...?extra,
     };
   }
 
@@ -101,21 +102,23 @@ class MasterApiService {
   Future<Map<String, dynamic>> get(
     String path, {
     Map<String, dynamic>? query,
+    Map<String, String>? extraHeaders,
   }) async {
     final res = await http
-        .get(_uri(path, query), headers: await _headers())
+        .get(_uri(path, query), headers: await _headers(extraHeaders))
         .timeout(_timeout);
     return _decode(res, path: path);
   }
 
   Future<Map<String, dynamic>> post(
     String path,
-    Map<String, dynamic> body,
-  ) async {
+    Map<String, dynamic> body, {
+    Map<String, String>? extraHeaders,
+  }) async {
     final res = await http
         .post(
           _uri(path),
-          headers: await _headers(),
+          headers: await _headers(extraHeaders),
           body: jsonEncode(body),
         )
         .timeout(_timeout);
@@ -124,12 +127,13 @@ class MasterApiService {
 
   Future<Map<String, dynamic>> put(
     String path,
-    Map<String, dynamic> body,
-  ) async {
+    Map<String, dynamic> body, {
+    Map<String, String>? extraHeaders,
+  }) async {
     final res = await http
         .put(
           _uri(path),
-          headers: await _headers(),
+          headers: await _headers(extraHeaders),
           body: jsonEncode(body),
         )
         .timeout(_timeout);
@@ -163,12 +167,16 @@ class MasterApiService {
     required List<int> bytes,
     required String filename,
     Map<String, String>? fields,
+    Map<String, String>? extraHeaders,
   }) async {
     final req = http.MultipartRequest('POST', _uri(path));
     final prefs = await SharedPreferences.getInstance();
     final token = prefs.getString(MasterConfig.tokenKey);
     if (token != null && token.isNotEmpty) {
       req.headers['Authorization'] = 'Bearer $token';
+    }
+    if (extraHeaders != null) {
+      req.headers.addAll(extraHeaders);
     }
     if (fields != null) {
       req.fields.addAll(fields);
