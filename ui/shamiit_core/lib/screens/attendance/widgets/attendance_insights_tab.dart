@@ -1410,22 +1410,6 @@ class _AttendanceInsightsTabState extends ConsumerState<AttendanceInsightsTab> {
     );
   }
 
-  Widget _buildTableHeaderCell(String title,
-      {required int flex, required bool isDark, bool alignRight = false}) {
-    return Expanded(
-      flex: flex,
-      child: Text(
-        title,
-        textAlign: alignRight ? TextAlign.right : TextAlign.left,
-        style: TextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.w700,
-          color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
-        ),
-      ),
-    );
-  }
-
   // ==========================================================================
   // INSIGHTS ALERTS & RISK NOTIFICATIONS
   // ==========================================================================
