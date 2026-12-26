@@ -1,17 +1,15 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:shamiit_core/widgets/master_ui_kit.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../widgets/shamiit_design_tokens.dart';
 import 'partner_onboarding_shell.dart';
 import 'partner_onboarding_state.dart';
 
-/// Screen 10 — Public Track Application Status (`/partner/application/track`)
 class PartnerApplicationTrackerScreen extends StatefulWidget {
-  final String? initialRef;
   const PartnerApplicationTrackerScreen({super.key, this.initialRef});
+
+  final String? initialRef;
 
   @override
   State<PartnerApplicationTrackerScreen> createState() =>
@@ -20,34 +18,44 @@ class PartnerApplicationTrackerScreen extends StatefulWidget {
 
 class _PartnerApplicationTrackerScreenState
     extends State<PartnerApplicationTrackerScreen> {
-  final _sess = PartnerOnboardingSession.instance;
-  final _refCtrl = TextEditingController();
+  final _lookupCtrl = TextEditingController();
+  Map<String, dynamic>? _tracking;
   bool _loading = false;
   bool _uploadingDoc = false;
   String? _error;
-  Map<String, dynamic>? _tracking;
 
   @override
   void initState() {
     super.initState();
-    _initLookup();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _initLookup());
+  }
+
+  @override
+  void dispose() {
+    _lookupCtrl.dispose();
+    super.dispose();
   }
 
   Future<void> _initLookup() async {
-    await _sess.ensureLoaded();
+    final sess = PartnerOnboardingSession.instance;
+    await sess.ensureLoaded();
     final ref = widget.initialRef?.trim().isNotEmpty == true
         ? widget.initialRef!.trim()
-        : (_sess.loanReference ?? _sess.applicationCode ?? '');
+        : (sess.loanReference ?? sess.applicationCode ?? '');
     if (ref.isNotEmpty) {
-      _refCtrl.text = ref;
+      _lookupCtrl.text = ref;
       await _lookup(ref);
+    } else if (mounted) {
+      setState(() {});
     }
   }
 
-  Future<void> _lookup([String? explicitRef]) async {
-    final target = (explicitRef ?? _refCtrl.text).trim();
-    if (target.isEmpty) {
-      setState(() => _error = 'Enter your Application Code (ESH-PART-...) or Loan Reference (LOAN-ESH-...).');
+  Future<void> _lookup([String? explicit]) async {
+    final ref = (explicit ?? _lookupCtrl.text).trim();
+    if (ref.isEmpty) {
+      setState(() {
+        _error = 'Enter your Application ID (ESH-PART-...) or Loan Reference.';
+      });
       return;
     }
     setState(() {
@@ -55,737 +63,1723 @@ class _PartnerApplicationTrackerScreenState
       _error = null;
     });
     try {
-      final data = await _sess.fetchTrackingStatus(target);
+      final res = await PartnerOnboardingSession.instance.fetchTrackingStatus(
+        ref,
+      );
       if (!mounted) return;
-      setState(() => _tracking = data);
+      setState(() {
+        _loading = false;
+        if (res['application'] != null) {
+          _tracking = res;
+        } else {
+          _tracking = null;
+          _error = 'No partner application matched "$ref".';
+        }
+      });
     } catch (e) {
       if (!mounted) return;
       setState(() {
+        _loading = false;
         _tracking = null;
-        _error = e.toString();
+        _error = 'Could not look up "$ref": $e';
       });
-    } finally {
-      if (mounted) setState(() => _loading = false);
     }
   }
 
-  Future<void> _uploadRequestedDocument() async {
-    if (_sess.applicationId == null || _sess.resumeToken == null) {
-      showMasterToast(
-        context,
-        'Open this tracker from the browser session where your application draft is active to upload requested documents.',
-        isError: true,
-      );
-      return;
-    }
-    final res = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: const ['pdf', 'png', 'jpg', 'jpeg', 'webp'],
-      withData: true,
-    );
-    if (res == null || res.files.isEmpty || res.files.first.bytes == null) {
-      return;
-    }
+  Future<void> _uploadRequestedDoc(String reqLabel) async {
+    final picked = await FilePicker.platform.pickFiles(withData: true);
+    if (picked == null || picked.files.isEmpty || !mounted) return;
+    final file = picked.files.first;
+    final bytes = file.bytes;
+    if (bytes == null) return;
     setState(() => _uploadingDoc = true);
+    String? err;
     try {
-      final f = res.files.first;
-      await _sess.uploadDocument(
-        bytes: f.bytes!,
-        filename: f.name,
-        docType: 'requested_document',
-        docLabel: f.name,
+      await PartnerOnboardingSession.instance.uploadDocument(
+        docType: 'ADDITIONAL_SUPPORTING',
+        bytes: bytes,
+        filename: file.name,
+        docLabel: reqLabel,
       );
-      if (!mounted) return;
-      showMasterToast(context, 'Requested document uploaded cleanly.');
-      await _lookup(_refCtrl.text);
     } catch (e) {
-      if (mounted) showMasterToast(context, e.toString(), isError: true);
-    } finally {
-      if (mounted) setState(() => _uploadingDoc = false);
+      err = e.toString();
+    }
+    if (!mounted) return;
+    setState(() => _uploadingDoc = false);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          err ?? 'Uploaded ${file.name} for reviewer.',
+        ),
+        backgroundColor:
+            err == null ? const Color(0xFF059669) : const Color(0xFFDC2626),
+      ),
+    );
+    if (err == null) {
+      await _lookup(_lookupCtrl.text);
     }
   }
 
-  int _stageIndex(String status) {
-    final s = status.toUpperCase();
-    if (s == 'ACTIVE') return 3;
-    if (s.contains('VERIFY') ||
-        s == 'LOAN_APPROVED' ||
-        s == 'PARTNER_ACTIVATION_PENDING' ||
-        s == 'PAYMENT_VERIFICATION_PENDING') {
-      return 2;
+  Future<void> _launchUri(String uriStr) async {
+    final uri = Uri.tryParse(uriStr);
+    if (uri != null && await canLaunchUrl(uri)) {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
     }
-    if (s.contains('REVIEW') ||
-        s.contains('SUBMITTED') ||
-        s.contains('DOCUMENTS_REQUIRED') ||
-        s == 'KYC_UNDER_REVIEW') {
-      return 1;
-    }
-    return 0;
-  }
-
-  @override
-  void dispose() {
-    _refCtrl.dispose();
-    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final w = MediaQuery.of(context).size.width;
-    final isMobile = w < 780;
-    final app = (_tracking?['application'] as Map?)?.cast<String, dynamic>();
-    final loan = (_tracking?['loan'] as Map?)?.cast<String, dynamic>();
-    final timeline = ((_tracking?['timeline'] as List?) ?? [])
-        .whereType<Map>()
-        .map((e) => e.cast<String, dynamic>())
-        .toList();
-    final missingReqs = ((app?['missing_info_requests'] as List?) ?? [])
-        .map((e) => e is Map ? '${e['item'] ?? e['message'] ?? e}' : '$e')
-        .where((e) => e.trim().isNotEmpty)
-        .toList();
+    final width = MediaQuery.of(context).size.width;
+    final isMobile = width < 700;
+    final sess = PartnerOnboardingSession.instance;
+    final support =
+        (sess.programData['support'] as Map?)?.cast<String, dynamic>() ??
+            const <String, dynamic>{};
+    final supportPhone = support['phone']?.toString().trim().isNotEmpty == true
+        ? support['phone'].toString().trim()
+        : '+91 98765 43210';
+    final supportEmail = support['email']?.toString().trim().isNotEmpty == true
+        ? support['email'].toString().trim()
+        : 'partners@edushamiit.com';
+    final loanSla = support['loan_sla']?.toString().trim().isNotEmpty == true
+        ? support['loan_sla'].toString().trim()
+        : '2 - 5 business days';
 
-    final refLabel = loan?['loan_reference']?.toString().isNotEmpty == true
-        ? '${loan!['loan_reference']}'
-        : '${app?['application_code'] ?? _refCtrl.text.trim()}';
-    final statusStr = '${app?['status'] ?? 'DRAFT'}';
-    final stageIdx = _stageIndex(statusStr);
+    final app = _tracking?['application'] as Map<String, dynamic>?;
+    final loan = _tracking?['loan'] as Map<String, dynamic>?;
+    final timeline = (_tracking?['timeline'] as List? ?? const [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
 
     return PartnerOnboardingShell(
       currentStep: 0,
       showStepBar: false,
-      showLeftShowcase: false,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Top Lookup Hero Card
-          Container(
-            padding: EdgeInsets.all(isMobile ? 18 : 28),
-            decoration: BoxDecoration(
-              color: ShamiitPalette.navyCard.withValues(alpha: 0.94),
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(
-                  color: ShamiitPalette.violet.withValues(alpha: 0.38)),
+      isTrackerSidebar: true,
+      pageTitlePrefix: 'EduSHAMIIT ERP ',
+      pageTitleGradient: 'Partner Program',
+      pageSubtitle:
+          'Track your onboarding, loan and activation status in real time.',
+      child: Container(
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: const Color(0xFFE5E0FA)),
+          boxShadow: [
+            BoxShadow(
+              color: const Color(0xFF0B0F2E).withValues(alpha: 0.24),
+              blurRadius: 34,
+              offset: const Offset(0, 18),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Track Your EduSHAMIIT Partner Application',
-                  style: ShamiitPalette.serif(
-                    fontSize: isMobile ? 24 : 32,
-                    color: Colors.white,
-                  ),
+          ],
+        ),
+        padding: EdgeInsets.all(isMobile ? 16 : 24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _TrackerHeaderBar(
+              controller: _lookupCtrl,
+              loading: _loading,
+              isMobile: isMobile,
+              onSearch: () => _lookup(),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 14),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 12,
                 ),
-                const SizedBox(height: 6),
-                Text(
-                  'Enter your Application Code (ESH-PART-...) or Loan Reference (LOAN-ESH-...) to check real-time backend verification progress.',
-                  style: ShamiitPalette.sans(
-                      fontSize: 13.5, color: Colors.white70),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFEF2F2),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: const Color(0xFFFECACA)),
                 ),
-                const SizedBox(height: 18),
-                Wrap(
-                  spacing: 12,
-                  runSpacing: 12,
-                  crossAxisAlignment: WrapCrossAlignment.center,
+                child: Row(
                   children: [
-                    SizedBox(
-                      width: isMobile ? double.infinity : 420,
-                      child: TextField(
-                        controller: _refCtrl,
-                        style: const TextStyle(color: Colors.white),
-                        onSubmitted: (_) => _lookup(),
-                        decoration: InputDecoration(
-                          hintText: 'e.g. LOAN-ESH-2026-... or ESH-PART-...',
-                          hintStyle: const TextStyle(color: Colors.white38),
-                          filled: true,
-                          fillColor: Colors.white.withValues(alpha: 0.08),
-                          prefixIcon: const Icon(Icons.search_rounded,
-                              color: ShamiitPalette.cyan),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            borderSide: BorderSide(
-                                color: Colors.white.withValues(alpha: 0.2)),
-                          ),
-                          enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            borderSide: BorderSide(
-                                color: Colors.white.withValues(alpha: 0.2)),
-                          ),
-                        ),
-                      ),
+                    const Icon(
+                      Icons.error_outline_rounded,
+                      color: Color(0xFFDC2626),
+                      size: 18,
                     ),
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: ShamiitPalette.ctaGradient,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: ElevatedButton.icon(
-                        onPressed: _loading ? null : () => _lookup(),
-                        icon: _loading
-                            ? const SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(
-                                    strokeWidth: 2, color: Colors.white),
-                              )
-                            : const Icon(Icons.track_changes_rounded, size: 18),
-                        label: const Text('Track Status',
-                            style: TextStyle(fontWeight: FontWeight.w700)),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.transparent,
-                          shadowColor: Colors.transparent,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 22, vertical: 16),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        _error!,
+                        style: const TextStyle(
+                          color: Color(0xFF991B1B),
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
                     ),
                   ],
                 ),
-                if (_error != null) ...[
-                  const SizedBox(height: 12),
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: Colors.red.withValues(alpha: 0.16),
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(
-                          color: Colors.redAccent.withValues(alpha: 0.4)),
-                    ),
-                    child: Text(
-                      _error!,
-                      style: const TextStyle(color: Colors.white, fontSize: 13),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-
-          if (app != null) ...[
-            const SizedBox(height: 22),
-            // Pipeline & Reference Strip
-            Container(
-              padding: EdgeInsets.all(isMobile ? 16 : 24),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(20),
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Wrap(
-                    spacing: 12,
-                    runSpacing: 10,
-                    alignment: WrapAlignment.spaceBetween,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            refLabel,
-                            style: ShamiitPalette.sans(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w800,
-                              color: ShamiitPalette.ink,
-                            ),
-                          ),
-                          IconButton(
-                            tooltip: 'Copy Reference ID',
-                            icon: const Icon(Icons.copy_rounded, size: 17),
-                            onPressed: () {
-                              Clipboard.setData(ClipboardData(text: refLabel));
-                              showMasterToast(
-                                  context, 'Reference ID copied.');
-                            },
-                          ),
-                        ],
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: statusStr == 'ACTIVE'
-                              ? const Color(0xFFDCFCE7)
-                              : (statusStr.contains('REJECT')
-                                  ? const Color(0xFFFEE2E2)
-                                  : const Color(0xFFEDE9FE)),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Text(
-                          statusStr.replaceAll('_', ' '),
-                          style: ShamiitPalette.sans(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w800,
-                            color: statusStr == 'ACTIVE'
-                                ? const Color(0xFF15803D)
-                                : (statusStr.contains('REJECT')
-                                    ? const Color(0xFFB91C1C)
-                                    : ShamiitPalette.violet),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 18),
-                  _TrackerPipeline(activeIndex: stageIdx, status: statusStr),
-                ],
+            ],
+            if (_loading)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 56),
+                child: Center(
+                  child: CircularProgressIndicator(color: Color(0xFF7C3AED)),
+                ),
+              )
+            else if (app == null) ...[
+              const SizedBox(height: 18),
+              _EmptyLookupState(
+                supportPhone: supportPhone,
+                supportEmail: supportEmail,
+                onLaunchUri: _launchUri,
+                onTrySampleHint: null,
               ),
-            ),
+            ] else ...[
+              const SizedBox(height: 18),
+              _MetadataSummaryStrip(
+                app: app,
+                loan: loan,
+                isMobile: isMobile,
+                onCopyRef: (refText) {
+                  Clipboard.setData(ClipboardData(text: refText));
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Application ID copied to clipboard'),
+                    ),
+                  );
+                },
+              ),
+              const SizedBox(height: 16),
+              _TrackerPipelineCard(
+                status: '${app['status'] ?? 'SUBMITTED'}',
+                isLoanFlow: '${app['funding_type'] ?? ''}'.toUpperCase() == 'LOAN',
+                isCompact: isMobile,
+              ),
+              const SizedBox(height: 16),
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final stackColumns = constraints.maxWidth < 860;
+                  final detailsCol = _ApplicationDetailsCard(
+                    app: app,
+                    uploadingDoc: _uploadingDoc,
+                    onDownloadSummary: () {
+                      final ref = _lookupCtrl.text.trim().isNotEmpty
+                          ? _lookupCtrl.text.trim()
+                          : (loan?['loan_reference']?.toString() ??
+                              app['application_code']?.toString() ??
+                              '');
+                      if (ref.isNotEmpty) {
+                        _launchUri(
+                          PartnerOnboardingSession.instance
+                              .trackingSummaryDownloadUrl(ref),
+                        );
+                      }
+                    },
+                    onUploadRequestedDoc: _uploadRequestedDoc,
+                  );
+                  final updatesCol = _RecentUpdatesColumn(
+                    app: app,
+                    timeline: timeline,
+                    reviewSla: loanSla,
+                  );
+                  final statusAndHelpCol = _StatusAndHelpColumn(
+                    status: '${app['status'] ?? 'SUBMITTED'}',
+                    isLoanFlow:
+                        '${app['funding_type'] ?? ''}'.toUpperCase() == 'LOAN',
+                    supportPhone: supportPhone,
+                    supportEmail: supportEmail,
+                    onLaunchUri: _launchUri,
+                  );
 
-            const SizedBox(height: 20),
-
-            // Two-column Details & Recent Updates
-            isMobile
-                ? Column(
-                    children: [
-                      _DetailsColumn(
-                        app: app,
-                        loan: loan,
-                        missingReqs: missingReqs,
-                        uploadingDoc: _uploadingDoc,
-                        onUploadDoc: _uploadRequestedDocument,
-                        onDownloadSummary: () {
-                          final url = Uri.parse(
-                              _sess.trackingSummaryDownloadUrl(refLabel));
-                          launchUrl(url, mode: LaunchMode.externalApplication);
-                        },
-                      ),
-                      const SizedBox(height: 16),
-                      _UpdatesColumn(
-                        app: app,
-                        timeline: timeline,
-                      ),
-                    ],
-                  )
-                : Row(
+                  if (stackColumns) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        detailsCol,
+                        const SizedBox(height: 14),
+                        updatesCol,
+                        const SizedBox(height: 14),
+                        statusAndHelpCol,
+                      ],
+                    );
+                  }
+                  return Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Expanded(
-                        flex: 6,
-                        child: _DetailsColumn(
-                          app: app,
-                          loan: loan,
-                          missingReqs: missingReqs,
-                          uploadingDoc: _uploadingDoc,
-                          onUploadDoc: _uploadRequestedDocument,
-                          onDownloadSummary: () {
-                            final url = Uri.parse(
-                                _sess.trackingSummaryDownloadUrl(refLabel));
-                            launchUrl(url,
-                                mode: LaunchMode.externalApplication);
-                          },
-                        ),
-                      ),
-                      const SizedBox(width: 20),
-                      Expanded(
-                        flex: 5,
-                        child: _UpdatesColumn(
-                          app: app,
-                          timeline: timeline,
-                        ),
-                      ),
+                      Expanded(flex: 10, child: detailsCol),
+                      const SizedBox(width: 14),
+                      Expanded(flex: 11, child: updatesCol),
+                      const SizedBox(width: 14),
+                      Expanded(flex: 8, child: statusAndHelpCol),
                     ],
-                  ),
+                  );
+                },
+              ),
+            ],
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _TrackerHeaderBar extends StatelessWidget {
+  const _TrackerHeaderBar({
+    required this.controller,
+    required this.loading,
+    required this.isMobile,
+    required this.onSearch,
+  });
+
+  final TextEditingController controller;
+  final bool loading;
+  final bool isMobile;
+  final VoidCallback onSearch;
+
+  @override
+  Widget build(BuildContext context) {
+    final titleRow = Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        Container(
+          width: 44,
+          height: 44,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            gradient: const LinearGradient(
+              colors: [Color(0xFF9333EA), Color(0xFF6366F1)],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: const Color(0xFF7C3AED).withValues(alpha: 0.28),
+                blurRadius: 12,
+                offset: const Offset(0, 4),
+              ),
+            ],
+          ),
+          child: const Icon(
+            Icons.manage_search_rounded,
+            color: Colors.white,
+            size: 24,
+          ),
+        ),
+        const SizedBox(width: 14),
+        const Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Track Application Status',
+                style: TextStyle(
+                  color: Color(0xFF111827),
+                  fontSize: 21,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.3,
+                ),
+              ),
+              SizedBox(height: 2),
+              Text(
+                'View the current status and progress of your EduSHAMIIT ERP partner application.',
+                style: TextStyle(
+                  color: Color(0xFF4B5563),
+                  fontSize: 13,
+                  height: 1.35,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+
+    final searchBox = Row(
+      children: [
+        Expanded(
+          child: SizedBox(
+            height: 40,
+            child: TextField(
+              controller: controller,
+              onSubmitted: (_) => onSearch(),
+              style: const TextStyle(
+                color: Color(0xFF111827),
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
+              decoration: InputDecoration(
+                hintText: 'LOAN-ESH-... or ESH-PART-...',
+                hintStyle: const TextStyle(
+                  color: Color(0xFF9CA3AF),
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w500,
+                ),
+                prefixIcon: const Icon(
+                  Icons.search_rounded,
+                  size: 18,
+                  color: Color(0xFF7C3AED),
+                ),
+                filled: true,
+                fillColor: const Color(0xFFF9F8FF),
+                isDense: true,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: const BorderSide(color: Color(0xFFDCD8F0)),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: const BorderSide(
+                    color: Color(0xFF7C3AED),
+                    width: 1.4,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        SizedBox(
+          height: 40,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(10),
+              gradient: const LinearGradient(
+                colors: [Color(0xFF7C3AED), Color(0xFF3B82F6)],
+              ),
+            ),
+            child: ElevatedButton(
+              onPressed: loading ? null : onSearch,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.transparent,
+                shadowColor: Colors.transparent,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+              child: Text(
+                loading ? 'Checking...' : 'Track',
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+
+    if (isMobile) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          titleRow,
+          const SizedBox(height: 14),
+          searchBox,
+        ],
+      );
+    }
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth < 760) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              titleRow,
+              const SizedBox(height: 14),
+              searchBox,
+            ],
+          );
+        }
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(child: titleRow),
+            const SizedBox(width: 18),
+            SizedBox(width: 340, child: searchBox),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _MetadataSummaryStrip extends StatelessWidget {
+  const _MetadataSummaryStrip({
+    required this.app,
+    required this.loan,
+    required this.isMobile,
+    required this.onCopyRef,
+  });
+
+  final Map<String, dynamic> app;
+  final Map<String, dynamic>? loan;
+  final bool isMobile;
+  final ValueChanged<String> onCopyRef;
+
+  @override
+  Widget build(BuildContext context) {
+    final displayRef = loan?['loan_reference']?.toString().trim().isNotEmpty ==
+            true
+        ? loan!['loan_reference'].toString().trim()
+        : (app['application_code']?.toString() ?? 'N/A');
+    final status = '${app['status'] ?? 'SUBMITTED'}'.toUpperCase();
+    final submitted = _formatTrackerDateTime(
+      app['submitted_at'] ?? app['created_at'],
+    );
+    final updated = _formatTrackerDateTime(
+      app['updated_at'] ?? app['submitted_at'] ?? app['created_at'],
+    );
+
+    final idCell = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Application ID',
+          style: TextStyle(
+            color: Color(0xFF6B7280),
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const SizedBox(height: 5),
+        Row(
+          children: [
+            Flexible(
+              child: Text(
+                displayRef,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Color(0xFF6D28D9),
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 0.2,
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            InkWell(
+              onTap: () => onCopyRef(displayRef),
+              borderRadius: BorderRadius.circular(6),
+              child: const Padding(
+                padding: EdgeInsets.all(4),
+                child: Icon(
+                  Icons.copy_rounded,
+                  size: 16,
+                  color: Color(0xFF6D28D9),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+
+    final statusCell = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Current Status',
+          style: TextStyle(
+            color: Color(0xFF6B7280),
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const SizedBox(height: 5),
+        _StatusPillBadge(status: status),
+      ],
+    );
+
+    final submittedCell = _DateMetaCell(
+      label: 'Submitted On',
+      value: submitted,
+    );
+    final updatedCell = _DateMetaCell(
+      label: 'Last Updated',
+      value: updated,
+    );
+
+    return Container(
+      decoration: BoxDecoration(
+        color: const Color(0xFFFCFBFF),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFE3DEFA)),
+      ),
+      padding: EdgeInsets.symmetric(
+        horizontal: isMobile ? 14 : 18,
+        vertical: 14,
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          if (constraints.maxWidth < 680) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                idCell,
+                const Divider(height: 20, color: Color(0xFFEAE6FA)),
+                statusCell,
+                const Divider(height: 20, color: Color(0xFFEAE6FA)),
+                submittedCell,
+                const Divider(height: 20, color: Color(0xFFEAE6FA)),
+                updatedCell,
+              ],
+            );
+          }
+          return IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(flex: 12, child: idCell),
+                const VerticalDivider(width: 24, color: Color(0xFFE3DEFA)),
+                Expanded(flex: 9, child: statusCell),
+                const VerticalDivider(width: 24, color: Color(0xFFE3DEFA)),
+                Expanded(flex: 9, child: submittedCell),
+                const VerticalDivider(width: 24, color: Color(0xFFE3DEFA)),
+                Expanded(flex: 9, child: updatedCell),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _DateMetaCell extends StatelessWidget {
+  const _DateMetaCell({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(
+            color: Color(0xFF6B7280),
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            const Icon(
+              Icons.calendar_today_outlined,
+              size: 16,
+              color: Color(0xFF6D28D9),
+            ),
+            const SizedBox(width: 7),
+            Flexible(
+              child: Text(
+                value,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Color(0xFF1F2937),
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _StatusPillBadge extends StatelessWidget {
+  const _StatusPillBadge({required this.status});
+
+  final String status;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = status.toUpperCase();
+    late final Color bg;
+    late final Color border;
+    late final Color fg;
+    late final IconData icon;
+    late final String label;
+
+    if (s == 'APPROVED' || s == 'ACTIVE' || s == 'PAYMENT_SUCCESSFUL') {
+      bg = const Color(0xFFDCFCE7);
+      border = const Color(0xFF86EFAC);
+      fg = const Color(0xFF166534);
+      icon = Icons.check_circle_outline_rounded;
+      label = s == 'ACTIVE' ? 'Partner Active' : 'Approved';
+    } else if (s == 'REJECTED') {
+      bg = const Color(0xFFFEE2E2);
+      border = const Color(0xFFFCA5A5);
+      fg = const Color(0xFF991B1B);
+      icon = Icons.cancel_outlined;
+      label = 'Rejected';
+    } else if (s == 'DOCUMENTS_REQUIRED') {
+      bg = const Color(0xFFFEF3C7);
+      border = const Color(0xFFFCD34D);
+      fg = const Color(0xFF92400E);
+      icon = Icons.upload_file_rounded;
+      label = 'Docs Required';
+    } else if (s == 'UNDER_REVIEW' ||
+        s == 'SUBMITTED' ||
+        s == 'LOAN_SUBMITTED' ||
+        s == 'VERIFICATION_PENDING') {
+      bg = const Color(0xFFFEF3C7);
+      border = const Color(0xFFFDE68A);
+      fg = const Color(0xFFB45309);
+      icon = Icons.access_time_rounded;
+      label = s == 'SUBMITTED' ? 'Submitted' : 'Under Review';
+    } else {
+      bg = const Color(0xFFEDE9FE);
+      border = const Color(0xFFC4B5FD);
+      fg = const Color(0xFF5B21B6);
+      icon = Icons.hourglass_bottom_rounded;
+      label = status.replaceAll('_', ' ');
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: border),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 15, color: fg),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              label,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: fg,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
         ],
       ),
     );
   }
 }
 
-class _TrackerPipeline extends StatelessWidget {
-  final int activeIndex;
+class _TrackerPipelineCard extends StatelessWidget {
+  const _TrackerPipelineCard({
+    required this.status,
+    required this.isLoanFlow,
+    required this.isCompact,
+  });
+
   final String status;
-  const _TrackerPipeline({required this.activeIndex, required this.status});
+  final bool isLoanFlow;
+  final bool isCompact;
+
+  int get _activeStage {
+    final s = status.toUpperCase();
+    if (s == 'ACTIVE' || s == 'PAYMENT_SUCCESSFUL') return 3;
+    if (s == 'APPROVED' || s == 'REJECTED') return 2;
+    if (s == 'UNDER_REVIEW' ||
+        s == 'LOAN_SUBMITTED' ||
+        s == 'SUBMITTED' ||
+        s == 'DOCUMENTS_REQUIRED' ||
+        s == 'VERIFICATION_PENDING') {
+      return 1;
+    }
+    return 0;
+  }
 
   @override
   Widget build(BuildContext context) {
-    const stages = [
-      'Application Submitted',
-      'Under Review / Credit',
-      'Verification Complete',
-      'Partner Activated',
+    final stage = _activeStage;
+    final rejected = status.toUpperCase() == 'REJECTED';
+    final steps = [
+      (
+        title: 'Application\nSubmitted',
+        sub: isLoanFlow
+            ? 'Your loan application has been received.'
+            : 'Your partner application has been received.',
+        icon: Icons.check_rounded,
+      ),
+      (
+        title: 'Under Review',
+        sub: isLoanFlow
+            ? 'Our finance team is verifying your details and documents.'
+            : 'Our team is verifying your details and KYC documents.',
+        icon: Icons.access_time_rounded,
+      ),
+      (
+        title: 'Decision & Approval',
+        sub: isLoanFlow
+            ? 'Loan approval decision will be shared with you shortly.'
+            : 'Onboarding approval status will be updated shortly.',
+        icon: rejected ? Icons.close_rounded : Icons.check_rounded,
+      ),
+      (
+        title: 'Partner Activation',
+        sub: isLoanFlow
+            ? 'Your partner account will be activated after loan approval.'
+            : 'Your partner account activates upon successful verification.',
+        icon: Icons.rocket_launch_outlined,
+      ),
     ];
-    return Wrap(
-      spacing: 12,
-      runSpacing: 10,
-      children: [
-        for (var i = 0; i < stages.length; i++)
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            decoration: BoxDecoration(
-              color: i <= activeIndex
-                  ? (status == 'ACTIVE' || i < activeIndex
-                      ? const Color(0xFFECFDF5)
-                      : const Color(0xFFF5F3FF))
-                  : const Color(0xFFF8FAFC),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: i <= activeIndex
-                    ? (status == 'ACTIVE' || i < activeIndex
-                        ? const Color(0xFF10B981)
-                        : ShamiitPalette.violet)
-                    : ShamiitPalette.borderLight,
+
+    return Container(
+      decoration: BoxDecoration(
+        color: const Color(0xFFFAF9FF),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFE3DEFA)),
+      ),
+      padding: EdgeInsets.symmetric(
+        horizontal: isCompact ? 14 : 22,
+        vertical: 18,
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          if (constraints.maxWidth < 680) {
+            return Column(
+              children: List.generate(steps.length, (idx) {
+                final done = idx < stage || (stage == 3 && idx == 3);
+                final current = idx == stage && stage < 3;
+                final s = steps[idx];
+                return Padding(
+                  padding: EdgeInsets.only(
+                    bottom: idx < steps.length - 1 ? 14 : 0,
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _PipelineCircle(
+                        icon: done ? Icons.check_rounded : s.icon,
+                        done: done,
+                        current: current,
+                        rejected: rejected && idx == 2,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              s.title.replaceAll('\n', ' '),
+                              style: TextStyle(
+                                color: current
+                                    ? const Color(0xFF6D28D9)
+                                    : const Color(0xFF1F2937),
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              s.sub,
+                              style: const TextStyle(
+                                color: Color(0xFF6B7280),
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }),
+            );
+          }
+
+          return Column(
+            children: [
+              Row(
+                children: List.generate(steps.length * 2 - 1, (i) {
+                  if (i.isOdd) {
+                    final segIdx = i ~/ 2;
+                    final passed = segIdx < stage;
+                    return Expanded(
+                      child: Container(
+                        height: 3,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(2),
+                          gradient: passed
+                              ? const LinearGradient(
+                                  colors: [
+                                    Color(0xFF10B981),
+                                    Color(0xFF7C3AED),
+                                  ],
+                                )
+                              : null,
+                          color: passed ? null : const Color(0xFFE5E7EB),
+                        ),
+                      ),
+                    );
+                  }
+                  final idx = i ~/ 2;
+                  final done = idx < stage || (stage == 3 && idx == 3);
+                  final current = idx == stage && stage < 3;
+                  return _PipelineCircle(
+                    icon: done ? Icons.check_rounded : steps[idx].icon,
+                    done: done,
+                    current: current,
+                    rejected: rejected && idx == 2,
+                  );
+                }),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: List.generate(steps.length, (idx) {
+                  final current = idx == stage && stage < 3;
+                  final s = steps[idx];
+                  return Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      child: Column(
+                        children: [
+                          Text(
+                            s.title,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: current
+                                  ? const Color(0xFF6D28D9)
+                                  : const Color(0xFF111827),
+                              fontSize: 13,
+                              fontWeight: FontWeight.w800,
+                              height: 1.25,
+                            ),
+                          ),
+                          const SizedBox(height: 5),
+                          Text(
+                            s.sub,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              color: Color(0xFF6B7280),
+                              fontSize: 11.5,
+                              height: 1.35,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                }),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _PipelineCircle extends StatelessWidget {
+  const _PipelineCircle({
+    required this.icon,
+    required this.done,
+    required this.current,
+    this.rejected = false,
+  });
+
+  final IconData icon;
+  final bool done;
+  final bool current;
+  final bool rejected;
+
+  @override
+  Widget build(BuildContext context) {
+    if (rejected) {
+      return Container(
+        width: 36,
+        height: 36,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: const Color(0xFFEF4444),
+          boxShadow: [
+            BoxShadow(
+              color: const Color(0xFFEF4444).withValues(alpha: 0.3),
+              blurRadius: 10,
+            ),
+          ],
+        ),
+        child: const Icon(Icons.close_rounded, color: Colors.white, size: 19),
+      );
+    }
+    if (done) {
+      return Container(
+        width: 36,
+        height: 36,
+        decoration: const BoxDecoration(
+          shape: BoxShape.circle,
+          color: Color(0xFF10B981),
+        ),
+        child: const Icon(Icons.check_rounded, color: Colors.white, size: 20),
+      );
+    }
+    if (current) {
+      return Container(
+        width: 38,
+        height: 38,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          gradient: const LinearGradient(
+            colors: [Color(0xFF8B5CF6), Color(0xFF6D28D9)],
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: const Color(0xFF7C3AED).withValues(alpha: 0.36),
+              blurRadius: 14,
+              spreadRadius: 2,
+            ),
+          ],
+        ),
+        child: Icon(icon, color: Colors.white, size: 19),
+      );
+    }
+    return Container(
+      width: 36,
+      height: 36,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: const Color(0xFFF3F0FF),
+        border: Border.all(color: const Color(0xFFD6CEE9), width: 1.4),
+      ),
+      child: Icon(icon, color: const Color(0xFF6B7280), size: 18),
+    );
+  }
+}
+
+class _ApplicationDetailsCard extends StatelessWidget {
+  const _ApplicationDetailsCard({
+    required this.app,
+    required this.uploadingDoc,
+    required this.onDownloadSummary,
+    required this.onUploadRequestedDoc,
+  });
+
+  final Map<String, dynamic> app;
+  final bool uploadingDoc;
+  final VoidCallback onDownloadSummary;
+  final ValueChanged<String> onUploadRequestedDoc;
+
+  @override
+  Widget build(BuildContext context) {
+    final regType = '${app['registration_type'] ?? 'INDIVIDUAL'}'.toUpperCase();
+    final isBusiness = regType == 'BUSINESS';
+    final earningLabel = isBusiness ? 'Annual Turnover' : 'Earning Type';
+    final earningVal = isBusiness
+        ? (app['annual_turnover_range']?.toString().trim().isNotEmpty == true
+            ? app['annual_turnover_range'].toString()
+            : 'Provided during onboarding')
+        : (() {
+            final et = app['earning_type']?.toString().trim() ?? '';
+            final inc = app['annual_income_range']?.toString().trim() ?? '';
+            if (et.isNotEmpty && inc.isNotEmpty) return '$et ($inc)';
+            if (et.isNotEmpty) return et;
+            if (inc.isNotEmpty) return inc;
+            return 'Not specified';
+          })();
+
+    final planCode = '${app['plan_code'] ?? ''}'.toLowerCase();
+    final planDisplay = planCode.isEmpty
+        ? 'Not selected'
+        : '${planCode[0].toUpperCase()}${planCode.substring(1)} Plan';
+
+    final fundingRaw = '${app['funding_type'] ?? 'SELF_FUNDED'}'.toUpperCase();
+    final fundingDisplay = fundingRaw == 'LOAN' ? 'Loan' : 'Self Funded';
+
+    final missing = (app['missing_info_requests'] as List? ?? const [])
+        .map((e) => e is Map ? '${e['label'] ?? e['message'] ?? e}' : '$e')
+        .where((e) => e.trim().isNotEmpty)
+        .toList();
+
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFE3DEFA)),
+      ),
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.layers_rounded, color: Color(0xFF6D28D9), size: 19),
+              SizedBox(width: 8),
+              Text(
+                'Application Details',
+                style: TextStyle(
+                  color: Color(0xFF5B21B6),
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          _DetailKeyRow(
+            icon: Icons.person_outline_rounded,
+            label: 'Registration Type',
+            value: isBusiness
+                ? 'Business (Company / Organization)'
+                : 'Personal (Individual Partner)',
+          ),
+          _DetailKeyRow(
+            icon: Icons.payments_outlined,
+            label: earningLabel,
+            value: earningVal,
+          ),
+          _DetailKeyRow(
+            icon: Icons.my_location_outlined,
+            label: 'Selected Zone',
+            value: app['zone_summary']?.toString().trim().isNotEmpty == true
+                ? app['zone_summary'].toString()
+                : 'Open National',
+          ),
+          _DetailKeyRow(
+            icon: Icons.layers_outlined,
+            label: 'Selected Plan',
+            value: planDisplay,
+            valueColor: const Color(0xFF6D28D9),
+          ),
+          _DetailKeyRow(
+            icon: Icons.account_balance_outlined,
+            label: 'Funding Option',
+            value: fundingDisplay,
+            showDivider: false,
+          ),
+          if (missing.isNotEmpty ||
+              '${app['status'] ?? ''}'.toUpperCase() ==
+                  'DOCUMENTS_REQUIRED') ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFFBEB),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: const Color(0xFFFDE68A)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Row(
+                    children: [
+                      Icon(
+                        Icons.upload_file_rounded,
+                        color: Color(0xFFB45309),
+                        size: 16,
+                      ),
+                      SizedBox(width: 6),
+                      Text(
+                        'Additional Documents Requested',
+                        style: TextStyle(
+                          color: Color(0xFF92400E),
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  ...missing.map(
+                    (item) => Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '• $item',
+                              style: const TextStyle(
+                                color: Color(0xFF78350F),
+                                fontSize: 12,
+                              ),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: uploadingDoc
+                                ? null
+                                : () => onUploadRequestedDoc(item),
+                            child: const Text('Upload'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (missing.isEmpty)
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: uploadingDoc
+                            ? null
+                            : () => onUploadRequestedDoc('Supporting Document'),
+                        icon: const Icon(Icons.attach_file_rounded, size: 15),
+                        label: const Text('Upload Requested Document'),
+                      ),
+                    ),
+                ],
               ),
             ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  i < activeIndex || status == 'ACTIVE'
-                      ? Icons.check_circle_rounded
-                      : (i == activeIndex
-                          ? Icons.pending_rounded
-                          : Icons.radio_button_unchecked_rounded),
-                  size: 17,
-                  color: i < activeIndex || status == 'ACTIVE'
-                      ? const Color(0xFF10B981)
-                      : (i == activeIndex
-                          ? ShamiitPalette.violet
-                          : Colors.black38),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  stages[i],
-                  style: ShamiitPalette.sans(
-                    fontSize: 13,
-                    fontWeight:
-                        i <= activeIndex ? FontWeight.w700 : FontWeight.w500,
-                    color: ShamiitPalette.ink,
-                  ),
-                ),
-              ],
+          ],
+          const SizedBox(height: 14),
+          OutlinedButton.icon(
+            onPressed: onDownloadSummary,
+            style: OutlinedButton.styleFrom(
+              foregroundColor: const Color(0xFF4C1D95),
+              backgroundColor: const Color(0xFFF8F6FF),
+              side: const BorderSide(color: Color(0xFFC4B5FD)),
+              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+            icon: const Icon(Icons.download_rounded, size: 17),
+            label: const Text(
+              'Download Application Summary',
+              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
             ),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DetailKeyRow extends StatelessWidget {
+  const _DetailKeyRow({
+    required this.icon,
+    required this.label,
+    required this.value,
+    this.valueColor,
+    this.showDivider = true,
+  });
+
+  final IconData icon;
+  final String label;
+  final String value;
+  final Color? valueColor;
+  final bool showDivider;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(icon, size: 16, color: const Color(0xFF6D28D9)),
+              const SizedBox(width: 8),
+              SizedBox(
+                width: 110,
+                child: Text(
+                  label,
+                  style: const TextStyle(
+                    color: Color(0xFF1F2937),
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  value,
+                  textAlign: TextAlign.right,
+                  style: TextStyle(
+                    color: valueColor ?? const Color(0xFF374151),
+                    fontSize: 12.5,
+                    fontWeight:
+                        valueColor != null ? FontWeight.w800 : FontWeight.w600,
+                    height: 1.35,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (showDivider) const Divider(height: 1, color: Color(0xFFF1EEFA)),
       ],
     );
   }
 }
 
-class _DetailsColumn extends StatelessWidget {
-  final Map<String, dynamic> app;
-  final Map<String, dynamic>? loan;
-  final List<String> missingReqs;
-  final bool uploadingDoc;
-  final VoidCallback onUploadDoc;
-  final VoidCallback onDownloadSummary;
-
-  const _DetailsColumn({
+class _RecentUpdatesColumn extends StatelessWidget {
+  const _RecentUpdatesColumn({
     required this.app,
-    required this.loan,
-    required this.missingReqs,
-    required this.uploadingDoc,
-    required this.onUploadDoc,
-    required this.onDownloadSummary,
+    required this.timeline,
+    required this.reviewSla,
   });
+
+  final Map<String, dynamic> app;
+  final List<Map<String, dynamic>> timeline;
+  final String reviewSla;
 
   @override
   Widget build(BuildContext context) {
-    final rows = <(String, String)>[
-      ('Applicant', '${app['applicant_name'] ?? 'Partner Applicant'}'),
-      ('Registration Type', '${app['registration_type'] ?? 'individual'}'.toUpperCase()),
-      ('Funding Track', '${app['funding_type'] ?? 'self_funded'}'.replaceAll('_', ' ').toUpperCase()),
-      ('Selected Plan', '${app['plan_code'] ?? 'Not Selected'}'),
-      ('Territory / Zone', '${app['zone_summary'] ?? 'Not Selected'}'),
-      ('Submitted Timestamp', '${app['submitted_at'] ?? app['created_at'] ?? 'Draft'}'),
-      ('Last Updated', '${app['updated_at'] ?? ''}'),
-      if (loan != null)
-        ('Loan Financing Ref', '${loan!['loan_reference'] ?? ''}'),
-    ];
+    final items = timeline.isNotEmpty
+        ? timeline
+        : [
+            {
+              'new_status': '${app['status'] ?? 'SUBMITTED'}',
+              'reason': 'Current status recorded on server.',
+              'created_at': app['updated_at'] ?? app['created_at'],
+            },
+          ];
+    final reviewComment = app['public_review_comment']?.toString().trim() ?? '';
 
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(22),
           decoration: BoxDecoration(
             color: Colors.white,
-            borderRadius: BorderRadius.circular(18),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: const Color(0xFFE3DEFA)),
           ),
+          padding: const EdgeInsets.all(16),
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
+              const Row(
                 children: [
-                  Expanded(
-                    child: Text(
-                      'Application Details',
-                      style: ShamiitPalette.sans(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w800,
-                        color: ShamiitPalette.ink,
-                      ),
-                    ),
+                  Icon(
+                    Icons.notifications_none_rounded,
+                    color: Color(0xFF6D28D9),
+                    size: 19,
                   ),
-                  OutlinedButton.icon(
-                    onPressed: onDownloadSummary,
-                    icon: const Icon(Icons.download_rounded, size: 16),
-                    label: const Text('Download Summary'),
+                  SizedBox(width: 8),
+                  Text(
+                    'Recent Updates',
+                    style: TextStyle(
+                      color: Color(0xFF1E1B4B),
+                      fontSize: 15,
+                      fontWeight: FontWeight.w800,
+                    ),
                   ),
                 ],
               ),
               const SizedBox(height: 14),
-              for (final r in rows)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 7),
+              ...List.generate(items.length, (i) {
+                final entry = items[i];
+                final isLatest = i == 0;
+                final isLast = i == items.length - 1;
+                final st = '${entry['new_status'] ?? 'UPDATE'}'.toUpperCase();
+                final dotColor = st == 'REJECTED'
+                    ? const Color(0xFFEF4444)
+                    : (isLatest
+                        ? const Color(0xFF7C3AED)
+                        : (st == 'APPROVED' ||
+                                st == 'ACTIVE' ||
+                                st == 'SUBMITTED' ||
+                                st == 'LOAN_SUBMITTED'
+                            ? const Color(0xFF10B981)
+                            : const Color(0xFFD1D5DB)));
+                final dateParts = _splitTrackerDateTime(entry['created_at']);
+
+                return IntrinsicHeight(
                   child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       SizedBox(
-                        width: 155,
-                        child: Text(
-                          r.$1,
-                          style: ShamiitPalette.sans(
-                              fontSize: 13, color: ShamiitPalette.inkMuted),
+                        width: 24,
+                        child: Column(
+                          children: [
+                            const SizedBox(height: 8),
+                            Container(
+                              width: 18,
+                              height: 18,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: dotColor,
+                                border: dotColor == const Color(0xFFD1D5DB)
+                                    ? Border.all(
+                                        color: const Color(0xFFCBD5E1),
+                                      )
+                                    : null,
+                              ),
+                              child: dotColor == const Color(0xFFD1D5DB)
+                                  ? null
+                                  : const Icon(
+                                      Icons.check_rounded,
+                                      size: 12,
+                                      color: Colors.white,
+                                    ),
+                            ),
+                            if (!isLast)
+                              Expanded(
+                                child: Container(
+                                  width: 2,
+                                  color: const Color(0xFFE3DEFA),
+                                ),
+                              ),
+                          ],
                         ),
                       ),
+                      const SizedBox(width: 8),
                       Expanded(
-                        child: Text(
-                          r.$2,
-                          style: ShamiitPalette.sans(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w700,
-                            color: ShamiitPalette.ink,
+                        child: Container(
+                          margin: EdgeInsets.only(bottom: isLast ? 0 : 10),
+                          padding: EdgeInsets.symmetric(
+                            horizontal: isLatest ? 12 : 4,
+                            vertical: isLatest ? 10 : 6,
+                          ),
+                          decoration: isLatest
+                              ? BoxDecoration(
+                                  color: const Color(0xFFF6F4FF),
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                    color: const Color(0xFFE3DEFA),
+                                  ),
+                                )
+                              : null,
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      _humanStatusTitle(st),
+                                      style: TextStyle(
+                                        color: isLatest
+                                            ? const Color(0xFF5B21B6)
+                                            : const Color(0xFF1F2937),
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      '${entry['reason'] ?? 'Status updated.'}',
+                                      style: const TextStyle(
+                                        color: Color(0xFF4B5563),
+                                        fontSize: 12,
+                                        height: 1.35,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                                  Text(
+                                    dateParts.date,
+                                    style: const TextStyle(
+                                      color: Color(0xFF4B5563),
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  if (dateParts.time.isNotEmpty)
+                                    Text(
+                                      dateParts.time,
+                                      style: const TextStyle(
+                                        color: Color(0xFF6B7280),
+                                        fontSize: 10.5,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ],
                           ),
                         ),
                       ),
                     ],
                   ),
+                );
+              }),
+              if (reviewComment.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(11),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF9F8FF),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xFFDCD8F0)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Reviewer Note',
+                        style: TextStyle(
+                          color: Color(0xFF5B21B6),
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        reviewComment,
+                        style: const TextStyle(
+                          color: Color(0xFF374151),
+                          fontSize: 12,
+                          height: 1.4,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
+              ],
             ],
           ),
         ),
-        if (missingReqs.isNotEmpty ||
-            '${app['status']}'.contains('DOCUMENTS_REQUIRED')) ...[
-          const SizedBox(height: 16),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
-              color: const Color(0xFFFFFBEB),
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: const Color(0xFFF59E0B)),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
+        const SizedBox(height: 12),
+        Container(
+          decoration: BoxDecoration(
+            color: const Color(0xFFF4F1FF),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: const Color(0xFFDCD6FA)),
+          ),
+          padding: const EdgeInsets.all(14),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Icon(
+                Icons.info_outline_rounded,
+                color: Color(0xFF6D28D9),
+                size: 18,
+              ),
+              const SizedBox(width: 9),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Icon(Icons.upload_file_rounded,
-                        color: Color(0xFFD97706)),
-                    const SizedBox(width: 8),
-                    Text(
-                      'Action Required — Missing Information / Documents',
-                      style: ShamiitPalette.sans(
-                        fontSize: 15,
+                    const Text(
+                      'Estimated Time',
+                      style: TextStyle(
+                        color: Color(0xFF5B21B6),
+                        fontSize: 13,
                         fontWeight: FontWeight.w800,
-                        color: const Color(0xFF92400E),
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      'Review usually takes $reviewSla. We\'ll notify you once a decision is made.',
+                      style: const TextStyle(
+                        color: Color(0xFF4B5563),
+                        fontSize: 12,
+                        height: 1.4,
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 10),
-                for (final req in missingReqs)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 6),
-                    child: Text('• $req',
-                        style: const TextStyle(color: Color(0xFF78350F))),
-                  ),
-                const SizedBox(height: 12),
-                ElevatedButton.icon(
-                  onPressed: uploadingDoc ? null : onUploadDoc,
-                  icon: uploadingDoc
-                      ? const SizedBox(
-                          width: 15,
-                          height: 15,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.cloud_upload_rounded, size: 17),
-                  label: const Text('Upload Requested Document (PDF/Image)'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFFD97706),
-                    foregroundColor: Colors.white,
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
-        ],
+        ),
       ],
     );
   }
 }
 
-class _UpdatesColumn extends StatelessWidget {
-  final Map<String, dynamic> app;
-  final List<Map<String, dynamic>> timeline;
+class _StatusAndHelpColumn extends StatelessWidget {
+  const _StatusAndHelpColumn({
+    required this.status,
+    required this.isLoanFlow,
+    required this.supportPhone,
+    required this.supportEmail,
+    required this.onLaunchUri,
+  });
 
-  const _UpdatesColumn({required this.app, required this.timeline});
+  final String status;
+  final bool isLoanFlow;
+  final String supportPhone;
+  final String supportEmail;
+  final ValueChanged<String> onLaunchUri;
 
   @override
   Widget build(BuildContext context) {
-    final comment = '${app['public_review_comment'] ?? ''}'.trim();
+    final s = status.toUpperCase();
+    late final String heading;
+    late final String body;
+    late final IconData primaryIcon;
+    late final Color badgeColor;
+
+    if (s == 'APPROVED' || s == 'ACTIVE' || s == 'PAYMENT_SUCCESSFUL') {
+      heading = s == 'ACTIVE'
+          ? 'Partner Account Active'
+          : 'Application Approved';
+      body =
+          'Your credentials, territory lock, and partner onboarding plan are verified.';
+      primaryIcon = Icons.verified_rounded;
+      badgeColor = const Color(0xFF10B981);
+    } else if (s == 'REJECTED') {
+      heading = 'Application Not Approved';
+      body =
+          'Please inspect reviewer notes or contact our partner success desk.';
+      primaryIcon = Icons.error_outline_rounded;
+      badgeColor = const Color(0xFFEF4444);
+    } else if (s == 'DOCUMENTS_REQUIRED') {
+      heading = 'Documents Required';
+      body =
+          'Upload the requested supporting files so our team can continue your review.';
+      primaryIcon = Icons.upload_file_rounded;
+      badgeColor = const Color(0xFFF59E0B);
+    } else {
+      heading = 'Application Review in Progress';
+      body = isLoanFlow
+          ? 'We are carefully reviewing your loan application, financial details and submitted documents.'
+          : 'We are carefully verifying your KYC credentials and application submission.';
+      primaryIcon = Icons.assignment_outlined;
+      badgeColor = const Color(0xFF7C3AED);
+    }
+
+    final digitsOnly = supportPhone.replaceAll(RegExp(r'[^0-9+]'), '');
+
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(22),
           decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(18),
+            color: const Color(0xFFFAF9FF),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: const Color(0xFFE3DEFA)),
           ),
+          padding: const EdgeInsets.all(18),
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                'Recent Updates Timeline',
-                style: ShamiitPalette.sans(
-                  fontSize: 17,
-                  fontWeight: FontWeight.w800,
-                  color: ShamiitPalette.ink,
+              SizedBox(
+                width: 82,
+                height: 82,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    Container(
+                      width: 68,
+                      height: 68,
+                      decoration: BoxDecoration(
+                        color: badgeColor.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(
+                          color: badgeColor.withValues(alpha: 0.35),
+                        ),
+                      ),
+                      child: Icon(primaryIcon, size: 36, color: badgeColor),
+                    ),
+                    Positioned(
+                      right: 2,
+                      bottom: 4,
+                      child: Container(
+                        width: 28,
+                        height: 28,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: Colors.white,
+                          border: Border.all(color: badgeColor, width: 1.8),
+                        ),
+                        child: Icon(
+                          Icons.search_rounded,
+                          size: 16,
+                          color: badgeColor,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              if (comment.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF5F3FF),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Reviewer Note',
-                        style: ShamiitPalette.sans(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w800,
-                          color: ShamiitPalette.violet,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        comment,
-                        style: ShamiitPalette.sans(
-                            fontSize: 13, color: ShamiitPalette.ink),
-                      ),
-                    ],
-                  ),
+              const SizedBox(height: 12),
+              Text(
+                heading,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: Color(0xFF111827),
+                  fontSize: 15.5,
+                  fontWeight: FontWeight.w800,
+                  height: 1.25,
                 ),
-              ],
-              const SizedBox(height: 14),
-              if (timeline.isEmpty)
-                Text(
-                  'No status history logged yet.',
-                  style: ShamiitPalette.sans(
-                      fontSize: 13, color: ShamiitPalette.inkMuted),
-                )
-              else
-                for (final t in timeline)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: Row(
+              ),
+              const SizedBox(height: 6),
+              Text(
+                body,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: Color(0xFF6B7280),
+                  fontSize: 12,
+                  height: 1.45,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        Container(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: const Color(0xFFE3DEFA)),
+          ),
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Row(
+                children: [
+                  Icon(
+                    Icons.headset_mic_outlined,
+                    color: Color(0xFF6D28D9),
+                    size: 20,
+                  ),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Container(
-                          margin: const EdgeInsets.only(top: 4),
-                          width: 10,
-                          height: 10,
-                          decoration: const BoxDecoration(
-                            color: ShamiitPalette.violet,
-                            shape: BoxShape.circle,
+                        Text(
+                          'Need Help?',
+                          style: TextStyle(
+                            color: Color(0xFF5B21B6),
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w800,
                           ),
                         ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                '${t['new_status'] ?? ''}'.replaceAll('_', ' '),
-                                style: ShamiitPalette.sans(
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: ShamiitPalette.ink,
-                                ),
-                              ),
-                              if ('${t['reason'] ?? ''}'.trim().isNotEmpty)
-                                Text(
-                                  '${t['reason']}',
-                                  style: ShamiitPalette.sans(
-                                      fontSize: 12.5,
-                                      color: ShamiitPalette.inkMuted),
-                                ),
-                              Text(
-                                '${t['created_at'] ?? ''}',
-                                style: ShamiitPalette.sans(
-                                    fontSize: 11, color: Colors.black45),
-                              ),
-                            ],
+                        Text(
+                          'Get in touch with our partner success team.',
+                          style: TextStyle(
+                            color: Color(0xFF6B7280),
+                            fontSize: 11.5,
                           ),
                         ),
                       ],
                     ),
                   ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 16),
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(
-            color: ShamiitPalette.navyCard,
-            borderRadius: BorderRadius.circular(18),
-            border:
-                Border.all(color: ShamiitPalette.violet.withValues(alpha: 0.3)),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Need Help?',
-                style: ShamiitPalette.sans(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w800,
-                  color: Colors.white,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                'Questions regarding KYC verification, dedicated territory availability, or partner loan financing? Reach our Partner Desk.',
-                style: ShamiitPalette.sans(fontSize: 13, color: Colors.white70),
-              ),
-              const SizedBox(height: 14),
-              Wrap(
-                spacing: 10,
-                runSpacing: 10,
-                children: [
-                  ElevatedButton.icon(
-                    onPressed: () =>
-                        shamiitSmartNavigate(context, '/contact'),
-                    icon: const Icon(Icons.support_agent_rounded, size: 17),
-                    label: const Text('Contact Partner Support'),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: ShamiitPalette.violet,
-                      foregroundColor: Colors.white,
-                    ),
-                  ),
-                  if (app['status'] != 'ACTIVE')
-                    OutlinedButton(
-                      onPressed: () => shamiitSmartNavigate(
-                          context, '/partner/onboarding/personal-details'),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.white,
-                        side: BorderSide(
-                            color: Colors.white.withValues(alpha: 0.3)),
-                      ),
-                      child: const Text('Resume Onboarding Wizard'),
-                    ),
                 ],
+              ),
+              const SizedBox(height: 12),
+              _SupportActionButton(
+                icon: Icons.call_outlined,
+                label: supportPhone,
+                onTap: () => onLaunchUri('tel:$digitsOnly'),
+              ),
+              const SizedBox(height: 8),
+              _SupportActionButton(
+                icon: Icons.mail_outline_rounded,
+                label: supportEmail,
+                onTap: () => onLaunchUri('mailto:$supportEmail'),
+              ),
+              const SizedBox(height: 8),
+              _SupportActionButton(
+                icon: Icons.chat_bubble_outline_rounded,
+                label: 'Chat on WhatsApp',
+                onTap: () => onLaunchUri(
+                  'https://wa.me/${digitsOnly.replaceAll('+', '')}',
+                ),
               ),
             ],
           ),
@@ -793,4 +1787,215 @@ class _UpdatesColumn extends StatelessWidget {
       ],
     );
   }
+}
+
+class _SupportActionButton extends StatelessWidget {
+  const _SupportActionButton({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return OutlinedButton(
+      onPressed: onTap,
+      style: OutlinedButton.styleFrom(
+        alignment: Alignment.centerLeft,
+        foregroundColor: const Color(0xFF1F2937),
+        backgroundColor: const Color(0xFFFCFBFF),
+        side: const BorderSide(color: Color(0xFFD9D2F8)),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+        ),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, size: 17, color: const Color(0xFF6D28D9)),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: Color(0xFF1F2937),
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _EmptyLookupState extends StatelessWidget {
+  const _EmptyLookupState({
+    required this.supportPhone,
+    required this.supportEmail,
+    required this.onLaunchUri,
+    this.onTrySampleHint,
+  });
+
+  final String supportPhone;
+  final String supportEmail;
+  final ValueChanged<String> onLaunchUri;
+  final VoidCallback? onTrySampleHint;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        color: const Color(0xFFF6F5FF),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFE3DEFA)),
+      ),
+      padding: const EdgeInsets.all(22),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(
+                Icons.manage_search_rounded,
+                color: Color(0xFF6D28D9),
+                size: 22,
+              ),
+              SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'Enter Your Application or Loan Reference Above',
+                  style: TextStyle(
+                    color: Color(0xFF111827),
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'Use your ESH-PART-... application ID or LOAN-ESH-... loan reference number to inspect KYC progress, reviewer updates, missing document uploads, and partner activation status.',
+            style: TextStyle(
+              color: Color(0xFF4B5563),
+              fontSize: 13,
+              height: 1.45,
+            ),
+          ),
+          const SizedBox(height: 14),
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            children: [
+              ActionChip(
+                avatar: const Icon(
+                  Icons.call_outlined,
+                  size: 16,
+                  color: Color(0xFF6D28D9),
+                ),
+                label: Text(supportPhone),
+                backgroundColor: Colors.white,
+                side: const BorderSide(color: Color(0xFFD9D2F8)),
+                onPressed: () => onLaunchUri(
+                  'tel:${supportPhone.replaceAll(RegExp(r'[^0-9+]'), '')}',
+                ),
+              ),
+              ActionChip(
+                avatar: const Icon(
+                  Icons.mail_outline_rounded,
+                  size: 16,
+                  color: Color(0xFF6D28D9),
+                ),
+                label: Text(supportEmail),
+                backgroundColor: Colors.white,
+                side: const BorderSide(color: Color(0xFFD9D2F8)),
+                onPressed: () => onLaunchUri('mailto:$supportEmail'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+String _humanStatusTitle(String status) {
+  switch (status.toUpperCase()) {
+    case 'UNDER_REVIEW':
+    case 'VERIFICATION_PENDING':
+      return 'Application Under Review';
+    case 'SUBMITTED':
+    case 'LOAN_SUBMITTED':
+      return 'Application Submitted';
+    case 'DOCUMENTS_REQUIRED':
+      return 'Additional Documents Requested';
+    case 'APPROVED':
+      return 'Application Approved';
+    case 'PAYMENT_SUCCESSFUL':
+    case 'ACTIVE':
+      return 'Partner Account Activated';
+    case 'REJECTED':
+      return 'Application Rejected';
+    default:
+      return 'Onboarding Completed';
+  }
+}
+
+String _formatTrackerDateTime(dynamic raw) {
+  final dt = DateTime.tryParse('${raw ?? ''}')?.toLocal();
+  if (dt == null) return '${raw ?? '—'}';
+  const months = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+  final hour12 = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
+  final amPm = dt.hour >= 12 ? 'PM' : 'AM';
+  final min = dt.minute.toString().padLeft(2, '0');
+  final hr = hour12.toString().padLeft(2, '0');
+  return '${dt.day.toString().padLeft(2, '0')} ${months[dt.month - 1]} ${dt.year}, $hr:$min $amPm';
+}
+
+({String date, String time}) _splitTrackerDateTime(dynamic raw) {
+  final dt = DateTime.tryParse('${raw ?? ''}')?.toLocal();
+  if (dt == null) return (date: '${raw ?? '—'}', time: '');
+  const months = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+  final hour12 = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
+  final amPm = dt.hour >= 12 ? 'PM' : 'AM';
+  final min = dt.minute.toString().padLeft(2, '0');
+  final hr = hour12.toString().padLeft(2, '0');
+  return (
+    date: '${dt.day.toString().padLeft(2, '0')} ${months[dt.month - 1]} ${dt.year}',
+    time: '$hr:$min $amPm',
+  );
 }

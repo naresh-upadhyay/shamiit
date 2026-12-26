@@ -58,31 +58,34 @@ void main() {
       (tester) async {
     for (final vp in const [Size(1440, 900), Size(390, 844)]) {
       await pumpAndVerifyNoOverflow(tester, vp, const PartnerPersonalDetailsScreen());
-      expect(find.textContaining('Individual Partner'), findsOneWidget);
-      expect(find.textContaining('Business Entity'), findsOneWidget);
-      await tester.ensureVisible(find.text('Business Entity'));
-      await tester.tap(find.text('Business Entity'));
+      expect(find.textContaining('Personal (Individual Partner)'), findsOneWidget);
+      expect(find.textContaining('Business (Company / Organization)'), findsOneWidget);
+      await tester.ensureVisible(find.text('Business (Company / Organization)'));
+      await tester.tap(find.text('Business (Company / Organization)'));
       await tester.pump(const Duration(milliseconds: 120));
-      expect(find.text('Legal Business Name *'), findsOneWidget);
+      expect(find.text('Enter registered company name'), findsOneWidget);
     }
   });
 
-  testWidgets('Partner Financial, Zone, Payment, Loan Submitted & Tracker screens render with zero overflow',
+  testWidgets('Partner Financial, Zone, Payment, Success, Loan Submitted & Tracker screens render with zero overflow',
       (tester) async {
     for (final vp in const [Size(1440, 900), Size(390, 844)]) {
       await pumpAndVerifyNoOverflow(tester, vp, const PartnerFinancialDetailsScreen());
-      expect(find.text('Self Funded'), findsOneWidget);
-      expect(find.text('Partner Loan'), findsOneWidget);
+      expect(find.text('Self Funded'), findsAtLeastNWidgets(1));
+      expect(find.text('Loan'), findsAtLeastNWidgets(1));
 
       await pumpAndVerifyNoOverflow(tester, vp, const PartnerZoneSelectionScreen());
-      expect(find.textContaining('Do you want a dedicated sales territory?'), findsOneWidget);
+      expect(find.textContaining('Do you want a Dedicated Zone?'), findsOneWidget);
 
       await pumpAndVerifyNoOverflow(tester, vp, const PartnerPaymentActivationScreen());
+      await pumpAndVerifyNoOverflow(tester, vp, const PartnerPaymentSuccessScreen());
+      expect(find.textContaining('Awaiting Gateway Verification'), findsOneWidget);
+
       await pumpAndVerifyNoOverflow(tester, vp, const PartnerLoanSubmittedScreen(loanRef: 'LOAN-ESH-2026-TEST'));
       expect(find.textContaining('LOAN-ESH-2026-TEST'), findsOneWidget);
 
       await pumpAndVerifyNoOverflow(tester, vp, const PartnerApplicationTrackerScreen());
-      expect(find.textContaining('Track Your EduSHAMIIT Partner Application'), findsOneWidget);
+      expect(find.textContaining('Track Application Status'), findsAtLeastNWidgets(1));
     }
   });
 
