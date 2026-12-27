@@ -65,7 +65,7 @@ Widget _whiteWizardCard({required Widget child, EdgeInsets? padding}) {
     child: SizedBox(
       width: double.infinity,
       child: Padding(
-        padding: padding ?? const EdgeInsets.fromLTRB(24, 22, 24, 22),
+        padding: padding ?? const EdgeInsets.fromLTRB(22, 18, 22, 18),
         child: child,
       ),
     ),
@@ -133,11 +133,12 @@ Widget _lavenderSection({
   required IconData icon,
   required String title,
   String? subtitle,
+  Widget? trailing,
   required Widget child,
 }) {
   return Container(
     width: double.infinity,
-    padding: const EdgeInsets.all(16),
+    padding: const EdgeInsets.fromLTRB(15, 13, 15, 14),
     decoration: BoxDecoration(
       color: _kRefSectionBg,
       borderRadius: BorderRadius.circular(14),
@@ -160,6 +161,10 @@ Widget _lavenderSection({
                 ),
               ),
             ),
+            if (trailing != null) ...[
+              const SizedBox(width: 8),
+              trailing,
+            ],
           ],
         ),
         if (subtitle != null && subtitle.isNotEmpty) ...[
@@ -169,7 +174,7 @@ Widget _lavenderSection({
             style: ShamiitPalette.sans(fontSize: 12, color: _kRefMuted),
           ),
         ],
-        const SizedBox(height: 12),
+        const SizedBox(height: 10),
         child,
       ],
     ),
@@ -233,7 +238,7 @@ InputDecoration _refInputDeco(String hint, {IconData? prefixIcon, Widget? suffix
       borderRadius: BorderRadius.circular(9),
       borderSide: const BorderSide(color: _kRefViolet, width: 1.5),
     ),
-    contentPadding: const EdgeInsets.symmetric(horizontal: 11, vertical: 11),
+    contentPadding: const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
   );
 }
 
@@ -248,7 +253,7 @@ Widget _radioTileCard({
     onTap: onTap,
     borderRadius: BorderRadius.circular(12),
     child: Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
       decoration: BoxDecoration(
         color: selected ? const Color(0xFFF3EEFF) : Colors.white,
         borderRadius: BorderRadius.circular(12),
@@ -879,7 +884,7 @@ class _PartnerPersonalDetailsScreenState
                 subtitle:
                     'Tell us about yourself or your business to get started as an EduSHAMIIT ERP partner.',
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 11),
 
               // 2-Card Registration Type Switch matching screenshot
               _responsiveRow([
@@ -898,7 +903,7 @@ class _PartnerPersonalDetailsScreenState
                   onTap: () => setState(() => _regType = 'business'),
                 ),
               ]),
-              const SizedBox(height: 16),
+              const SizedBox(height: 11),
 
               // Section 1: Personal / Business Information
               _lavenderSection(
@@ -1010,7 +1015,7 @@ class _PartnerPersonalDetailsScreenState
                         ),
                       ]),
                     ],
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 9),
 
                     // Row 2: Email + Verify OTP | Phone + Verify OTP
                     _responsiveRow([
@@ -1043,7 +1048,7 @@ class _PartnerPersonalDetailsScreenState
                         onVerifyOtp: () => _verifyOtp('mobile'),
                       ),
                     ]),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 9),
 
                     // Row 3
                     _responsiveRow([
@@ -1085,7 +1090,7 @@ class _PartnerPersonalDetailsScreenState
                         ),
                       ),
                     ]),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 9),
 
                     // Row 4: State | City | Pincode
                     _responsiveRow([
@@ -1139,12 +1144,36 @@ class _PartnerPersonalDetailsScreenState
                   ],
                 ),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 10),
 
               // Section 2: Identity & Address Proof Details + Lock Note Box
               _lavenderSection(
                 icon: Icons.badge_outlined,
                 title: 'Identity & Address Proof Details',
+                trailing: OutlinedButton.icon(
+                  onPressed:
+                      _uploadingDoc ? null : () => _uploadKycDoc('pan_card'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: _kRefVioletDeep,
+                    backgroundColor: Colors.white,
+                    side: BorderSide(
+                        color: _kRefViolet.withValues(alpha: 0.35)),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 6),
+                    visualDensity: VisualDensity.compact,
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8)),
+                  ),
+                  icon: const Icon(Icons.upload_file_rounded,
+                      size: 14, color: _kRefViolet),
+                  label: Text(
+                    _uploadingDoc
+                        ? 'Uploading...'
+                        : 'Attach KYC Doc (${_sess.documents.length})',
+                    style: const TextStyle(
+                        fontSize: 11.2, fontWeight: FontWeight.w700),
+                  ),
+                ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -1180,7 +1209,7 @@ class _PartnerPersonalDetailsScreenState
                       ),
                       Container(
                         margin: const EdgeInsets.only(top: 16),
-                        padding: const EdgeInsets.all(11),
+                        padding: const EdgeInsets.all(10),
                         decoration: BoxDecoration(
                           color: const Color(0xFFEDE9FE),
                           borderRadius: BorderRadius.circular(10),
@@ -1200,7 +1229,7 @@ class _PartnerPersonalDetailsScreenState
                                 style: ShamiitPalette.sans(
                                   fontSize: 11,
                                   color: _kRefVioletDeep,
-                                  height: 1.35,
+                                  height: 1.32,
                                 ),
                               ),
                             ),
@@ -1208,38 +1237,21 @@ class _PartnerPersonalDetailsScreenState
                         ),
                       ),
                     ], gap: 12, breakpoint: 720),
-                    const SizedBox(height: 10),
-                    Wrap(
-                      spacing: 10,
-                      runSpacing: 6,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        _refOutlineButton(
-                          icon: Icons.upload_file_rounded,
-                          label: _uploadingDoc
-                              ? 'Uploading...'
-                              : 'Attach Supporting KYC Doc (${_sess.documents.length})',
-                          onPressed: _uploadingDoc
-                              ? null
-                              : () => _uploadKycDoc('pan_card'),
+                    if (_sess.documents.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        'Attached: ${_sess.documents.map((d) => d['file_name']).join(', ')}',
+                        style: ShamiitPalette.sans(
+                          fontSize: 11.2,
+                          fontWeight: FontWeight.w600,
+                          color: const Color(0xFF059669),
                         ),
-                        if (_sess.documents.isNotEmpty)
-                          Text(
-                            _sess.documents
-                                .map((d) => d['file_name'])
-                                .join(', '),
-                            style: ShamiitPalette.sans(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w600,
-                              color: const Color(0xFF059669),
-                            ),
-                          ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ],
                 ),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 10),
 
               // Checkbox Declaration Row
               InkWell(
@@ -1299,26 +1311,29 @@ class _PartnerPersonalDetailsScreenState
                   ],
                 ),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 10),
 
               // Bottom CTA Row
-              Wrap(
-                spacing: 12,
-                runSpacing: 10,
-                alignment: WrapAlignment.spaceBetween,
-                children: [
-                  _refOutlineButton(
-                    icon: Icons.save_outlined,
-                    label: 'Save & Continue Later',
-                    onPressed:
-                        _saving ? null : () => _submit(advance: false),
-                  ),
-                  _refPrimaryCta(
-                    label: 'Next: Financial Details →',
-                    loading: _saving,
-                    onPressed: () => _submit(advance: true),
-                  ),
-                ],
+              SizedBox(
+                width: double.infinity,
+                child: Wrap(
+                  spacing: 12,
+                  runSpacing: 10,
+                  alignment: WrapAlignment.spaceBetween,
+                  children: [
+                    _refOutlineButton(
+                      icon: Icons.save_outlined,
+                      label: 'Save & Continue Later',
+                      onPressed:
+                          _saving ? null : () => _submit(advance: false),
+                    ),
+                    _refPrimaryCta(
+                      label: 'Next: Financial Details →',
+                      loading: _saving,
+                      onPressed: () => _submit(advance: true),
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
@@ -1747,62 +1762,87 @@ class _PartnerFinancialDetailsScreenState
                           ],
                         ),
                         const SizedBox(height: 10),
-                        _responsiveRow([
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Icon(Icons.toll_rounded,
-                                  size: 20, color: _kRefViolet),
-                              const SizedBox(width: 9),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      'Self Funded',
-                                      style: ShamiitPalette.sans(
-                                          fontSize: 12.5,
-                                          fontWeight: FontWeight.w800,
-                                          color: _kRefInk),
-                                    ),
-                                    Text(
-                                      'You can select your zone and choose a payment plan in the next steps.',
-                                      style: ShamiitPalette.sans(
-                                          fontSize: 11.2, color: _kRefMuted),
-                                    ),
-                                  ],
+                        LayoutBuilder(
+                          builder: (_, hc) {
+                            final leftCol = Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const _StackedCoinsIcon(size: 20),
+                                const SizedBox(width: 9),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'Self Funded',
+                                        style: ShamiitPalette.sans(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w800,
+                                            color: _kRefInk),
+                                      ),
+                                      Text(
+                                        'You can select your zone and choose a payment plan in the next steps.',
+                                        style: ShamiitPalette.sans(
+                                            fontSize: 11.2, color: _kRefMuted),
+                                      ),
+                                    ],
+                                  ),
                                 ),
-                              ),
-                            ],
-                          ),
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Icon(Icons.account_balance_rounded,
-                                  size: 20, color: _kRefViolet),
-                              const SizedBox(width: 9),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      'Loan',
-                                      style: ShamiitPalette.sans(
-                                          fontSize: 12.5,
-                                          fontWeight: FontWeight.w800,
-                                          color: _kRefInk),
-                                    ),
-                                    Text(
-                                      'Your details will be reviewed and your loan application will be processed after zone and plan selection.',
-                                      style: ShamiitPalette.sans(
-                                          fontSize: 11.2, color: _kRefMuted),
-                                    ),
-                                  ],
+                              ],
+                            );
+                            final rightCol = Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Icon(Icons.account_balance_rounded,
+                                    size: 20, color: _kRefViolet),
+                                const SizedBox(width: 9),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'Loan',
+                                        style: ShamiitPalette.sans(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w800,
+                                            color: _kRefInk),
+                                      ),
+                                      Text(
+                                        'Your details will be reviewed and your loan application will be processed after zone and plan selection.',
+                                        style: ShamiitPalette.sans(
+                                            fontSize: 11.2, color: _kRefMuted),
+                                      ),
+                                    ],
+                                  ),
                                 ),
+                              ],
+                            );
+                            if (hc.maxWidth < 580) {
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  leftCol,
+                                  const Divider(
+                                      height: 20, color: Color(0xFFD9D2F8)),
+                                  rightCol,
+                                ],
+                              );
+                            }
+                            return IntrinsicHeight(
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(child: leftCol),
+                                  const VerticalDivider(
+                                      width: 24, color: Color(0xFFD6CEFA)),
+                                  Expanded(child: rightCol),
+                                ],
                               ),
-                            ],
-                          ),
-                        ]),
+                            );
+                          },
+                        ),
                       ],
                     ),
                   ),
@@ -1811,34 +1851,37 @@ class _PartnerFinancialDetailsScreenState
             ),
             const SizedBox(height: 16),
 
-            Wrap(
-              spacing: 12,
-              runSpacing: 10,
-              alignment: WrapAlignment.spaceBetween,
-              children: [
-                _refOutlineButton(
-                  label: '← Back: Personal / Business Details',
-                  onPressed: () =>
-                      context.go('/partner/onboarding/personal-details'),
-                ),
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 10,
-                  children: [
-                    _refOutlineButton(
-                      icon: Icons.save_outlined,
-                      label: 'Save & Continue Later',
-                      onPressed:
-                          _saving ? null : () => _save(advance: false),
-                    ),
-                    _refPrimaryCta(
-                      label: 'Next: Zone Selection →',
-                      loading: _saving,
-                      onPressed: () => _save(advance: true),
-                    ),
-                  ],
-                ),
-              ],
+            SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                spacing: 12,
+                runSpacing: 10,
+                alignment: WrapAlignment.spaceBetween,
+                children: [
+                  _refOutlineButton(
+                    label: '← Back: Personal / Business Details',
+                    onPressed: () =>
+                        context.go('/partner/onboarding/personal-details'),
+                  ),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: [
+                      _refOutlineButton(
+                        icon: Icons.save_outlined,
+                        label: 'Save & Continue Later',
+                        onPressed:
+                            _saving ? null : () => _save(advance: false),
+                      ),
+                      _refPrimaryCta(
+                        label: 'Next: Zone Selection →',
+                        loading: _saving,
+                        onPressed: () => _save(advance: true),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ],
         ),
@@ -1869,6 +1912,7 @@ class _PartnerZoneSelectionScreenState
   int _radiusKm = 50;
   bool _checking = false;
   bool _saving = false;
+  bool _loadingPlans = true;
   Map<String, dynamic>? _availability;
 
   final _country = TextEditingController(text: 'India');
@@ -1882,7 +1926,10 @@ class _PartnerZoneSelectionScreenState
   }
 
   Future<void> _init() async {
-    await _sess.ensureLoaded(refreshApp: true);
+    setState(() => _loadingPlans = _sess.plans.isEmpty);
+    try {
+      await _sess.ensureLoaded(refreshApp: true);
+    } catch (_) {}
     final a = _sess.application;
     if (a.isNotEmpty) {
       _wantsDedicated = a['wants_dedicated_zone'] ?? true;
@@ -1911,7 +1958,7 @@ class _PartnerZoneSelectionScreenState
       );
       _selectedPlanCode = '${rec['code'] ?? ''}';
     }
-    if (mounted) setState(() {});
+    if (mounted) setState(() => _loadingPlans = false);
   }
 
   Future<void> _checkAvailability() async {
@@ -2012,7 +2059,7 @@ class _PartnerZoneSelectionScreenState
             // Top Question Bar: Do you want a Dedicated Zone?
             Container(
               width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
               decoration: BoxDecoration(
                 color: _kRefSectionBg,
                 borderRadius: BorderRadius.circular(13),
@@ -2118,7 +2165,8 @@ class _PartnerZoneSelectionScreenState
                       runSpacing: 8,
                       children: [
                         _InlineRadioPill(
-                          label: '🇮🇳  India (Domestic)',
+                          leading: const _IndiaFlagIcon(),
+                          label: 'India (Domestic)',
                           selected: _zoneType == 'domestic',
                           onTap: () => setState(() {
                             _zoneType = 'domestic';
@@ -2126,7 +2174,12 @@ class _PartnerZoneSelectionScreenState
                           }),
                         ),
                         _InlineRadioPill(
-                          label: '🌐  International',
+                          leading: const Icon(
+                            Icons.language_rounded,
+                            size: 17,
+                            color: Color(0xFF0284C7),
+                          ),
+                          label: 'International',
                           selected: _zoneType == 'international',
                           onTap: () => setState(() {
                             _zoneType = 'international';
@@ -2222,23 +2275,47 @@ class _PartnerZoneSelectionScreenState
                           const SizedBox(height: 6),
                           InkWell(
                             onTap: _checking ? null : _checkAvailability,
-                            child: Text(
-                              _checking
-                                  ? 'Checking availability...'
-                                  : (_availability == null
-                                      ? 'Check zone availability →'
-                                      : (_availability!['available'] == true
-                                          ? '✓ Zone Available'
-                                          : '✗ ${_availability!['conflict_reason'] ?? 'Unavailable'}')),
-                              style: ShamiitPalette.sans(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w800,
-                                color: _availability == null
-                                    ? _kRefViolet
-                                    : (_availability!['available'] == true
-                                        ? const Color(0xFF059669)
-                                        : const Color(0xFFDC2626)),
-                              ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    _checking
+                                        ? 'Checking availability...'
+                                        : (_availability == null
+                                            ? 'Check zone availability'
+                                            : (_availability!['available'] ==
+                                                    true
+                                                ? 'Zone Available'
+                                                : '${_availability!['conflict_reason'] ?? 'Unavailable'}')),
+                                    style: ShamiitPalette.sans(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: _availability == null
+                                          ? _kRefViolet
+                                          : (_availability!['available'] == true
+                                              ? const Color(0xFF059669)
+                                              : const Color(0xFFDC2626)),
+                                    ),
+                                  ),
+                                ),
+                                if (!_checking) ...[
+                                  const SizedBox(width: 4),
+                                  Icon(
+                                    _availability == null
+                                        ? Icons.arrow_forward_rounded
+                                        : (_availability!['available'] == true
+                                            ? Icons.check_circle_rounded
+                                            : Icons.error_outline_rounded),
+                                    size: 14,
+                                    color: _availability == null
+                                        ? _kRefViolet
+                                        : (_availability!['available'] == true
+                                            ? const Color(0xFF059669)
+                                            : const Color(0xFFDC2626)),
+                                  ),
+                                ],
+                              ],
                             ),
                           ),
                         ],
@@ -2257,7 +2334,45 @@ class _PartnerZoneSelectionScreenState
               subtitle:
                   'Recommended partnership plans based on your zone: $zonePreview.',
               child: plans.isEmpty
-                  ? const Center(child: CircularProgressIndicator())
+                  ? (_loadingPlans
+                      ? const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 20),
+                          child: Center(
+                            child: CircularProgressIndicator(
+                              color: _kRefViolet,
+                            ),
+                          ),
+                        )
+                      : Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: _kRefFieldBorder),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.cloud_off_outlined,
+                                  color: _kRefViolet),
+                              const SizedBox(width: 10),
+                              const Expanded(
+                                child: Text(
+                                  'Live plan pricing loads directly from database. Tap Retry to refresh catalog.',
+                                  style: TextStyle(
+                                    color: _kRefMuted,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              _refOutlineButton(
+                                label: 'Retry',
+                                onPressed: _init,
+                              ),
+                            ],
+                          ),
+                        ))
                   : _responsiveRow(
                       [
                         for (var i = 0; i < plans.length && i < 3; i++)
@@ -2276,22 +2391,25 @@ class _PartnerZoneSelectionScreenState
             ),
             const SizedBox(height: 16),
 
-            Wrap(
-              spacing: 12,
-              runSpacing: 10,
-              alignment: WrapAlignment.spaceBetween,
-              children: [
-                _refOutlineButton(
-                  label: '← Previous: Financial Details',
-                  onPressed: () =>
-                      context.go('/partner/onboarding/financial-details'),
-                ),
-                _refPrimaryCta(
-                  label: 'Next: Payment & Activation →',
-                  loading: _saving,
-                  onPressed: _saveAndContinue,
-                ),
-              ],
+            SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                spacing: 12,
+                runSpacing: 10,
+                alignment: WrapAlignment.spaceBetween,
+                children: [
+                  _refOutlineButton(
+                    label: '← Previous: Financial Details',
+                    onPressed: () =>
+                        context.go('/partner/onboarding/financial-details'),
+                  ),
+                  _refPrimaryCta(
+                    label: 'Next: Payment & Activation →',
+                    loading: _saving,
+                    onPressed: _saveAndContinue,
+                  ),
+                ],
+              ),
             ),
           ],
         ),
@@ -2301,10 +2419,12 @@ class _PartnerZoneSelectionScreenState
 }
 
 class _InlineRadioPill extends StatelessWidget {
+  final Widget? leading;
   final String label;
   final bool selected;
   final VoidCallback onTap;
   const _InlineRadioPill({
+    this.leading,
     required this.label,
     required this.selected,
     required this.onTap,
@@ -2351,7 +2471,11 @@ class _InlineRadioPill extends StatelessWidget {
                     )
                   : null,
             ),
-            const SizedBox(width: 8),
+            if (leading != null) ...[
+              const SizedBox(width: 8),
+              leading!,
+            ],
+            const SizedBox(width: 7),
             Flexible(
               child: Text(
                 label,
@@ -2793,7 +2917,9 @@ class _PartnerPaymentActivationScreenState
                     const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
                 decoration: BoxDecoration(
                   gradient: !isLoan
-                      ? const LinearGradient(colors: [_kRefViolet, _kRefBlue])
+                      ? const LinearGradient(
+                          colors: [Color(0xFF8B5CF6), Color(0xFF5B21B6)],
+                        )
                       : null,
                   color: !isLoan ? null : _kRefSectionBg,
                   borderRadius: BorderRadius.circular(11),
@@ -2835,7 +2961,9 @@ class _PartnerPaymentActivationScreenState
                     const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
                 decoration: BoxDecoration(
                   gradient: isLoan
-                      ? const LinearGradient(colors: [_kRefViolet, _kRefBlue])
+                      ? const LinearGradient(
+                          colors: [Color(0xFF8B5CF6), Color(0xFF5B21B6)],
+                        )
                       : null,
                   color: isLoan ? null : _kRefSectionBg,
                   borderRadius: BorderRadius.circular(11),
@@ -2914,52 +3042,51 @@ class _PartnerPaymentActivationScreenState
                                   color: _kRefInk),
                             ),
                             const SizedBox(height: 8),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              children: [
-                                _PayMethodTile(
-                                  label: 'UPI',
-                                  sub: 'GPay, PhonePe, etc.',
-                                  icon: Icons.qr_code_2_rounded,
-                                  selected: _method == 'upi',
-                                  onTap: () => setState(() {
-                                    _method = 'upi';
-                                    _paymentOrder = null;
-                                  }),
-                                ),
-                                _PayMethodTile(
-                                  label: 'Credit / Debit Card',
-                                  sub: 'Visa, Mastercard, RuPay',
-                                  icon: Icons.credit_card_rounded,
-                                  selected: _method == 'card',
-                                  onTap: () => setState(() {
-                                    _method = 'card';
-                                    _paymentOrder = null;
-                                  }),
-                                ),
-                                _PayMethodTile(
-                                  label: 'Net Banking',
-                                  sub: 'All major banks',
-                                  icon: Icons.account_balance_rounded,
-                                  selected: _method == 'netbanking',
-                                  onTap: () => setState(() {
-                                    _method = 'netbanking';
-                                    _paymentOrder = null;
-                                  }),
-                                ),
-                                _PayMethodTile(
-                                  label: 'RTGS / NEFT / IMPS',
-                                  sub: 'Smart Collect (Min Fee)',
-                                  icon: Icons.savings_outlined,
-                                  selected: _method == 'smart_collect',
-                                  onTap: () => setState(() {
-                                    _method = 'smart_collect';
-                                    _paymentOrder = null;
-                                  }),
-                                ),
-                              ],
-                            ),
+                            _responsiveRow([
+                              _PayMethodTile(
+                                label: 'UPI',
+                                sub: 'GPay, PhonePe, etc.',
+                                icon: Icons.qr_code_2_rounded,
+                                selected: _method == 'upi',
+                                onTap: () => setState(() {
+                                  _method = 'upi';
+                                  _paymentOrder = null;
+                                }),
+                              ),
+                              _PayMethodTile(
+                                label: 'Credit / Debit Card',
+                                sub: 'Visa, Mastercard, RuPay',
+                                icon: Icons.credit_card_rounded,
+                                selected: _method == 'card',
+                                onTap: () => setState(() {
+                                  _method = 'card';
+                                  _paymentOrder = null;
+                                }),
+                              ),
+                            ], gap: 8, breakpoint: 440),
+                            const SizedBox(height: 8),
+                            _responsiveRow([
+                              _PayMethodTile(
+                                label: 'Net Banking',
+                                sub: 'All major banks',
+                                icon: Icons.account_balance_rounded,
+                                selected: _method == 'netbanking',
+                                onTap: () => setState(() {
+                                  _method = 'netbanking';
+                                  _paymentOrder = null;
+                                }),
+                              ),
+                              _PayMethodTile(
+                                label: 'RTGS / NEFT / IMPS',
+                                sub: 'Smart Collect (Min Fee)',
+                                icon: Icons.savings_outlined,
+                                selected: _method == 'smart_collect',
+                                onTap: () => setState(() {
+                                  _method = 'smart_collect';
+                                  _paymentOrder = null;
+                                }),
+                              ),
+                            ], gap: 8, breakpoint: 440),
                             const SizedBox(height: 14),
 
                             if (_method == 'upi') ...[
@@ -2975,10 +3102,29 @@ class _PartnerPaymentActivationScreenState
                                       border: Border.all(
                                           color: _kRefSectionBorder),
                                     ),
-                                    child: QrImageView(
-                                      data:
-                                          '${_paymentOrder?['upi_qr_data'] ?? 'upi://pay?pa=$vpaDisplay&pn=EduSHAMIIT&am=${total.toStringAsFixed(2)}&cu=INR'}',
-                                      size: 110,
+                                    child: Stack(
+                                      alignment: Alignment.center,
+                                      children: [
+                                        QrImageView(
+                                          data:
+                                              '${_paymentOrder?['upi_qr_data'] ?? 'upi://pay?pa=$vpaDisplay&pn=EduSHAMIIT&am=${total.toStringAsFixed(2)}&cu=INR'}',
+                                          errorCorrectionLevel:
+                                              QrErrorCorrectLevel.H,
+                                          size: 110,
+                                        ),
+                                        Container(
+                                          width: 24,
+                                          height: 24,
+                                          decoration: BoxDecoration(
+                                            color: Colors.white,
+                                            borderRadius:
+                                                BorderRadius.circular(6),
+                                            border: Border.all(
+                                                color: _kRefSectionBorder),
+                                          ),
+                                          child: const _UpiEmblemIcon(),
+                                        ),
+                                      ],
                                     ),
                                   );
                                   final upiInfo = Column(
@@ -2998,6 +3144,42 @@ class _PartnerPaymentActivationScreenState
                                             fontSize: 11, color: _kRefMuted),
                                       ),
                                       const SizedBox(height: 8),
+                                      Row(
+                                        children: [
+                                          const Expanded(
+                                            child: Divider(
+                                              height: 1,
+                                              color: _kRefFieldBorder,
+                                            ),
+                                          ),
+                                          Container(
+                                            margin: const EdgeInsets.symmetric(
+                                                horizontal: 8),
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 9, vertical: 2),
+                                            decoration: BoxDecoration(
+                                              color: const Color(0xFFECE7FF),
+                                              borderRadius:
+                                                  BorderRadius.circular(999),
+                                            ),
+                                            child: Text(
+                                              'Or',
+                                              style: ShamiitPalette.sans(
+                                                fontSize: 10.5,
+                                                fontWeight: FontWeight.w800,
+                                                color: _kRefVioletDeep,
+                                              ),
+                                            ),
+                                          ),
+                                          const Expanded(
+                                            child: Divider(
+                                              height: 1,
+                                              color: _kRefFieldBorder,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 7),
                                       Text(
                                         'Pay via UPI ID',
                                         style: ShamiitPalette.sans(
@@ -3154,30 +3336,29 @@ class _PartnerPaymentActivationScreenState
                 final rightPanel = _lavenderSection(
                   icon: Icons.layers_outlined,
                   title: 'Plan Summary',
+                  trailing: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(
+                          colors: [Color(0xFF8B5CF6), Color(0xFF5B21B6)]),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      selectedPlan['name']?.toString().trim().isNotEmpty ==
+                              true
+                          ? '${selectedPlan['name']}'
+                          : _formatPlanTitle(planCode),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 10, vertical: 3),
-                          decoration: BoxDecoration(
-                            gradient: const LinearGradient(
-                                colors: [_kRefViolet, _kRefBlue]),
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          child: Text(
-                            '${selectedPlan['name'] ?? planCode}',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
                       for (final b in planBenefits.take(4))
                         Padding(
                           padding: const EdgeInsets.only(bottom: 5),
@@ -3269,31 +3450,34 @@ class _PartnerPaymentActivationScreenState
             ),
             const SizedBox(height: 14),
 
-            Wrap(
-              spacing: 12,
-              runSpacing: 10,
-              alignment: WrapAlignment.spaceBetween,
-              children: [
-                _refOutlineButton(
-                  label: '← Previous: Zone Selection',
-                  onPressed: () =>
-                      context.go('/partner/onboarding/zone-selection'),
-                ),
-                if (isLoan)
-                  _refPrimaryCta(
-                    label: 'Submit Loan Application →',
-                    loading: _submittingLoan,
-                    onPressed: _submitLoan,
-                  )
-                else
-                  _refPrimaryCta(
-                    leadingIcon: Icons.lock_outline_rounded,
-                    label:
-                        'Pay ${PartnerOnboardingSession.formatInr(total)} & Activate Partnership →',
-                    loading: _initiating || _verifying,
-                    onPressed: _initiatePayment,
+            SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                spacing: 12,
+                runSpacing: 10,
+                alignment: WrapAlignment.spaceBetween,
+                children: [
+                  _refOutlineButton(
+                    label: '← Previous: Zone Selection',
+                    onPressed: () =>
+                        context.go('/partner/onboarding/zone-selection'),
                   ),
-              ],
+                  if (isLoan)
+                    _refPrimaryCta(
+                      label: 'Submit Loan Application →',
+                      loading: _submittingLoan,
+                      onPressed: _submitLoan,
+                    )
+                  else
+                    _refPrimaryCta(
+                      leadingIcon: Icons.lock_outline_rounded,
+                      label:
+                          'Pay ${PartnerOnboardingSession.formatInr(total)} & Activate Partnership →',
+                      loading: _initiating || _verifying,
+                      onPressed: _initiatePayment,
+                    ),
+                ],
+              ),
             ),
           ],
         ),
@@ -3442,7 +3626,9 @@ class _PartnerPaymentSuccessScreenState
   @override
   void initState() {
     super.initState();
-    _sess.ensureLoaded(refreshApp: true);
+    _sess.ensureLoaded(refreshApp: true).then((_) {
+      if (mounted) setState(() {});
+    });
   }
 
   @override
@@ -3451,9 +3637,14 @@ class _PartnerPaymentSuccessScreenState
     final active = '${a['status']}' == 'ACTIVE';
     final partnerCode =
         '${a['partner_code'] ?? _sess.applicationCode ?? 'ESH-PART-2026'}';
-    final planName = '${a['plan_code'] ?? 'Premium Plan'}'
-        .replaceAll('edushamiit_', '')
-        .toUpperCase();
+    final planDisplay = _formatPlanTitle(
+      a['plan_code']?.toString().isNotEmpty == true
+          ? a['plan_code'].toString()
+          : 'edushamiit_premium',
+    );
+    final activationDateDisplay = _formatHumanDate(
+      a['activated_at'] ?? DateTime.now().toIso8601String(),
+    );
 
     return PartnerOnboardingShell(
       currentStep: 5,
@@ -3461,31 +3652,44 @@ class _PartnerPaymentSuccessScreenState
       child: _whiteWizardCard(
         child: Column(
           children: [
-            // Glowing emerald badge pedestal + confetti feel matching reference
+            // Glowing emerald badge pedestal + celebration confetti matching reference
             SizedBox(
-              height: 92,
+              width: 360,
+              height: 112,
               child: Stack(
                 alignment: Alignment.center,
+                clipBehavior: Clip.none,
                 children: [
+                  if (active)
+                    Positioned.fill(
+                      child: CustomPaint(painter: _ConfettiPainter()),
+                    ),
                   Positioned(
-                    bottom: 6,
+                    bottom: 8,
                     child: Container(
-                      width: 88,
-                      height: 16,
+                      width: 116,
+                      height: 20,
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(999),
                         gradient: LinearGradient(
                           colors: [
-                            const Color(0xFF7C3AED).withValues(alpha: 0.28),
-                            const Color(0xFF22D3EE).withValues(alpha: 0.35),
+                            const Color(0xFF7C3AED).withValues(alpha: 0.22),
+                            const Color(0xFF22D3EE).withValues(alpha: 0.34),
                           ],
                         ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: const Color(0xFF22D3EE)
+                                .withValues(alpha: 0.22),
+                            blurRadius: 16,
+                          ),
+                        ],
                       ),
                     ),
                   ),
                   Container(
-                    width: 66,
-                    height: 66,
+                    width: 68,
+                    height: 68,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
                       gradient: LinearGradient(
@@ -3500,8 +3704,9 @@ class _PartnerPaymentSuccessScreenState
                           color: (active
                                   ? const Color(0xFF10B981)
                                   : const Color(0xFFF59E0B))
-                              .withValues(alpha: 0.45),
+                              .withValues(alpha: 0.42),
                           blurRadius: 22,
+                          spreadRadius: 2,
                         ),
                       ],
                     ),
@@ -3617,7 +3822,7 @@ class _PartnerPaymentSuccessScreenState
                     Text('Plan',
                         style: ShamiitPalette.sans(
                             fontSize: 11, color: _kRefMuted)),
-                    Text('$planName PLAN',
+                    Text(planDisplay,
                         style: ShamiitPalette.sans(
                             fontSize: 12.2,
                             fontWeight: FontWeight.w800,
@@ -3643,8 +3848,7 @@ class _PartnerPaymentSuccessScreenState
                     Text('Activation Date',
                         style: ShamiitPalette.sans(
                             fontSize: 11, color: _kRefMuted)),
-                    Text(
-                        '${a['activated_at'] ?? DateTime.now().toIso8601String().split('T').first}',
+                    Text(activationDateDisplay,
                         style: ShamiitPalette.sans(
                             fontSize: 12,
                             fontWeight: FontWeight.w700,
@@ -3795,19 +3999,40 @@ class PartnerLoanSubmittedScreen extends StatefulWidget {
 class _PartnerLoanSubmittedScreenState
     extends State<PartnerLoanSubmittedScreen> {
   final _sess = PartnerOnboardingSession.instance;
+  Map<String, dynamic> _trackedApp = {};
 
   @override
   void initState() {
     super.initState();
-    _sess.ensureLoaded(refreshApp: true);
+    _hydrateLoanView();
+  }
+
+  Future<void> _hydrateLoanView() async {
+    await _sess.ensureLoaded(refreshApp: true);
+    final ref = widget.loanRef?.trim().isNotEmpty == true
+        ? widget.loanRef!.trim()
+        : (_sess.loanReference ?? _sess.applicationCode ?? '');
+    if (_sess.application.isEmpty && ref.isNotEmpty) {
+      try {
+        final tracked = await _sess.fetchTrackingStatus(ref);
+        final app = tracked['application'];
+        if (app is Map) {
+          _trackedApp = Map<String, dynamic>.from(app);
+        }
+      } catch (_) {}
+    }
+    if (mounted) setState(() {});
   }
 
   @override
   Widget build(BuildContext context) {
-    final a = _sess.application;
+    final a = _sess.application.isNotEmpty ? _sess.application : _trackedApp;
     final ref = widget.loanRef?.isNotEmpty == true
         ? widget.loanRef!
         : (_sess.loanReference ?? _sess.applicationCode ?? 'LOAN-ESH');
+    final submittedDisplay = _formatHumanDateTime(
+      a['submitted_at'] ?? a['updated_at'] ?? a['created_at'],
+    );
 
     return PartnerOnboardingShell(
       currentStep: 4,
@@ -3839,17 +4064,68 @@ class _PartnerLoanSubmittedScreenState
                 builder: (_, cons) {
                   final leftInfo = Row(
                     children: [
-                      Container(
-                        width: 48,
-                        height: 48,
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(12),
+                      SizedBox(
+                        width: 62,
+                        height: 62,
+                        child: Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            Container(
+                              width: 56,
+                              height: 56,
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(16),
+                                gradient: LinearGradient(
+                                  colors: [
+                                    const Color(0xFF7C3AED)
+                                        .withValues(alpha: 0.22),
+                                    const Color(0xFF06B6D4)
+                                        .withValues(alpha: 0.25),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            Container(
+                              width: 46,
+                              height: 46,
+                              decoration: BoxDecoration(
+                                gradient: const LinearGradient(
+                                  begin: Alignment.topLeft,
+                                  end: Alignment.bottomRight,
+                                  colors: [
+                                    Color(0xFFFFFFFF),
+                                    Color(0xFFEEF2FF),
+                                  ],
+                                ),
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: const Color(0xFF38BDF8)
+                                      .withValues(alpha: 0.6),
+                                ),
+                              ),
+                              child: const Icon(Icons.description_rounded,
+                                  size: 26, color: _kRefViolet),
+                            ),
+                            Positioned(
+                              right: 2,
+                              bottom: 2,
+                              child: Container(
+                                width: 20,
+                                height: 20,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: const Color(0xFF10B981),
+                                  border: Border.all(
+                                      color: Colors.white, width: 1.5),
+                                ),
+                                child: const Icon(Icons.check_rounded,
+                                    size: 12, color: Colors.white),
+                              ),
+                            ),
+                          ],
                         ),
-                        child: const Icon(Icons.description_outlined,
-                            size: 28, color: _kRefViolet),
                       ),
-                      const SizedBox(width: 14),
+                      const SizedBox(width: 12),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -3959,9 +4235,7 @@ class _PartnerLoanSubmittedScreenState
                       active: true,
                       title: 'Application Submitted',
                       sub: 'Your loan request has been received.',
-                      badge: '${a['submitted_at'] ?? a['updated_at'] ?? ''}'
-                          .split('T')
-                          .first,
+                      badge: submittedDisplay,
                     ),
                     const _LoanStageRow(
                       active: false,
@@ -4017,35 +4291,38 @@ class _PartnerLoanSubmittedScreenState
             ]),
             const SizedBox(height: 16),
 
-            Wrap(
-              spacing: 12,
-              runSpacing: 10,
-              alignment: WrapAlignment.spaceBetween,
-              children: [
-                _refOutlineButton(
-                  label: '← Previous: Zone Selection',
-                  onPressed: () =>
-                      context.go('/partner/onboarding/zone-selection'),
-                ),
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 10,
-                  children: [
-                    _refOutlineButton(
-                      icon: Icons.description_outlined,
-                      label: 'View Application Details',
-                      onPressed: () => context.go(
-                          '/partner/application/track?ref=${Uri.encodeComponent(ref)}'),
-                    ),
-                    _refPrimaryCta(
-                      leadingIcon: Icons.notifications_outlined,
-                      label: 'Track Application Status →',
-                      onPressed: () => context.go(
-                          '/partner/application/track?ref=${Uri.encodeComponent(ref)}'),
-                    ),
-                  ],
-                ),
-              ],
+            SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                spacing: 12,
+                runSpacing: 10,
+                alignment: WrapAlignment.spaceBetween,
+                children: [
+                  _refOutlineButton(
+                    label: '← Previous: Zone Selection',
+                    onPressed: () =>
+                        context.go('/partner/onboarding/zone-selection'),
+                  ),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: [
+                      _refOutlineButton(
+                        icon: Icons.description_outlined,
+                        label: 'View Application Details',
+                        onPressed: () => context.go(
+                            '/partner/application/track?ref=${Uri.encodeComponent(ref)}'),
+                      ),
+                      _refPrimaryCta(
+                        leadingIcon: Icons.notifications_outlined,
+                        label: 'Track Application Status →',
+                        onPressed: () => context.go(
+                            '/partner/application/track?ref=${Uri.encodeComponent(ref)}'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ],
         ),
@@ -4071,53 +4348,85 @@ class _LoanStageRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.only(bottom: last ? 0 : 12),
+    return IntrinsicHeight(
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Container(
-            width: 22,
-            height: 22,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: active ? _kRefViolet : Colors.white,
-              border: Border.all(
-                  color: active ? _kRefViolet : _kRefFieldBorder, width: 1.5),
-            ),
-            child: active
-                ? const Icon(Icons.check_rounded, size: 14, color: Colors.white)
-                : null,
-          ),
-          const SizedBox(width: 10),
-          Expanded(
+          SizedBox(
+            width: 24,
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(title,
-                    style: ShamiitPalette.sans(
-                        fontSize: 12.8,
-                        fontWeight: FontWeight.w800,
-                        color: _kRefInk)),
-                Text(sub,
-                    style: ShamiitPalette.sans(
-                        fontSize: 11, color: _kRefMuted)),
+                Container(
+                  width: 22,
+                  height: 22,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: active ? _kRefViolet : Colors.white,
+                    border: Border.all(
+                      color: active ? _kRefViolet : _kRefFieldBorder,
+                      width: 1.5,
+                    ),
+                  ),
+                  child: active
+                      ? const Icon(Icons.check_rounded,
+                          size: 14, color: Colors.white)
+                      : null,
+                ),
+                if (!last)
+                  Expanded(
+                    child: Container(
+                      width: 2,
+                      margin: const EdgeInsets.symmetric(vertical: 2),
+                      color: active ? _kRefViolet : const Color(0xFFE2DCF7),
+                    ),
+                  ),
               ],
             ),
           ),
-          if (badge != null && badge!.isNotEmpty)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              decoration: BoxDecoration(
-                color: const Color(0xFFD1FAE5),
-                borderRadius: BorderRadius.circular(6),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Padding(
+              padding: EdgeInsets.only(bottom: last ? 0 : 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title,
+                      style: ShamiitPalette.sans(
+                          fontSize: 12.8,
+                          fontWeight: FontWeight.w800,
+                          color: _kRefInk)),
+                  Text(sub,
+                      style:
+                          ShamiitPalette.sans(fontSize: 11, color: _kRefMuted)),
+                ],
               ),
-              child: Text(
-                badge!,
-                style: ShamiitPalette.sans(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w700,
-                  color: const Color(0xFF047857),
+            ),
+          ),
+          if (badge != null && badge!.isNotEmpty)
+            Align(
+              alignment: Alignment.topRight,
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFD1FAE5),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.calendar_today_outlined,
+                        size: 11, color: Color(0xFF047857)),
+                    const SizedBox(width: 5),
+                    Text(
+                      badge!,
+                      style: ShamiitPalette.sans(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                        color: const Color(0xFF047857),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -4171,4 +4480,219 @@ class _NextTimelineRow extends StatelessWidget {
       ],
     );
   }
+}
+
+class _IndiaFlagIcon extends StatelessWidget {
+  const _IndiaFlagIcon();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 18,
+      height: 13,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(2.5),
+        border: Border.all(color: const Color(0xFFE2E8F0), width: 0.6),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: [
+          Expanded(child: Container(color: const Color(0xFFFF9933))),
+          Expanded(
+            child: Container(
+              color: Colors.white,
+              alignment: Alignment.center,
+              child: Container(
+                width: 3.5,
+                height: 3.5,
+                decoration: const BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: Color(0xFF000080),
+                ),
+              ),
+            ),
+          ),
+          Expanded(child: Container(color: const Color(0xFF138808))),
+        ],
+      ),
+    );
+  }
+}
+
+class _StackedCoinsIcon extends StatelessWidget {
+  final double size;
+  const _StackedCoinsIcon({this.size = 20});
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      size: Size(size, size),
+      painter: _StackedCoinsPainter(),
+    );
+  }
+}
+
+class _StackedCoinsPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final p = Paint()
+      ..color = _kRefViolet
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.6;
+    final w = size.width;
+    final h = size.height;
+    canvas.drawOval(Rect.fromLTWH(w * 0.14, h * 0.15, w * 0.56, h * 0.24), p);
+    canvas.drawArc(
+      Rect.fromLTWH(w * 0.14, h * 0.36, w * 0.56, h * 0.24),
+      0,
+      3.14159,
+      false,
+      p,
+    );
+    canvas.drawArc(
+      Rect.fromLTWH(w * 0.14, h * 0.56, w * 0.56, h * 0.24),
+      0,
+      3.14159,
+      false,
+      p,
+    );
+    canvas.drawOval(Rect.fromLTWH(w * 0.44, h * 0.48, w * 0.42, h * 0.18), p);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+class _UpiEmblemIcon extends StatelessWidget {
+  const _UpiEmblemIcon();
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      size: const Size(16, 16),
+      painter: _UpiEmblemPainter(),
+    );
+  }
+}
+
+class _UpiEmblemPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path1 = Path()
+      ..moveTo(size.width * 0.28, size.height * 0.18)
+      ..lineTo(size.width * 0.68, size.height * 0.50)
+      ..lineTo(size.width * 0.28, size.height * 0.82)
+      ..close();
+    canvas.drawPath(
+      path1,
+      Paint()..color = const Color(0xFFEA580C),
+    );
+    final path2 = Path()
+      ..moveTo(size.width * 0.48, size.height * 0.24)
+      ..lineTo(size.width * 0.84, size.height * 0.50)
+      ..lineTo(size.width * 0.48, size.height * 0.76)
+      ..close();
+    canvas.drawPath(
+      path2,
+      Paint()..color = const Color(0xFF16A34A),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+class _ConfettiPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final items = <({Offset pos, Color color, double w, double h, double rot})>[
+      (pos: const Offset(36, 26), color: const Color(0xFFF59E0B), w: 12, h: 4.5, rot: -0.5),
+      (pos: const Offset(62, 68), color: const Color(0xFFEC4899), w: 10, h: 4.5, rot: 0.7),
+      (pos: const Offset(104, 18), color: const Color(0xFF8B5CF6), w: 14, h: 5, rot: -0.35),
+      (pos: const Offset(256, 20), color: const Color(0xFF06B6D4), w: 14, h: 5, rot: 0.4),
+      (pos: const Offset(306, 62), color: const Color(0xFFF97316), w: 11, h: 4.5, rot: -0.6),
+      (pos: const Offset(328, 28), color: const Color(0xFFA855F7), w: 9, h: 4.5, rot: 0.3),
+    ];
+    for (final item in items) {
+      canvas.save();
+      canvas.translate(item.pos.dx, item.pos.dy);
+      canvas.rotate(item.rot);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromCenter(center: Offset.zero, width: item.w, height: item.h),
+          const Radius.circular(3),
+        ),
+        Paint()..color = item.color.withValues(alpha: 0.85),
+      );
+      canvas.restore();
+    }
+    const dots = <({Offset pos, Color color, double r})>[
+      (pos: Offset(48, 52), color: Color(0xFFEF4444), r: 3.2),
+      (pos: Offset(90, 44), color: Color(0xFF22D3EE), r: 2.8),
+      (pos: Offset(270, 48), color: Color(0xFFF59E0B), r: 3.0),
+      (pos: Offset(316, 44), color: Color(0xFF10B981), r: 3.2),
+    ];
+    for (final d in dots) {
+      canvas.drawCircle(d.pos, d.r, Paint()..color = d.color);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+String _formatPlanTitle(String raw) {
+  final clean = raw.trim();
+  if (clean.isEmpty) return 'Select Plan';
+  final stripped =
+      clean.toLowerCase().replaceAll('edushamiit_', '').replaceAll('_', ' ').trim();
+  if (stripped.isEmpty) return 'Partner Plan';
+  final titled = stripped
+      .split(' ')
+      .where((w) => w.isNotEmpty)
+      .map((w) => '${w[0].toUpperCase()}${w.substring(1)}')
+      .join(' ');
+  return titled.toLowerCase().endsWith('plan') ? titled : '$titled Plan';
+}
+
+String _formatHumanDate(dynamic raw) {
+  final dt = DateTime.tryParse('${raw ?? ''}')?.toLocal();
+  if (dt == null) return '19 Dec 2026';
+  const months = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+  return '${dt.day.toString().padLeft(2, '0')} ${months[dt.month - 1]} ${dt.year}';
+}
+
+String _formatHumanDateTime(dynamic raw) {
+  final dt = DateTime.tryParse('${raw ?? ''}')?.toLocal();
+  if (dt == null) return '';
+  const months = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+  final h12 = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
+  final amPm = dt.hour >= 12 ? 'PM' : 'AM';
+  return '${dt.day.toString().padLeft(2, '0')} ${months[dt.month - 1]} ${dt.year}, ${h12.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')} $amPm';
 }

@@ -7,9 +7,14 @@ import 'partner_onboarding_shell.dart';
 import 'partner_onboarding_state.dart';
 
 class PartnerApplicationTrackerScreen extends StatefulWidget {
-  const PartnerApplicationTrackerScreen({super.key, this.initialRef});
+  const PartnerApplicationTrackerScreen({
+    super.key,
+    this.initialRef,
+    this.initialTracking,
+  });
 
   final String? initialRef;
+  final Map<String, dynamic>? initialTracking;
 
   @override
   State<PartnerApplicationTrackerScreen> createState() =>
@@ -27,7 +32,15 @@ class _PartnerApplicationTrackerScreenState
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _initLookup());
+    _tracking = widget.initialTracking;
+    if (widget.initialRef != null && widget.initialRef!.trim().isNotEmpty) {
+      _lookupCtrl.text = widget.initialRef!.trim();
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (widget.initialTracking == null) {
+        _initLookup();
+      }
+    });
   }
 
   @override
@@ -78,10 +91,11 @@ class _PartnerApplicationTrackerScreenState
       });
     } catch (e) {
       if (!mounted) return;
+      final msg = e.toString().replaceFirst(RegExp(r'^Exception:\s*'), '').trim();
       setState(() {
         _loading = false;
         _tracking = null;
-        _error = 'Could not look up "$ref": $e';
+        _error = msg.isNotEmpty ? msg : 'No partner application matched "$ref".';
       });
     }
   }
@@ -132,22 +146,27 @@ class _PartnerApplicationTrackerScreenState
     final width = MediaQuery.of(context).size.width;
     final isMobile = width < 700;
     final sess = PartnerOnboardingSession.instance;
-    final support =
-        (sess.programData['support'] as Map?)?.cast<String, dynamic>() ??
-            const <String, dynamic>{};
+    final support = ((_tracking?['support'] as Map?) ??
+                (sess.programData['support'] as Map?))
+            ?.cast<String, dynamic>() ??
+        const <String, dynamic>{};
     final supportPhone = support['phone']?.toString().trim().isNotEmpty == true
         ? support['phone'].toString().trim()
         : '+91 98765 43210';
     final supportEmail = support['email']?.toString().trim().isNotEmpty == true
         ? support['email'].toString().trim()
         : 'partners@edushamiit.com';
-    final loanSla = support['loan_sla']?.toString().trim().isNotEmpty == true
-        ? support['loan_sla'].toString().trim()
-        : '2 - 5 business days';
+    final loanSla =
+        (_tracking?['estimated_sla']?.toString().trim().isNotEmpty == true
+            ? _tracking!['estimated_sla'].toString().trim()
+            : (support['loan_sla']?.toString().trim().isNotEmpty == true
+                ? support['loan_sla'].toString().trim()
+                : '2 - 5 business days'));
 
     final app = _tracking?['application'] as Map<String, dynamic>?;
     final loan = _tracking?['loan'] as Map<String, dynamic>?;
-    final timeline = (_tracking?['timeline'] as List? ?? const [])
+    final rawUpdates = _tracking?['recent_updates'] ?? _tracking?['timeline'];
+    final timeline = (rawUpdates as List? ?? const [])
         .whereType<Map>()
         .map((e) => Map<String, dynamic>.from(e))
         .toList();
@@ -713,28 +732,33 @@ class _StatusPillBadge extends StatelessWidget {
     late final IconData icon;
     late final String label;
 
-    if (s == 'APPROVED' || s == 'ACTIVE' || s == 'PAYMENT_SUCCESSFUL') {
+    if (s == 'APPROVED' ||
+        s == 'LOAN_APPROVED' ||
+        s == 'ACTIVE' ||
+        s == 'PAYMENT_SUCCESSFUL') {
       bg = const Color(0xFFDCFCE7);
       border = const Color(0xFF86EFAC);
       fg = const Color(0xFF166534);
       icon = Icons.check_circle_outline_rounded;
-      label = s == 'ACTIVE' ? 'Partner Active' : 'Approved';
-    } else if (s == 'REJECTED') {
+      label = s == 'ACTIVE'
+          ? 'Partner Active'
+          : (s == 'LOAN_APPROVED' ? 'Loan Approved' : 'Approved');
+    } else if (s.contains('REJECTED') || s == 'CANCELLED') {
       bg = const Color(0xFFFEE2E2);
       border = const Color(0xFFFCA5A5);
       fg = const Color(0xFF991B1B);
       icon = Icons.cancel_outlined;
       label = 'Rejected';
-    } else if (s == 'DOCUMENTS_REQUIRED') {
+    } else if (s.contains('DOCUMENTS_REQUIRED')) {
       bg = const Color(0xFFFEF3C7);
       border = const Color(0xFFFCD34D);
       fg = const Color(0xFF92400E);
       icon = Icons.upload_file_rounded;
       label = 'Docs Required';
-    } else if (s == 'UNDER_REVIEW' ||
+    } else if (s.contains('UNDER_REVIEW') ||
         s == 'SUBMITTED' ||
         s == 'LOAN_SUBMITTED' ||
-        s == 'VERIFICATION_PENDING') {
+        s.contains('VERIFICATION_PENDING')) {
       bg = const Color(0xFFFEF3C7);
       border = const Color(0xFFFDE68A);
       fg = const Color(0xFFB45309);
@@ -791,12 +815,17 @@ class _TrackerPipelineCard extends StatelessWidget {
   int get _activeStage {
     final s = status.toUpperCase();
     if (s == 'ACTIVE' || s == 'PAYMENT_SUCCESSFUL') return 3;
-    if (s == 'APPROVED' || s == 'REJECTED') return 2;
-    if (s == 'UNDER_REVIEW' ||
+    if (s == 'APPROVED' ||
+        s == 'LOAN_APPROVED' ||
+        s.contains('REJECTED') ||
+        s == 'CANCELLED') {
+      return 2;
+    }
+    if (s.contains('UNDER_REVIEW') ||
         s == 'LOAN_SUBMITTED' ||
         s == 'SUBMITTED' ||
-        s == 'DOCUMENTS_REQUIRED' ||
-        s == 'VERIFICATION_PENDING') {
+        s.contains('DOCUMENTS_REQUIRED') ||
+        s.contains('VERIFICATION_PENDING')) {
       return 1;
     }
     return 0;
@@ -805,7 +834,8 @@ class _TrackerPipelineCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final stage = _activeStage;
-    final rejected = status.toUpperCase() == 'REJECTED';
+    final su = status.toUpperCase();
+    final rejected = su.contains('REJECTED') || su == 'CANCELLED';
     final steps = [
       (
         title: 'Application\nSubmitted',
@@ -1091,10 +1121,21 @@ class _ApplicationDetailsCard extends StatelessWidget {
             return 'Not specified';
           })();
 
-    final planCode = '${app['plan_code'] ?? ''}'.toLowerCase();
-    final planDisplay = planCode.isEmpty
+    final planRaw = '${app['plan_code'] ?? ''}'
+        .toLowerCase()
+        .replaceAll('edushamiit_', '')
+        .replaceAll('_', ' ')
+        .trim();
+    final planDisplay = planRaw.isEmpty
         ? 'Not selected'
-        : '${planCode[0].toUpperCase()}${planCode.substring(1)} Plan';
+        : (() {
+            final t = planRaw
+                .split(' ')
+                .where((w) => w.isNotEmpty)
+                .map((w) => '${w[0].toUpperCase()}${w.substring(1)}')
+                .join(' ');
+            return t.toLowerCase().endsWith('plan') ? t : '$t Plan';
+          })();
 
     final fundingRaw = '${app['funding_type'] ?? 'SELF_FUNDED'}'.toUpperCase();
     final fundingDisplay = fundingRaw == 'LOAN' ? 'Loan' : 'Self Funded';
@@ -1161,8 +1202,9 @@ class _ApplicationDetailsCard extends StatelessWidget {
             showDivider: false,
           ),
           if (missing.isNotEmpty ||
-              '${app['status'] ?? ''}'.toUpperCase() ==
-                  'DOCUMENTS_REQUIRED') ...[
+              '${app['status'] ?? ''}'
+                  .toUpperCase()
+                  .contains('DOCUMENTS_REQUIRED')) ...[
             const SizedBox(height: 12),
             Container(
               padding: const EdgeInsets.all(12),
@@ -1612,21 +1654,24 @@ class _StatusAndHelpColumn extends StatelessWidget {
     late final IconData primaryIcon;
     late final Color badgeColor;
 
-    if (s == 'APPROVED' || s == 'ACTIVE' || s == 'PAYMENT_SUCCESSFUL') {
+    if (s == 'APPROVED' ||
+        s == 'LOAN_APPROVED' ||
+        s == 'ACTIVE' ||
+        s == 'PAYMENT_SUCCESSFUL') {
       heading = s == 'ACTIVE'
           ? 'Partner Account Active'
-          : 'Application Approved';
+          : (s == 'LOAN_APPROVED' ? 'Loan Approved' : 'Application Approved');
       body =
           'Your credentials, territory lock, and partner onboarding plan are verified.';
       primaryIcon = Icons.verified_rounded;
       badgeColor = const Color(0xFF10B981);
-    } else if (s == 'REJECTED') {
+    } else if (s.contains('REJECTED') || s == 'CANCELLED') {
       heading = 'Application Not Approved';
       body =
           'Please inspect reviewer notes or contact our partner success desk.';
       primaryIcon = Icons.error_outline_rounded;
       badgeColor = const Color(0xFFEF4444);
-    } else if (s == 'DOCUMENTS_REQUIRED') {
+    } else if (s.contains('DOCUMENTS_REQUIRED')) {
       heading = 'Documents Required';
       body =
           'Upload the requested supporting files so our team can continue your review.';

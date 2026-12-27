@@ -86,6 +86,48 @@ void main() {
 
       await pumpAndVerifyNoOverflow(tester, vp, const PartnerApplicationTrackerScreen());
       expect(find.textContaining('Track Application Status'), findsAtLeastNWidgets(1));
+
+      await pumpAndVerifyNoOverflow(
+        tester,
+        vp,
+        const PartnerApplicationTrackerScreen(
+          initialRef: 'LOAN-ESH-2026-0148',
+          initialTracking: {
+            'application': {
+              'application_code': 'ESH-PART-2026-0148',
+              'registration_type': 'individual',
+              'status': 'UNDER_REVIEW',
+              'funding_type': 'loan',
+              'earning_type': 'Salary',
+              'annual_income_range': '₹12,00,000 / Year',
+              'zone_summary': 'Uttar Pradesh (226010)\nRadius: 50 km',
+              'plan_code': 'edushamiit_premium',
+              'submitted_at': '2026-12-19T12:54:00Z',
+              'updated_at': '2026-12-20T05:40:00Z',
+              'missing_info_requests': ['Signed board resolution'],
+            },
+            'loan': {'loan_reference': 'LOAN-ESH-2026-0148', 'status': 'UNDER_REVIEW'},
+            'recent_updates': [
+              {
+                'new_status': 'UNDER_REVIEW',
+                'reason': 'Your application is now under review by our finance team.',
+                'created_at': '2026-12-20T05:40:00Z',
+              },
+              {
+                'new_status': 'LOAN_SUBMITTED',
+                'reason': 'Your loan application has been successfully submitted.',
+                'created_at': '2026-12-19T12:54:00Z',
+              },
+            ],
+            'estimated_sla': '2 - 5 business days',
+          },
+        ),
+      );
+      expect(find.text('Application Details'), findsOneWidget);
+      expect(find.text('Recent Updates'), findsOneWidget);
+      expect(find.text('Estimated Time'), findsOneWidget);
+      expect(find.text('Application Review in Progress'), findsOneWidget);
+      expect(find.text('Need Help?'), findsOneWidget);
     }
   });
 
