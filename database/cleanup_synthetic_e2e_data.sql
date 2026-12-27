@@ -1348,4 +1348,30 @@ WHERE actor_id IN (SELECT id FROM _tmp_synth_master_users)
    OR COALESCE(ip_address::text, '') = '127.0.0.1'
    OR COALESCE(metadata::text, '') ~* '(scan_|CRUD_|E2E |Zenith Test|Bulk Test|Flex P[0-9]|Horizon Academy|Stranger Org|Deletable Partner)';
 
+DO $$
+DECLARE
+    v_app_ids UUID[];
+BEGIN
+    IF to_regclass('public.partner_applications') IS NOT NULL THEN
+        SELECT ARRAY(
+            SELECT id FROM public.partner_applications
+            WHERE COALESCE(email, '') ~* '(@shamiit\.invalid$|@shamiit\.test$|@shamiit\.internal$|^qa-live-e2e@|@example\.com$)'
+               OR COALESCE(full_name, '') ~* '^(Partial Partner |SelfFunded Partner |E2E )'
+        ) INTO v_app_ids;
+        IF array_length(v_app_ids, 1) IS NOT NULL THEN
+            DELETE FROM public.partner_payment_events WHERE payment_id IN (SELECT id FROM public.partner_payments WHERE application_id = ANY(v_app_ids));
+            DELETE FROM public.partner_payments WHERE application_id = ANY(v_app_ids);
+            DELETE FROM public.partner_loan_reviews WHERE loan_application_id IN (SELECT id FROM public.partner_loan_applications WHERE application_id = ANY(v_app_ids));
+            DELETE FROM public.partner_loan_applications WHERE application_id = ANY(v_app_ids);
+            DELETE FROM public.partner_documents WHERE application_id = ANY(v_app_ids);
+            DELETE FROM public.partner_kyc_records WHERE application_id = ANY(v_app_ids);
+            DELETE FROM public.partner_onboarding_otps WHERE application_id = ANY(v_app_ids);
+            DELETE FROM public.partner_status_history WHERE application_id = ANY(v_app_ids);
+            DELETE FROM public.partner_zone_assignments WHERE application_id = ANY(v_app_ids);
+            DELETE FROM public.partner_licenses WHERE application_id = ANY(v_app_ids);
+            DELETE FROM public.partner_applications WHERE id = ANY(v_app_ids);
+        END IF;
+    END IF;
+END $$;
+
 COMMIT;

@@ -783,7 +783,7 @@ class _PublicPartnerProgramScreenState
                     const SizedBox(height: 22),
                     Center(
                       child: ShamiitGradientButton(
-                        label: 'Start Your Partner Onboarding Now →',
+                        label: 'Start Your Partner Onboarding Now',
                         route: '/partner/onboarding/personal-details',
                         onPressed: () => _startWithPlan(null),
                       ),

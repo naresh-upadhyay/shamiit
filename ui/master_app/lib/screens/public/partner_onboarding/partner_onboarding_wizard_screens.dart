@@ -2806,6 +2806,7 @@ class _PartnerZoneSelectionScreenState
                             : 'City / Territory',
                         field: _zoneType == 'domestic'
                             ? TextField(
+                                key: const ValueKey('zone_pincode'),
                                 controller: _pincode,
                                 onChanged: (_) =>
                                     setState(() => _availability = null),
@@ -2814,6 +2815,7 @@ class _PartnerZoneSelectionScreenState
                                         Icons.markunread_mailbox_outlined),
                               )
                             : TextField(
+                                key: const ValueKey('zone_city'),
                                 controller: _city,
                                 decoration: _refInputDeco('City / Territory',
                                     prefixIcon: Icons.location_city_outlined),
@@ -4335,11 +4337,15 @@ class _PayMethodTile extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: ShamiitPalette.sans(
                           fontSize: 11.5,
                           fontWeight: FontWeight.w800,
                           color: _kRefInk)),
                   Text(sub,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: ShamiitPalette.sans(
                           fontSize: 9.8, color: _kRefMuted)),
                 ],
