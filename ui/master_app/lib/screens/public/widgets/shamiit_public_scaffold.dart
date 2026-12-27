@@ -1200,7 +1200,14 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
 
     final legalLinks = (footerCfg['legal_links'] as List<dynamic>? ?? [])
         .whereType<Map>()
-        .map((e) => Map<String, dynamic>.from(e))
+        .map((e) {
+          final m = Map<String, dynamic>.from(e);
+          if ('${m['label'] ?? ''}'.trim().toLowerCase() == 'partner login' &&
+              '${m['route'] ?? ''}'.trim() == '/login') {
+            m['route'] = '/partner/login';
+          }
+          return m;
+        })
         .toList();
     final effectiveLegal = legalLinks.isNotEmpty
         ? legalLinks
@@ -1213,7 +1220,7 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
             {'label': 'Blogs', 'route': '/blog'},
             {'label': 'FAQ', 'route': '/faq'},
             {'label': 'Cart', 'route': '/cart'},
-            {'label': 'Partner Login', 'route': '/login'},
+            {'label': 'Partner Login', 'route': '/partner/login'},
           ];
 
     final socials = (footerCfg['socials'] as List<dynamic>? ?? [])

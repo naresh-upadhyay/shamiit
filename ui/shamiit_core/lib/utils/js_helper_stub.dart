@@ -165,3 +165,23 @@ Future<Map<String, dynamic>> openRazorpayCheckout({
     'error': 'Razorpay web checkout is only available on web in this build.',
   };
 }
+
+Future<Map<String, dynamic>> openZohoPaymentsCheckout({
+  required String accountId,
+  required String apiKey,
+  required String paymentsSessionId,
+  required String amount,
+  required String currency,
+  required String businessName,
+  required String description,
+  String domain = 'IN',
+  bool isSandbox = false,
+  String? prefillName,
+  String? prefillEmail,
+  String? prefillContact,
+}) async {
+  return {
+    'status': 'error',
+    'error': 'Zoho Payments web checkout is only available on web in this build.',
+  };
+}

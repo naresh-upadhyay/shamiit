@@ -4,7 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:qr_flutter/qr_flutter.dart';
-import 'package:shamiit_core/shamiit_core.dart' show openRazorpayCheckout;
+import 'package:shamiit_core/shamiit_core.dart'
+    show
+        AppSearchableDropdownFormField,
+        openRazorpayCheckout,
+        openZohoPaymentsCheckout;
 import 'package:shamiit_core/widgets/master_ui_kit.dart';
 
 import '../widgets/shamiit_design_tokens.dart';
@@ -57,17 +61,32 @@ Widget _responsiveRow(
 }
 
 Widget _whiteWizardCard({required Widget child, EdgeInsets? padding}) {
-  return Material(
-    color: Colors.white,
-    elevation: 10,
-    shadowColor: Colors.black.withValues(alpha: 0.25),
-    borderRadius: BorderRadius.circular(20),
-    child: SizedBox(
-      width: double.infinity,
-      child: Padding(
-        padding: padding ?? const EdgeInsets.fromLTRB(22, 18, 22, 18),
-        child: child,
+  return Container(
+    width: double.infinity,
+    decoration: BoxDecoration(
+      borderRadius: BorderRadius.circular(22),
+      gradient: const LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [Color(0xFFFFFFFF), Color(0xFFFAF9FF)],
       ),
+      border: Border.all(color: const Color(0xFFEDE9FE), width: 1.4),
+      boxShadow: [
+        BoxShadow(
+          color: const Color(0xFF7C3AED).withValues(alpha: 0.16),
+          blurRadius: 34,
+          offset: const Offset(0, 14),
+        ),
+        BoxShadow(
+          color: Colors.black.withValues(alpha: 0.34),
+          blurRadius: 28,
+          offset: const Offset(0, 16),
+        ),
+      ],
+    ),
+    child: Padding(
+      padding: padding ?? const EdgeInsets.fromLTRB(22, 18, 22, 18),
+      child: child,
     ),
   );
 }
@@ -76,57 +95,179 @@ Widget _stepHeaderRow({
   required int step,
   required String title,
   required String subtitle,
+  Widget? trailing,
 }) {
-  return Wrap(
-    spacing: 14,
-    runSpacing: 8,
-    crossAxisAlignment: WrapCrossAlignment.center,
+  return Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-        decoration: BoxDecoration(
-          gradient: const LinearGradient(
-            colors: [_kRefViolet, Color(0xFF6366F1)],
-          ),
-          borderRadius: BorderRadius.circular(999),
-          boxShadow: [
-            BoxShadow(
-              color: _kRefViolet.withValues(alpha: 0.3),
-              blurRadius: 10,
-              offset: const Offset(0, 3),
+      Expanded(
+        child: Wrap(
+          spacing: 14,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 7.5),
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [Color(0xFF9333EA), Color(0xFF6D28D9), Color(0xFF4F46E5)],
+                ),
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(
+                  color: const Color(0xFFD8B4FE).withValues(alpha: 0.55),
+                  width: 1,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: _kRefViolet.withValues(alpha: 0.42),
+                    blurRadius: 14,
+                    offset: const Offset(0, 4),
+                  ),
+                ],
+              ),
+              child: Text(
+                'Step $step of 4',
+                style: ShamiitPalette.sans(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                  color: Colors.white,
+                ),
+              ),
+            ),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: ShamiitPalette.sans(
+                    fontSize: 19,
+                    fontWeight: FontWeight.w800,
+                    color: _kRefInk,
+                    height: 1.15,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  style: ShamiitPalette.sans(fontSize: 12.2, color: _kRefMuted),
+                ),
+              ],
             ),
           ],
         ),
-        child: Text(
-          'Step $step of 4',
-          style: ShamiitPalette.sans(
-            fontSize: 12,
-            fontWeight: FontWeight.w800,
-            color: Colors.white,
-          ),
-        ),
       ),
-      Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      if (trailing != null) ...[
+        const SizedBox(width: 10),
+        trailing,
+      ],
+    ],
+  );
+}
+
+class _PriorStepsWarningBanner extends StatelessWidget {
+  final PartnerOnboardingSession sess;
+  final int currentStep;
+
+  const _PriorStepsWarningBanner({
+    required this.sess,
+    required this.currentStep,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if ((sess.applicationId ?? '').isEmpty) return const SizedBox.shrink();
+    final needStep1 = currentStep >= 2 && !sess.isStep1Complete;
+    final needStep2 = currentStep >= 3 && !sess.isStep2Complete;
+    final needStep3 = currentStep >= 4 && !sess.isStep3Complete;
+    if (!needStep1 && !needStep2 && !needStep3) return const SizedBox.shrink();
+
+    final targetStep = needStep1
+        ? 1
+        : (needStep2 ? 2 : 3);
+    final route = needStep1
+        ? '/partner/onboarding/personal-details'
+        : (needStep2
+            ? '/partner/onboarding/financial-details'
+            : '/partner/onboarding/zone-selection');
+    final missing = sess.missingRequirements
+        .where((m) =>
+            currentStep >= 4 ||
+            !m.contains('Step 4'))
+        .take(3)
+        .join(' • ');
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF7ED),
+        borderRadius: BorderRadius.circular(13),
+        border: Border.all(color: const Color(0xFFFDBA74), width: 1.2),
+      ),
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 12,
+        runSpacing: 10,
         children: [
-          Text(
-            title,
-            style: ShamiitPalette.sans(
-              fontSize: 19,
-              fontWeight: FontWeight.w800,
-              color: _kRefInk,
-              height: 1.15,
-            ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.pending_actions_rounded,
+                color: Color(0xFFC2410C),
+                size: 20,
+              ),
+              const SizedBox(width: 10),
+              Flexible(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Previous Step $targetStep Is Incomplete',
+                      style: ShamiitPalette.sans(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        color: const Color(0xFF9A3412),
+                      ),
+                    ),
+                    Text(
+                      missing.isNotEmpty
+                          ? missing
+                          : 'Complete pending verification or details in Step $targetStep before finalizing.',
+                      style: ShamiitPalette.sans(
+                        fontSize: 11.8,
+                        color: const Color(0xFF7C2D12),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 2),
-          Text(
-            subtitle,
-            style: ShamiitPalette.sans(fontSize: 12.2, color: _kRefMuted),
+          OutlinedButton.icon(
+            onPressed: () => context.go(route),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: const Color(0xFF9A3412),
+              backgroundColor: Colors.white,
+              side: const BorderSide(color: Color(0xFFFDBA74)),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(9),
+              ),
+            ),
+            icon: const Icon(Icons.arrow_back_rounded, size: 15),
+            label: Text(
+              'Finish Step $targetStep',
+              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+            ),
           ),
         ],
       ),
-    ],
-  );
+    );
+  }
 }
 
 Widget _lavenderSection({
@@ -140,9 +281,20 @@ Widget _lavenderSection({
     width: double.infinity,
     padding: const EdgeInsets.fromLTRB(15, 13, 15, 14),
     decoration: BoxDecoration(
-      color: _kRefSectionBg,
-      borderRadius: BorderRadius.circular(14),
-      border: Border.all(color: _kRefSectionBorder),
+      gradient: const LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [Color(0xFFF9F8FF), Color(0xFFF1EDFF)],
+      ),
+      borderRadius: BorderRadius.circular(15),
+      border: Border.all(color: const Color(0xFFDCD5FA), width: 1.15),
+      boxShadow: [
+        BoxShadow(
+          color: const Color(0xFF6D28D9).withValues(alpha: 0.06),
+          blurRadius: 14,
+          offset: const Offset(0, 5),
+        ),
+      ],
     ),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -251,25 +403,64 @@ Widget _radioTileCard({
 }) {
   return InkWell(
     onTap: onTap,
-    borderRadius: BorderRadius.circular(12),
+    borderRadius: BorderRadius.circular(13),
     child: Container(
       padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
       decoration: BoxDecoration(
-        color: selected ? const Color(0xFFF3EEFF) : Colors.white,
-        borderRadius: BorderRadius.circular(12),
+        gradient: selected
+            ? const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Color(0xFFF6F2FF), Color(0xFFEBE4FF)],
+              )
+            : const LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Color(0xFFFFFFFF), Color(0xFFF8F7FC)],
+              ),
+        borderRadius: BorderRadius.circular(13),
         border: Border.all(
           color: selected ? _kRefViolet : _kRefFieldBorder,
-          width: selected ? 1.5 : 1,
+          width: selected ? 1.6 : 1.05,
         ),
+        boxShadow: [
+          BoxShadow(
+            color: selected
+                ? _kRefViolet.withValues(alpha: 0.16)
+                : Colors.black.withValues(alpha: 0.04),
+            blurRadius: selected ? 14 : 8,
+            offset: const Offset(0, 4),
+          ),
+        ],
       ),
       child: Row(
         children: [
           Container(
-            width: 34,
-            height: 34,
+            width: 36,
+            height: 36,
             decoration: BoxDecoration(
-              color: selected ? Colors.white : _kRefFieldBg,
-              borderRadius: BorderRadius.circular(9),
+              gradient: selected
+                  ? const LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [Color(0xFFFFFFFF), Color(0xFFEDE9FE)],
+                    )
+                  : const LinearGradient(
+                      colors: [Color(0xFFF8F7FF), Color(0xFFEFECFA)],
+                    ),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: selected
+                    ? _kRefViolet.withValues(alpha: 0.35)
+                    : const Color(0xFFE2DCF7),
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.05),
+                  blurRadius: 6,
+                  offset: const Offset(0, 2),
+                ),
+              ],
             ),
             child: Icon(
               icon,
@@ -339,13 +530,21 @@ Widget _refPrimaryCta({
 }) {
   return DecoratedBox(
     decoration: BoxDecoration(
-      gradient: const LinearGradient(colors: [_kRefViolet, _kRefBlue]),
-      borderRadius: BorderRadius.circular(10),
+      gradient: const LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [Color(0xFF8B5CF6), Color(0xFF6D28D9), Color(0xFF3B82F6)],
+      ),
+      borderRadius: BorderRadius.circular(11),
+      border: Border.all(
+        color: const Color(0xFFD8B4FE).withValues(alpha: 0.45),
+        width: 1,
+      ),
       boxShadow: [
         BoxShadow(
-          color: _kRefViolet.withValues(alpha: 0.34),
-          blurRadius: 12,
-          offset: const Offset(0, 4),
+          color: _kRefViolet.withValues(alpha: 0.42),
+          blurRadius: 16,
+          offset: const Offset(0, 6),
         ),
       ],
     ),
@@ -356,7 +555,7 @@ Widget _refPrimaryCta({
         shadowColor: Colors.transparent,
         foregroundColor: Colors.white,
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
       ),
       child: loading
           ? const SizedBox(
@@ -392,31 +591,49 @@ Widget _refOutlineButton({
   required VoidCallback? onPressed,
   IconData? icon,
 }) {
-  return OutlinedButton(
-    onPressed: onPressed,
-    style: OutlinedButton.styleFrom(
-      foregroundColor: _kRefInk,
-      backgroundColor: _kRefFieldBg,
-      side: const BorderSide(color: _kRefFieldBorder),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-    ),
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (icon != null) ...[
-          Icon(icon, size: 15, color: _kRefViolet),
-          const SizedBox(width: 7),
-        ],
-        Flexible(
-          child: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
-          ),
+  return DecoratedBox(
+    decoration: BoxDecoration(
+      gradient: const LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [Color(0xFFFFFFFF), Color(0xFFF3F0FC)],
+      ),
+      borderRadius: BorderRadius.circular(11),
+      boxShadow: [
+        BoxShadow(
+          color: Colors.black.withValues(alpha: 0.05),
+          blurRadius: 8,
+          offset: const Offset(0, 3),
         ),
       ],
+    ),
+    child: OutlinedButton(
+      onPressed: onPressed,
+      style: OutlinedButton.styleFrom(
+        foregroundColor: _kRefInk,
+        backgroundColor: Colors.transparent,
+        side: const BorderSide(color: Color(0xFFD5CEF2)),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: 15, color: _kRefViolet),
+            const SizedBox(width: 7),
+          ],
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style:
+                  const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+            ),
+          ),
+        ],
+      ),
     ),
   );
 }
@@ -426,10 +643,11 @@ Widget _stepSummaryStrip(Map<String, dynamic> a) {
   final earnDisplay = '${a['earning_type'] ?? ''}'.isNotEmpty
       ? '${a['earning_type']} (${'${a['annual_turnover_range'] ?? a['annual_income_range'] ?? ''}'.isNotEmpty ? (a['annual_turnover_range'] ?? a['annual_income_range']) : 'Configured'})'
       : (isBiz ? 'Company / Business Income' : 'Personal Income');
-  final zoneDisplay = '${a['zone_summary'] ?? 'Pan-Territory'}';
-  final planName = '${a['plan_code'] ?? 'Not Selected'}'
-      .replaceAll('edushamiit_', '')
-      .toUpperCase();
+  final rawZone = '${a['zone_summary'] ?? ''}'.trim();
+  final zoneDisplay = rawZone.isNotEmpty ? rawZone : 'Open National';
+  final rawPlan = '${a['plan_code'] ?? ''}'.trim();
+  final planDisplay =
+      rawPlan.isNotEmpty ? _formatPlanTitle(rawPlan) : 'Not Selected';
 
   Widget cell(IconData icon, String lbl, String val, {bool accent = false}) {
     return Row(
@@ -477,37 +695,14 @@ Widget _stepSummaryStrip(Map<String, dynamic> a) {
       ),
       cell(Icons.payments_outlined, 'Earning Type', earnDisplay),
       cell(Icons.gps_fixed_rounded, 'Selected Zone', zoneDisplay),
-      cell(Icons.layers_outlined, 'Selected Plan', '$planName PLAN',
+      cell(Icons.layers_outlined, 'Selected Plan', planDisplay,
           accent: true),
     ], gap: 10),
   );
 }
 
-const _kIndiaStates = [
-  'Andhra Pradesh',
-  'Assam',
-  'Bihar',
-  'Chandigarh',
-  'Chhattisgarh',
-  'Delhi NCR',
-  'Goa',
-  'Gujarat',
-  'Haryana',
-  'Himachal Pradesh',
-  'Jharkhand',
-  'Karnataka',
-  'Kerala',
-  'Madhya Pradesh',
-  'Maharashtra',
-  'Odisha',
-  'Punjab',
-  'Rajasthan',
-  'Tamil Nadu',
-  'Telangana',
-  'Uttar Pradesh',
-  'Uttarakhand',
-  'West Bengal',
-];
+// All dropdown items (Gender, Business Type, States, Countries, Salary/Turnover/Budget,
+// Coverage Radius) are loaded dynamically from PostgreSQL Lookup Key-Value tables.
 
 // ===========================================================================
 // SCREEN 4 — ONBOARDING STEP 1: PERSONAL / BUSINESS DETAILS + OTP + KYC
@@ -544,6 +739,8 @@ class _PartnerPersonalDetailsScreenState
   bool _mobileOtpSent = false;
   int _emailCooldown = 0;
   int _mobileCooldown = 0;
+  String? _emailOtpNotice;
+  String? _mobileOtpNotice;
   Timer? _cooldownTimer;
 
   // Controllers
@@ -573,6 +770,11 @@ class _PartnerPersonalDetailsScreenState
 
   Future<void> _load() async {
     await _sess.ensureLoaded(refreshApp: true);
+    await Future.wait([
+      _sess.ensureLookupOptions('GENDER'),
+      _sess.ensureLookupOptions('PARTNER_BUSINESS_TYPE'),
+      _sess.ensureLookupOptions('INDIA_STATE'),
+    ]);
     if (widget.preselectedPlanCode != null &&
         widget.preselectedPlanCode!.isNotEmpty) {
       await _sess.ensureDraftCreated();
@@ -662,21 +864,29 @@ class _PartnerPersonalDetailsScreenState
     });
     try {
       await _sess.ensureDraftCreated(registrationType: _regType);
-      await _sess.sendOtp(channel: channel, targetValue: target);
+      final res = await _sess.sendOtp(channel: channel, targetValue: target);
       if (!mounted) return;
+      final fbSent = res['email_fallback_sent'] == true;
+      final fbMail = (res['fallback_email_masked'] ?? '').toString();
       setState(() {
         if (channel == 'email') {
           _emailOtpSent = true;
           _emailCooldown = 30;
+          _emailOtpNotice = '6-digit code sent to $target';
         } else {
           _mobileOtpSent = true;
           _mobileCooldown = 30;
+          _mobileOtpNotice = fbSent && fbMail.isNotEmpty
+              ? 'Code also sent to $fbMail for immediate verification'
+              : 'Enter the 6-digit code sent to $target';
         }
       });
       _startCooldownTick();
       showMasterToast(
         context,
-        'OTP sent to ${channel == 'email' ? target : 'mobile $target'}.',
+        channel == 'mobile' && fbSent && fbMail.isNotEmpty
+            ? 'Mobile verification code sent (also mailed to $fbMail).'
+            : 'OTP sent to ${channel == 'email' ? target : 'mobile $target'}.',
       );
     } catch (e) {
       if (mounted) showMasterToast(context, e.toString(), isError: true);
@@ -711,9 +921,15 @@ class _PartnerPersonalDetailsScreenState
     try {
       final res = await _sess.verifyOtp(channel: channel, otpCode: code);
       if (!mounted) return;
+      FocusManager.instance.primaryFocus?.unfocus();
       setState(() {
         _emailVerified = res['email_verified'] == true;
         _mobileVerified = res['phone_verified'] == true;
+        if (channel == 'email') {
+          _emailOtpNotice = null;
+        } else {
+          _mobileOtpNotice = null;
+        }
       });
       showMasterToast(
           context, '${channel == 'email' ? 'Email' : 'Mobile'} verified.');
@@ -759,35 +975,75 @@ class _PartnerPersonalDetailsScreenState
     }
   }
 
-  Future<void> _submit({required bool advance}) async {
-    if (!_formKey.currentState!.validate()) return;
-    if (!_termsAccepted) {
+  Future<void> _showResumeDraftDialog() async {
+    final resumed = await showDialog<bool>(
+      context: context,
+      builder: (_) => const _WizardResumeDraftDialog(),
+    );
+    if (resumed == true && mounted) {
+      _hydrateFromSession();
       showMasterToast(
         context,
-        'Please accept the EduSHAMIIT ERP Partner Terms & Conditions and Privacy Policy.',
-        isError: true,
+        'Draft ${_sess.applicationCode ?? ''} loaded cleanly.',
       );
-      return;
+      if (_sess.firstIncompleteStep > 1 && _sess.firstIncompleteStep <= 4) {
+        context.go(_sess.firstIncompleteRoute);
+      }
     }
-    if (advance && (!_emailVerified || !_mobileVerified)) {
-      showMasterToast(
-        context,
-        'Complete both Email OTP and Phone OTP verification before proceeding.',
-        isError: true,
-      );
-      return;
+  }
+
+  Future<void> _submit({required bool advance}) async {
+    if (advance) {
+      if (!_formKey.currentState!.validate()) return;
+      if (!_termsAccepted) {
+        showMasterToast(
+          context,
+          'Please accept the EduSHAMIIT ERP Partner Terms & Conditions and Privacy Policy.',
+          isError: true,
+        );
+        return;
+      }
+      if (!_emailVerified || !_mobileVerified) {
+        showMasterToast(
+          context,
+          'Complete both Email OTP and Phone OTP verification before proceeding.',
+          isError: true,
+        );
+        return;
+      }
+    } else {
+      final hasContact =
+          _email.text.trim().contains('@') || _phone.text.trim().length >= 10;
+      if (!hasContact) {
+        showMasterToast(
+          context,
+          'Enter at least your email address or 10-digit phone number to save your draft.',
+          isError: true,
+        );
+        return;
+      }
     }
     setState(() => _saving = true);
     try {
-      final hasPrevKyc = '${_sess.kyc['pan_masked'] ?? ''}'.isNotEmpty;
+      final hasPrevPan =
+          '${_sess.kyc['pan_masked'] ?? _sess.application['pan_masked'] ?? ''}'
+              .trim()
+              .isNotEmpty;
+      final hasPrevAadhaar =
+          '${_sess.kyc['aadhaar_last4'] ?? _sess.application['aadhaar_last4'] ?? ''}'
+              .trim()
+              .isNotEmpty;
       final panClean = _pan.text.trim().toUpperCase();
-      if (!hasPrevKyc && panClean.isEmpty) {
-        throw Exception('Valid 10-character PAN number is required.');
-      }
-      if (_regType == 'individual' &&
-          !hasPrevKyc &&
-          _aadhaar.text.trim().length != 12) {
-        throw Exception('Valid 12-digit Aadhaar number is required for KYC.');
+      final aadhaarClean = _aadhaar.text.trim();
+      if (advance) {
+        if (!hasPrevPan && panClean.isEmpty) {
+          throw Exception('Valid 10-character PAN number is required.');
+        }
+        if (_regType == 'individual' &&
+            !hasPrevAadhaar &&
+            aadhaarClean.length != 12) {
+          throw Exception('Valid 12-digit Aadhaar number is required for KYC.');
+        }
       }
 
       await _sess.savePersonalDetails({
@@ -810,11 +1066,10 @@ class _PartnerPersonalDetailsScreenState
         'city': _city.text.trim(),
         'pincode': _pincode.text.trim(),
         if (panClean.isNotEmpty) 'pan_number': panClean,
-        if (_aadhaar.text.trim().isNotEmpty)
-          'aadhaar_number': _aadhaar.text.trim(),
+        if (aadhaarClean.isNotEmpty) 'aadhaar_number': aadhaarClean,
         'declarations_accepted': _termsAccepted,
         'terms_accepted': _termsAccepted,
-      });
+      }, draftSave: !advance);
       if (!mounted) return;
       if (advance) {
         context.go('/partner/onboarding/financial-details');
@@ -861,8 +1116,16 @@ class _PartnerPersonalDetailsScreenState
   Widget build(BuildContext context) {
     final maskedPan = '${_sess.kyc['pan_masked'] ?? ''}';
     final last4Aadhaar = '${_sess.kyc['aadhaar_last4'] ?? ''}';
+    final genderOptions = {
+      ..._sess.lookupOptions('GENDER').map((o) => o.label),
+      if (_gender != null && _gender!.isNotEmpty) _gender!,
+    }.toList();
+    final businessTypeOptions = {
+      ..._sess.lookupOptions('PARTNER_BUSINESS_TYPE').map((o) => o.label),
+      if (_bizType.isNotEmpty) _bizType,
+    }.toList();
     final stateOptions = {
-      ..._kIndiaStates,
+      ..._sess.lookupOptions('INDIA_STATE').map((o) => o.label),
       if (_selectedState != null && _selectedState!.isNotEmpty) _selectedState!,
     }.toList();
 
@@ -883,6 +1146,23 @@ class _PartnerPersonalDetailsScreenState
                 title: 'Personal / Business Details',
                 subtitle:
                     'Tell us about yourself or your business to get started as an EduSHAMIIT ERP partner.',
+                trailing: OutlinedButton.icon(
+                  onPressed: _showResumeDraftDialog,
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: _kRefVioletDeep,
+                    backgroundColor: const Color(0xFFF6F2FF),
+                    side: BorderSide(color: _kRefViolet.withValues(alpha: 0.32)),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10)),
+                  ),
+                  icon: const Icon(Icons.restore_rounded, size: 15),
+                  label: const Text(
+                    'Resume Draft',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                  ),
+                ),
               ),
               const SizedBox(height: 11),
 
@@ -945,17 +1225,17 @@ class _PartnerPersonalDetailsScreenState
                         ),
                         _labeledField(
                           label: 'Gender',
-                          field: DropdownButtonFormField<String>(
+                          field: AppSearchableDropdownFormField<String>(
                             isExpanded: true,
-                            initialValue: _gender,
+                            value: genderOptions.contains(_gender) ? _gender : null,
+                            initialValue:
+                                genderOptions.contains(_gender) ? _gender : null,
                             decoration: _refInputDeco(
                               'Select gender',
                               prefixIcon: Icons.wc_outlined,
                             ),
-                            items: const ['Male', 'Female', 'Non-Binary', 'Prefer not to say']
-                                .map((g) => DropdownMenuItem(
-                                    value: g, child: Text(g)))
-                                .toList(),
+                            items: genderOptions,
+                            itemLabel: (g) => g,
                             onChanged: (v) => setState(() => _gender = v),
                           ),
                         ),
@@ -978,23 +1258,20 @@ class _PartnerPersonalDetailsScreenState
                         ),
                         _labeledField(
                           label: 'Business Type',
-                          field: DropdownButtonFormField<String>(
+                          field: AppSearchableDropdownFormField<String>(
                             isExpanded: true,
-                            initialValue: _bizType,
+                            value: businessTypeOptions.contains(_bizType)
+                                ? _bizType
+                                : null,
+                            initialValue: businessTypeOptions.contains(_bizType)
+                                ? _bizType
+                                : null,
                             decoration: _refInputDeco(
                               'Select entity type',
                               prefixIcon: Icons.category_outlined,
                             ),
-                            items: const [
-                              'Private Limited',
-                              'LLP',
-                              'Partnership',
-                              'Proprietorship',
-                              'Trust / Society',
-                            ]
-                                .map((t) => DropdownMenuItem(
-                                    value: t, child: Text(t)))
-                                .toList(),
+                            items: businessTypeOptions,
+                            itemLabel: (t) => t,
                             onChanged: (v) =>
                                 setState(() => _bizType = v ?? _bizType),
                           ),
@@ -1030,6 +1307,7 @@ class _PartnerPersonalDetailsScreenState
                         sending: _sendingEmailOtp,
                         verifying: _verifyingEmailOtp,
                         cooldown: _emailCooldown,
+                        noticeText: _emailOtpNotice,
                         onSendOtp: () => _sendOtp('email'),
                         onVerifyOtp: () => _verifyOtp('email'),
                       ),
@@ -1044,6 +1322,7 @@ class _PartnerPersonalDetailsScreenState
                         sending: _sendingMobileOtp,
                         verifying: _verifyingMobileOtp,
                         cooldown: _mobileCooldown,
+                        noticeText: _mobileOtpNotice,
                         onSendOtp: () => _sendOtp('mobile'),
                         onVerifyOtp: () => _verifyOtp('mobile'),
                       ),
@@ -1096,17 +1375,20 @@ class _PartnerPersonalDetailsScreenState
                     _responsiveRow([
                       _labeledField(
                         label: 'State',
-                        field: DropdownButtonFormField<String>(
+                        field: AppSearchableDropdownFormField<String>(
                           isExpanded: true,
-                          initialValue: _selectedState,
+                          value: stateOptions.contains(_selectedState)
+                              ? _selectedState
+                              : null,
+                          initialValue: stateOptions.contains(_selectedState)
+                              ? _selectedState
+                              : null,
                           decoration: _refInputDeco(
                             'Select state',
                             prefixIcon: Icons.location_on_outlined,
                           ),
-                          items: stateOptions
-                              .map((s) =>
-                                  DropdownMenuItem(value: s, child: Text(s)))
-                              .toList(),
+                          items: stateOptions,
+                          itemLabel: (s) => s,
                           onChanged: (v) => setState(() => _selectedState = v),
                           validator: (v) =>
                               (v == null || v.isEmpty) ? 'Required' : null,
@@ -1177,6 +1459,39 @@ class _PartnerPersonalDetailsScreenState
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    if (maskedPan.isNotEmpty || last4Aadhaar.isNotEmpty) ...[
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 10),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 11, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFECFDF5),
+                          borderRadius: BorderRadius.circular(9),
+                          border: Border.all(color: const Color(0xFFA7F3D0)),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.verified_user_rounded,
+                                size: 16, color: Color(0xFF059669)),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'Tokenized KYC Saved (${[
+                                  if (maskedPan.isNotEmpty) 'PAN: $maskedPan',
+                                  if (last4Aadhaar.isNotEmpty)
+                                    'Aadhaar: XXXX-$last4Aadhaar',
+                                ].join(' • ')}). Leave fields blank to keep existing details.',
+                                style: ShamiitPalette.sans(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: const Color(0xFF065F46),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                     _responsiveRow([
                       _labeledField(
                         label: _regType == 'individual'
@@ -1202,7 +1517,7 @@ class _PartnerPersonalDetailsScreenState
                           decoration: _refInputDeco(
                             maskedPan.isNotEmpty
                                 ? 'Verified ($maskedPan)'
-                                : 'Enter 10-character PAN (e.g. ABCDE1234F)',
+                                : 'Enter PAN (e.g. ABCDE1234F)',
                             prefixIcon: Icons.credit_card_outlined,
                           ),
                         ),
@@ -1354,6 +1669,7 @@ class _RefOtpInput extends StatelessWidget {
   final bool sending;
   final bool verifying;
   final int cooldown;
+  final String? noticeText;
   final VoidCallback onSendOtp;
   final VoidCallback onVerifyOtp;
 
@@ -1368,6 +1684,7 @@ class _RefOtpInput extends StatelessWidget {
     required this.sending,
     required this.verifying,
     required this.cooldown,
+    this.noticeText,
     required this.onSendOtp,
     required this.onVerifyOtp,
   });
@@ -1429,6 +1746,20 @@ class _RefOtpInput extends StatelessWidget {
             ],
           ),
           if (!verified && otpSent) ...[
+            if (noticeText != null && noticeText!.isNotEmpty) ...[
+              const SizedBox(height: 5),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  noticeText!,
+                  style: ShamiitPalette.sans(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: _kRefViolet,
+                  ),
+                ),
+              ),
+            ],
             const SizedBox(height: 6),
             Row(
               children: [
@@ -1482,7 +1813,9 @@ class _PartnerFinancialDetailsScreenState
   String _earningType = 'Personal Income';
   String _incomeRange = '';
   String _turnoverRange = '';
-  String _budget = '2-5L';
+  String _budget = '';
+  String _businessCategory = '';
+  String _businessExperience = '';
   String _funding = 'self_funded';
 
   @override
@@ -1493,6 +1826,13 @@ class _PartnerFinancialDetailsScreenState
 
   Future<void> _init() async {
     await _sess.ensureLoaded(refreshApp: true);
+    await Future.wait([
+      _sess.ensureLookupOptions('PARTNER_SALARY_RANGE'),
+      _sess.ensureLookupOptions('PARTNER_TURNOVER_RANGE'),
+      _sess.ensureLookupOptions('PARTNER_INVESTMENT_BUDGET'),
+      _sess.ensureLookupOptions('PARTNER_BUSINESS_CATEGORY'),
+      _sess.ensureLookupOptions('PARTNER_EXPERIENCE'),
+    ]);
     final a = _sess.application;
     if (a.isNotEmpty) {
       if ('${a['registration_type']}' == 'business' ||
@@ -1505,17 +1845,42 @@ class _PartnerFinancialDetailsScreenState
       if ('${a['investment_budget'] ?? ''}'.isNotEmpty) {
         _budget = '${a['investment_budget']}';
       }
+      if ('${a['business_category'] ?? ''}'.isNotEmpty) {
+        _businessCategory = '${a['business_category']}';
+      }
+      if ('${a['business_experience'] ?? ''}'.isNotEmpty) {
+        _businessExperience = '${a['business_experience']}';
+      }
       if ('${a['funding_type'] ?? ''}'.isNotEmpty) {
         _funding = '${a['funding_type']}';
       }
-      if (mounted) setState(() {});
     }
+    final budgetOpts = _sess.lookupOptions('PARTNER_INVESTMENT_BUDGET');
+    if (_budget.isEmpty && budgetOpts.isNotEmpty) {
+      _budget = budgetOpts.first.label;
+    }
+    final catOpts = _sess.lookupOptions('PARTNER_BUSINESS_CATEGORY');
+    if (_businessCategory.isEmpty && catOpts.isNotEmpty) {
+      _businessCategory = catOpts.first.label;
+    }
+    final expOpts = _sess.lookupOptions('PARTNER_EXPERIENCE');
+    if (_businessExperience.isEmpty && expOpts.isNotEmpty) {
+      _businessExperience = expOpts.first.label;
+    }
+    if (mounted) setState(() {});
   }
 
-  List<String> _cfgList(String key, List<String> fallback) {
-    final v = _sess.financialRanges[key];
-    if (v is List && v.isNotEmpty) return v.map((e) => '$e').toList();
-    return fallback;
+  List<String> _lookupOrCfgLabels(String lookupKey, String cfgKey) {
+    final fromLookup = _sess.lookupOptions(lookupKey).map((o) => o.label).toList();
+    if (fromLookup.isNotEmpty) return fromLookup;
+    final v = _sess.financialRanges[cfgKey];
+    if (v is List && v.isNotEmpty) {
+      return v
+          .map((e) => e is Map ? '${e['label'] ?? e['value'] ?? ''}' : '$e')
+          .where((s) => s.trim().isNotEmpty)
+          .toList();
+    }
+    return const [];
   }
 
   Future<void> _save({required bool advance}) async {
@@ -1525,8 +1890,8 @@ class _PartnerFinancialDetailsScreenState
         'earning_type': _earningType,
         'annual_income_range': _incomeRange,
         'annual_turnover_range': _turnoverRange,
-        'business_category': 'EdTech / IT Services',
-        'business_experience': '3-5 years',
+        'business_category': _businessCategory,
+        'business_experience': _businessExperience,
         'investment_budget': _budget,
         'funding_type': _funding,
       });
@@ -1545,10 +1910,26 @@ class _PartnerFinancialDetailsScreenState
 
   @override
   Widget build(BuildContext context) {
-    final incomes = _cfgList(
-        'individual_income', ['< ₹5L', '₹5L - ₹10L', '₹10L - ₹25L', '₹25L+']);
-    final turnovers = _cfgList(
-        'business_turnover', ['< ₹25L', '₹25L - ₹1Cr', '₹1Cr - ₹5Cr', '₹5Cr+']);
+    final incomes = {
+      ..._lookupOrCfgLabels('PARTNER_SALARY_RANGE', 'salary_ranges'),
+      if (_incomeRange.isNotEmpty) _incomeRange,
+    }.toList();
+    final turnovers = {
+      ..._lookupOrCfgLabels('PARTNER_TURNOVER_RANGE', 'turnover_ranges'),
+      if (_turnoverRange.isNotEmpty) _turnoverRange,
+    }.toList();
+    final budgets = {
+      ..._lookupOrCfgLabels('PARTNER_INVESTMENT_BUDGET', 'investment_budgets'),
+      if (_budget.isNotEmpty) _budget,
+    }.toList();
+    final categories = {
+      ..._lookupOrCfgLabels('PARTNER_BUSINESS_CATEGORY', 'business_categories'),
+      if (_businessCategory.isNotEmpty) _businessCategory,
+    }.toList();
+    final experiences = {
+      ..._lookupOrCfgLabels('PARTNER_EXPERIENCE', 'business_experience_options'),
+      if (_businessExperience.isNotEmpty) _businessExperience,
+    }.toList();
 
     return PartnerOnboardingShell(
       currentStep: 2,
@@ -1564,6 +1945,7 @@ class _PartnerFinancialDetailsScreenState
                   'Help us understand your financial profile and investment preference for the partner program.',
             ),
             const SizedBox(height: 16),
+            _PriorStepsWarningBanner(sess: _sess, currentStep: 2),
 
             // Section 1: Earning Profile
             _lavenderSection(
@@ -1610,8 +1992,12 @@ class _PartnerFinancialDetailsScreenState
                     builder: (_, cons) {
                       final sal = _labeledField(
                         label: 'Annual Salary (Approx.)',
-                        field: DropdownButtonFormField<String>(
+                        requiredMark: false,
+                        field: AppSearchableDropdownFormField<String>(
                           isExpanded: true,
+                          value: incomes.contains(_incomeRange)
+                              ? _incomeRange
+                              : null,
                           initialValue: incomes.contains(_incomeRange)
                               ? _incomeRange
                               : null,
@@ -1619,18 +2005,20 @@ class _PartnerFinancialDetailsScreenState
                             'Select salary range',
                             prefixIcon: Icons.currency_rupee_rounded,
                           ),
-                          items: incomes
-                              .map((e) =>
-                                  DropdownMenuItem(value: e, child: Text(e)))
-                              .toList(),
+                          items: incomes,
+                          itemLabel: (e) => e,
                           onChanged: (v) =>
                               setState(() => _incomeRange = v ?? ''),
                         ),
                       );
                       final turn = _labeledField(
                         label: 'Annual Turnover (Last Financial Year)',
-                        field: DropdownButtonFormField<String>(
+                        requiredMark: false,
+                        field: AppSearchableDropdownFormField<String>(
                           isExpanded: true,
+                          value: turnovers.contains(_turnoverRange)
+                              ? _turnoverRange
+                              : null,
                           initialValue: turnovers.contains(_turnoverRange)
                               ? _turnoverRange
                               : null,
@@ -1638,10 +2026,8 @@ class _PartnerFinancialDetailsScreenState
                             'Select turnover range',
                             prefixIcon: Icons.bar_chart_rounded,
                           ),
-                          items: turnovers
-                              .map((e) =>
-                                  DropdownMenuItem(value: e, child: Text(e)))
-                              .toList(),
+                          items: turnovers,
+                          itemLabel: (e) => e,
                           onChanged: (v) =>
                               setState(() => _turnoverRange = v ?? ''),
                         ),
@@ -1699,6 +2085,67 @@ class _PartnerFinancialDetailsScreenState
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  _responsiveRow([
+                    _labeledField(
+                      label: 'Investment Budget',
+                      field: AppSearchableDropdownFormField<String>(
+                        isExpanded: true,
+                        value: budgets.contains(_budget) ? _budget : null,
+                        initialValue:
+                            budgets.contains(_budget) ? _budget : null,
+                        decoration: _refInputDeco(
+                          'Select investment budget',
+                          prefixIcon: Icons.account_balance_wallet_outlined,
+                        ),
+                        items: budgets,
+                        itemLabel: (b) => b,
+                        onChanged: (v) => setState(() => _budget = v ?? _budget),
+                      ),
+                    ),
+                    _labeledField(
+                      label: 'Business / Sector Category',
+                      requiredMark: false,
+                      field: AppSearchableDropdownFormField<String>(
+                        isExpanded: true,
+                        value: categories.contains(_businessCategory)
+                            ? _businessCategory
+                            : null,
+                        initialValue: categories.contains(_businessCategory)
+                            ? _businessCategory
+                            : null,
+                        decoration: _refInputDeco(
+                          'Select category',
+                          prefixIcon: Icons.category_outlined,
+                        ),
+                        items: categories,
+                        itemLabel: (c) => c,
+                        onChanged: (v) => setState(
+                            () => _businessCategory = v ?? _businessCategory),
+                      ),
+                    ),
+                    _labeledField(
+                      label: 'Business Experience',
+                      requiredMark: false,
+                      field: AppSearchableDropdownFormField<String>(
+                        isExpanded: true,
+                        value: experiences.contains(_businessExperience)
+                            ? _businessExperience
+                            : null,
+                        initialValue: experiences.contains(_businessExperience)
+                            ? _businessExperience
+                            : null,
+                        decoration: _refInputDeco(
+                          'Select experience',
+                          prefixIcon: Icons.work_history_outlined,
+                        ),
+                        items: experiences,
+                        itemLabel: (x) => x,
+                        onChanged: (v) => setState(() =>
+                            _businessExperience = v ?? _businessExperience),
+                      ),
+                    ),
+                  ]),
+                  const SizedBox(height: 12),
                   RichText(
                     text: TextSpan(
                       style: ShamiitPalette.sans(
@@ -1929,7 +2376,17 @@ class _PartnerZoneSelectionScreenState
     setState(() => _loadingPlans = _sess.plans.isEmpty);
     try {
       await _sess.ensureLoaded(refreshApp: true);
+      await Future.wait([
+        _sess.ensureLookupOptions('INDIA_STATE'),
+        _sess.ensureLookupOptions('PARTNER_COUNTRY'),
+        _sess.ensureLookupOptions('PARTNER_COVERAGE_RADIUS'),
+      ]);
     } catch (_) {}
+    final radiusOpts = _sess
+        .lookupOptions('PARTNER_COVERAGE_RADIUS')
+        .map((o) => int.tryParse(o.code.trim()))
+        .whereType<int>()
+        .toList();
     final a = _sess.application;
     if (a.isNotEmpty) {
       _wantsDedicated = a['wants_dedicated_zone'] ?? true;
@@ -1946,7 +2403,7 @@ class _PartnerZoneSelectionScreenState
       _city.text = '${a['zone_city'] ?? ''}';
       _pincode.text = '${a['zone_pincode'] ?? a['pincode'] ?? ''}';
       final r = (a['coverage_radius_km'] as num?)?.toInt();
-      if (r != null && const [10, 25, 50, 100, 150].contains(r)) {
+      if (r != null && (radiusOpts.isEmpty || radiusOpts.contains(r))) {
         _radiusKm = r;
       }
     }
@@ -1987,6 +2444,27 @@ class _PartnerZoneSelectionScreenState
   }
 
   Future<void> _saveAndContinue() async {
+    if (_wantsDedicated &&
+        _zoneType == 'domestic' &&
+        _pincode.text.trim().length < 4) {
+      showMasterToast(
+        context,
+        'Enter a valid pincode for your dedicated territory (or choose "No, show all plans").',
+        isError: true,
+      );
+      return;
+    }
+    if (_wantsDedicated &&
+        _zoneType == 'international' &&
+        (_country.text.trim().isEmpty ||
+            _country.text.trim().toLowerCase() == 'india')) {
+      showMasterToast(
+        context,
+        'Select an international country for your dedicated territory.',
+        isError: true,
+      );
+      return;
+    }
     if (_selectedPlanCode == null || _selectedPlanCode!.isEmpty) {
       showMasterToast(context, 'Select a partner plan to continue.',
           isError: true);
@@ -2034,7 +2512,27 @@ class _PartnerZoneSelectionScreenState
   @override
   Widget build(BuildContext context) {
     final plans = _sess.plans;
-    final stateOpts = {..._kIndiaStates, _selectedState}.toList();
+    final stateOpts = {
+      ..._sess.lookupOptions('INDIA_STATE').map((o) => o.label),
+      if (_selectedState.isNotEmpty) _selectedState,
+    }.toList();
+    final countryOpts = {
+      ..._sess.lookupOptions('PARTNER_COUNTRY').map((o) => o.label),
+      if (_country.text.trim().isNotEmpty) _country.text.trim(),
+    }.toList();
+    final radiusLookupOpts = _sess.lookupOptions('PARTNER_COVERAGE_RADIUS');
+    final radiusValues = {
+      ...radiusLookupOpts
+          .map((o) => int.tryParse(o.code.trim()))
+          .whereType<int>(),
+      _radiusKm,
+    }.toList()
+      ..sort();
+    final radiusLabelMap = <int, String>{
+      for (final o in radiusLookupOpts)
+        if (int.tryParse(o.code.trim()) != null)
+          int.parse(o.code.trim()): o.label,
+    };
     final zonePreview = _wantsDedicated
         ? (_zoneType == 'domestic'
             ? '$_selectedState (${_pincode.text.isEmpty ? '226010' : _pincode.text}) – $_radiusKm km Radius'
@@ -2055,6 +2553,7 @@ class _PartnerZoneSelectionScreenState
                   'Choose your sales region and preferred zone to get the right partnership plan.',
             ),
             const SizedBox(height: 14),
+            _PriorStepsWarningBanner(sess: _sess, currentStep: 3),
 
             // Top Question Bar: Do you want a Dedicated Zone?
             Container(
@@ -2183,6 +2682,9 @@ class _PartnerZoneSelectionScreenState
                           selected: _zoneType == 'international',
                           onTap: () => setState(() {
                             _zoneType = 'international';
+                            if (_country.text.trim().toLowerCase() == 'india') {
+                              _country.text = '';
+                            }
                             _availability = null;
                           }),
                         ),
@@ -2193,15 +2695,18 @@ class _PartnerZoneSelectionScreenState
                       if (_zoneType == 'domestic')
                         _labeledField(
                           label: 'State',
-                          field: DropdownButtonFormField<String>(
+                          field: AppSearchableDropdownFormField<String>(
                             isExpanded: true,
-                            initialValue: _selectedState,
+                            value: stateOpts.contains(_selectedState)
+                                ? _selectedState
+                                : null,
+                            initialValue: stateOpts.contains(_selectedState)
+                                ? _selectedState
+                                : null,
                             decoration: _refInputDeco('Select state',
                                 prefixIcon: Icons.apartment_rounded),
-                            items: stateOpts
-                                .map((s) =>
-                                    DropdownMenuItem(value: s, child: Text(s)))
-                                .toList(),
+                            items: stateOpts,
+                            itemLabel: (s) => s,
                             onChanged: (v) {
                               setState(() {
                                 _selectedState = v ?? _selectedState;
@@ -2211,14 +2716,37 @@ class _PartnerZoneSelectionScreenState
                           ),
                         )
                       else
-                        _labeledField(
-                          label: 'Country',
-                          field: TextField(
-                            controller: _country,
-                            decoration: _refInputDeco('Country',
-                                prefixIcon: Icons.public_rounded),
-                          ),
-                        ),
+                        Builder(builder: (_) {
+                          final intlCountries = countryOpts
+                              .where((c) => c.toLowerCase() != 'india')
+                              .toList();
+                          final listToUse = intlCountries.isNotEmpty
+                              ? intlCountries
+                              : countryOpts;
+                          final curCountry = _country.text.trim();
+                          return _labeledField(
+                            label: 'Country',
+                            field: AppSearchableDropdownFormField<String>(
+                              isExpanded: true,
+                              value: listToUse.contains(curCountry)
+                                  ? curCountry
+                                  : null,
+                              initialValue: listToUse.contains(curCountry)
+                                  ? curCountry
+                                  : null,
+                              decoration: _refInputDeco('Select country',
+                                  prefixIcon: Icons.public_rounded),
+                              items: listToUse,
+                              itemLabel: (c) => c,
+                              onChanged: (v) {
+                                setState(() {
+                                  _country.text = v ?? _country.text;
+                                  _availability = null;
+                                });
+                              },
+                            ),
+                          );
+                        }),
                       _labeledField(
                         label: _zoneType == 'domestic'
                             ? 'Pincode'
@@ -2240,15 +2768,18 @@ class _PartnerZoneSelectionScreenState
                       ),
                       _labeledField(
                         label: 'Coverage Radius',
-                        field: DropdownButtonFormField<int>(
+                        field: AppSearchableDropdownFormField<int>(
                           isExpanded: true,
-                          initialValue: _radiusKm,
+                          value: radiusValues.contains(_radiusKm)
+                              ? _radiusKm
+                              : null,
+                          initialValue: radiusValues.contains(_radiusKm)
+                              ? _radiusKm
+                              : null,
                           decoration: _refInputDeco('Radius',
                               prefixIcon: Icons.gps_fixed_rounded),
-                          items: const [10, 25, 50, 100, 150]
-                              .map((r) => DropdownMenuItem(
-                                  value: r, child: Text('$r km')))
-                              .toList(),
+                          items: radiusValues,
+                          itemLabel: (r) => radiusLabelMap[r] ?? '$r km',
                           onChanged: (v) =>
                               setState(() => _radiusKm = v ?? 50),
                         ),
@@ -2265,7 +2796,9 @@ class _PartnerZoneSelectionScreenState
                               const SizedBox(width: 6),
                               Expanded(
                                 child: Text(
-                                  'You will get a dedicated zone within a $_radiusKm km radius from the selected pincode.',
+                                  _zoneType == 'domestic'
+                                      ? 'You will get a dedicated zone within a $_radiusKm km radius from the selected pincode.'
+                                      : 'Exclusive territory request for ${_country.text.trim().isNotEmpty ? _country.text.trim() : 'your selected country'} ($_radiusKm km coverage).',
                                   style: ShamiitPalette.sans(
                                       fontSize: 11, color: _kRefMuted),
                                 ),
@@ -2522,21 +3055,37 @@ class _PlanTierCard extends StatelessWidget {
             width: double.infinity,
             padding: const EdgeInsets.all(15),
             decoration: BoxDecoration(
-              color: selected ? const Color(0xFFF3EEFF) : Colors.white,
-              borderRadius: BorderRadius.circular(14),
+              gradient: selected
+                  ? const LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [Color(0xFFF6F1FF), Color(0xFFEBE3FF)],
+                    )
+                  : const LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Color(0xFFFFFFFF), Color(0xFFF8F7FC)],
+                    ),
+              borderRadius: BorderRadius.circular(15),
               border: Border.all(
-                color: selected ? _kRefViolet : _kRefFieldBorder,
-                width: selected ? 1.8 : 1,
+                color: selected ? _kRefViolet : const Color(0xFFDAD3F2),
+                width: selected ? 1.8 : 1.1,
               ),
               boxShadow: selected
                   ? [
                       BoxShadow(
-                        color: _kRefViolet.withValues(alpha: 0.18),
-                        blurRadius: 16,
-                        offset: const Offset(0, 6),
+                        color: _kRefViolet.withValues(alpha: 0.24),
+                        blurRadius: 22,
+                        offset: const Offset(0, 8),
                       ),
                     ]
-                  : null,
+                  : [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.05),
+                        blurRadius: 10,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -2697,10 +3246,14 @@ class _PartnerPaymentActivationScreenState
     extends State<PartnerPaymentActivationScreen> {
   final _sess = PartnerOnboardingSession.instance;
   String _method = 'upi';
+  String _selectedGateway = 'AUTO';
+  Map<String, dynamic> _gatewayMeta = {};
   bool _initiating = false;
   bool _verifying = false;
   bool _submittingLoan = false;
+  String? _localFundingOverride;
   Map<String, dynamic>? _paymentOrder;
+  Map<String, dynamic>? _zohoSession;
   Map<String, dynamic>? _virtualAccount;
   String? _upiVpa;
   String? _razorpayKeyId;
@@ -2715,23 +3268,67 @@ class _PartnerPaymentActivationScreenState
     _initPaymentOrder();
   }
 
+  Future<void> _switchFundingType(String targetType) async {
+    setState(() => _localFundingOverride = targetType);
+    if (_sess.applicationId == null) return;
+    final a = _sess.application;
+    final budget = '${a['investment_budget'] ?? ''}'.trim();
+    if (!_sess.isStep1Complete || budget.isEmpty) {
+      // Unverified or Step-2-incomplete draft switches interactively in UI without
+      // triggering a 400 validation failure on /financial/{id}.
+      return;
+    }
+    try {
+      await _sess.saveFinancialDetails({
+        'earning_type': '${a['earning_type'] ?? ''}'.isNotEmpty
+            ? a['earning_type']
+            : ('${a['registration_type'] ?? 'individual'}' == 'business'
+                ? 'Company / Business Income'
+                : 'Personal Income'),
+        if ('${a['annual_income_range'] ?? ''}'.isNotEmpty)
+          'annual_income_range': a['annual_income_range'],
+        if ('${a['annual_turnover_range'] ?? ''}'.isNotEmpty)
+          'annual_turnover_range': a['annual_turnover_range'],
+        'investment_budget': budget,
+        'funding_type': targetType,
+      });
+      if (mounted) setState(() => _localFundingOverride = null);
+    } catch (_) {}
+  }
+
   Future<void> _initPaymentOrder() async {
     await _sess.ensureLoaded(refreshApp: true);
+    final gw = await _sess.loadPaymentGatewayOptions();
     if (!mounted) return;
-    setState(() {});
+    setState(() {
+      if (gw.isNotEmpty) _gatewayMeta = gw;
+    });
   }
 
   Future<void> _initiatePayment({bool launchRazorpay = true}) async {
+    if (!_sess.isStep1Complete || !_sess.isStep2Complete || !_sess.isStep3Complete) {
+      showMasterToast(
+        context,
+        'Complete all prior onboarding steps (OTP, KYC, Financial & Plan) before payment.',
+        isError: true,
+      );
+      return;
+    }
     setState(() => _initiating = true);
     try {
-      final res = await _sess.initiatePayment(_method);
+      final res = await _sess.initiatePayment(
+        _method,
+        gatewayProvider: _method == 'smart_collect' ? 'RAZORPAY' : _selectedGateway,
+      );
       if (!mounted) return;
       final pay = (res['payment'] as Map?)?.cast<String, dynamic>();
       final keyId = res['razorpay_key_id']?.toString();
+      final zohoSess = (res['zoho_session'] as Map?)?.cast<String, dynamic>();
       final paise = (res['amount_paise'] as num?)?.toInt() ?? 0;
       final prefill = (res['prefill'] as Map?)?.cast<String, dynamic>() ?? {};
       setState(() {
         _paymentOrder = pay;
+        _zohoSession = zohoSess;
         _virtualAccount =
             (res['virtual_account'] as Map?)?.cast<String, dynamic>();
         _upiVpa = res['upi_vpa']?.toString();
@@ -2745,6 +3342,16 @@ class _PartnerPaymentActivationScreenState
       final gwName = '${pay?['gateway_name'] ?? ''}';
       final gwOrderId = '${pay?['gateway_order_id'] ?? ''}';
       if (launchRazorpay &&
+          _method != 'smart_collect' &&
+          gwName == 'zoho_payments' &&
+          zohoSess != null &&
+          '${zohoSess['payments_session_id'] ?? ''}'.isNotEmpty) {
+        await _openZohoModal(
+          paymentId: '${pay?['id'] ?? ''}',
+          zohoSession: zohoSess,
+          prefill: prefill,
+        );
+      } else if (launchRazorpay &&
           _method != 'smart_collect' &&
           gwName == 'razorpay' &&
           keyId != null &&
@@ -2764,6 +3371,59 @@ class _PartnerPaymentActivationScreenState
       if (mounted) showMasterToast(context, e.toString(), isError: true);
     } finally {
       if (mounted) setState(() => _initiating = false);
+    }
+  }
+
+  Future<void> _openZohoModal({
+    required String paymentId,
+    required Map<String, dynamic> zohoSession,
+    required Map<String, dynamic> prefill,
+  }) async {
+    setState(() => _verifying = true);
+    try {
+      final sessionId = '${zohoSession['payments_session_id'] ?? ''}';
+      final result = await openZohoPaymentsCheckout(
+        accountId: '${zohoSession['account_id'] ?? ''}',
+        apiKey: '${zohoSession['api_key'] ?? ''}',
+        paymentsSessionId: sessionId,
+        amount: '${zohoSession['amount'] ?? '0'}',
+        currency: '${zohoSession['currency'] ?? 'INR'}',
+        businessName: 'SHAMIIT — Shami Innovation & Technologies LLP',
+        description:
+            'EduSHAMIIT Partner Activation (${_sess.applicationCode ?? 'Partner'})',
+        domain: '${zohoSession['domain'] ?? 'IN'}',
+        isSandbox: zohoSession['is_sandbox'] == true,
+        prefillName: prefill['name']?.toString(),
+        prefillEmail: prefill['email']?.toString(),
+        prefillContact: prefill['contact']?.toString(),
+      );
+      if (!mounted) return;
+      if (result['status'] == 'success') {
+        final verified = await _sess.verifyPayment(
+          paymentId: paymentId,
+          gatewayProvider: 'ZOHO_PAYMENTS',
+          paymentsSessionId:
+              result['payments_session_id']?.toString() ?? sessionId,
+          gatewayPaymentId: result['payment_id']?.toString(),
+          gatewaySignature: result['signature']?.toString(),
+        );
+        if (!mounted) return;
+        if (verified['payment_status'] == 'successful') {
+          showMasterToast(
+              context, 'Zoho payment verified! Partner account active.');
+          context.go('/partner/onboarding/success');
+          return;
+        }
+      } else {
+        final err = result['error']?.toString() ?? 'Zoho checkout cancelled';
+        if (err.isNotEmpty) {
+          showMasterToast(context, err, isError: result['status'] == 'failed');
+        }
+      }
+    } catch (e) {
+      if (mounted) showMasterToast(context, e.toString(), isError: true);
+    } finally {
+      if (mounted) setState(() => _verifying = false);
     }
   }
 
@@ -2850,6 +3510,14 @@ class _PartnerPaymentActivationScreenState
   }
 
   Future<void> _submitLoan() async {
+    if (!_sess.isStep1Complete || !_sess.isStep2Complete || !_sess.isStep3Complete) {
+      showMasterToast(
+        context,
+        'Complete all prior onboarding steps (OTP, KYC, Financial & Plan) before submitting loan application.',
+        isError: true,
+      );
+      return;
+    }
     setState(() => _submittingLoan = true);
     try {
       final res = await _sess.submitLoanApplication(
@@ -2876,7 +3544,9 @@ class _PartnerPaymentActivationScreenState
   @override
   Widget build(BuildContext context) {
     final a = _sess.application;
-    final isLoan = '${a['funding_type'] ?? 'self_funded'}' == 'loan';
+    final isLoan =
+        (_localFundingOverride ?? '${a['funding_type'] ?? 'self_funded'}') ==
+            'loan';
     final base = (a['base_amount'] as num?) ?? 0;
     final surcharge = (a['zone_surcharge'] as num?) ?? 0;
     final tax = (a['tax_amount'] as num?) ?? 0;
@@ -2907,97 +3577,106 @@ class _PartnerPaymentActivationScreenState
                   'Complete your partner onboarding by choosing the next step based on your funding option.',
             ),
             const SizedBox(height: 14),
+            _PriorStepsWarningBanner(sess: _sess, currentStep: 4),
             _stepSummaryStrip(a),
             const SizedBox(height: 12),
 
-            // 2-Column Funding Switch Strip matching screenshot
+            // 2-Column Interactive Funding Switch Strip matching screenshot
             _responsiveRow([
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-                decoration: BoxDecoration(
-                  gradient: !isLoan
-                      ? const LinearGradient(
-                          colors: [Color(0xFF8B5CF6), Color(0xFF5B21B6)],
-                        )
-                      : null,
-                  color: !isLoan ? null : _kRefSectionBg,
-                  borderRadius: BorderRadius.circular(11),
-                  border: Border.all(
-                      color: !isLoan ? _kRefViolet : _kRefSectionBorder),
-                ),
-                child: Row(
-                  children: [
-                    Icon(Icons.account_balance_wallet_outlined,
-                        size: 20, color: !isLoan ? Colors.white : _kRefViolet),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Self Funded',
-                            style: ShamiitPalette.sans(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w800,
-                              color: !isLoan ? Colors.white : _kRefInk,
+              InkWell(
+                onTap: () => _switchFundingType('self_funded'),
+                borderRadius: BorderRadius.circular(11),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                  decoration: BoxDecoration(
+                    gradient: !isLoan
+                        ? const LinearGradient(
+                            colors: [Color(0xFF8B5CF6), Color(0xFF5B21B6)],
+                          )
+                        : null,
+                    color: !isLoan ? null : _kRefSectionBg,
+                    borderRadius: BorderRadius.circular(11),
+                    border: Border.all(
+                        color: !isLoan ? _kRefViolet : _kRefSectionBorder),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.account_balance_wallet_outlined,
+                          size: 20, color: !isLoan ? Colors.white : _kRefViolet),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Self Funded',
+                              style: ShamiitPalette.sans(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w800,
+                                color: !isLoan ? Colors.white : _kRefInk,
+                              ),
                             ),
-                          ),
-                          Text(
-                            'Proceed with plan purchase and activate your partnership.',
-                            style: ShamiitPalette.sans(
-                              fontSize: 11,
-                              color: !isLoan ? Colors.white70 : _kRefMuted,
+                            Text(
+                              'Proceed with plan purchase and activate your partnership.',
+                              style: ShamiitPalette.sans(
+                                fontSize: 11,
+                                color: !isLoan ? Colors.white70 : _kRefMuted,
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-                decoration: BoxDecoration(
-                  gradient: isLoan
-                      ? const LinearGradient(
-                          colors: [Color(0xFF8B5CF6), Color(0xFF5B21B6)],
-                        )
-                      : null,
-                  color: isLoan ? null : _kRefSectionBg,
-                  borderRadius: BorderRadius.circular(11),
-                  border: Border.all(
-                      color: isLoan ? _kRefViolet : _kRefSectionBorder),
-                ),
-                child: Row(
-                  children: [
-                    Icon(Icons.account_balance_rounded,
-                        size: 20, color: isLoan ? Colors.white : _kRefViolet),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Loan',
-                            style: ShamiitPalette.sans(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w800,
-                              color: isLoan ? Colors.white : _kRefInk,
+              InkWell(
+                onTap: () => _switchFundingType('loan'),
+                borderRadius: BorderRadius.circular(11),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                  decoration: BoxDecoration(
+                    gradient: isLoan
+                        ? const LinearGradient(
+                            colors: [Color(0xFF8B5CF6), Color(0xFF5B21B6)],
+                          )
+                        : null,
+                    color: isLoan ? null : _kRefSectionBg,
+                    borderRadius: BorderRadius.circular(11),
+                    border: Border.all(
+                        color: isLoan ? _kRefViolet : _kRefSectionBorder),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.account_balance_rounded,
+                          size: 20, color: isLoan ? Colors.white : _kRefViolet),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Loan',
+                              style: ShamiitPalette.sans(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w800,
+                                color: isLoan ? Colors.white : _kRefInk,
+                              ),
                             ),
-                          ),
-                          Text(
-                            'Your application will be reviewed for loan approval.',
-                            style: ShamiitPalette.sans(
-                              fontSize: 11,
-                              color: isLoan ? Colors.white70 : _kRefMuted,
+                            Text(
+                              'Your application will be reviewed for loan approval.',
+                              style: ShamiitPalette.sans(
+                                fontSize: 11,
+                                color: isLoan ? Colors.white70 : _kRefMuted,
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ]),
@@ -3041,6 +3720,43 @@ class _PartnerPaymentActivationScreenState
                                   fontWeight: FontWeight.w800,
                                   color: _kRefInk),
                             ),
+                            if (_method != 'smart_collect' &&
+                                _gatewayMeta.isNotEmpty &&
+                                (_gatewayMeta['allow_customer_gateway_choice'] == true)) ...[
+                              const SizedBox(height: 8),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 6,
+                                children: [
+                                  ChoiceChip(
+                                    label: Text(
+                                      'Auto (${_gatewayMeta['active_primary'] ?? 'Priority #1'})',
+                                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+                                    ),
+                                    selected: _selectedGateway == 'AUTO',
+                                    onSelected: (_) => setState(() {
+                                      _selectedGateway = 'AUTO';
+                                      _paymentOrder = null;
+                                      _zohoSession = null;
+                                    }),
+                                  ),
+                                  for (final gw in (((_gatewayMeta['ordered_gateways'] ?? _gatewayMeta['gateways']) as List?) ?? []).whereType<Map>())
+                                    if (gw['enabled'] == true)
+                                      ChoiceChip(
+                                        label: Text(
+                                          '${gw['label'] ?? gw['provider']}',
+                                          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+                                        ),
+                                        selected: _selectedGateway == '${gw['provider']}',
+                                        onSelected: (_) => setState(() {
+                                          _selectedGateway = '${gw['provider']}';
+                                          _paymentOrder = null;
+                                          _zohoSession = null;
+                                        }),
+                                      ),
+                                ],
+                              ),
+                            ],
                             const SizedBox(height: 8),
                             _responsiveRow([
                               _PayMethodTile(
@@ -3063,9 +3779,6 @@ class _PartnerPaymentActivationScreenState
                                   _paymentOrder = null;
                                 }),
                               ),
-                            ], gap: 8, breakpoint: 440),
-                            const SizedBox(height: 8),
-                            _responsiveRow([
                               _PayMethodTile(
                                 label: 'Net Banking',
                                 sub: 'All major banks',
@@ -3076,17 +3789,18 @@ class _PartnerPaymentActivationScreenState
                                   _paymentOrder = null;
                                 }),
                               ),
-                              _PayMethodTile(
-                                label: 'RTGS / NEFT / IMPS',
-                                sub: 'Smart Collect (Min Fee)',
-                                icon: Icons.savings_outlined,
-                                selected: _method == 'smart_collect',
-                                onTap: () => setState(() {
-                                  _method = 'smart_collect';
-                                  _paymentOrder = null;
-                                }),
-                              ),
-                            ], gap: 8, breakpoint: 440),
+                            ], gap: 8, breakpoint: 360),
+                            const SizedBox(height: 8),
+                            _PayMethodTile(
+                              label: 'RTGS / NEFT / IMPS Bank Transfer',
+                              sub: 'Razorpay Smart Collect Virtual Account (Lowest Bank Fee)',
+                              icon: Icons.savings_outlined,
+                              selected: _method == 'smart_collect',
+                              onTap: () => setState(() {
+                                _method = 'smart_collect';
+                                _paymentOrder = null;
+                              }),
+                            ),
                             const SizedBox(height: 14),
 
                             if (_method == 'upi') ...[
@@ -3288,6 +4002,24 @@ class _PartnerPaymentActivationScreenState
 
                             if (_paymentOrder != null) ...[
                               const SizedBox(height: 10),
+                              if ('${_paymentOrder?['gateway_name'] ?? ''}' ==
+                                      'zoho_payments' &&
+                                  _zohoSession != null &&
+                                  '${_zohoSession?['payments_session_id'] ?? ''}'
+                                      .isNotEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 8),
+                                  child: _refPrimaryCta(
+                                    label: 'Open Zoho Payments Modal →',
+                                    loading: _verifying,
+                                    onPressed: () => _openZohoModal(
+                                      paymentId:
+                                          '${_paymentOrder?['id'] ?? ''}',
+                                      zohoSession: _zohoSession!,
+                                      prefill: _prefill,
+                                    ),
+                                  ),
+                                ),
                               if ('${_paymentOrder?['gateway_name'] ?? ''}' ==
                                       'razorpay' &&
                                   (_razorpayKeyId ?? '').isNotEmpty)
@@ -3652,10 +4384,10 @@ class _PartnerPaymentSuccessScreenState
       child: _whiteWizardCard(
         child: Column(
           children: [
-            // Glowing emerald badge pedestal + celebration confetti matching reference
+            // Sculptural 3D emerald/amber sphere medallion + bevelled luminous pedestal + confetti
             SizedBox(
               width: 360,
-              height: 112,
+              height: 118,
               child: Stack(
                 alignment: Alignment.center,
                 clipBehavior: Clip.none,
@@ -3664,49 +4396,71 @@ class _PartnerPaymentSuccessScreenState
                     Positioned.fill(
                       child: CustomPaint(painter: _ConfettiPainter()),
                     ),
+                  // 3D Cylindrical Glowing Pedestal Disc
                   Positioned(
-                    bottom: 8,
+                    bottom: 4,
                     child: Container(
-                      width: 116,
-                      height: 20,
+                      width: 124,
+                      height: 24,
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(999),
                         gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
                           colors: [
-                            const Color(0xFF7C3AED).withValues(alpha: 0.22),
-                            const Color(0xFF22D3EE).withValues(alpha: 0.34),
+                            const Color(0xFF67E8F9).withValues(alpha: 0.55),
+                            const Color(0xFF7C3AED).withValues(alpha: 0.35),
                           ],
+                        ),
+                        border: Border.all(
+                          color: const Color(0xFFA5F3FC).withValues(alpha: 0.7),
+                          width: 1.2,
                         ),
                         boxShadow: [
                           BoxShadow(
                             color: const Color(0xFF22D3EE)
-                                .withValues(alpha: 0.22),
-                            blurRadius: 16,
+                                .withValues(alpha: 0.32),
+                            blurRadius: 20,
+                            offset: const Offset(0, 5),
                           ),
                         ],
                       ),
                     ),
                   ),
+                  // 3D Spherical Glossy Medallion
                   Container(
-                    width: 68,
-                    height: 68,
+                    width: 72,
+                    height: 72,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
+                      gradient: RadialGradient(
+                        center: const Alignment(-0.32, -0.36),
+                        radius: 0.92,
                         colors: active
-                            ? const [Color(0xFF10B981), Color(0xFF059669)]
-                            : const [Color(0xFFF59E0B), Color(0xFFD97706)],
+                            ? const [
+                                Color(0xFF6EE7B7),
+                                Color(0xFF10B981),
+                                Color(0xFF047857),
+                              ]
+                            : const [
+                                Color(0xFFFDE68A),
+                                Color(0xFFF59E0B),
+                                Color(0xFFB45309),
+                              ],
+                      ),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.65),
+                        width: 2,
                       ),
                       boxShadow: [
                         BoxShadow(
                           color: (active
                                   ? const Color(0xFF10B981)
                                   : const Color(0xFFF59E0B))
-                              .withValues(alpha: 0.42),
-                          blurRadius: 22,
+                              .withValues(alpha: 0.5),
+                          blurRadius: 24,
                           spreadRadius: 2,
+                          offset: const Offset(0, 6),
                         ),
                       ],
                     ),
@@ -3714,8 +4468,15 @@ class _PartnerPaymentSuccessScreenState
                       active
                           ? Icons.check_rounded
                           : Icons.hourglass_top_rounded,
-                      size: 38,
+                      size: 40,
                       color: Colors.white,
+                      shadows: const [
+                        Shadow(
+                          color: Color(0x40000000),
+                          blurRadius: 6,
+                          offset: Offset(0, 2),
+                        ),
+                      ],
                     ),
                   ),
                 ],
@@ -3816,43 +4577,73 @@ class _PartnerPaymentSuccessScreenState
                     ),
                   ],
                 ),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                Row(
                   children: [
-                    Text('Plan',
-                        style: ShamiitPalette.sans(
-                            fontSize: 11, color: _kRefMuted)),
-                    Text(planDisplay,
-                        style: ShamiitPalette.sans(
-                            fontSize: 12.2,
-                            fontWeight: FontWeight.w800,
-                            color: _kRefInk)),
+                    const Icon(Icons.layers_outlined,
+                        size: 17, color: _kRefViolet),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('Plan',
+                              style: ShamiitPalette.sans(
+                                  fontSize: 11, color: _kRefMuted)),
+                          Text(planDisplay,
+                              style: ShamiitPalette.sans(
+                                  fontSize: 12.2,
+                                  fontWeight: FontWeight.w800,
+                                  color: _kRefInk)),
+                        ],
+                      ),
+                    ),
                   ],
                 ),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                Row(
                   children: [
-                    Text('Territory',
-                        style: ShamiitPalette.sans(
-                            fontSize: 11, color: _kRefMuted)),
-                    Text('${a['zone_summary'] ?? 'Pan-Territory'}',
-                        style: ShamiitPalette.sans(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: _kRefInk)),
+                    const Icon(Icons.track_changes_rounded,
+                        size: 17, color: _kRefViolet),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('Territory',
+                              style: ShamiitPalette.sans(
+                                  fontSize: 11, color: _kRefMuted)),
+                          Text(
+                              '${a['zone_summary'] ?? ''}'.trim().isNotEmpty
+                                  ? '${a['zone_summary']}'
+                                  : 'Open National',
+                              style: ShamiitPalette.sans(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: _kRefInk)),
+                        ],
+                      ),
+                    ),
                   ],
                 ),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                Row(
                   children: [
-                    Text('Activation Date',
-                        style: ShamiitPalette.sans(
-                            fontSize: 11, color: _kRefMuted)),
-                    Text(activationDateDisplay,
-                        style: ShamiitPalette.sans(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: _kRefInk)),
+                    const Icon(Icons.calendar_today_outlined,
+                        size: 17, color: _kRefViolet),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('Activation Date',
+                              style: ShamiitPalette.sans(
+                                  fontSize: 11, color: _kRefMuted)),
+                          Text(activationDateDisplay,
+                              style: ShamiitPalette.sans(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: _kRefInk)),
+                        ],
+                      ),
+                    ),
                   ],
                 ),
               ], gap: 10),
@@ -3870,7 +4661,9 @@ class _PartnerPaymentSuccessScreenState
             Align(
               alignment: Alignment.centerLeft,
               child: Text(
-                "You're all set! Here are the next steps to start your journey with EduSHAMIIT ERP.",
+                active
+                    ? "You're all set! Here are the next steps to start your journey with EduSHAMIIT ERP."
+                    : 'While gateway verification completes, you can track progress, explore training materials, or contact partner support.',
                 style: ShamiitPalette.sans(fontSize: 12, color: _kRefMuted),
               ),
             ),
@@ -4065,61 +4858,120 @@ class _PartnerLoanSubmittedScreenState
                   final leftInfo = Row(
                     children: [
                       SizedBox(
-                        width: 62,
-                        height: 62,
+                        width: 66,
+                        height: 66,
                         child: Stack(
                           alignment: Alignment.center,
                           children: [
+                            // Soft backlit radial cyan-violet glow
                             Container(
-                              width: 56,
-                              height: 56,
+                              width: 62,
+                              height: 62,
                               decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(16),
-                                gradient: LinearGradient(
+                                borderRadius: BorderRadius.circular(18),
+                                gradient: RadialGradient(
                                   colors: [
-                                    const Color(0xFF7C3AED)
+                                    const Color(0xFF38BDF8)
+                                        .withValues(alpha: 0.42),
+                                    const Color(0xFF8B5CF6)
                                         .withValues(alpha: 0.22),
-                                    const Color(0xFF06B6D4)
-                                        .withValues(alpha: 0.25),
+                                    Colors.transparent,
                                   ],
                                 ),
                               ),
                             ),
+                            // 3D Frosted Glass Document Card
                             Container(
-                              width: 46,
-                              height: 46,
+                              width: 44,
+                              height: 50,
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 10),
                               decoration: BoxDecoration(
                                 gradient: const LinearGradient(
                                   begin: Alignment.topLeft,
                                   end: Alignment.bottomRight,
                                   colors: [
-                                    Color(0xFFFFFFFF),
-                                    Color(0xFFEEF2FF),
+                                    Color(0xFFE0F2FE),
+                                    Color(0xFFDDD6FE),
+                                    Color(0xFFC4B5FD),
                                   ],
                                 ),
-                                borderRadius: BorderRadius.circular(12),
+                                borderRadius: BorderRadius.circular(11),
                                 border: Border.all(
-                                  color: const Color(0xFF38BDF8)
-                                      .withValues(alpha: 0.6),
+                                  color: Colors.white.withValues(alpha: 0.85),
+                                  width: 1.4,
                                 ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: const Color(0xFF6366F1)
+                                        .withValues(alpha: 0.28),
+                                    blurRadius: 14,
+                                    offset: const Offset(0, 5),
+                                  ),
+                                ],
                               ),
-                              child: const Icon(Icons.description_rounded,
-                                  size: 26, color: _kRefViolet),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Container(
+                                      height: 3.5,
+                                      width: 24,
+                                      decoration: BoxDecoration(
+                                          color: Colors.white
+                                              .withValues(alpha: 0.85),
+                                          borderRadius:
+                                              BorderRadius.circular(3))),
+                                  const SizedBox(height: 5),
+                                  Container(
+                                      height: 3.5,
+                                      width: 18,
+                                      decoration: BoxDecoration(
+                                          color: Colors.white
+                                              .withValues(alpha: 0.7),
+                                          borderRadius:
+                                              BorderRadius.circular(3))),
+                                  const SizedBox(height: 5),
+                                  Container(
+                                      height: 3.5,
+                                      width: 14,
+                                      decoration: BoxDecoration(
+                                          color: Colors.white
+                                              .withValues(alpha: 0.6),
+                                          borderRadius:
+                                              BorderRadius.circular(3))),
+                                ],
+                              ),
                             ),
+                            // 3D Glossy Emerald Check Sphere
                             Positioned(
                               right: 2,
                               bottom: 2,
                               child: Container(
-                                width: 20,
-                                height: 20,
+                                width: 22,
+                                height: 22,
                                 decoration: BoxDecoration(
                                   shape: BoxShape.circle,
-                                  color: const Color(0xFF10B981),
+                                  gradient: const RadialGradient(
+                                    center: Alignment(-0.3, -0.3),
+                                    colors: [
+                                      Color(0xFF6EE7B7),
+                                      Color(0xFF10B981),
+                                      Color(0xFF047857),
+                                    ],
+                                  ),
                                   border: Border.all(
-                                      color: Colors.white, width: 1.5),
+                                      color: Colors.white, width: 1.6),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: const Color(0xFF10B981)
+                                          .withValues(alpha: 0.45),
+                                      blurRadius: 8,
+                                    ),
+                                  ],
                                 ),
                                 child: const Icon(Icons.check_rounded,
-                                    size: 12, color: Colors.white),
+                                    size: 13, color: Colors.white),
                               ),
                             ),
                           ],
@@ -4695,4 +5547,160 @@ String _formatHumanDateTime(dynamic raw) {
   final h12 = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
   final amPm = dt.hour >= 12 ? 'PM' : 'AM';
   return '${dt.day.toString().padLeft(2, '0')} ${months[dt.month - 1]} ${dt.year}, ${h12.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')} $amPm';
+}
+
+class _WizardResumeDraftDialog extends StatefulWidget {
+  const _WizardResumeDraftDialog();
+
+  @override
+  State<_WizardResumeDraftDialog> createState() =>
+      _WizardResumeDraftDialogState();
+}
+
+class _WizardResumeDraftDialogState extends State<_WizardResumeDraftDialog> {
+  final _codeCtrl = TextEditingController();
+  final _otpCtrl = TextEditingController();
+  bool _stepTwoOtp = false;
+  bool _busy = false;
+  String? _maskedTarget;
+  String? _errMsg;
+
+  @override
+  void dispose() {
+    _codeCtrl.dispose();
+    _otpCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _sendOtp() async {
+    final code = _codeCtrl.text.trim();
+    if (code.length < 4) {
+      setState(
+        () => _errMsg = 'Enter your Application ID (e.g. ESH-2026-...)',
+      );
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _errMsg = null;
+    });
+    try {
+      final res = await PartnerOnboardingSession.instance.sendResumeOtp(code);
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _stepTwoOtp = true;
+        _maskedTarget =
+            (res['masked_email'] ?? 'your registered email').toString();
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _errMsg = e.toString().replaceFirst('Exception: ', '');
+      });
+    }
+  }
+
+  Future<void> _verifyAndHydrate() async {
+    if (_otpCtrl.text.trim().length < 6) {
+      setState(() => _errMsg = 'Enter the 6-digit Email OTP');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _errMsg = null;
+    });
+    try {
+      await PartnerOnboardingSession.instance.verifyResumeOtp(
+        lookupRef: _codeCtrl.text.trim(),
+        otpCode: _otpCtrl.text.trim(),
+      );
+      if (!mounted) return;
+      FocusManager.instance.primaryFocus?.unfocus();
+      Navigator.of(context).pop(true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _errMsg = e.toString().replaceFirst('Exception: ', '');
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: Colors.white,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      title: const Text(
+        'Resume Saved Onboarding Draft',
+        style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800),
+      ),
+      content: SizedBox(
+        width: 390,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              controller: _codeCtrl,
+              enabled: !_stepTwoOtp,
+              decoration: _refInputDeco(
+                'e.g. ESH-2026-939E45',
+                prefixIcon: Icons.badge_outlined,
+              ),
+            ),
+            if (_stepTwoOtp) ...[
+              const SizedBox(height: 10),
+              Text(
+                'Enter the 6-digit code sent to ${_maskedTarget ?? "your email"}.',
+                style: const TextStyle(fontSize: 12.2, color: _kRefMuted),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _otpCtrl,
+                keyboardType: TextInputType.number,
+                maxLength: 6,
+                decoration: _refInputDeco(
+                  '6-digit Resume OTP',
+                  prefixIcon: Icons.pin_outlined,
+                ).copyWith(counterText: ''),
+              ),
+            ],
+            if (_errMsg != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _errMsg!,
+                style: const TextStyle(
+                  color: Color(0xFFDC2626),
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _busy ? null : () => Navigator.of(context).pop(false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: _busy ? null : (_stepTwoOtp ? _verifyAndHydrate : _sendOtp),
+          style: FilledButton.styleFrom(
+            backgroundColor: _kRefViolet,
+            foregroundColor: Colors.white,
+          ),
+          child: Text(
+            _busy
+                ? 'Please wait...'
+                : (_stepTwoOtp ? 'Verify & Resume' : 'Send Email OTP'),
+          ),
+        ),
+      ],
+    );
+  }
 }

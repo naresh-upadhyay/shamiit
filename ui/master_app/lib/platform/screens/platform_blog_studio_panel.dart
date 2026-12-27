@@ -55,6 +55,9 @@ class _PlatformBlogStudioPanelState extends State<PlatformBlogStudioPanel> {
   Future<void> _loadComments() async {
     setState(() => _loadingComments = true);
     try {
+      await SystemLookupService.instance
+          .ensureLoaded(platformMode: true)
+          .catchError((_) {});
       final q = <String, dynamic>{
         'status': _commentStatusFilter,
         'post_key': _commentPostFilter,
@@ -390,22 +393,25 @@ class _PlatformBlogStudioPanelState extends State<PlatformBlogStudioPanel> {
                 ),
               ),
             ),
-            DropdownButton<String>(
+            AppSearchableDropdown<String>.fromMenuItems(
               value: cats.contains(_catFilter) ? _catFilter : 'All',
+              compact: true,
+              hint: 'Category',
               items: cats
                   .map((c) => DropdownMenuItem(value: c, child: Text(c)))
                   .toList(),
               onChanged: (v) => setState(() => _catFilter = v ?? 'All'),
             ),
-            DropdownButton<String>(
+            AppSearchableDropdown<String>.fromMenuItems(
               value: _statusFilter,
+              compact: true,
+              hint: 'Status',
               items: SystemLookupService.instance
                   .cachedLabels(
                     'BLOG_POST_STATUS',
                     includeAll: true,
                     allLabel: 'All',
                     platformMode: true,
-                    fallback: const ['Published', 'Draft'],
                   )
                   .map((s) => DropdownMenuItem(value: s, child: Text(s)))
                   .toList(),
@@ -607,20 +613,16 @@ class _PlatformBlogStudioPanelState extends State<PlatformBlogStudioPanel> {
                 ),
               ),
             ),
-            DropdownButton<String>(
+            AppSearchableDropdown<String>.fromMenuItems(
               value: _commentStatusFilter,
+              compact: true,
+              hint: 'Comment Status',
               items: [
                 const DropdownMenuItem(value: 'all', child: Text('All Statuses')),
                 ...SystemLookupService.instance
                     .cachedOptions(
                       'BLOG_COMMENT_STATUS',
                       platformMode: true,
-                      fallback: const [
-                        SystemLookupOption(code: 'approved', label: 'Approved'),
-                        SystemLookupOption(code: 'pending', label: 'Pending Review'),
-                        SystemLookupOption(code: 'hidden', label: 'Hidden'),
-                        SystemLookupOption(code: 'spam', label: 'Spam'),
-                      ],
                     )
                     .map((o) => DropdownMenuItem(value: o.code, child: Text(o.label))),
               ],
@@ -632,18 +634,17 @@ class _PlatformBlogStudioPanelState extends State<PlatformBlogStudioPanel> {
                 _loadComments();
               },
             ),
-            DropdownButton<String>(
+            AppSearchableDropdown<String>.fromMenuItems(
               value: _commentPostFilter,
+              compact: true,
+              hint: 'Article',
               items: [
                 const DropdownMenuItem(value: 'all', child: Text('All Articles')),
                 ...widget.blogs.map((b) => DropdownMenuItem(
                       value: '${b['post_key'] ?? ''}',
-                      child: SizedBox(
-                        width: 200,
-                        child: Text(
-                          '${b['title'] ?? ''}',
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                      child: Text(
+                        '${b['title'] ?? ''}',
+                        overflow: TextOverflow.ellipsis,
                       ),
                     )),
               ],
@@ -655,21 +656,19 @@ class _PlatformBlogStudioPanelState extends State<PlatformBlogStudioPanel> {
                 _loadComments();
               },
             ),
-            DropdownButton<String>(
+            AppSearchableDropdown<String>.fromMenuItems(
               value: '$_commentSortBy:$_commentSortDir',
-              items: const [
-                DropdownMenuItem(
-                    value: 'created_at:DESC', child: Text('Newest First')),
-                DropdownMenuItem(
-                    value: 'created_at:ASC', child: Text('Oldest First')),
-                DropdownMenuItem(
-                    value: 'likes_count:DESC', child: Text('Most Helpful')),
-              ],
+              compact: true,
+              hint: 'Sort Order',
+              items: SystemLookupService.instance
+                  .cachedOptions('COMMENT_SORT_ORDER', platformMode: true)
+                  .map((o) => DropdownMenuItem(value: o.code, child: Text(o.label)))
+                  .toList(),
               onChanged: (v) {
                 final parts = (v ?? 'created_at:DESC').split(':');
                 setState(() {
                   _commentSortBy = parts[0];
-                  _commentSortDir = parts[1];
+                  _commentSortDir = parts.length > 1 ? parts[1] : 'DESC';
                 });
                 _loadComments();
               },
@@ -1542,7 +1541,7 @@ class _EnterpriseBlogEditorDialogState
                             onChanged: (v) =>
                                 setState(() => _allowComments = v),
                           ),
-                          DropdownButtonFormField<String>(
+                          AppSearchableDropdownFormField<String>.fromMenuItems(
                             value: _moderationMode,
                             decoration: const InputDecoration(
                               labelText: 'Comment Moderation Mode',
@@ -1553,10 +1552,6 @@ class _EnterpriseBlogEditorDialogState
                                 .cachedOptions(
                                   'BLOG_MODERATION_POLICY',
                                   platformMode: true,
-                                  fallback: const [
-                                    SystemLookupOption(code: 'auto_publish', label: 'Auto-Publish Reader Comments'),
-                                    SystemLookupOption(code: 'pre_moderate', label: 'Pre-Moderate Before Live'),
-                                  ],
                                 )
                                 .map((o) => DropdownMenuItem(value: o.code, child: Text(o.label)))
                                 .toList(),

@@ -3,9 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
-import 'package:shamiit_core/services/master_api_service.dart';
-import 'package:shamiit_core/services/system_lookup_service.dart';
-import 'package:shamiit_core/widgets/platform_widgets.dart';
+import 'package:shamiit_core/shamiit_core.dart';
 
 import 'public_website_provider.dart';
 import 'widgets/shamiit_design_tokens.dart';
@@ -345,7 +343,7 @@ class _ContactScreenState extends ConsumerState<ContactScreen> {
               },
             ),
             const SizedBox(height: 14),
-            DropdownButtonFormField<String>(
+            AppSearchableDropdownFormField<String>.fromMenuItems(
               initialValue: _inquiryType,
               decoration: _dec(
                   'Enquiry Topic *', 'Select a topic', Icons.layers_outlined),
@@ -1185,9 +1183,8 @@ class _BookMeetingScreenState extends ConsumerState<BookMeetingScreen> {
                     fontWeight: FontWeight.w700,
                     color: ShamiitPalette.inkMuted)),
             const SizedBox(height: 6),
-            DropdownButtonFormField<String>(
+            AppSearchableDropdownFormField<String>.fromMenuItems(
               initialValue: _selectedPurpose,
-              isExpanded: true,
               decoration: InputDecoration(
                 prefixIcon: const Icon(Icons.layers_outlined,
                     size: 18, color: ShamiitPalette.violet),

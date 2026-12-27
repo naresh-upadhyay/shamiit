@@ -182,6 +182,9 @@ class _FinanceTabState extends ConsumerState<FinanceSuiteScreen>
   }
 
   Future<void> _loadAllData() async {
+    await SystemLookupService.instance
+        .ensureLoaded(platformMode: false)
+        .catchError((_) {});
     await Future.wait([
       _loadOverview(),
       _loadLedger(),
@@ -543,31 +546,30 @@ class _FinanceTabState extends ConsumerState<FinanceSuiteScreen>
         borderRadius: BorderRadius.circular(8),
         border: Border.all(color: _border(context)),
       ),
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<String>(
-          value: _academicYears.contains(_academicYear) ? _academicYear : 'All',
-          isDense: true,
-          icon: const Icon(Icons.keyboard_arrow_down, size: 18),
-          style: GoogleFonts.inter(
-            fontSize: 12.5,
-            fontWeight: FontWeight.w600,
-            color: _textPrimary(context),
-          ),
-          items: _academicYears
-              .map((ay) => DropdownMenuItem(
-                    value: ay,
-                    child: Text(ay == 'All' ? 'All Financial Years' : 'FY $ay'),
-                  ))
-              .toList(),
-          onChanged: (val) {
-            if (val == null) return;
-            setState(() {
-              _academicYear = val;
-              _ledgerPage = 1;
-            });
-            _loadAllData();
-          },
+      child: AppSearchableDropdown<String>.fromMenuItems(
+        value: _academicYears.contains(_academicYear) ? _academicYear : 'All',
+        compact: true,
+        borderless: true,
+        hint: 'Financial Year',
+        style: GoogleFonts.inter(
+          fontSize: 12.5,
+          fontWeight: FontWeight.w600,
+          color: _textPrimary(context),
         ),
+        items: _academicYears
+            .map((ay) => DropdownMenuItem(
+                  value: ay,
+                  child: Text(ay == 'All' ? 'All Financial Years' : 'FY $ay'),
+                ))
+            .toList(),
+        onChanged: (val) {
+          if (val == null) return;
+          setState(() {
+            _academicYear = val;
+            _ledgerPage = 1;
+          });
+          _loadAllData();
+        },
       ),
     );
 
@@ -3895,33 +3897,12 @@ class _FinanceTabState extends ConsumerState<FinanceSuiteScreen>
     bool saving = false;
     String? err;
 
-    const expenseCats = [
-      'Vendor & Services',
-      'Infrastructure CapEx',
-      'IT & Software',
-      'Electricity & Utilities',
-      'Lab & Library Supplies',
-      'Marketing & Admissions',
-      'Sports & Activities',
-      'Other',
-    ];
-    const incomeCats = [
-      'Partner Licensing',
-      'Enterprise Consulting',
-      'Workspace Rental',
-      'Platform Subscriptions',
-      'Other',
-    ];
-    const depts = [
-      'General Administration',
-      'Engineering & Product',
-      'Partner Success',
-      'Sales & Marketing',
-      'IT & Cloud Infra',
-      'Offices & Maintenance',
-      'Human Resources',
-      'Legal & Finance',
-    ];
+    final expenseCats = SystemLookupService.instance
+        .cachedLabels('FINANCE_EXPENSE_CATEGORY', platformMode: false);
+    final incomeCats = SystemLookupService.instance
+        .cachedLabels('FINANCE_INCOME_CATEGORY', platformMode: false);
+    final depts = SystemLookupService.instance
+        .cachedLabels('FINANCE_DEPARTMENT', platformMode: false);
 
     showDialog(
       context: context,
@@ -3929,7 +3910,7 @@ class _FinanceTabState extends ConsumerState<FinanceSuiteScreen>
       builder: (ctx) => StatefulBuilder(
         builder: (context, setDs) {
           final cats = entryType == 'Income' ? incomeCats : expenseCats;
-          if (!cats.contains(category)) category = cats.first;
+          if (cats.isNotEmpty && !cats.contains(category)) category = cats.first;
           return AlertDialog(
             insetPadding: const ResponsiveInsetPadding(maxWidth: 620),
             title: Text(
@@ -3969,7 +3950,7 @@ class _FinanceTabState extends ConsumerState<FinanceSuiteScreen>
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Expanded(
-                          child: DropdownButtonFormField<String>(
+                          child: AppSearchableDropdownFormField<String>.fromMenuItems(
                             initialValue: entryType,
                             decoration: const InputDecoration(
                                 labelText: 'Entry Type *',
@@ -3978,22 +3959,21 @@ class _FinanceTabState extends ConsumerState<FinanceSuiteScreen>
                                 .cachedLabels(
                                   'FINANCE_ENTRY_TYPE',
                                   platformMode: false,
-                                  fallback: const ['Expense', 'Income'],
                                 )
                                 .map((t) => DropdownMenuItem(value: t, child: Text(t)))
                                 .toList(),
                             onChanged: (v) => setDs(() {
                               entryType = v!;
                               category = entryType == 'Income'
-                                  ? incomeCats.first
-                                  : expenseCats.first;
+                                  ? (incomeCats.isNotEmpty ? incomeCats.first : '')
+                                  : (expenseCats.isNotEmpty ? expenseCats.first : '');
                               if (entryType == 'Income') isCapex = false;
                             }),
                           ),
                         ),
                         const SizedBox(width: 12),
                         Expanded(
-                          child: DropdownButtonFormField<String>(
+                          child: AppSearchableDropdownFormField<String>.fromMenuItems(
                             initialValue: category,
                             decoration: const InputDecoration(
                                 labelText: 'Category *',
@@ -4078,10 +4058,10 @@ class _FinanceTabState extends ConsumerState<FinanceSuiteScreen>
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Expanded(
-                          child: DropdownButtonFormField<String>(
+                          child: AppSearchableDropdownFormField<String>.fromMenuItems(
                             initialValue: depts.contains(department)
                                 ? department
-                                : depts.first,
+                                : (depts.isNotEmpty ? depts.first : department),
                             decoration: const InputDecoration(
                                 labelText: 'Department',
                                 border: OutlineInputBorder()),
@@ -4154,12 +4134,10 @@ class _FinanceTabState extends ConsumerState<FinanceSuiteScreen>
                             final pmItems = SystemLookupService.instance.cachedLabels(
                               'PAYMENT_MODE',
                               platformMode: false,
-                              fallback: const ['Bank Transfer', 'UPI', 'Cash', 'Cheque', 'Card'],
                             );
                             final safeMethod = pmItems.contains(method) ? method : (pmItems.isNotEmpty ? pmItems.first : method);
-                            return DropdownButtonFormField<String>(
+                            return AppSearchableDropdownFormField<String>.fromMenuItems(
                               initialValue: safeMethod,
-                              isExpanded: true,
                               decoration: const InputDecoration(
                                   labelText: 'Payment Mode',
                                   border: OutlineInputBorder()),
@@ -4177,10 +4155,9 @@ class _FinanceTabState extends ConsumerState<FinanceSuiteScreen>
                             final vsItems = SystemLookupService.instance.cachedLabels(
                               'VOUCHER_STATUS',
                               platformMode: false,
-                              fallback: const ['Posted', 'Approved', 'Pending'],
                             );
                             final safeStatus = vsItems.contains(status) ? status : (vsItems.isNotEmpty ? vsItems.first : status);
-                            return DropdownButtonFormField<String>(
+                            return AppSearchableDropdownFormField<String>.fromMenuItems(
                               initialValue: safeStatus,
                               decoration: const InputDecoration(
                                   labelText: 'Status',
@@ -4349,15 +4326,10 @@ class _FinanceTabState extends ConsumerState<FinanceSuiteScreen>
 
   void _showBudgetDialog(dynamic existing) {
     final formKey = GlobalKey<FormState>();
-    const departments = [
-      'Staff Payroll',
-      'Procurement & Vendors',
-      'Office Utilities & Maintenance',
-      'Cloud & Logistics',
-      'Partner Success & Support',
-      'General Administration & CapEx',
-    ];
-    String dept = existing?['department']?.toString() ?? departments.first;
+    final departments = SystemLookupService.instance
+        .cachedLabels('COST_CENTER', platformMode: false);
+    String dept = existing?['department']?.toString() ??
+        (departments.isNotEmpty ? departments.first : '');
     String ay = existing?['academic_year']?.toString() ??
         (_academicYear == 'All' ? '2026-27' : _academicYear);
     final allocCtrl = TextEditingController(
@@ -4396,9 +4368,9 @@ class _FinanceTabState extends ConsumerState<FinanceSuiteScreen>
                           style:
                               GoogleFonts.inter(color: _red, fontSize: 12.5)),
                     ),
-                  DropdownButtonFormField<String>(
+                  AppSearchableDropdownFormField<String>.fromMenuItems(
                     initialValue:
-                        departments.contains(dept) ? dept : departments.first,
+                        departments.contains(dept) ? dept : (departments.isNotEmpty ? departments.first : dept),
                     decoration: const InputDecoration(
                         labelText: 'Department / Cost Center *',
                         border: OutlineInputBorder()),
@@ -4562,24 +4534,24 @@ class _FinanceTabState extends ConsumerState<FinanceSuiteScreen>
         borderRadius: BorderRadius.circular(8),
         border: Border.all(color: _border(context)),
       ),
-      child: DropdownButtonHideUnderline(
-        child: DropdownButton<String>(
-          value: options.contains(value) ? value : options.first,
-          isDense: true,
-          style: GoogleFonts.inter(
-              fontSize: 12.5,
-              fontWeight: FontWeight.w500,
-              color: _textPrimary(context)),
-          items: options
-              .map((o) => DropdownMenuItem(
-                    value: o,
-                    child: Text(o == 'All' ? 'All $label' : o),
-                  ))
-              .toList(),
-          onChanged: (v) {
-            if (v != null) onChanged(v);
-          },
-        ),
+      child: AppSearchableDropdown<String>.fromMenuItems(
+        value: options.contains(value) ? value : (options.isNotEmpty ? options.first : value),
+        compact: true,
+        borderless: true,
+        hint: label,
+        style: GoogleFonts.inter(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w500,
+            color: _textPrimary(context)),
+        items: options
+            .map((o) => DropdownMenuItem(
+                  value: o,
+                  child: Text(o == 'All' ? 'All $label' : o),
+                ))
+            .toList(),
+        onChanged: (v) {
+          if (v != null) onChanged(v);
+        },
       ),
     );
   }

@@ -43,6 +43,12 @@ class SettingSaveRequest(BaseModel):
     change_note: Optional[str] = None
 
 
+class PaymentGatewayCredentialsRequest(BaseModel):
+    provider: str  # RAZORPAY | ZOHO_PAYMENTS
+    environment: str = "production"
+    secrets: Dict[str, str]
+
+
 class BackupCreateRequest(BaseModel):
     scope: str = "full_platform"
     institute_id: Optional[str] = None
@@ -359,6 +365,38 @@ async def upload_global_config_asset(
     return await upload_system_file(file=file, file_type=file_type, user={"id": actor["id"], "role": "super_admin"})
 
 
+@router.get("/config/payment_gateway/overview")
+async def get_payment_gateway_overview(
+    _: dict = Depends(require_platform_permission("platform.configuration.read")),
+):
+    from app.services.payment_gateway_orchestrator import get_gateway_runtime_overview
+    return {"success": True, "data": await get_gateway_runtime_overview(refresh_vault=True)}
+
+
+@router.post("/config/payment_gateway/save-credentials")
+async def save_payment_gateway_credentials(
+    body: PaymentGatewayCredentialsRequest,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+):
+    from app.services.payment_gateway_orchestrator import save_gateway_vault_credentials
+    out = await save_gateway_vault_credentials(
+        provider=body.provider,
+        secrets_payload=body.secrets,
+        actor_id=str(actor["id"]),
+        environment=body.environment,
+    )
+    await record_platform_audit(
+        actor,
+        "VAULT_GATEWAY_CREDENTIALS_UPDATED",
+        "platform_vault_secrets",
+        body.provider.upper(),
+        request=request,
+        metadata={"saved_keys": out.get("saved_keys", [])},
+    )
+    return {"success": True, "data": out}
+
+
 @router.put("/config/{setting_key}")
 async def save_global_config(
     setting_key: str,
@@ -366,10 +404,39 @@ async def save_global_config(
     request: Request,
     actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
 ):
+    val_to_save = dict(body.value_json or {})
+    if setting_key == "payment_gateway":
+        # Persist any inline secret inputs safely to Platform Vault before masking in SQL
+        from app.services.payment_gateway_orchestrator import (
+            normalize_provider_code,
+            save_gateway_vault_credentials,
+        )
+        inline_rzp = {}
+        if val_to_save.get("key_secret") and str(val_to_save.get("key_secret")).strip() != "********":
+            inline_rzp["RAZORPAY_SECRET"] = str(val_to_save["key_secret"]).strip()
+        if val_to_save.get("webhook_secret") and str(val_to_save.get("webhook_secret")).strip() != "********":
+            inline_rzp["RAZORPAY_WEBHOOK_SECRET"] = str(val_to_save["webhook_secret"]).strip()
+        if inline_rzp:
+            await save_gateway_vault_credentials(
+                provider="RAZORPAY",
+                secrets_payload=inline_rzp,
+                actor_id=str(actor["id"]),
+            )
+        p_order = val_to_save.get("priority_order")
+        if isinstance(p_order, list) and p_order:
+            cleaned = []
+            for item in p_order:
+                c = normalize_provider_code(str(item))
+                if c not in cleaned:
+                    cleaned.append(c)
+            if cleaned:
+                val_to_save["priority_order"] = cleaned
+                val_to_save["provider"] = cleaned[0]
+
     res = await call_sp(
         "fn_platform_save_setting",
         "%s, %s::JSONB, %s, %s::UUID",
-        (setting_key, json.dumps(body.value_json), body.change_note, actor["id"]),
+        (setting_key, json.dumps(val_to_save), body.change_note, actor["id"]),
     )
     if not isinstance(res, dict) or not res.get("success"):
         raise HTTPException(status_code=400, detail=(res or {}).get("error", "Failed to save configuration"))
@@ -424,6 +491,19 @@ async def test_config_provider_connection(
     request: Request,
     actor: dict = Depends(require_platform_permission("platform.configuration.read")),
 ):
+    if setting_key == "payment_gateway":
+        from app.services.payment_gateway_orchestrator import diagnose_payment_gateways
+        res = await diagnose_payment_gateways()
+        await record_platform_audit(
+            actor,
+            "GLOBAL_CONFIG_PROVIDER_TESTED",
+            "platform_settings",
+            setting_key,
+            request=request,
+            metadata={"healthy": res.get("healthy"), "provider": res.get("provider")},
+        )
+        return {"success": True, "data": res}
+
     res = await call_sp(
         "fn_platform_test_provider_connection",
         "%s, %s::UUID",

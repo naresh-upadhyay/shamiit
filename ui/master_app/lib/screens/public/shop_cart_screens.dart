@@ -3,7 +3,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shamiit_core/services/master_api_service.dart';
 import 'package:shamiit_core/services/system_lookup_service.dart';
-import 'package:shamiit_core/shamiit_core.dart' show openRazorpayCheckout;
+import 'package:shamiit_core/shamiit_core.dart'
+    show
+        AppSearchableDropdownFormField,
+        openRazorpayCheckout,
+        openZohoPaymentsCheckout;
 import 'package:shamiit_core/widgets/master_ui_kit.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -606,14 +610,18 @@ class _CartCheckoutScreenState extends ConsumerState<CartCheckoutScreen> {
   final _notesCtrl = TextEditingController();
   static const _defaultCountries = ['India', 'International / Global'];
   static const _defaultPaymentPrefs = [
+    'UPI / Card / Net Banking (Online Priority)',
     'UPI / Razorpay / Net Banking',
+    'Zoho Payments (UPI / Card / Net Banking)',
     'NEFT / IMPS Bank Transfer',
     'International Card / Wire Transfer',
   ];
   List<String> _countries = List<String>.from(_defaultCountries);
   List<String> _paymentPrefs = List<String>.from(_defaultPaymentPrefs);
   String _country = 'India';
-  String _paymentPref = 'UPI / Razorpay / Net Banking';
+  String _paymentPref = 'UPI / Card / Net Banking (Online Priority)';
+  String _preferredGateway = 'AUTO';
+  Map<String, dynamic> _gatewayMeta = {};
   bool _submitting = false;
   bool _payingOnline = false;
   Map<String, dynamic>? _submittedOrder;
@@ -638,6 +646,11 @@ class _CartCheckoutScreenState extends ConsumerState<CartCheckoutScreen> {
         }
       });
     });
+    MasterApiService().get('/api/public/website/payment-gateways').then((res) {
+      if (!mounted) return;
+      final data = (res['data'] as Map?)?.cast<String, dynamic>() ?? {};
+      setState(() => _gatewayMeta = data);
+    }).catchError((_) {});
   }
 
   @override
@@ -682,12 +695,17 @@ class _CartCheckoutScreenState extends ConsumerState<CartCheckoutScreen> {
       });
       showMasterToast(
           context, 'Order ${orderData['order_ref'] ?? ''} submitted!');
-      if (_paymentPref.toLowerCase().contains('razorpay')) {
-        await _payOrderOnline(orderData);
-      } else if (_paymentPref.toLowerCase().contains('neft') ||
-          _paymentPref.toLowerCase().contains('bank') ||
-          _paymentPref.toLowerCase().contains('rtgs')) {
+      final prefLower = _paymentPref.toLowerCase();
+      if (prefLower.contains('neft') ||
+          prefLower.contains('imps') ||
+          prefLower.contains('bank') && prefLower.contains('transfer') ||
+          prefLower.contains('rtgs')) {
         await _generateSmartCollectVa(orderData);
+      } else if (prefLower.contains('razorpay') ||
+          prefLower.contains('zoho') ||
+          prefLower.contains('upi') ||
+          prefLower.contains('online')) {
+        await _payOrderOnline(orderData);
       }
     } catch (e) {
       if (!mounted) return;
@@ -724,37 +742,84 @@ class _CartCheckoutScreenState extends ConsumerState<CartCheckoutScreen> {
     if (orderRef.isEmpty || email.isEmpty) return;
     setState(() => _payingOnline = true);
     try {
+      String reqGateway = _preferredGateway;
+      if (_paymentPref.toLowerCase().contains('zoho') && reqGateway == 'AUTO') {
+        reqGateway = 'ZOHO_PAYMENTS';
+      } else if (_paymentPref.toLowerCase().contains('razorpay') &&
+          !_paymentPref.toLowerCase().contains('priority') &&
+          reqGateway == 'AUTO') {
+        reqGateway = 'RAZORPAY';
+      }
       final gwOrderRes = await MasterApiService().post(
-        '/api/public/website/shop-order/create-razorpay-order',
-        {'order_ref': orderRef, 'customer_email': email},
+        '/api/public/website/shop-order/create-checkout',
+        {
+          'order_ref': orderRef,
+          'customer_email': email,
+          if (reqGateway != 'AUTO') 'gateway_provider': reqGateway,
+        },
       );
       final gw = Map<String, dynamic>.from(gwOrderRes['data'] as Map? ?? {});
-      final keyId = '${gw['key_id'] ?? ''}'.trim();
-      final rzpOrderId = '${gw['order_id'] ?? ''}'.trim();
-      final amountPaise = (gw['amount_paise'] as num?)?.toInt() ?? 0;
-      if (keyId.isEmpty || rzpOrderId.isEmpty || amountPaise <= 0) {
-        if (mounted) setState(() => _payingOnline = false);
-        return;
-      }
+      final provider = '${gw['provider'] ?? 'RAZORPAY'}'.toUpperCase();
       final prefill = Map<String, dynamic>.from(gw['prefill'] as Map? ?? {});
-      final result = await openRazorpayCheckout(
-        keyId: keyId,
-        orderId: rzpOrderId,
-        amountPaise: amountPaise,
-        currency: '${gw['currency'] ?? 'INR'}',
-        companyName: 'SHAMIIT — Shami Innovation & Technologies LLP',
-        description: 'Software License Order $orderRef',
-        prefillName: prefill['name']?.toString(),
-        prefillEmail: prefill['email']?.toString(),
-      );
+      Map<String, dynamic> result;
+      String? zohoSessionId;
+
+      if (provider == 'ZOHO_PAYMENTS') {
+        final accountId = '${gw['account_id'] ?? ''}'.trim();
+        final apiKey = '${gw['api_key'] ?? ''}'.trim();
+        zohoSessionId = '${gw['payments_session_id'] ?? ''}'.trim();
+        if (accountId.isEmpty || apiKey.isEmpty || zohoSessionId.isEmpty) {
+          if (mounted) setState(() => _payingOnline = false);
+          return;
+        }
+        result = await openZohoPaymentsCheckout(
+          accountId: accountId,
+          apiKey: apiKey,
+          paymentsSessionId: zohoSessionId,
+          amount: '${gw['amount'] ?? '0'}',
+          currency: '${gw['currency'] ?? 'INR'}',
+          businessName: 'SHAMIIT — Shami Innovation & Technologies LLP',
+          description: 'Software License Order $orderRef',
+          domain: '${gw['domain'] ?? 'IN'}',
+          isSandbox: gw['is_sandbox'] == true,
+          prefillName: prefill['name']?.toString(),
+          prefillEmail: prefill['email']?.toString(),
+        );
+      } else {
+        final keyId = '${gw['key_id'] ?? ''}'.trim();
+        final rzpOrderId = '${gw['order_id'] ?? ''}'.trim();
+        final amountPaise = (gw['amount_paise'] as num?)?.toInt() ?? 0;
+        if (keyId.isEmpty || rzpOrderId.isEmpty || amountPaise <= 0) {
+          if (mounted) setState(() => _payingOnline = false);
+          return;
+        }
+        result = await openRazorpayCheckout(
+          keyId: keyId,
+          orderId: rzpOrderId,
+          amountPaise: amountPaise,
+          currency: '${gw['currency'] ?? 'INR'}',
+          companyName: 'SHAMIIT — Shami Innovation & Technologies LLP',
+          description: 'Software License Order $orderRef',
+          prefillName: prefill['name']?.toString(),
+          prefillEmail: prefill['email']?.toString(),
+        );
+      }
+
       if (result['status'] == 'success') {
         final verifyRes = await MasterApiService().post(
-          '/api/public/website/shop-order/verify-razorpay',
+          '/api/public/website/shop-order/verify-checkout',
           {
             'order_ref': orderRef,
-            'razorpay_order_id': result['razorpay_order_id'],
-            'razorpay_payment_id': result['razorpay_payment_id'],
-            'razorpay_signature': result['razorpay_signature'],
+            'gateway_provider': provider,
+            if (provider == 'ZOHO_PAYMENTS') ...{
+              'payments_session_id': result['payments_session_id'] ?? zohoSessionId,
+              'gateway_payment_id': result['payment_id'],
+              'gateway_signature': result['signature'],
+            } else ...{
+              'gateway_order_id': result['razorpay_order_id'],
+              'gateway_payment_id': result['razorpay_payment_id'],
+              'gateway_signature': result['razorpay_signature'],
+            },
           },
         );
         final verified = Map<String, dynamic>.from(verifyRes['data'] as Map? ?? {});
@@ -765,7 +830,7 @@ class _CartCheckoutScreenState extends ConsumerState<CartCheckoutScreen> {
             ...verified,
             'status': 'paid',
             'message':
-                'Payment verified! Order $orderRef is paid — our licensing team will email your signed License Certificate PDF shortly.',
+                'Payment verified via ${provider == 'ZOHO_PAYMENTS' ? 'Zoho Payments' : 'Razorpay'}! Order $orderRef is paid — our licensing team will email your signed License Certificate PDF shortly.',
           };
           _payingOnline = false;
         });
@@ -1257,7 +1322,7 @@ class _CartCheckoutScreenState extends ConsumerState<CartCheckoutScreen> {
                 ),
                 const SizedBox(width: 10),
                 Expanded(
-                  child: DropdownButtonFormField<String>(
+                  child: AppSearchableDropdownFormField<String>.fromMenuItems(
                     initialValue: _countries.contains(_country) ? _country : _countries.first,
                     decoration: const InputDecoration(
                         labelText: 'Country',
@@ -1272,7 +1337,7 @@ class _CartCheckoutScreenState extends ConsumerState<CartCheckoutScreen> {
               ],
             ),
             const SizedBox(height: 12),
-            DropdownButtonFormField<String>(
+            AppSearchableDropdownFormField<String>.fromMenuItems(
               initialValue: _paymentPrefs.contains(_paymentPref) ? _paymentPref : _paymentPrefs.first,
               decoration: const InputDecoration(
                   labelText: 'Preferred Payment Mode',
@@ -1284,6 +1349,36 @@ class _CartCheckoutScreenState extends ConsumerState<CartCheckoutScreen> {
               onChanged: (v) =>
                   setState(() => _paymentPref = v ?? _paymentPrefs.first),
             ),
+            if ((_gatewayMeta['allow_customer_gateway_choice'] == true) &&
+                (((_gatewayMeta['ordered_gateways'] ?? _gatewayMeta['gateways']) as List?)?.length ?? 0) > 1 &&
+                !_paymentPref.toLowerCase().contains('neft')) ...[
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  ChoiceChip(
+                    label: Text(
+                      'Auto (${_gatewayMeta['active_primary'] ?? 'Priority #1'})',
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                    ),
+                    selected: _preferredGateway == 'AUTO',
+                    onSelected: (_) => setState(() => _preferredGateway = 'AUTO'),
+                  ),
+                  for (final gw in (((_gatewayMeta['ordered_gateways'] ?? _gatewayMeta['gateways']) as List?) ?? []).whereType<Map>())
+                    if (gw['enabled'] == true)
+                      ChoiceChip(
+                        label: Text(
+                          '${gw['label'] ?? gw['provider']}',
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                        ),
+                        selected: _preferredGateway == '${gw['provider']}',
+                        onSelected: (_) =>
+                            setState(() => _preferredGateway = '${gw['provider']}'),
+                      ),
+                ],
+              ),
+            ],
             const SizedBox(height: 12),
             TextFormField(
               controller: _notesCtrl,

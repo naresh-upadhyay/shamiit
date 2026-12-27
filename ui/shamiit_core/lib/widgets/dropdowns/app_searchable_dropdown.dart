@@ -678,7 +678,7 @@ class _DropdownMenuPopoverState<T> extends State<_DropdownMenuPopover<T>> {
                               : null,
                           suffixIconConstraints:
                               const BoxConstraints(minWidth: 28, minHeight: 28),
-                          hintText: 'Search ${widget.label.toLowerCase()}...',
+                          hintText: 'Search ${widget.label.replaceAll('*', '').trim().toLowerCase()}...',
                           hintStyle:
                               TextStyle(fontSize: 12, color: secondaryTextColor),
                           isDense: true,
@@ -701,7 +701,7 @@ class _DropdownMenuPopoverState<T> extends State<_DropdownMenuPopover<T>> {
                 children: [
                   Flexible(
                     child: Text(
-                      '${filtered.length} of ${widget.items.length} ${widget.label.toLowerCase()}s',
+                      '${filtered.length} of ${widget.items.length} ${widget.label.replaceAll('*', '').trim().toLowerCase()}s',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(

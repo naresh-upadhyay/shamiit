@@ -108,20 +108,21 @@ async def _get_cfg(config_key: str) -> Dict[str, Any]:
 
 
 def _resolve_gateway_secrets() -> Dict[str, str]:
-    try:
-        from app.services.supabase_client import apply_vault_secrets_to_env, load_active_vault_secrets_sync
-        vmap = load_active_vault_secrets_sync()
-        if vmap:
-            apply_vault_secrets_to_env(vmap)
-    except Exception:
-        pass
-    rzp_id = (os.environ.get("RAZORPAY_KEY_ID") or getattr(settings, "RAZORPAY_KEY_ID", "") or "").strip()
-    rzp_secret = (os.environ.get("RAZORPAY_SECRET") or os.environ.get("RAZORPAY_KEY_SECRET") or getattr(settings, "RAZORPAY_SECRET", "") or "").strip()
-    webhook_secret = (os.environ.get("RAZORPAY_WEBHOOK_SECRET") or getattr(settings, "RAZORPAY_WEBHOOK_SECRET", "") or os.environ.get("PARTNER_PAYMENT_WEBHOOK_SECRET") or "").strip()
+    from app.services.payment_gateway_orchestrator import (
+        resolve_razorpay_credentials,
+        resolve_zoho_credentials,
+    )
+    rzp = resolve_razorpay_credentials(refresh_vault=True)
+    zoho = resolve_zoho_credentials(refresh_vault=False)
     return {
-        "razorpay_key_id": rzp_id,
-        "razorpay_secret": rzp_secret,
-        "webhook_secret": webhook_secret or rzp_secret,
+        "razorpay_key_id": rzp["key_id"],
+        "razorpay_secret": rzp["key_secret"],
+        "webhook_secret": rzp["webhook_secret"],
+        "zoho_account_id": zoho["account_id"],
+        "zoho_api_key": zoho["api_key"],
+        "zoho_signing_key": zoho["signing_key"],
+        "zoho_configured": zoho["configured"],
+        "zoho_domain": zoho["domain"],
     }
 
 
@@ -221,11 +222,14 @@ async def _notify_applicant(
                 + "<p style='margin-top:20px;font-size:12px;color:#64748b;'>— EduSHAMIIT Partner Ecosystem (Shami Innovation and Technologies LLP)</p></div>"
             )
             channels["email"] = bool(
-                await asyncio.to_thread(
-                    get_email_service().send_email,
-                    to_email=clean_email,
-                    subject=subject,
-                    html_content=body_html,
+                await asyncio.wait_for(
+                    asyncio.to_thread(
+                        get_email_service().send_email,
+                        to_email=clean_email,
+                        subject=subject,
+                        html_content=body_html,
+                    ),
+                    timeout=5.0,
                 )
             )
         except Exception as exc:
@@ -234,7 +238,10 @@ async def _notify_applicant(
     if clean_phone and len(re.sub(r"\D+", "", clean_phone)) >= 10:
         try:
             from app.services.whatsapp_service import send_whatsapp_message
-            wres = await send_whatsapp_message(clean_phone, f"{subject}: {message}")
+            wres = await asyncio.wait_for(
+                send_whatsapp_message(clean_phone, f"{subject}: {message}"),
+                timeout=5.0,
+            )
             channels["whatsapp"] = bool(wres.get("success"))
         except Exception:
             pass
@@ -330,6 +337,132 @@ def _sanitize_public_app(row: Dict[str, Any]) -> Dict[str, Any]:
     return {k: v for k, v in row.items() if k not in hidden}
 
 
+def _compute_application_progress(
+    app_row: Dict[str, Any],
+    *,
+    kyc_row: Optional[Dict[str, Any]] = None,
+    loan_row: Optional[Dict[str, Any]] = None,
+    pay_row: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    reg_type = (app_row.get("registration_type") or "individual").strip().lower()
+    email_verified = bool(app_row.get("email_verified"))
+    phone_verified = bool(app_row.get("phone_verified"))
+    identity_ok = (
+        bool((app_row.get("full_name") or "").strip())
+        if reg_type == "individual"
+        else bool(
+            (app_row.get("legal_business_name") or "").strip()
+            and (app_row.get("authorized_representative") or "").strip()
+        )
+    )
+    address_ok = bool(
+        (app_row.get("address") or "").strip()
+        and (app_row.get("state") or "").strip()
+        and (app_row.get("pincode") or "").strip()
+    )
+    pan_masked = (app_row.get("pan_masked") or (kyc_row or {}).get("pan_masked") or "").strip()
+    aadhaar_last4 = (app_row.get("aadhaar_last4") or (kyc_row or {}).get("aadhaar_last4") or "").strip()
+    pan_ok = bool(pan_masked)
+    aadhaar_ok = True if reg_type == "business" else bool(aadhaar_last4)
+    has_kyc = pan_ok and aadhaar_ok
+    consent_ok = bool(app_row.get("declarations_accepted")) and bool(app_row.get("terms_accepted"))
+
+    step1_details_done = identity_ok and address_ok and has_kyc and consent_ok
+    step1_done = step1_details_done and email_verified and phone_verified
+    step2_done = bool(
+        (app_row.get("earning_type") or "").strip()
+        and (app_row.get("investment_budget") or "").strip()
+        and (app_row.get("funding_type") or "").strip()
+    )
+    step3_done = bool((app_row.get("plan_code") or "").strip()) and (
+        bool((app_row.get("zone_summary") or "").strip())
+        or app_row.get("wants_dedicated_zone") is False
+        or int(app_row.get("current_step") or 1) >= 4
+    )
+
+    status_upper = str(app_row.get("status") or "DRAFT").upper()
+    pay_status = str((pay_row or {}).get("status") or "").lower()
+    loan_exists = bool(loan_row and loan_row.get("loan_reference"))
+    submitted_statuses = {
+        "KYC_UNDER_REVIEW",
+        "PAYMENT_VERIFICATION_PENDING",
+        "PAYMENT_SUCCESSFUL",
+        "LOAN_SUBMITTED",
+        "LOAN_UNDER_REVIEW",
+        "LOAN_DOCUMENTS_REQUIRED",
+        "LOAN_APPROVED",
+        "LOAN_REJECTED",
+        "ACTIVATION_PENDING",
+        "ACTIVE",
+    }
+    step4_done = (status_upper in submitted_statuses) or loan_exists or (pay_status in ("pending", "successful", "verified"))
+
+    missing_items: List[str] = []
+    if not identity_ok:
+        missing_items.append("Complete personal or legal business identity details")
+    if not address_ok:
+        missing_items.append("Fill complete address, state, and pincode")
+    if not email_verified:
+        missing_items.append("Verify Email address via OTP")
+    if not phone_verified:
+        missing_items.append("Verify Mobile number via OTP")
+    if not has_kyc:
+        missing_items.append("Complete PAN & Aadhaar KYC details")
+    if not consent_ok:
+        missing_items.append("Accept Partner Declarations and Terms & Conditions")
+    if not step2_done:
+        missing_items.append("Complete Financial & Funding profile (Step 2)")
+    if not step3_done:
+        missing_items.append("Select Territory & Partner Plan (Step 3)")
+    if not step4_done:
+        missing_items.append("Complete Payment or Loan Submission (Step 4)")
+
+    if not step1_done:
+        first_incomplete_step = 1
+    elif not step2_done:
+        first_incomplete_step = 2
+    elif not step3_done:
+        first_incomplete_step = 3
+    elif not step4_done:
+        first_incomplete_step = 4
+    else:
+        first_incomplete_step = 5
+
+    is_incomplete = (first_incomplete_step <= 4) and status_upper not in ("CANCELLED", "SUSPENDED", "ACTIVE")
+
+    route_map = {
+        1: "/partner/onboarding/personal-details",
+        2: "/partner/onboarding/financial-details",
+        3: "/partner/onboarding/zone-selection",
+        4: "/partner/onboarding/payment",
+    }
+    if first_incomplete_step <= 4:
+        resume_route = route_map[first_incomplete_step]
+    elif status_upper in ("PAYMENT_SUCCESSFUL", "ACTIVE"):
+        resume_route = "/partner/onboarding/success"
+    elif loan_exists:
+        resume_route = "/partner/onboarding/loan-submitted"
+    else:
+        resume_route = "/partner/onboarding/payment"
+
+    return {
+        "is_incomplete": is_incomplete,
+        "step1_details_done": step1_details_done,
+        "email_verified": email_verified,
+        "phone_verified": phone_verified,
+        "has_kyc": has_kyc,
+        "step1_done": step1_done,
+        "step2_done": step2_done,
+        "step3_done": step3_done,
+        "step4_done": step4_done,
+        "first_incomplete_step": first_incomplete_step,
+        "resume_route": resume_route,
+        "missing_items": missing_items,
+        "email_masked": _mask_email(app_row.get("email") or ""),
+        "phone_masked": _mask_phone(app_row.get("phone") or ""),
+    }
+
+
 async def _sync_activated_partner_downstream(partner_id: str, app_row: Dict[str, Any]) -> Dict[str, Any]:
     """Create partner invitation, Central Org + membership, and push to EduSHAMIIT Edge."""
     email = (app_row.get("email") or "").strip().lower()
@@ -420,6 +553,7 @@ class ApplicationCreateRequest(BaseModel):
 
 class PersonalDetailsRequest(BaseModel):
     registration_type: str
+    draft_save: bool = False
     full_name: Optional[str] = ""
     date_of_birth: Optional[str] = ""
     gender: Optional[str] = ""
@@ -429,15 +563,15 @@ class PersonalDetailsRequest(BaseModel):
     authorized_representative: Optional[str] = ""
     business_registration_number: Optional[str] = ""
     gstin: Optional[str] = ""
-    email: str
-    phone: str
-    address: str
+    email: str = ""
+    phone: str = ""
+    address: Optional[str] = ""
     country: str = "India"
-    state: str
+    state: Optional[str] = ""
     district: Optional[str] = ""
     city: Optional[str] = ""
-    pincode: str
-    pan_number: str
+    pincode: Optional[str] = ""
+    pan_number: Optional[str] = ""
     aadhaar_number: Optional[str] = ""
     declarations_accepted: bool = False
     terms_accepted: bool = False
@@ -452,6 +586,10 @@ class SendOtpRequest(BaseModel):
 class VerifyOtpRequest(BaseModel):
     application_id: str
     channel: str  # email | mobile
+    otp_code: str
+
+
+class ResumeOtpVerifyRequest(BaseModel):
     otp_code: str
 
 
@@ -488,13 +626,16 @@ class PlanSelectRequest(BaseModel):
 
 class PaymentInitiateRequest(BaseModel):
     application_id: str
-    payment_method: str = "upi"  # upi | card | netbanking | razorpay
+    payment_method: str = "upi"  # upi | card | netbanking | razorpay | zoho_payments | smart_collect
+    gateway_provider: Optional[str] = None  # AUTO | RAZORPAY | ZOHO_PAYMENTS
 
 
 class PaymentVerifyRequest(BaseModel):
     application_id: str
     payment_id: str
+    gateway_provider: Optional[str] = None
     gateway_order_id: Optional[str] = None
+    payments_session_id: Optional[str] = None
     gateway_payment_id: Optional[str] = None
     gateway_signature: Optional[str] = None
     upi_reference: Optional[str] = None
@@ -612,6 +753,54 @@ async def get_public_partner_program():
         ORDER BY zone_type, country, state, zone_name;
         """
     )
+    lookup_keys = (
+        "GENDER",
+        "PARTNER_BUSINESS_TYPE",
+        "INDIA_STATE",
+        "PARTNER_COUNTRY",
+        "PARTNER_SALARY_RANGE",
+        "PARTNER_TURNOVER_RANGE",
+        "PARTNER_INVESTMENT_BUDGET",
+        "PARTNER_BUSINESS_CATEGORY",
+        "PARTNER_EXPERIENCE",
+        "PARTNER_COVERAGE_RADIUS",
+        "PARTNER_REG_TYPE",
+        "PARTNER_FUNDING_TYPE",
+        "PARTNER_ZONE_TYPE",
+    )
+    lookup_rows = await exec_sql(
+        """
+        SELECT UPPER(k.key_code) AS key_code,
+               v.id::text AS id,
+               v.value_code AS code,
+               v.value_name AS label,
+               COALESCE(v.description, '') AS description,
+               COALESCE(v.sort_order, 10) AS sort_order
+        FROM public.platform_lookup_keys k
+        JOIN public.platform_lookup_values v ON v.lookup_key_id = k.id
+        WHERE UPPER(k.key_code) = ANY(%s)
+          AND k.deleted_at IS NULL
+          AND v.deleted_at IS NULL
+          AND UPPER(COALESCE(k.status, 'ACTIVE')) = 'ACTIVE'
+          AND UPPER(COALESCE(v.status, 'ACTIVE')) = 'ACTIVE'
+        ORDER BY UPPER(k.key_code) ASC, COALESCE(v.sort_order, 10) ASC, v.value_name ASC;
+        """,
+        (list(lookup_keys),),
+    )
+    lookups: Dict[str, List[Dict[str, Any]]] = {k: [] for k in lookup_keys}
+    for lr in lookup_rows or []:
+        kc = str(lr.get("key_code") or "").upper()
+        if kc in lookups:
+            lookups[kc].append({
+                "id": lr.get("id") or "",
+                "code": lr.get("code") or "",
+                "label": lr.get("label") or "",
+                "description": lr.get("description") or "",
+                "sort_order": int(lr.get("sort_order") or 10),
+            })
+
+    from app.services.payment_gateway_orchestrator import get_gateway_runtime_overview
+    gw_overview = await get_gateway_runtime_overview(refresh_vault=True)
     return {
         "success": True,
         "data": {
@@ -619,13 +808,33 @@ async def get_public_partner_program():
             "zones": zones,
             "program": program_cfg,
             "financial_criteria": financial_cfg,
+            "lookups": lookups,
             "support": {
                 "phone": prereq_cfg.get("support_phone", "+91 98765 43210"),
                 "email": prereq_cfg.get("support_email", "partners@edushamiit.com"),
                 "loan_sla": prereq_cfg.get("loan_sla_estimate", "2 - 5 business days"),
                 "gst_rate_pct": float(prereq_cfg.get("gst_rate_pct", 18.0)),
                 "upi_vpa": prereq_cfg.get("upi_vpa", "edushamiit.partner@upi"),
-                "razorpay_enabled": bool(_resolve_gateway_secrets()["razorpay_key_id"]),
+                "razorpay_enabled": bool(gw_overview["razorpay_configured"]),
+                "zoho_enabled": bool(gw_overview["zoho_configured"]),
+                "zoho_domain": gw_overview["zoho_domain"],
+                "payment_gateways": {
+                    "active_primary": gw_overview["active_primary"],
+                    "priority_order": gw_overview["priority_order"],
+                    "failover_enabled": gw_overview["failover_enabled"],
+                    "allow_customer_gateway_choice": gw_overview["allow_customer_gateway_choice"],
+                    "ordered_gateways": [
+                        {
+                            "provider": g["provider"],
+                            "label": g["label"],
+                            "enabled": g["enabled"],
+                            "priority": g["priority"],
+                            "configured": g["configured"],
+                            "mode": g.get("mode", "test"),
+                        }
+                        for g in gw_overview["ordered_gateways"]
+                    ],
+                },
             },
         },
     }
@@ -706,6 +915,7 @@ async def get_partner_application_progress(
             "loan": loan,
             "latest_payment": pay,
             "history": history,
+            "progress": _compute_application_progress(row, kyc_row=kyc, loan_row=loan, pay_row=pay),
         },
     }
 
@@ -721,47 +931,66 @@ async def save_partner_personal_and_kyc_details(
     if reg_type not in ("individual", "business"):
         raise HTTPException(status_code=400, detail="registration_type must be individual or business")
 
-    email = body.email.strip().lower()
-    if not _EMAIL_RE.match(email):
-        raise HTTPException(status_code=400, detail="Valid email address is required")
-    phone_digits = re.sub(r"\D+", "", body.phone or "")
-    if len(phone_digits) < 10:
-        raise HTTPException(status_code=400, detail="Valid 10+ digit phone number is required")
+    email = (body.email or "").strip().lower()
+    phone_raw = (body.phone or "").strip()
+    phone_digits = re.sub(r"\D+", "", phone_raw)
+    if not body.draft_save or email:
+        if not _EMAIL_RE.match(email):
+            raise HTTPException(status_code=400, detail="Valid email address is required")
+    if not body.draft_save or phone_digits:
+        if len(phone_digits) < 10:
+            raise HTTPException(status_code=400, detail="Valid 10+ digit phone number is required")
 
-    if reg_type == "individual":
-        if not (body.full_name or "").strip():
-            raise HTTPException(status_code=400, detail="Full name is required for Individual partners")
-    else:
-        if not (body.legal_business_name or "").strip() or not (body.authorized_representative or "").strip():
-            raise HTTPException(status_code=400, detail="Legal business name and authorized representative are required for Business partners")
+    if not body.draft_save:
+        if reg_type == "individual":
+            if not (body.full_name or "").strip():
+                raise HTTPException(status_code=400, detail="Full name is required for Individual partners")
+        else:
+            if not (body.legal_business_name or "").strip() or not (body.authorized_representative or "").strip():
+                raise HTTPException(status_code=400, detail="Legal business name and authorized representative are required for Business partners")
+        if not (body.address or "").strip() or not (body.state or "").strip() or not (body.pincode or "").strip():
+            raise HTTPException(status_code=400, detail="Complete address, state, and pincode are required")
 
-    pan = re.sub(r"\s+", "", body.pan_number.upper())
-    if not _PAN_RE.match(pan):
+    pan = re.sub(r"\s+", "", (body.pan_number or "").upper())
+    existing_pan_masked = (curr.get("pan_masked") or "").strip()
+    pan_masked = existing_pan_masked
+    pan_hash = ""
+    if pan:
+        if not _PAN_RE.match(pan):
+            raise HTTPException(status_code=400, detail="Invalid PAN format (expected e.g. ABCDE1234F)")
+        pan_masked = _mask_pan(pan)
+        pan_hash = _hash_secret(pan)
+    elif not body.draft_save and not existing_pan_masked:
         raise HTTPException(status_code=400, detail="Invalid PAN format (expected e.g. ABCDE1234F)")
 
     aadhaar_clean = re.sub(r"\D+", "", body.aadhaar_number or "")
-    aadhaar_last4 = curr.get("aadhaar_last4") or ""
-    if reg_type == "individual" or aadhaar_clean:
+    aadhaar_last4 = (curr.get("aadhaar_last4") or "").strip()
+    if aadhaar_clean:
         if not _AADHAAR_RE.match(aadhaar_clean):
-            if not aadhaar_last4:
-                raise HTTPException(status_code=400, detail="Valid 12-digit Aadhaar number is required for KYC verification")
-        else:
-            aadhaar_last4 = aadhaar_clean[-4:]
+            raise HTTPException(status_code=400, detail="Valid 12-digit Aadhaar number is required for KYC verification")
+        aadhaar_last4 = aadhaar_clean[-4:]
+    elif not body.draft_save and reg_type == "individual" and not aadhaar_last4:
+        raise HTTPException(status_code=400, detail="Valid 12-digit Aadhaar number is required for KYC verification")
 
     gstin = re.sub(r"\s+", "", (body.gstin or "").upper())
     if gstin and not _GSTIN_RE.match(gstin):
         raise HTTPException(status_code=400, detail="Invalid 15-character GSTIN format")
 
-    if not (body.declarations_accepted and body.terms_accepted):
+    if not body.draft_save and not (body.declarations_accepted and body.terms_accepted):
         raise HTTPException(status_code=400, detail="You must accept the declarations and Partner Terms & Conditions")
 
-    email_changed = email != (curr.get("email") or "").strip().lower()
-    phone_changed = body.phone.strip() != (curr.get("phone") or "").strip()
+    email_changed = bool(email) and email != (curr.get("email") or "").strip().lower()
+    phone_changed = bool(phone_raw) and phone_raw != (curr.get("phone") or "").strip()
     email_verified = False if email_changed else bool(curr.get("email_verified"))
     phone_verified = False if phone_changed else bool(curr.get("phone_verified"))
 
-    pan_masked = _mask_pan(pan)
     aadhaar_token_ref = f"KYC-ADH-{uuid.uuid4().hex[:12].upper()}"
+    name_ok = bool((body.full_name or "").strip()) if reg_type == "individual" else bool((body.legal_business_name or "").strip() and (body.authorized_representative or "").strip())
+    addr_ok = bool((body.address or "").strip() and (body.state or "").strip() and (body.pincode or "").strip())
+    kyc_ok = bool(pan_masked) and (True if reg_type == "business" else bool(aadhaar_last4))
+    consent_ok = bool(body.declarations_accepted and body.terms_accepted)
+    step1_ready_for_step2 = name_ok and addr_ok and kyc_ok and consent_ok and email_verified and phone_verified
+    target_step = 2 if step1_ready_for_step2 else 1
 
     await exec_sql(
         """
@@ -776,8 +1005,8 @@ async def save_partner_personal_and_kyc_details(
             authorized_representative = %s,
             business_registration_number = %s,
             gstin = %s,
-            email = %s,
-            phone = %s,
+            email = COALESCE(NULLIF(%s, ''), email),
+            phone = COALESCE(NULLIF(%s, ''), phone),
             email_verified = %s,
             phone_verified = %s,
             address = %s,
@@ -786,12 +1015,12 @@ async def save_partner_personal_and_kyc_details(
             district = %s,
             city = %s,
             pincode = %s,
-            pan_masked = %s,
-            aadhaar_last4 = %s,
-            declarations_accepted = TRUE,
-            terms_accepted = TRUE,
-            consent_timestamp = COALESCE(consent_timestamp, NOW()),
-            current_step = GREATEST(current_step, 2),
+            pan_masked = COALESCE(NULLIF(%s, ''), pan_masked),
+            aadhaar_last4 = COALESCE(NULLIF(%s, ''), aadhaar_last4),
+            declarations_accepted = %s,
+            terms_accepted = %s,
+            consent_timestamp = CASE WHEN %s THEN COALESCE(consent_timestamp, NOW()) ELSE consent_timestamp END,
+            current_step = GREATEST(COALESCE(current_step, 1), %s),
             updated_at = NOW()
         WHERE id = %s::uuid;
         """,
@@ -807,84 +1036,114 @@ async def save_partner_personal_and_kyc_details(
             (body.business_registration_number or "").strip(),
             gstin,
             email,
-            body.phone.strip(),
+            phone_raw,
             email_verified,
             phone_verified,
-            body.address.strip(),
-            body.country.strip() or "India",
-            body.state.strip(),
+            (body.address or "").strip(),
+            (body.country or "").strip() or "India",
+            (body.state or "").strip(),
             (body.district or "").strip(),
             (body.city or "").strip(),
-            body.pincode.strip(),
+            (body.pincode or "").strip(),
             pan_masked,
             aadhaar_last4,
+            bool(body.declarations_accepted),
+            bool(body.terms_accepted),
+            consent_ok,
+            target_step,
             app_id,
         ),
         fetch=False,
     )
 
     aadhaar_hash = _hash_secret(aadhaar_clean) if aadhaar_clean else ""
-    pan_hash = _hash_secret(pan)
-    await exec_sql(
-        """
-        INSERT INTO public.partner_kyc_records (
-            application_id, registration_type, pan_masked, pan_hash, pan_verified,
-            aadhaar_last4, aadhaar_hash, aadhaar_token_ref, aadhaar_verified,
-            gstin, gst_verified, business_reg_number, verification_status
-        ) VALUES (
-            %s::uuid, %s, %s, %s, TRUE,
-            %s, COALESCE(NULLIF(%s, ''), ''), %s, %s,
-            %s, %s, %s, 'under_review'
+    if pan_masked or aadhaar_last4 or gstin:
+        await exec_sql(
+            """
+            INSERT INTO public.partner_kyc_records (
+                application_id, registration_type, pan_masked, pan_hash, pan_verified,
+                aadhaar_last4, aadhaar_hash, aadhaar_token_ref, aadhaar_verified,
+                gstin, gst_verified, business_reg_number, verification_status
+            ) VALUES (
+                %s::uuid, %s, %s, %s, %s,
+                %s, COALESCE(NULLIF(%s, ''), ''), %s, %s,
+                %s, %s, %s, %s
+            )
+            ON CONFLICT (application_id) DO UPDATE SET
+                registration_type = EXCLUDED.registration_type,
+                pan_masked = COALESCE(NULLIF(EXCLUDED.pan_masked, ''), public.partner_kyc_records.pan_masked),
+                pan_hash = COALESCE(NULLIF(EXCLUDED.pan_hash, ''), public.partner_kyc_records.pan_hash),
+                pan_verified = (COALESCE(NULLIF(EXCLUDED.pan_masked, ''), public.partner_kyc_records.pan_masked) <> ''),
+                aadhaar_last4 = COALESCE(NULLIF(EXCLUDED.aadhaar_last4, ''), public.partner_kyc_records.aadhaar_last4),
+                aadhaar_hash = COALESCE(NULLIF(EXCLUDED.aadhaar_hash, ''), public.partner_kyc_records.aadhaar_hash),
+                gstin = EXCLUDED.gstin,
+                gst_verified = EXCLUDED.gst_verified,
+                business_reg_number = EXCLUDED.business_reg_number,
+                verification_status = CASE WHEN %s THEN 'under_review' ELSE public.partner_kyc_records.verification_status END,
+                updated_at = NOW();
+            """,
+            (
+                app_id, reg_type, pan_masked, pan_hash, bool(pan_masked),
+                aadhaar_last4, aadhaar_hash, aadhaar_token_ref, bool(aadhaar_last4),
+                gstin, bool(gstin), (body.business_registration_number or "").strip(),
+                "under_review" if kyc_ok else "pending",
+                kyc_ok,
+            ),
+            fetch=False,
         )
-        ON CONFLICT (application_id) DO UPDATE SET
-            registration_type = EXCLUDED.registration_type,
-            pan_masked = EXCLUDED.pan_masked,
-            pan_hash = EXCLUDED.pan_hash,
-            pan_verified = TRUE,
-            aadhaar_last4 = COALESCE(NULLIF(EXCLUDED.aadhaar_last4, ''), public.partner_kyc_records.aadhaar_last4),
-            aadhaar_hash = COALESCE(NULLIF(EXCLUDED.aadhaar_hash, ''), public.partner_kyc_records.aadhaar_hash),
-            gstin = EXCLUDED.gstin,
-            gst_verified = EXCLUDED.gst_verified,
-            business_reg_number = EXCLUDED.business_reg_number,
-            updated_at = NOW();
-        """,
-        (
-            app_id, reg_type, pan_masked, pan_hash,
-            aadhaar_last4, aadhaar_hash, aadhaar_token_ref, bool(aadhaar_last4),
-            gstin, bool(gstin), (body.business_registration_number or "").strip(),
-        ),
-        fetch=False,
-    )
 
-    next_status = "FINANCIAL_DETAILS_PENDING" if (email_verified and phone_verified) else ("PHONE_VERIFICATION_PENDING" if email_verified else "EMAIL_VERIFICATION_PENDING")
+    if email_verified and phone_verified:
+        next_status = "FINANCIAL_DETAILS_PENDING" if kyc_ok else "KYC_PENDING"
+    elif email_verified:
+        next_status = "PHONE_VERIFICATION_PENDING"
+    elif email:
+        next_status = "EMAIL_VERIFICATION_PENDING"
+    else:
+        next_status = "DRAFT"
+
     if curr["status"] in ("DRAFT", "EMAIL_VERIFICATION_PENDING", "PHONE_VERIFICATION_PENDING", "KYC_PENDING", "KYC_REJECTED"):
-        await _transition_app_status(
-            app_id=app_id,
-            new_status=next_status,
-            actor_email=email,
-            actor_role="applicant",
-            reason="Personal/Business and tokenized KYC details saved.",
-        )
+        if next_status != curr["status"]:
+            await _transition_app_status(
+                app_id=app_id,
+                new_status=next_status,
+                actor_email=email or (curr.get("email") or "applicant"),
+                actor_role="applicant",
+                reason="Partial onboarding draft saved." if body.draft_save else "Personal/Business and tokenized KYC details saved.",
+            )
 
-    await emit_company_usecase_notifications(
-        topic="partner_lifecycle_approvals",
-        role_codes=("PLATFORM_OWNER", "PLATFORM_SUPER_ADMIN", "PLATFORM_SUPPORT"),
-        permission_keys=("partner.application.view", "partner.kyc.verify"),
-        title=f"New Partner Onboarding: {body.legal_business_name or body.full_name}",
-        message=f"Application {curr['application_code']} ({reg_type}) submitted Step 1 KYC details.",
-        notif_type="partner_onboarded",
-        category="Partners",
-        priority="normal",
-        reference_id=app_id,
-        reference_type="partner",
-        action_url=f"/platform/partners/hub?tab=1&app_id={app_id}",
-    )
+    if not body.draft_save:
+        await emit_company_usecase_notifications(
+            topic="partner_lifecycle_approvals",
+            role_codes=("PLATFORM_OWNER", "PLATFORM_SUPER_ADMIN", "PLATFORM_SUPPORT"),
+            permission_keys=("partner.application.view", "partner.kyc.verify"),
+            title=f"New Partner Onboarding: {body.legal_business_name or body.full_name}",
+            message=f"Application {curr['application_code']} ({reg_type}) submitted Step 1 KYC details.",
+            notif_type="partner_onboarded",
+            category="Partners",
+            priority="normal",
+            reference_id=app_id,
+            reference_type="partner",
+            action_url=f"/platform/partners/hub?tab=1&app_id={app_id}",
+        )
 
     updated = await exec_one(
-        "SELECT id::text, application_code, status, email_verified, phone_verified, kyc_status, current_step FROM public.partner_applications WHERE id = %s::uuid;",
+        "SELECT *, id::text AS id_str FROM public.partner_applications WHERE id = %s::uuid;",
         (app_id,),
     )
-    return {"success": True, "data": updated}
+    prog = _compute_application_progress(updated or {})
+    return {
+        "success": True,
+        "data": {
+            "id": (updated or {}).get("id_str") or app_id,
+            "application_code": (updated or {}).get("application_code"),
+            "status": (updated or {}).get("status"),
+            "email_verified": bool((updated or {}).get("email_verified")),
+            "phone_verified": bool((updated or {}).get("phone_verified")),
+            "kyc_status": (updated or {}).get("kyc_status"),
+            "current_step": int((updated or {}).get("current_step") or 1),
+            "progress": prog,
+        },
+    }
 
 
 @router.post("/api/v1/partners/verification/send-otp")
@@ -908,6 +1167,7 @@ async def send_onboarding_otp(
         """
         SELECT created_at FROM public.partner_onboarding_otps
         WHERE application_id = %s::uuid AND channel = %s
+          AND COALESCE(target_value, '') NOT LIKE 'resume:%%'
         ORDER BY created_at DESC LIMIT 1;
         """,
         (body.application_id, ch),
@@ -919,7 +1179,11 @@ async def send_onboarding_otp(
 
     code = f"{secrets.randbelow(900000) + 100000}"
     await exec_sql(
-        "UPDATE public.partner_onboarding_otps SET status = 'expired' WHERE application_id = %s::uuid AND channel = %s AND status = 'pending';",
+        """
+        UPDATE public.partner_onboarding_otps SET status = 'expired'
+        WHERE application_id = %s::uuid AND channel = %s
+          AND COALESCE(target_value, '') NOT LIKE 'resume:%%' AND status = 'pending';
+        """,
         (body.application_id, ch),
         fetch=False,
     )
@@ -932,6 +1196,8 @@ async def send_onboarding_otp(
         fetch=False,
     )
 
+    email_fallback_sent = False
+    fallback_email_masked = ""
     if ch == "email":
         await exec_sql("UPDATE public.partner_applications SET email = %s WHERE id = %s::uuid;", (target.lower(), body.application_id), fetch=False)
         await _notify_applicant(
@@ -943,22 +1209,45 @@ async def send_onboarding_otp(
         )
     else:
         await exec_sql("UPDATE public.partner_applications SET phone = %s WHERE id = %s::uuid;", (target, body.application_id), fetch=False)
-        await _notify_applicant(
+        channels = await _notify_applicant(
             email=None,
             phone=target,
             subject="EduSHAMIIT Partner Mobile OTP",
             message=f"Your Mobile verification OTP is {code}. Valid for 10 minutes.",
             app_code=curr["application_code"],
         )
+        fallback_email = (curr.get("email") or "").strip().lower()
+        if not channels.get("whatsapp") and fallback_email and "@" in fallback_email:
+            em_ch = await _notify_applicant(
+                email=fallback_email,
+                phone=None,
+                subject="EduSHAMIIT Partner Mobile Verification Code",
+                message=f"Your Mobile verification code for {target} is {code} (delivered to your registered email while SMS/WhatsApp dispatch is offline). Valid for 10 minutes.",
+                app_code=curr["application_code"],
+            )
+            if em_ch.get("email"):
+                email_fallback_sent = True
+                fallback_email_masked = _mask_email(fallback_email)
 
+    resp_msg = (
+        "Verification OTP dispatched to your email."
+        if ch == "email"
+        else (
+            f"Mobile verification code also sent to {fallback_email_masked} for immediate verification."
+            if email_fallback_sent
+            else "Verification OTP dispatched to your mobile number."
+        )
+    )
     return {
         "success": True,
-        "message": f"Verification OTP dispatched to {'your email' if ch == 'email' else 'your mobile number'}.",
+        "message": resp_msg,
         "data": {
             "channel": ch,
             "masked_target": _mask_email(target) if ch == "email" else _mask_phone(target),
             "expires_in_seconds": 600,
             "cooldown_seconds": 30,
+            "email_fallback_sent": email_fallback_sent,
+            "fallback_email_masked": fallback_email_masked,
         },
     }
 
@@ -977,7 +1266,8 @@ async def verify_onboarding_otp(
         """
         SELECT id::text, otp_hash, attempts, max_attempts, expires_at, status
         FROM public.partner_onboarding_otps
-        WHERE application_id = %s::uuid AND channel = %s AND status = 'pending'
+        WHERE application_id = %s::uuid AND channel = %s
+          AND COALESCE(target_value, '') NOT LIKE 'resume:%%' AND status = 'pending'
         ORDER BY created_at DESC LIMIT 1;
         """,
         (body.application_id, ch),
@@ -1014,18 +1304,25 @@ async def verify_onboarding_otp(
     )
 
     refreshed = await exec_one(
-        "SELECT email_verified, phone_verified, status FROM public.partner_applications WHERE id = %s::uuid;",
+        "SELECT email_verified, phone_verified, pan_masked, status FROM public.partner_applications WHERE id = %s::uuid;",
         (body.application_id,),
     )
     if refreshed:
         both = bool(refreshed["email_verified"]) and bool(refreshed["phone_verified"])
-        if curr["status"] in ("DRAFT", "EMAIL_VERIFICATION_PENDING", "PHONE_VERIFICATION_PENDING"):
-            kyc_exists = await exec_one(
-                "SELECT id FROM public.partner_kyc_records WHERE application_id = %s::uuid LIMIT 1;",
+        kyc_exists = await exec_one(
+            "SELECT id FROM public.partner_kyc_records WHERE application_id = %s::uuid LIMIT 1;",
+            (body.application_id,),
+        )
+        kyc_ready = bool(kyc_exists) or bool((refreshed.get("pan_masked") or "").strip())
+        if both and kyc_ready:
+            await exec_sql(
+                "UPDATE public.partner_applications SET current_step = GREATEST(COALESCE(current_step, 1), 2), updated_at = NOW() WHERE id = %s::uuid;",
                 (body.application_id,),
+                fetch=False,
             )
+        if curr["status"] in ("DRAFT", "EMAIL_VERIFICATION_PENDING", "PHONE_VERIFICATION_PENDING"):
             if both:
-                next_st = "FINANCIAL_DETAILS_PENDING" if kyc_exists else "KYC_PENDING"
+                next_st = "FINANCIAL_DETAILS_PENDING" if kyc_ready else "KYC_PENDING"
             else:
                 next_st = "PHONE_VERIFICATION_PENDING" if refreshed["email_verified"] else "EMAIL_VERIFICATION_PENDING"
             await _transition_app_status(
@@ -1390,13 +1687,18 @@ async def initiate_partner_payment(
     x_onboarding_token: Optional[str] = Header(None, alias="X-Onboarding-Token"),
 ):
     curr = await _authorize_applicant_access(body.application_id, x_onboarding_token)
+    if not (curr.get("email_verified") and curr.get("phone_verified")):
+        raise HTTPException(
+            status_code=400,
+            detail="Complete Email and Mobile OTP verification in Step 1 before initiating payment.",
+        )
     if curr.get("funding_type") != "self_funded":
         raise HTTPException(status_code=400, detail="Only Self-Funded applications initiate payment collection")
     if not (curr.get("plan_code") or "").strip():
         raise HTTPException(status_code=400, detail="Select a partner plan before initiating payment")
 
     method = body.payment_method.strip().lower()
-    if method not in ("upi", "card", "netbanking", "razorpay", "bank_transfer", "smart_collect"):
+    if method not in ("upi", "card", "netbanking", "razorpay", "zoho_payments", "bank_transfer", "smart_collect"):
         raise HTTPException(status_code=400, detail="Invalid payment_method")
 
     pricing = await _compute_server_pricing(
@@ -1414,10 +1716,13 @@ async def initiate_partner_payment(
     gw = _resolve_gateway_secrets()
 
     gateway_order_id = f"order_local_{secrets.token_hex(8)}"
+    gateway_session_id: Optional[str] = None
+    gateway_provider_code: str = "UPI_DIRECT"
     gateway_name = "upi_direct"
     gateway_error = None
     virtual_account: Optional[Dict[str, Any]] = None
     gateway_va_id: Optional[str] = None
+    zoho_session: Optional[Dict[str, Any]] = None
     amount_paise = max(100, int(round(pricing["total_payable"] * 100)))
     applicant_name = (
         curr.get("legal_business_name")
@@ -1444,41 +1749,48 @@ async def initiate_partner_payment(
             gateway_va_id = (virtual_account.get("gateway_va_id") or None)
             if gateway_va_id:
                 gateway_name = "razorpay_smart_collect"
+                gateway_provider_code = "RAZORPAY"
         except HTTPException as exc:
             gateway_error = str(exc.detail)
             logger.warning("[partner_payment] Smart Collect VA fallback notice: %s", exc.detail)
         except Exception as exc:
             gateway_error = "Razorpay Smart Collect temporarily unavailable; use direct UTR transfer."
             logger.warning("[partner_payment] Smart Collect error: %s", exc)
-    elif gw["razorpay_key_id"] and gw["razorpay_secret"]:
+    else:
+        preferred = body.gateway_provider
+        if not preferred and method == "zoho_payments":
+            preferred = "ZOHO_PAYMENTS"
+        elif not preferred and method == "razorpay":
+            preferred = "RAZORPAY"
         try:
-            async with httpx.AsyncClient(timeout=12.0) as client:
-                resp = await client.post(
-                    "https://api.razorpay.com/v1/orders",
-                    auth=(gw["razorpay_key_id"], gw["razorpay_secret"]),
-                    json={
-                        "amount": amount_paise,
-                        "currency": "INR",
-                        "receipt": tx_ref[:40],
-                        "payment_capture": 1,
-                        "notes": {
-                            "application_id": body.application_id,
-                            "application_code": curr["application_code"],
-                            "transaction_ref": tx_ref,
-                        },
-                    },
-                )
-            if resp.status_code in (200, 201):
-                rzp_id = str(resp.json().get("id") or "")
-                if rzp_id:
-                    gateway_order_id = rzp_id
-                    gateway_name = "razorpay"
+            from app.services.payment_gateway_orchestrator import create_prioritized_checkout_session
+            checkout = await create_prioritized_checkout_session(
+                amount_inr=pricing["total_payable"],
+                currency="INR",
+                reference_id=tx_ref,
+                description=f"EduSHAMIIT Partner {curr['application_code']} ({tx_ref})",
+                notes={
+                    "application_id": body.application_id,
+                    "application_code": curr["application_code"],
+                    "transaction_ref": tx_ref,
+                },
+                preferred_provider=preferred,
+            )
+            gateway_provider_code = str(checkout["provider"])
+            if gateway_provider_code == "ZOHO_PAYMENTS":
+                zoho_session = checkout
+                gateway_name = "zoho_payments"
+                gateway_session_id = str(checkout.get("payments_session_id") or "")
+                gateway_order_id = gateway_session_id or gateway_order_id
             else:
-                gateway_error = f"Razorpay order creation returned HTTP {resp.status_code}"
-                logger.warning("[partner_payment] %s", gateway_error)
+                gateway_name = "razorpay"
+                gateway_order_id = str(checkout.get("order_id") or gateway_order_id)
+        except HTTPException as exc:
+            gateway_error = str(exc.detail)
+            logger.warning("[partner_payment] Gateway fallback to UPI/UTR notice: %s", exc.detail)
         except Exception as exc:
-            gateway_error = "Razorpay gateway temporarily unreachable; UPI fallback ready."
-            logger.warning("[partner_payment] Razorpay order fallback to direct UPI intent: %s", exc)
+            gateway_error = "Online gateway temporarily unreachable; UPI fallback ready."
+            logger.warning("[partner_payment] Gateway fallback notice: %s", exc)
 
     upi_qr = generate_upi_qr_data(
         merchant_id=(virtual_account or {}).get("vpa") or upi_vpa,
@@ -1491,12 +1803,12 @@ async def initiate_partner_payment(
         """
         INSERT INTO public.partner_payments (
             transaction_ref, application_id, plan_code, base_amount, zone_surcharge,
-            tax_amount, discount_amount, total_amount, payment_method, gateway_name,
-            gateway_order_id, gateway_virtual_account_id, virtual_account_json, upi_qr_data, idempotency_key, status
+            tax_amount, discount_amount, total_amount, payment_method, gateway_name, gateway_provider,
+            gateway_order_id, gateway_session_id, gateway_virtual_account_id, virtual_account_json, upi_qr_data, idempotency_key, status
         ) VALUES (
-            %s, %s::uuid, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, 'pending'
+            %s, %s::uuid, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, 'pending'
         )
-        RETURNING id::text, transaction_ref, total_amount::float8, payment_method, gateway_name, gateway_order_id, gateway_virtual_account_id, virtual_account_json, upi_qr_data, status, created_at;
+        RETURNING id::text, transaction_ref, total_amount::float8, payment_method, gateway_name, gateway_provider, gateway_order_id, gateway_session_id, gateway_virtual_account_id, virtual_account_json, upi_qr_data, status, created_at;
         """,
         (
             tx_ref,
@@ -1509,7 +1821,9 @@ async def initiate_partner_payment(
             pricing["total_payable"],
             method,
             gateway_name,
+            gateway_provider_code,
             gateway_order_id,
+            gateway_session_id,
             gateway_va_id,
             json.dumps(virtual_account or {}),
             upi_qr,
@@ -1523,7 +1837,7 @@ async def initiate_partner_payment(
             new_status="PAYMENT_VERIFICATION_PENDING",
             actor_email=curr["email"] or "applicant",
             actor_role="applicant",
-            reason=f"Payment order {tx_ref} initiated ({method.upper()}).",
+            reason=f"Payment order {tx_ref} initiated ({method.upper()} / {gateway_provider_code}).",
         )
 
     return {
@@ -1533,9 +1847,12 @@ async def initiate_partner_payment(
             "pricing": pricing,
             "upi_vpa": (virtual_account or {}).get("vpa") or upi_vpa,
             "virtual_account": virtual_account,
+            "gateway_provider": gateway_provider_code,
             "razorpay_configured": gateway_name == "razorpay",
+            "zoho_configured": gateway_name == "zoho_payments",
             "smart_collect_active": bool(gateway_va_id),
-            "razorpay_key_id": gw["razorpay_key_id"] or None,
+            "razorpay_key_id": gw["razorpay_key_id"] if gateway_name == "razorpay" else None,
+            "zoho_session": zoho_session,
             "amount_paise": amount_paise,
             "currency": "INR",
             "prefill": {
@@ -1642,7 +1959,7 @@ async def verify_partner_payment(
         """
         SELECT id::text, application_id::text, partner_id::text, transaction_ref, plan_code,
                base_amount::float8, zone_surcharge::float8, tax_amount::float8, total_amount::float8,
-               gateway_name, gateway_order_id, status
+               gateway_name, gateway_provider, gateway_order_id, gateway_session_id, status
         FROM public.partner_payments
         WHERE id = %s::uuid AND application_id = %s::uuid;
         """,
@@ -1650,6 +1967,31 @@ async def verify_partner_payment(
     )
     if not pay:
         raise HTTPException(status_code=404, detail="Payment transaction not found")
+
+    is_zoho = (
+        str(pay.get("gateway_name") or "") == "zoho_payments"
+        or str(pay.get("gateway_provider") or "").upper() == "ZOHO_PAYMENTS"
+        or str(body.gateway_provider or "").upper() == "ZOHO_PAYMENTS"
+        or bool((body.payments_session_id or "").strip())
+    )
+    if is_zoho and body.gateway_payment_id:
+        from app.services.payment_gateway_orchestrator import verify_zoho_checkout_completion
+        sess_id = (body.payments_session_id or pay.get("gateway_session_id") or pay.get("gateway_order_id") or "").strip()
+        try:
+            await verify_zoho_checkout_completion(
+                payment_id=body.gateway_payment_id.strip(),
+                payments_session_id=sess_id,
+                signature=body.gateway_signature or "",
+            )
+        except HTTPException:
+            await exec_sql(
+                "UPDATE public.partner_payments SET status = 'failed', failure_reason = 'Zoho payment verification failed', updated_at = NOW() WHERE id = %s::uuid;",
+                (pay["id"],),
+                fetch=False,
+            )
+            raise
+        final = await _finalize_verified_payment(pay_row=pay, gateway_payment_id=body.gateway_payment_id.strip(), sig_verified=True)
+        return {"success": True, "data": final}
 
     gw = _resolve_gateway_secrets()
     sig_verified = False
@@ -1780,12 +2122,84 @@ async def partner_payment_signed_webhook(
     return {"success": True, "data": res}
 
 
+@router.post("/api/v1/partners/payments/webhook/zoho")
+async def partner_payment_zoho_webhook(
+    request: Request,
+    x_zoho_webhook_signature: Optional[str] = Header(None, alias="X-Zoho-Webhook-Signature"),
+):
+    from app.services.payment_gateway_orchestrator import (
+        resolve_zoho_credentials,
+        verify_zoho_webhook_signature,
+    )
+
+    raw_body = await request.body()
+    zoho = resolve_zoho_credentials(refresh_vault=True)
+    if not zoho["signing_key"] or not x_zoho_webhook_signature:
+        raise HTTPException(status_code=401, detail="Missing Zoho signing key or X-Zoho-Webhook-Signature")
+    if not verify_zoho_webhook_signature(
+        raw_body=raw_body,
+        header_value=x_zoho_webhook_signature,
+        signing_key=zoho["signing_key"],
+    ):
+        raise HTTPException(status_code=401, detail="Invalid Zoho webhook signature")
+
+    payload = json.loads(raw_body.decode() or "{}")
+    event_id = str(payload.get("event_id") or payload.get("id") or "")
+    event_type = str(payload.get("event_type") or payload.get("event") or "payment.succeeded")
+    if event_id:
+        dup = await exec_one("SELECT id FROM public.partner_payment_events WHERE event_id = %s;", (event_id,))
+        if dup:
+            return {"success": True, "duplicate_ignored": True}
+
+    ev_obj = payload.get("event_object") or payload.get("data") or payload
+    pay_obj = ev_obj.get("payment") or ev_obj.get("payments") or ev_obj
+    session_id = str(pay_obj.get("payments_session_id") or "")
+    gw_pay_id = str(pay_obj.get("payment_id") or pay_obj.get("id") or session_id or "")
+    tx_ref = str(pay_obj.get("reference_number") or payload.get("transaction_ref") or "")
+
+    pay = await exec_one(
+        """
+        SELECT id::text, application_id::text, partner_id::text, transaction_ref, plan_code,
+               base_amount::float8, zone_surcharge::float8, tax_amount::float8, total_amount::float8, status
+        FROM public.partner_payments
+        WHERE (NULLIF(%s, '') IS NOT NULL AND gateway_session_id = %s)
+           OR (NULLIF(%s, '') IS NOT NULL AND transaction_ref = %s)
+        LIMIT 1;
+        """,
+        (session_id, session_id, tx_ref, tx_ref),
+    )
+    if not pay:
+        raise HTTPException(status_code=404, detail="Referenced Zoho partner payment not found")
+
+    await exec_sql(
+        "INSERT INTO public.partner_payment_events (payment_id, event_id, event_type, signature_valid, payload) VALUES (%s::uuid, NULLIF(%s, ''), %s, TRUE, %s::jsonb) ON CONFLICT DO NOTHING;",
+        (pay["id"], event_id, event_type, json.dumps(payload)),
+        fetch=False,
+    )
+
+    if "fail" in event_type.lower():
+        await exec_sql(
+            "UPDATE public.partner_payments SET status = 'failed', failure_reason = 'Zoho payment failed', updated_at = NOW() WHERE id = %s::uuid;",
+            (pay["id"],),
+            fetch=False,
+        )
+        return {"success": True, "payment_status": "failed"}
+
+    res = await _finalize_verified_payment(pay_row=pay, gateway_payment_id=gw_pay_id, sig_verified=True)
+    return {"success": True, "data": res}
+
+
 @router.post("/api/v1/partners/loans/submit")
 async def submit_partner_loan_application(
     body: LoanSubmitRequest,
     x_onboarding_token: Optional[str] = Header(None, alias="X-Onboarding-Token"),
 ):
     curr = await _authorize_applicant_access(body.application_id, x_onboarding_token)
+    if not (curr.get("email_verified") and curr.get("phone_verified")):
+        raise HTTPException(
+            status_code=400,
+            detail="Complete Email and Mobile OTP verification in Step 1 before submitting loan application.",
+        )
     if curr.get("funding_type") != "loan":
         raise HTTPException(status_code=400, detail="Only applications with Loan funding option can submit a loan request")
     if not (curr.get("plan_code") or "").strip():
@@ -1869,8 +2283,11 @@ async def track_partner_application_status(lookup_ref: str):
     app_row = await exec_one(
         """
         SELECT a.id::text, a.application_code, a.registration_type, a.status, a.current_step,
-               a.full_name, a.legal_business_name, a.email, a.phone, a.funding_type,
-               a.earning_type, a.annual_income_range, a.annual_turnover_range, a.investment_budget,
+               a.full_name, a.legal_business_name, a.authorized_representative,
+               a.email, a.phone, a.email_verified, a.phone_verified,
+               a.address, a.state, a.pincode, a.pan_masked, a.aadhaar_last4,
+               a.declarations_accepted, a.terms_accepted, a.wants_dedicated_zone,
+               a.funding_type, a.earning_type, a.annual_income_range, a.annual_turnover_range, a.investment_budget,
                a.zone_summary, a.plan_code, a.total_payable::float8, a.kyc_status,
                a.public_review_comment, a.missing_info_requests,
                a.partner_id::text, a.partner_code, a.submitted_at, a.activated_at,
@@ -1895,6 +2312,10 @@ async def track_partner_application_status(lookup_ref: str):
         "SELECT verification_status, pan_masked, aadhaar_last4, gstin, public_notes FROM public.partner_kyc_records WHERE application_id = %s::uuid;",
         (app_id,),
     )
+    pay = await exec_one(
+        "SELECT id::text, transaction_ref, total_amount::float8, status, payment_method, paid_at FROM public.partner_payments WHERE application_id = %s::uuid ORDER BY created_at DESC LIMIT 1;",
+        (app_id,),
+    )
     docs = await exec_sql(
         "SELECT id::text, document_type, file_name, review_status, reviewer_notes, created_at FROM public.partner_documents WHERE application_id = %s::uuid ORDER BY created_at DESC;",
         (app_id,),
@@ -1904,10 +2325,20 @@ async def track_partner_application_status(lookup_ref: str):
         (app_id,),
     )
     prereq = await _get_cfg("activation_prerequisites")
+    progress = _compute_application_progress(app_row, kyc_row=kyc, loan_row=loan, pay_row=pay)
 
-    # Mask sensitive applicant identifiers on unauthenticated tracking endpoint
+    # Mask sensitive applicant identifiers & exclude raw address on unauthenticated tracking endpoint
+    public_keys = {
+        "id", "application_code", "registration_type", "status", "current_step",
+        "full_name", "legal_business_name", "funding_type", "earning_type",
+        "annual_income_range", "annual_turnover_range", "investment_budget",
+        "zone_summary", "plan_code", "total_payable", "kyc_status",
+        "public_review_comment", "missing_info_requests",
+        "partner_id", "partner_code", "submitted_at", "activated_at",
+        "created_at", "updated_at", "email_verified", "phone_verified",
+    }
     safe_app = {
-        **app_row,
+        **{k: v for k, v in app_row.items() if k in public_keys},
         "email": _mask_email(app_row.get("email") or ""),
         "phone": _mask_phone(app_row.get("phone") or ""),
     }
@@ -1915,8 +2346,10 @@ async def track_partner_application_status(lookup_ref: str):
         "success": True,
         "data": {
             "application": safe_app,
+            "progress": progress,
             "loan": loan,
             "kyc": kyc,
+            "latest_payment": pay,
             "documents": docs,
             "recent_updates": updates,
             "estimated_sla": prereq.get("loan_sla_estimate", "2 - 5 business days"),
@@ -1924,6 +2357,182 @@ async def track_partner_application_status(lookup_ref: str):
                 "phone": prereq.get("support_phone", "+91 98765 43210"),
                 "email": prereq.get("support_email", "partners@edushamiit.com"),
             },
+        },
+    }
+
+
+@router.post("/api/v1/partners/tracking/{lookup_ref}/send-resume-otp")
+async def send_draft_resume_otp(lookup_ref: str):
+    clean = lookup_ref.strip()
+    if not clean:
+        raise HTTPException(status_code=400, detail="Application ID or Loan ID is required")
+
+    app_row = await exec_one(
+        """
+        SELECT a.id::text, a.application_code, a.email
+        FROM public.partner_applications a
+        LEFT JOIN public.partner_loan_applications l ON l.application_id = a.id
+        WHERE a.deleted_at IS NULL
+          AND (UPPER(a.application_code) = UPPER(%s) OR UPPER(COALESCE(l.loan_reference, '')) = UPPER(%s) OR a.id::text = %s)
+        LIMIT 1;
+        """,
+        (clean, clean, clean),
+    )
+    if not app_row:
+        raise HTTPException(status_code=404, detail=f"No partner application found matching '{clean}'")
+
+    email = (app_row.get("email") or "").strip().lower()
+    if not email or "@" not in email:
+        raise HTTPException(status_code=400, detail="No registered email address is associated with this draft.")
+
+    recent = await exec_one(
+        """
+        SELECT created_at FROM public.partner_onboarding_otps
+        WHERE application_id = %s::uuid AND channel = 'email' AND target_value LIKE 'resume:%%'
+          AND created_at > NOW() - INTERVAL '30 seconds'
+        ORDER BY created_at DESC LIMIT 1;
+        """,
+        (app_row["id"],),
+    )
+    if recent:
+        raise HTTPException(status_code=429, detail="Please wait 30 seconds before requesting another Resume OTP.")
+
+    code = f"{secrets.randbelow(900000) + 100000}"
+    await exec_sql(
+        "UPDATE public.partner_onboarding_otps SET status = 'locked' WHERE application_id = %s::uuid AND channel = 'email' AND target_value LIKE 'resume:%%' AND status = 'pending';",
+        (app_row["id"],),
+        fetch=False,
+    )
+    await exec_sql(
+        """
+        INSERT INTO public.partner_onboarding_otps (application_id, channel, target_value, otp_hash, expires_at, attempts, max_attempts, status)
+        VALUES (%s::uuid, 'email', %s, %s, NOW() + INTERVAL '10 minutes', 0, 5, 'pending');
+        """,
+        (app_row["id"], f"resume:{email}", _hash_secret(code)),
+        fetch=False,
+    )
+    await _notify_applicant(
+        email=email,
+        phone=None,
+        subject=f"EduSHAMIIT Draft Resume OTP — {app_row['application_code']}",
+        message=f"Your OTP to resume Partner Onboarding draft {app_row['application_code']} is {code}. Valid for 10 minutes. Do not share this code.",
+        app_code=app_row["application_code"],
+    )
+    return {
+        "success": True,
+        "message": f"Resume OTP sent to {_mask_email(email)}.",
+        "data": {
+            "channel": "email",
+            "masked_email": _mask_email(email),
+            "expires_in_seconds": 600,
+            "cooldown_seconds": 30,
+        },
+    }
+
+
+@router.post("/api/v1/partners/tracking/{lookup_ref}/verify-resume-otp")
+async def verify_draft_resume_otp(lookup_ref: str, body: ResumeOtpVerifyRequest):
+    clean = lookup_ref.strip()
+    if not clean:
+        raise HTTPException(status_code=400, detail="Application ID or Loan ID is required")
+
+    app_row = await exec_one(
+        """
+        SELECT a.id::text, a.application_code, a.email, a.email_verified, a.phone_verified, a.pan_masked, a.status
+        FROM public.partner_applications a
+        LEFT JOIN public.partner_loan_applications l ON l.application_id = a.id
+        WHERE a.deleted_at IS NULL
+          AND (UPPER(a.application_code) = UPPER(%s) OR UPPER(COALESCE(l.loan_reference, '')) = UPPER(%s) OR a.id::text = %s)
+        LIMIT 1;
+        """,
+        (clean, clean, clean),
+    )
+    if not app_row:
+        raise HTTPException(status_code=404, detail=f"No partner application found matching '{clean}'")
+
+    app_id = app_row["id"]
+    otp_row = await exec_one(
+        """
+        SELECT id::text, otp_hash, attempts, max_attempts, expires_at, status
+        FROM public.partner_onboarding_otps
+        WHERE application_id = %s::uuid AND channel = 'email' AND target_value LIKE 'resume:%%' AND status = 'pending'
+        ORDER BY created_at DESC LIMIT 1;
+        """,
+        (app_id,),
+    )
+    if not otp_row:
+        raise HTTPException(status_code=400, detail="No active Resume OTP challenge found. Request a new OTP.")
+    if otp_row["expires_at"] < datetime.now(timezone.utc):
+        await exec_sql("UPDATE public.partner_onboarding_otps SET status = 'expired' WHERE id = %s::uuid;", (otp_row["id"],), fetch=False)
+        raise HTTPException(status_code=400, detail="Resume OTP has expired. Request a new one.")
+
+    if not hmac.compare_digest(otp_row["otp_hash"], _hash_secret(body.otp_code.strip())):
+        next_att = int(otp_row["attempts"]) + 1
+        max_att = int(otp_row["max_attempts"] or 5)
+        new_stat = "locked" if next_att >= max_att else "pending"
+        await exec_sql(
+            "UPDATE public.partner_onboarding_otps SET attempts = %s, status = %s WHERE id = %s::uuid;",
+            (next_att, new_stat, otp_row["id"]),
+            fetch=False,
+        )
+        if new_stat == "locked":
+            raise HTTPException(status_code=429, detail="Maximum OTP attempts exceeded. Request a fresh Resume OTP.")
+        raise HTTPException(status_code=400, detail=f"Invalid Resume OTP. {max_att - next_att} attempts remaining.")
+
+    await exec_sql(
+        "UPDATE public.partner_onboarding_otps SET status = 'verified', verified_at = NOW() WHERE id = %s::uuid;",
+        (otp_row["id"],),
+        fetch=False,
+    )
+    new_resume_tok = secrets.token_urlsafe(24)
+    await exec_sql(
+        """
+        UPDATE public.partner_applications
+        SET resume_token_hash = %s,
+            email_verified = TRUE,
+            updated_at = NOW()
+        WHERE id = %s::uuid;
+        """,
+        (_hash_secret(new_resume_tok), app_id),
+        fetch=False,
+    )
+
+    updated_app = await exec_one(
+        "SELECT *, id::text AS id_str, zone_id::text AS zone_id_str, plan_id::text AS plan_id_str, partner_id::text AS partner_id_str FROM public.partner_applications WHERE id = %s::uuid;",
+        (app_id,),
+    )
+    kyc = await exec_one(
+        "SELECT id::text, pan_masked, pan_verified, aadhaar_last4, aadhaar_verified, gstin, gst_verified, verification_status, public_notes FROM public.partner_kyc_records WHERE application_id = %s::uuid;",
+        (app_id,),
+    )
+    docs = await exec_sql(
+        "SELECT id::text, document_type, file_name, mime_type, file_size_bytes, review_status, reviewer_notes, created_at FROM public.partner_documents WHERE application_id = %s::uuid ORDER BY created_at DESC;",
+        (app_id,),
+    )
+    loan = await exec_one(
+        "SELECT id::text, loan_reference, status, public_comments, submitted_at, decided_at FROM public.partner_loan_applications WHERE application_id = %s::uuid;",
+        (app_id,),
+    )
+    pay = await exec_one(
+        "SELECT id::text, transaction_ref, total_amount::float8, status, payment_method, paid_at FROM public.partner_payments WHERE application_id = %s::uuid ORDER BY created_at DESC LIMIT 1;",
+        (app_id,),
+    )
+    history = await exec_sql(
+        "SELECT previous_status, new_status, reason, created_at FROM public.partner_status_history WHERE application_id = %s::uuid AND is_public = TRUE ORDER BY created_at DESC LIMIT 20;",
+        (app_id,),
+    )
+    progress = _compute_application_progress(updated_app or {}, kyc_row=kyc, loan_row=loan, pay_row=pay)
+    return {
+        "success": True,
+        "data": {
+            "resume_token": new_resume_tok,
+            "application": _sanitize_public_app(updated_app or {}),
+            "kyc": kyc,
+            "documents": docs,
+            "loan": loan,
+            "latest_payment": pay,
+            "history": history,
+            "progress": progress,
         },
     }
 

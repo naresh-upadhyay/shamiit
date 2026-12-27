@@ -2,8 +2,9 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:shamiit_core/widgets/master_ui_kit.dart';
+import 'package:shamiit_core/shamiit_core.dart';
 import 'package:master_shamiit_com/screens/public/partner_onboarding/partner_onboarding.dart';
 import 'package:master_shamiit_com/platform/screens/platform_partner_management_screen.dart';
 import 'package:master_shamiit_com/platform/global_search_palette.dart';
@@ -91,6 +92,7 @@ void main() {
         tester,
         vp,
         const PartnerApplicationTrackerScreen(
+          key: ValueKey('tracker_populated'),
           initialRef: 'LOAN-ESH-2026-0148',
           initialTracking: {
             'application': {
@@ -128,6 +130,66 @@ void main() {
       expect(find.text('Estimated Time'), findsOneWidget);
       expect(find.text('Application Review in Progress'), findsOneWidget);
       expect(find.text('Need Help?'), findsOneWidget);
+
+      await pumpAndVerifyNoOverflow(
+        tester,
+        vp,
+        const PartnerApplicationTrackerScreen(
+          key: ValueKey('tracker_incomplete_draft'),
+          initialRef: 'ESH-2026-939E45',
+          initialTracking: {
+            'application': {
+              'id': '00000000-0000-0000-0000-000000939e45',
+              'application_code': 'ESH-2026-939E45',
+              'registration_type': 'individual',
+              'status': 'PHONE_VERIFICATION_PENDING',
+              'current_step': 1,
+              'email_verified': true,
+              'phone_verified': false,
+              'funding_type': 'self_funded',
+              'created_at': '2026-12-27T04:12:00Z',
+              'updated_at': '2026-12-27T04:17:00Z',
+            },
+            'progress': {
+              'is_incomplete': true,
+              'email_verified': true,
+              'phone_verified': false,
+              'has_kyc': true,
+              'step1_done': false,
+              'step2_done': false,
+              'step3_done': false,
+              'step4_done': false,
+              'first_incomplete_step': 1,
+              'resume_route': '/partner/onboarding/personal-details',
+              'missing_items': [
+                'Verify Mobile number via OTP',
+                'Complete Financial & Funding profile (Step 2)',
+              ],
+            },
+            'recent_updates': [
+              {
+                'new_status': 'PHONE_VERIFICATION_PENDING',
+                'reason': 'Personal/Business and tokenized KYC details saved.',
+                'created_at': '2026-12-27T04:17:00Z',
+              },
+              {
+                'new_status': 'DRAFT',
+                'reason': 'Partner onboarding draft initialized.',
+                'created_at': '2026-12-27T04:12:00Z',
+              },
+            ],
+            'estimated_sla': '2 - 5 business days',
+          },
+        ),
+      );
+      expect(find.textContaining('Registration Incomplete'), findsAtLeastNWidgets(2));
+      expect(find.textContaining('Resume Registration (Step 1)'), findsOneWidget);
+      expect(find.text('Mobile OTP Verification Pending'), findsOneWidget);
+      expect(find.text('Onboarding Draft Initialized'), findsOneWidget);
+      expect(find.text('Under Review'), findsNothing);
+      expect(find.text('Application Submitted'), findsNothing);
+      expect(find.text('Application Review in Progress'), findsNothing);
+      expect(find.text('Onboarding Completed'), findsNothing);
     }
   });
 
@@ -143,5 +205,150 @@ void main() {
     final catalog = buildGlobalSearchCatalog();
     expect(catalog.any((e) => e.route == '/platform/partners/hub'), isTrue);
     expect(catalog.any((e) => e.route == '/platform/partners/hub?tab=3'), isTrue);
+  });
+
+  testWidgets('Resume Draft dialog pop + GoRouter navigation has zero controller-dispose or _dependents assertions',
+      (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final errors = <String>[];
+    final orig = FlutterError.onError;
+    FlutterError.onError = (details) {
+      errors.add(details.toString());
+    };
+    addTearDown(() => FlutterError.onError = orig);
+
+    final router = GoRouter(
+      initialLocation: '/partner/application/track',
+      routes: [
+        GoRoute(
+          path: '/partner/application/track',
+          builder: (_, __) => const PartnerApplicationTrackerScreen(
+            initialRef: 'ESH-2026-939E45',
+            initialTracking: {
+              'application': {
+                'id': '00000000-0000-0000-0000-000000939e45',
+                'application_code': 'ESH-2026-939E45',
+                'registration_type': 'individual',
+                'status': 'PHONE_VERIFICATION_PENDING',
+                'current_step': 1,
+                'email': 'te***@shamiit.com',
+                'email_verified': true,
+                'phone_verified': false,
+                'funding_type': 'self_funded',
+                'created_at': '2026-12-27T04:12:00Z',
+                'updated_at': '2026-12-27T04:17:00Z',
+              },
+              'progress': {
+                'is_incomplete': true,
+                'email_verified': true,
+                'phone_verified': false,
+                'has_kyc': true,
+                'step1_done': false,
+                'first_incomplete_step': 1,
+                'resume_route': '/partner/onboarding/personal-details',
+                'missing_items': ['Verify Mobile number via OTP'],
+              },
+            },
+          ),
+        ),
+        GoRoute(
+          path: '/partner/onboarding/personal-details',
+          builder: (_, __) => const PartnerPersonalDetailsScreen(),
+        ),
+      ],
+    );
+    addTearDown(router.dispose);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp.router(
+          routerConfig: router,
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+
+    // Open Tracker Resume OTP dialog, then close it and navigate via GoRouter to Step 1
+    await tester.tap(find.textContaining('Resume Registration (Step 1)'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.text('Verify Email to Resume Draft'), findsOneWidget);
+
+    await tester.tap(find.text('Cancel'));
+    await tester.pump();
+    router.go('/partner/onboarding/personal-details');
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('Personal / Business Details'), findsOneWidget);
+    // Open Step 1 Resume Draft dialog and cancel cleanly as well
+    await tester.tap(find.text('Resume Draft'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.text('Resume Saved Onboarding Draft'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    expect(errors, isEmpty, reason: 'Unexpected FlutterErrors: $errors');
+  });
+
+  testWidgets('Partner searchable dropdowns render & filter DB lookup options from PartnerOnboardingSession',
+      (tester) async {
+    final prevLookups = PartnerOnboardingSession.instance.lookups;
+    PartnerOnboardingSession.instance.lookups = {
+      'GENDER': const [
+        SystemLookupOption(code: 'MALE', label: 'Male'),
+        SystemLookupOption(code: 'FEMALE', label: 'Female'),
+      ],
+      'INDIA_STATE': const [
+        SystemLookupOption(code: 'UP', label: 'Uttar Pradesh'),
+        SystemLookupOption(code: 'KA', label: 'Karnataka'),
+      ],
+      'PARTNER_SALARY_RANGE': const [
+        SystemLookupOption(code: '5_10L', label: '₹5L – ₹10L / Year'),
+      ],
+      'PARTNER_INVESTMENT_BUDGET': const [
+        SystemLookupOption(code: '2_5L', label: '₹2L – ₹5L'),
+      ],
+      'PARTNER_COUNTRY': const [
+        SystemLookupOption(code: 'IN', label: 'India'),
+      ],
+      'PARTNER_COVERAGE_RADIUS': const [
+        SystemLookupOption(code: '25', label: '25 km radius'),
+      ],
+    };
+    addTearDown(() => PartnerOnboardingSession.instance.lookups = prevLookups);
+
+    await pumpAndVerifyNoOverflow(tester, const Size(1440, 900), const PartnerPersonalDetailsScreen());
+    expect(find.byType(AppSearchableDropdownFormField<String>), findsAtLeastNWidgets(2));
+
+    // Open searchable State dropdown and filter for Karnataka
+    final stateHint = find.text('Select state');
+    await tester.ensureVisible(stateHint);
+    await tester.tap(stateHint);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Uttar Pradesh'), findsAtLeastNWidgets(1));
+    expect(find.text('Karnataka'), findsAtLeastNWidgets(1));
+
+    final searchField = find.byType(TextField).last;
+    await tester.enterText(searchField, 'Karna');
+    await tester.pumpAndSettle();
+
+    expect(find.text('Karnataka'), findsAtLeastNWidgets(1));
+    await tester.tap(find.text('Karnataka').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Karnataka'), findsAtLeastNWidgets(1));
+
+    // Verify Step 2 & Step 3 render searchable lookup dropdowns cleanly
+    await pumpAndVerifyNoOverflow(tester, const Size(1440, 900), const PartnerFinancialDetailsScreen());
+    expect(find.byType(AppSearchableDropdownFormField<String>), findsAtLeastNWidgets(2));
+
+    await pumpAndVerifyNoOverflow(tester, const Size(1440, 900), const PartnerZoneSelectionScreen());
+    expect(find.byType(AppSearchableDropdownFormField<String>), findsOneWidget);
+    expect(find.byType(AppSearchableDropdownFormField<int>), findsOneWidget);
   });
 }

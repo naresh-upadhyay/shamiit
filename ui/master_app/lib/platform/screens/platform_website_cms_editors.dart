@@ -429,16 +429,12 @@ class _WebsiteHeaderFooterStudioTabState
     final hrefCtrl =
         TextEditingController(text: '${existing?['href'] ?? 'https://'}');
     String icon = '${existing?['icon'] ?? 'linkedin'}';
-    const iconsList = [
-      'linkedin',
-      'youtube',
-      'facebook',
-      'whatsapp',
-      'x',
-      'instagram',
-      'github',
-      'globe',
-    ];
+    await SystemLookupService.instance
+        .ensureLoaded(platformMode: true)
+        .catchError((_) {});
+    final iconsList = SystemLookupService.instance
+        .cachedCodes('SOCIAL_ICON', platformMode: true);
+    if (!mounted) return;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -455,8 +451,8 @@ class _WebsiteHeaderFooterStudioTabState
                       controller: nameCtrl,
                       decoration: const InputDecoration(labelText: 'Platform Name')),
                   const SizedBox(height: 10),
-                  DropdownButtonFormField<String>(
-                    initialValue: iconsList.contains(icon) ? icon : 'globe',
+                  AppSearchableDropdownFormField<String>.fromMenuItems(
+                    initialValue: iconsList.contains(icon) ? icon : (iconsList.isNotEmpty ? iconsList.first : 'globe'),
                     decoration: const InputDecoration(labelText: 'Icon'),
                     items: iconsList
                         .map((e) => DropdownMenuItem(value: e, child: Text(e)))

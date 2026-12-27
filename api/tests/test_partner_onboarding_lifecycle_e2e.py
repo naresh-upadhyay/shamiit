@@ -138,7 +138,7 @@ def test_partner_onboarding_self_funded_loan_zone_plan_and_security(monkeypatch)
             assert login.status_code == 200, login.text
             admin_hdrs = {"Authorization": f"Bearer {login.json()['data']['token']}"}
 
-            # 1. Public Partner Program loads dynamic DB plans & configs
+            # 1. Public Partner Program loads dynamic DB plans & lookup catalogs
             prog = client.get("/api/v1/partners/public/program")
             assert prog.status_code == 200, prog.text
             prog_data = prog.json()["data"]
@@ -146,6 +146,27 @@ def test_partner_onboarding_self_funded_loan_zone_plan_and_security(monkeypatch)
             assert any(p["code"] == "edushamiit_starter" for p in plan_list)
             assert any(p["code"] == "edushamiit_premium" for p in plan_list)
             assert any(p["code"] == "edushamiit_advance" for p in plan_list)
+            lookups = prog_data.get("lookups") or {}
+            for req_key in (
+                "GENDER",
+                "INDIA_STATE",
+                "PARTNER_BUSINESS_TYPE",
+                "PARTNER_SALARY_RANGE",
+                "PARTNER_TURNOVER_RANGE",
+                "PARTNER_INVESTMENT_BUDGET",
+                "PARTNER_BUSINESS_CATEGORY",
+                "PARTNER_EXPERIENCE",
+                "PARTNER_COUNTRY",
+                "PARTNER_COVERAGE_RADIUS",
+            ):
+                assert isinstance(lookups.get(req_key), list) and len(lookups[req_key]) > 0, (
+                    f"Missing DB lookup key {req_key} in /api/v1/partners/public/program"
+                )
+            for pub_key in ("INDIA_STATE", "PARTNER_BUSINESS_TYPE"):
+                lk_res = client.get(f"/api/public/lookups/{pub_key}")
+                assert lk_res.status_code == 200, lk_res.text
+                lk_items = lk_res.json().get("data") or []
+                assert len(lk_items) > 0, f"Public lookup {pub_key} returned empty"
 
             # Seed an isolated test exclusive zone via Admin API so production zones aren't touched
             z_create = client.post(
@@ -719,3 +740,171 @@ def test_smart_collect_virtual_account_and_webhook_e2e(monkeypatch):
         except Exception:
             pass
         _cleanup_onboarding_test_artifacts(app_ids=app_ids, partner_ids=partner_ids, zone_ids=[], emails=[email_va], plan_codes=[])
+
+
+def test_incomplete_draft_tracking_mobile_fallback_and_resume_otp_e2e(monkeypatch):
+    import re
+    import uuid
+    suffix = uuid.uuid4().hex[:6].lower()
+    email_inc = f"incomplete-{suffix}@edushamiit-test.example"
+    phone_inc = f"91{secrets.randbelow(90000000) + 10000000}"
+    app_ids: List[str] = []
+    captured_otps: Dict[str, str] = {}
+
+    class _FakeEmailSvc:
+        def send_email(self, *, to_email: str, subject: str, html_content: str, **kwargs):
+            m = re.search(r"\bis\s+(\d{6})\b", html_content or "")
+            if m:
+                key = "resume" if "resume" in (subject or "").lower() else ("mobile_fb" if "mobile" in (subject or "").lower() else "email")
+                captured_otps[f"{key}:{to_email.lower()}"] = m.group(1)
+            return True
+
+    async def _fake_wa_offline(phone: str, msg: str):
+        return {"success": False, "error": "WhatsApp not configured"}
+
+    monkeypatch.setattr("app.routers.partner_onboarding.get_email_service", lambda: _FakeEmailSvc())
+    monkeypatch.setattr("app.services.whatsapp_service.send_whatsapp_message", _fake_wa_offline)
+
+    try:
+        with TestClient(app) as client:
+            c = client.post("/api/v1/partners/applications", json={"registration_type": "individual"})
+            assert c.status_code == 200, c.text
+            aid = c.json()["data"]["id"]
+            app_code = c.json()["data"]["application_code"]
+            hdr = {"X-Onboarding-Token": c.json()["data"]["resume_token"]}
+            app_ids.append(aid)
+
+            # 1. Partial draft save works cleanly without requiring full address/PAN/consents
+            p_partial = client.put(
+                f"/api/v1/partners/applications/{aid}/personal-details",
+                headers=hdr,
+                json={
+                    "registration_type": "individual",
+                    "draft_save": True,
+                    "full_name": f"Partial Partner {suffix}",
+                    "email": email_inc,
+                    "phone": phone_inc,
+                },
+            )
+            assert p_partial.status_code == 200, p_partial.text
+            assert p_partial.json()["data"]["current_step"] == 1
+            assert p_partial.json()["data"]["progress"]["is_incomplete"] is True
+
+            # 2. Verify Email OTP only -> status becomes PHONE_VERIFICATION_PENDING
+            assert client.post(
+                "/api/v1/partners/verification/send-otp",
+                headers=hdr,
+                json={"application_id": aid, "channel": "email", "target_value": email_inc},
+            ).status_code == 200
+            assert client.post(
+                "/api/v1/partners/verification/verify-otp",
+                headers=hdr,
+                json={"application_id": aid, "channel": "email", "otp_code": captured_otps[f"email:{email_inc}"]},
+            ).status_code == 200
+
+            # Save full Step 1 details while Mobile OTP is still pending
+            p_full = client.put(
+                f"/api/v1/partners/applications/{aid}/personal-details",
+                headers=hdr,
+                json={
+                    "registration_type": "individual",
+                    "full_name": f"Partial Partner {suffix}",
+                    "email": email_inc,
+                    "phone": phone_inc,
+                    "address": "Private Sector 99 Road",
+                    "country": "India",
+                    "state": "Uttar Pradesh",
+                    "city": "Noida",
+                    "pincode": "201301",
+                    "pan_number": "ABCDE1234F",
+                    "aadhaar_number": "456789012345",
+                    "declarations_accepted": True,
+                    "terms_accepted": True,
+                },
+            )
+            assert p_full.status_code == 200, p_full.text
+            assert p_full.json()["data"]["status"] == "PHONE_VERIFICATION_PENDING"
+            assert p_full.json()["data"]["current_step"] == 1
+
+            # 3. Public Tracker reports true incomplete state + zero raw PII leak
+            trk = client.get(f"/api/v1/partners/tracking/{app_code}")
+            assert trk.status_code == 200, trk.text
+            trk_data = trk.json()["data"]
+            assert "Private Sector 99 Road" not in json.dumps(trk_data)
+            assert email_inc not in json.dumps(trk_data)
+            assert trk_data["application"]["status"] == "PHONE_VERIFICATION_PENDING"
+            prog = trk_data["progress"]
+            assert prog["is_incomplete"] is True
+            assert prog["email_verified"] is True
+            assert prog["phone_verified"] is False
+            assert prog["step1_details_done"] is True
+            assert prog["step1_done"] is False
+            assert prog["first_incomplete_step"] == 1
+            assert prog["resume_route"] == "/partner/onboarding/personal-details"
+            assert any("Mobile" in m for m in prog["missing_items"])
+
+            # 4. Resume draft from a separate browser via Email OTP
+            r_send = client.post(f"/api/v1/partners/tracking/{app_code}/send-resume-otp")
+            assert r_send.status_code == 200, r_send.text
+            assert "otp" not in json.dumps(r_send.json()["data"]).lower()
+            r_ver = client.post(
+                f"/api/v1/partners/tracking/{app_code}/verify-resume-otp",
+                json={"otp_code": captured_otps[f"resume:{email_inc}"]},
+            )
+            assert r_ver.status_code == 200, r_ver.text
+            new_tok = r_ver.json()["data"]["resume_token"]
+            assert new_tok and new_tok != hdr["X-Onboarding-Token"]
+            hdr2 = {"X-Onboarding-Token": new_tok}
+
+            # 5. Re-saving Step 1 without re-typing raw PAN reuses masked PAN cleanly
+            re_save = client.put(
+                f"/api/v1/partners/applications/{aid}/personal-details",
+                headers=hdr2,
+                json={
+                    "registration_type": "individual",
+                    "full_name": f"Partial Partner {suffix}",
+                    "email": email_inc,
+                    "phone": phone_inc,
+                    "address": "Private Sector 99 Road",
+                    "country": "India",
+                    "state": "Uttar Pradesh",
+                    "city": "Noida",
+                    "pincode": "201301",
+                    "pan_number": "",
+                    "aadhaar_number": "",
+                    "declarations_accepted": True,
+                    "terms_accepted": True,
+                },
+            )
+            assert re_save.status_code == 200, re_save.text
+
+            # 6. Mobile OTP dispatches email fallback when WhatsApp/SMS is unavailable
+            s_mob = client.post(
+                "/api/v1/partners/verification/send-otp",
+                headers=hdr2,
+                json={"application_id": aid, "channel": "mobile", "target_value": phone_inc},
+            )
+            assert s_mob.status_code == 200, s_mob.text
+            assert s_mob.json()["data"]["email_fallback_sent"] is True
+            assert "otp" not in json.dumps(s_mob.json()["data"]).lower()
+            v_mob = client.post(
+                "/api/v1/partners/verification/verify-otp",
+                headers=hdr2,
+                json={"application_id": aid, "channel": "mobile", "otp_code": captured_otps[f"mobile_fb:{email_inc}"]},
+            )
+            assert v_mob.status_code == 200, v_mob.text
+
+            # 7. Financial Step 2 -> Tracker shows Step 1 & 2 done, first_incomplete_step == 3
+            assert client.put(
+                f"/api/v1/partners/financial/{aid}",
+                headers=hdr2,
+                json={"earning_type": "Salaried", "annual_income_range": "10-25L", "investment_budget": "1-2L", "funding_type": "self_funded"},
+            ).status_code == 200
+            trk2 = client.get(f"/api/v1/partners/tracking/{app_code}").json()["data"]["progress"]
+            assert trk2["step1_done"] is True
+            assert trk2["step2_done"] is True
+            assert trk2["step3_done"] is False
+            assert trk2["first_incomplete_step"] == 3
+            assert trk2["resume_route"] == "/partner/onboarding/zone-selection"
+    finally:
+        _cleanup_onboarding_test_artifacts(app_ids=app_ids, partner_ids=[], zone_ids=[], emails=[email_inc], plan_codes=[])

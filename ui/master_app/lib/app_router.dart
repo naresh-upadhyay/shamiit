@@ -1067,7 +1067,7 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
             key: const ValueKey('def_d_partner_login'),
             chunkId: 'd_login',
             loader: d_login.loadLibrary,
-            builder: (_) => d_login.CompanyLoginScreen(),
+            builder: (_) => d_login.CompanyLoginScreen(partnerPortal: true),
           ),
         ),
       ),

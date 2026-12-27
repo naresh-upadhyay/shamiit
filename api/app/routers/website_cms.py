@@ -927,6 +927,155 @@ class ShopRazorpayVerifyRequest(BaseModel):
     razorpay_signature: str = Field(..., min_length=16, max_length=256)
 
 
+class ShopUnifiedCheckoutRequest(BaseModel):
+    order_ref: str = Field(..., min_length=4, max_length=64)
+    customer_email: str = Field(..., min_length=5, max_length=180)
+    gateway_provider: Optional[str] = None
+
+
+class ShopUnifiedVerifyRequest(BaseModel):
+    order_ref: str = Field(..., min_length=4, max_length=64)
+    gateway_provider: str = Field("RAZORPAY", max_length=32)
+    gateway_order_id: Optional[str] = Field(None, max_length=120)
+    payments_session_id: Optional[str] = Field(None, max_length=120)
+    gateway_payment_id: str = Field(..., min_length=4, max_length=120)
+    gateway_signature: Optional[str] = Field("", max_length=256)
+
+
+@router.get("/api/public/website/payment-gateways", tags=["Public Website CMS"])
+async def get_public_website_payment_gateways():
+    """Return enabled public store payment gateways and priority order without secrets."""
+    from app.services.payment_gateway_orchestrator import get_gateway_runtime_overview
+    ov = await get_gateway_runtime_overview(refresh_vault=True)
+    return {
+        "success": True,
+        "data": {
+            "active_primary": ov["active_primary"],
+            "priority_order": ov["priority_order"],
+            "failover_enabled": ov["failover_enabled"],
+            "allow_customer_gateway_choice": ov["allow_customer_gateway_choice"],
+            "razorpay_configured": ov["razorpay_configured"],
+            "zoho_configured": ov["zoho_configured"],
+            "ordered_gateways": [
+                {
+                    "provider": g["provider"],
+                    "label": g["label"],
+                    "enabled": g["enabled"],
+                    "priority": g["priority"],
+                    "configured": g["configured"],
+                }
+                for g in ov["ordered_gateways"]
+            ],
+        },
+    }
+
+
+@router.post("/api/public/website/shop-order/create-checkout", tags=["Public Website CMS"])
+async def create_shop_prioritized_checkout(body: ShopUnifiedCheckoutRequest):
+    """Initialize prioritized checkout session/order (Razorpay or Zoho Payments) for a Store order."""
+    from app.services.payment_gateway_orchestrator import create_prioritized_checkout_session
+
+    order_row = await exec_one(
+        """
+        SELECT id::text, order_ref, customer_name, customer_email, customer_phone, subtotal_inr, status
+        FROM public.website_cart_orders
+        WHERE order_ref = %s AND LOWER(customer_email) = LOWER(%s)
+        LIMIT 1;
+        """,
+        (body.order_ref.strip(), body.customer_email.strip()),
+    )
+    if not order_row:
+        raise HTTPException(status_code=404, detail="Store order not found for that order reference & email.")
+    if str(order_row.get("status") or "").lower() in ("paid", "fulfilled", "completed"):
+        raise HTTPException(status_code=400, detail="Order is already paid.")
+
+    amount_inr = float(order_row.get("subtotal_inr") or 0)
+    if amount_inr <= 0:
+        raise HTTPException(status_code=400, detail="Order amount must be positive for online checkout.")
+
+    session = await create_prioritized_checkout_session(
+        amount_inr=amount_inr,
+        currency="INR",
+        reference_id=str(order_row["order_ref"]),
+        description=f"SHAMIIT Store Order {order_row['order_ref']}",
+        notes={
+            "order_ref": str(order_row["order_ref"]),
+            "customer_email": str(order_row["customer_email"]),
+        },
+        preferred_provider=body.gateway_provider,
+    )
+    return {
+        "success": True,
+        "data": {
+            **session,
+            "order_ref": order_row["order_ref"],
+            "prefill": {
+                "name": order_row.get("customer_name") or "",
+                "email": order_row.get("customer_email") or "",
+                "contact": order_row.get("customer_phone") or "",
+            },
+        },
+    }
+
+
+@router.post("/api/public/website/shop-order/verify-checkout", tags=["Public Website CMS"])
+async def verify_shop_prioritized_checkout(body: ShopUnifiedVerifyRequest):
+    """Verify Razorpay HMAC or Zoho Payments signature/status and mark Store order as paid."""
+    import hashlib
+    import hmac
+    from app.services.payment_gateway_orchestrator import (
+        normalize_provider_code,
+        resolve_razorpay_credentials,
+        verify_zoho_checkout_completion,
+    )
+
+    prov = normalize_provider_code(body.gateway_provider)
+    gw_order = (body.gateway_order_id or "").strip()
+    gw_sess = (body.payments_session_id or "").strip()
+    gw_pay = body.gateway_payment_id.strip()
+
+    if prov == "ZOHO_PAYMENTS":
+        if not gw_sess:
+            raise HTTPException(status_code=400, detail="payments_session_id is required for Zoho verification.")
+        await verify_zoho_checkout_completion(
+            payment_id=gw_pay,
+            payments_session_id=gw_sess,
+            signature=body.gateway_signature or "",
+        )
+        pref_label = f"Zoho Payments Paid ({gw_pay})"
+    else:
+        creds = resolve_razorpay_credentials(refresh_vault=True)
+        if not creds["key_secret"]:
+            raise HTTPException(status_code=503, detail="Razorpay secret is not configured.")
+        expected = hmac.new(
+            creds["key_secret"].encode("utf-8"),
+            f"{gw_order}|{gw_pay}".encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+        if not hmac.compare_digest(expected, (body.gateway_signature or "").strip()):
+            raise HTTPException(status_code=400, detail="Invalid payment signature.")
+        pref_label = f"Razorpay Paid ({gw_pay})"
+
+    updated = await exec_one(
+        """
+        UPDATE public.website_cart_orders
+        SET status = 'paid',
+            payment_gateway = %s,
+            gateway_order_id = COALESCE(NULLIF(%s, ''), gateway_order_id),
+            gateway_session_id = COALESCE(NULLIF(%s, ''), gateway_session_id),
+            gateway_payment_id = COALESCE(NULLIF(%s, ''), gateway_payment_id),
+            payment_method_pref = %s,
+            updated_at = NOW()
+        WHERE order_ref = %s
+        RETURNING id::text, order_ref, customer_email, subtotal_inr, status, payment_gateway;
+        """,
+        (prov, gw_order, gw_sess, gw_pay, pref_label, body.order_ref.strip()),
+    )
+    if not updated:
+        raise HTTPException(status_code=404, detail="Store order not found.")
+    return {"success": True, "data": _serialize_row(updated)}
+
+
 @router.post("/api/public/website/shop-order/create-razorpay-order", tags=["Public Website CMS"])
 async def create_shop_razorpay_order(body: ShopRazorpayOrderRequest):
     """Initialize a Razorpay checkout order for an existing verified website_cart_orders record."""

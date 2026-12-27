@@ -115,7 +115,7 @@ class ShamiitAuthShell extends StatelessWidget {
                 Padding(
                   padding: EdgeInsets.symmetric(
                     horizontal: isWide ? 44 : 16,
-                    vertical: isNarrow ? 12 : 18,
+                    vertical: isNarrow ? 10 : 12,
                   ),
                   child: Center(
                     child: ConstrainedBox(
@@ -210,9 +210,9 @@ class ShamiitAuthShell extends StatelessWidget {
                   child: SingleChildScrollView(
                     padding: EdgeInsets.fromLTRB(
                       isWide ? 44 : 16,
-                      isWide ? 10 : 6,
+                      isWide ? 4 : 4,
                       isWide ? 44 : 16,
-                      28,
+                      14,
                     ),
                     child: Center(
                       child: ConstrainedBox(
@@ -293,7 +293,7 @@ class ShamiitAuthShell extends StatelessWidget {
         Text(
           heroLine1,
           style: ShamiitPalette.serif(
-            fontSize: 48,
+            fontSize: 40,
             color: Colors.white,
             height: 1.05,
             letterSpacing: -0.8,
@@ -303,26 +303,26 @@ class ShamiitAuthShell extends StatelessWidget {
           heroHighlight,
           gradient: ShamiitPalette.textLightGradient,
           style: ShamiitPalette.serif(
-            fontSize: 48,
+            fontSize: 40,
             height: 1.08,
             letterSpacing: -0.8,
           ),
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 10),
         ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 460),
           child: Text(
             heroSubtitle,
             style: ShamiitPalette.sans(
-              fontSize: 15,
+              fontSize: 14,
               color: const Color(0xFFD6DEEC),
-              height: 1.6,
+              height: 1.5,
             ),
           ),
         ),
-        const SizedBox(height: 18),
-        _build3DArtwork(height: 265),
-        const SizedBox(height: 16),
+        const SizedBox(height: 14),
+        _build3DArtwork(height: 200),
+        const SizedBox(height: 14),
         _buildPillarsGrid(isNarrow),
       ],
     );
@@ -511,7 +511,7 @@ class ShamiitAuthShell extends StatelessWidget {
 
   Widget _buildGlassCard(bool isNarrow) {
     return Container(
-      padding: EdgeInsets.all(isNarrow ? 20 : 30),
+      padding: EdgeInsets.all(isNarrow ? 18 : 22),
       decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topLeft,
@@ -545,19 +545,19 @@ class ShamiitAuthShell extends StatelessWidget {
         children: [
           // Top Glowing SHAMIIT Icon + Company Title Header
           Container(
-            width: 52,
-            height: 52,
+            width: 44,
+            height: 44,
             padding: const EdgeInsets.all(4),
             decoration: BoxDecoration(
               color: const Color(0xFF11183A),
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(12),
               border: Border.all(
                 color: ShamiitPalette.purple.withValues(alpha: 0.55),
               ),
               boxShadow: [
                 BoxShadow(
                   color: ShamiitPalette.violet.withValues(alpha: 0.35),
-                  blurRadius: 18,
+                  blurRadius: 16,
                 ),
               ],
             ),
@@ -567,26 +567,26 @@ class ShamiitAuthShell extends StatelessWidget {
                 Opacity(
                   opacity: 0.01,
                   child: BrandLogoBadge(
-                    size: 40,
+                    size: 36,
                     borderRadius: 10,
                     fallbackIcon: Icons.hub_rounded,
                   ),
                 ),
-                ShamiitBrandMark(size: 30),
+                ShamiitBrandMark(size: 26),
               ],
             ),
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 6),
           Text(
             'SHAMIIT®',
             style: ShamiitPalette.sans(
-              fontSize: 21,
+              fontSize: 19,
               fontWeight: FontWeight.w800,
               color: Colors.white,
               letterSpacing: 0.4,
             ),
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 4),
           Row(
             children: [
               Expanded(
@@ -628,7 +628,7 @@ class ShamiitAuthShell extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 20),
+          const SizedBox(height: 12),
           cardChild,
         ],
       ),

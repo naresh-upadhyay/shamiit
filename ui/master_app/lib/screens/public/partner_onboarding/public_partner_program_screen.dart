@@ -216,8 +216,8 @@ class _PublicPartnerProgramScreenState
                       children: [
                         ShamiitGradientButton(
                           label: _sess.applicationId != null
-                              ? 'Resume Partner Onboarding →'
-                              : 'Start Partner Onboarding →',
+                              ? 'Resume Partner Onboarding'
+                              : 'Start Partner Onboarding',
                           route: '/partner/onboarding/personal-details',
                           onPressed: () => _startWithPlan(null),
                         ),

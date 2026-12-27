@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -32,6 +33,7 @@ class _PlatformConfigScreenState extends ConsumerState<PlatformConfigScreen>
   List<Map<String, dynamic>> _settings = [];
   List<Map<String, dynamic>> _versions = [];
   Map<String, dynamic> _summary = {};
+  Map<String, dynamic> _gatewayOverview = {};
   final Map<String, Map<String, dynamic>> _draftByKey = {};
   final Map<String, Map<String, TextEditingController>> _secretCtrls = {};
 
@@ -76,6 +78,12 @@ class _PlatformConfigScreenState extends ConsumerState<PlatformConfigScreen>
     });
     try {
       final res = await ApiService().get('/platform/config', useCache: false);
+      try {
+        final gwRes = await ApiService().get('/platform/config/payment_gateway/overview', useCache: false);
+        if (gwRes['success'] == true && gwRes['data'] is Map) {
+          _gatewayOverview = Map<String, dynamic>.from(gwRes['data'] as Map);
+        }
+      } catch (_) {}
       await ref.read(platformLookupsProvider.notifier).load(force: true);
       if (res['success'] == true && res['data'] is Map) {
         final d = res['data'] as Map;
@@ -1026,15 +1034,21 @@ class _PlatformConfigScreenState extends ConsumerState<PlatformConfigScreen>
       child: Column(
         children: [
           PlatformSectionCard(
-            title: 'Payment Gateway (Razorpay / Stripe Billing)',
+            title: 'Payment Gateway Orchestration (Razorpay + Zoho Payments)',
             subtitle:
-                'Version v${_settingMeta('payment_gateway')?['version'] ?? 1} • SaaS invoice checkout, UPI AutoPay & GST configuration',
+                'Version v${_settingMeta('payment_gateway')?['version'] ?? 1} • Priority ordering, automatic failover, Razorpay Smart Collect & Zoho Payments SDK',
             trailing: [
+              PlatformPageHeader.secondaryButton(
+                context: context,
+                onPressed: () => context.go('/platform/vault'),
+                icon: Icons.vpn_key_rounded,
+                label: 'Open Vault',
+              ),
               PlatformPageHeader.secondaryButton(
                 context: context,
                 onPressed: _saving ? null : () => _testProvider('payment_gateway'),
                 icon: Icons.bolt_rounded,
-                label: 'Test Connection',
+                label: 'Test Connections',
               ),
               PlatformPageHeader.primaryButton(
                 onPressed:
@@ -1043,69 +1057,7 @@ class _PlatformConfigScreenState extends ConsumerState<PlatformConfigScreen>
                 label: 'Save Gateway',
               ),
             ],
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Wrap(
-                  spacing: 12,
-                  runSpacing: 12,
-                  children: [
-                    SizedBox(
-                      width: 180,
-                      child: AppSearchableDropdownFormField<String>(
-                        value: '${pay['provider'] ?? 'RAZORPAY'}',
-                        labelText: 'Gateway Provider',
-                        items: SystemLookupService.instance.cachedCodes(
-                          'PAYMENT_GATEWAY',
-                          platformMode: true,
-                          fallback: const ['RAZORPAY', 'STRIPE', 'CASHFREE'],
-                        ),
-                        onChanged: (v) {
-                          if (v != null) setState(() => pay['provider'] = v);
-                        },
-                      ),
-                    ),
-                    SizedBox(
-                      width: 150,
-                      child: AppSearchableDropdownFormField<String>(
-                        value: '${pay['mode'] ?? 'test'}',
-                        labelText: 'Environment Mode',
-                        items: SystemLookupService.instance.cachedCodes(
-                          'GATEWAY_ENV_MODE',
-                          platformMode: true,
-                          fallback: const ['test', 'live'],
-                        ),
-                        onChanged: (v) {
-                          if (v != null) setState(() => pay['mode'] = v);
-                        },
-                      ),
-                    ),
-                    _fieldBox(
-                      label: 'Currency Code',
-                      initial: '${pay['currency'] ?? 'INR'}',
-                      width: 140,
-                      onChanged: (v) => pay['currency'] = v.toUpperCase(),
-                    ),
-                    _fieldBox(
-                      label: 'Default GST / Tax %',
-                      initial: '${pay['tax_percent'] ?? 18}',
-                      width: 160,
-                      keyboardType: TextInputType.number,
-                      onChanged: (v) =>
-                          pay['tax_percent'] = double.tryParse(v) ?? 18.0,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                SwitchListTile.adaptive(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Enable UPI AutoPay & Instant QR Settlement'),
-                  value: pay['upi_enabled'] != false,
-                  onChanged: (v) => setState(() => pay['upi_enabled'] = v),
-                ),
-                _secretFieldsRow('payment_gateway', pay),
-              ],
-            ),
+            child: _buildPaymentGatewayOrchestratorBody(pay, primary),
           ),
           const SizedBox(height: 14),
           PlatformSectionCard(
@@ -1702,6 +1654,755 @@ class _PlatformConfigScreenState extends ConsumerState<PlatformConfigScreen>
           );
         }).toList(),
       ),
+    );
+  }
+
+  List<String> _normalizedPriorityOrder(Map<String, dynamic> pay) {
+    final raw = pay['priority_order'];
+    final out = <String>[];
+    if (raw is List) {
+      for (final item in raw) {
+        final c = item.toString().trim().toUpperCase();
+        if ((c == 'RAZORPAY' || c == 'ZOHO_PAYMENTS') && !out.contains(c)) {
+          out.add(c);
+        }
+      }
+    }
+    final primary = '${pay['provider'] ?? 'RAZORPAY'}'.trim().toUpperCase();
+    if ((primary == 'RAZORPAY' || primary == 'ZOHO_PAYMENTS') && !out.contains(primary)) {
+      out.insert(0, primary);
+    }
+    for (final g in const ['RAZORPAY', 'ZOHO_PAYMENTS']) {
+      if (!out.contains(g)) out.add(g);
+    }
+    return out;
+  }
+
+  Map<String, dynamic> _gatewayNode(Map<String, dynamic> pay, String code) {
+    final gws = Map<String, dynamic>.from(pay['gateways'] as Map? ?? {});
+    final node = Map<String, dynamic>.from(gws[code] as Map? ?? {});
+    if (code == 'RAZORPAY') {
+      node.putIfAbsent('enabled', () => true);
+      node.putIfAbsent('mode', () => '${pay['mode'] ?? 'test'}');
+      node.putIfAbsent('smart_collect_enabled', () => true);
+    } else {
+      node.putIfAbsent('enabled', () => true);
+      node.putIfAbsent('mode', () => '${pay['mode'] ?? 'sandbox'}');
+      node.putIfAbsent('domain', () => 'IN');
+    }
+    gws[code] = node;
+    pay['gateways'] = gws;
+    return node;
+  }
+
+  Map<String, dynamic>? _runtimeGatewayMeta(String code) {
+    final list = _gatewayOverview['ordered_gateways'] as List<dynamic>? ?? [];
+    for (final item in list) {
+      if (item is Map && '${item['provider']}' == code) {
+        return Map<String, dynamic>.from(item);
+      }
+    }
+    return null;
+  }
+
+  Future<void> _openGatewayCredentialsModal(String providerCode) async {
+    final isZoho = providerCode == 'ZOHO_PAYMENTS';
+    final pay = _draft('payment_gateway');
+    final gwNode = _gatewayNode(pay, providerCode);
+    final runtime = _runtimeGatewayMeta(providerCode) ?? {};
+    final vaultKeys = Map<String, dynamic>.from(runtime['vault_keys'] as Map? ?? {});
+    final envMode = '${gwNode['mode'] ?? (isZoho ? 'sandbox' : 'test')}'.toLowerCase();
+    final zohoDc = '${gwNode['domain'] ?? 'IN'}'.toUpperCase();
+
+    final saved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _GatewayVaultCredentialsDialog(
+        providerCode: providerCode,
+        initialEnvMode: envMode,
+        initialZohoDc: zohoDc,
+        initialAccountId: '${runtime['account_id'] ?? ''}',
+        vaultKeys: vaultKeys,
+      ),
+    );
+    if (saved == true && mounted) {
+      showPlatformToast(
+        context,
+        '${isZoho ? 'Zoho Payments' : 'Razorpay'} credentials encrypted & saved in Vault.',
+      );
+      await _load();
+    }
+  }
+
+  Widget _buildPaymentGatewayOrchestratorBody(
+    Map<String, dynamic> pay,
+    Color primary,
+  ) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final order = _normalizedPriorityOrder(pay);
+    pay['priority_order'] = order;
+    pay['provider'] = order.first;
+
+    final gwRzp = _gatewayNode(pay, 'RAZORPAY');
+    final gwZoho = _gatewayNode(pay, 'ZOHO_PAYMENTS');
+    final rzpRuntime = _runtimeGatewayMeta('RAZORPAY') ?? {};
+    final zohoRuntime = _runtimeGatewayMeta('ZOHO_PAYMENTS') ?? {};
+
+    Widget copyUrlChip(String label, String url) {
+      return InkWell(
+        onTap: () {
+          Clipboard.setData(ClipboardData(text: url));
+          showPlatformToast(context, 'Copied $label URL');
+        },
+        borderRadius: BorderRadius.circular(8),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: isDark ? Colors.white.withValues(alpha: 0.05) : const Color(0xFFF1F5F9),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: isDark ? Colors.white12 : const Color(0xFFCBD5E1),
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.webhook_rounded, size: 14),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  '$label: $url',
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.jetBrainsMono(fontSize: 11),
+                ),
+              ),
+              const SizedBox(width: 6),
+              const Icon(Icons.copy_rounded, size: 13),
+            ],
+          ),
+        ),
+      );
+    }
+
+    Widget gatewaySubCard({
+      required String code,
+      required String title,
+      required String subtitle,
+      required Map<String, dynamic> gwNode,
+      required Map<String, dynamic> runtime,
+      required bool isZoho,
+    }) {
+      final enabled = gwNode['enabled'] != false;
+      final vaultKeys = Map<String, dynamic>.from(runtime['vault_keys'] as Map? ?? {});
+      final configured = runtime['configured'] == true;
+      final widgetReady = runtime['widget_ready'] == true;
+      final statusColor = configured
+          ? const Color(0xFF10B981)
+          : (widgetReady ? const Color(0xFFF59E0B) : const Color(0xFF64748B));
+      final statusText = configured
+          ? 'API + Checkout Ready'
+          : (widgetReady ? 'Widget + Signing Ready (OAuth Optional)' : 'Vault Keys Needed');
+
+      return Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: isDark ? Colors.white.withValues(alpha: 0.03) : const Color(0xFFF8FAFC),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: enabled
+                ? primary.withValues(alpha: 0.35)
+                : (isDark ? Colors.white12 : const Color(0xFFE2E8F0)),
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: GoogleFonts.outfit(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      Text(
+                        subtitle,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: isDark ? Colors.white60 : const Color(0xFF64748B),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Switch.adaptive(
+                  value: enabled,
+                  onChanged: (v) => setState(() => gwNode['enabled'] = v),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: statusColor.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Text(
+                statusText,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: statusColor,
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              children: [
+                SizedBox(
+                  width: 155,
+                  child: AppSearchableDropdownFormField<String>(
+                    value: '${gwNode['mode'] ?? (isZoho ? 'sandbox' : 'test')}',
+                    labelText: 'Mode',
+                    items: SystemLookupService.instance.cachedCodes(
+                      'GATEWAY_ENV_MODE',
+                      platformMode: true,
+                      fallback: const ['test', 'sandbox', 'live'],
+                    ),
+                    onChanged: (v) {
+                      if (v != null) setState(() => gwNode['mode'] = v);
+                    },
+                  ),
+                ),
+                if (isZoho)
+                  SizedBox(
+                    width: 135,
+                    child: AppSearchableDropdownFormField<String>(
+                      value: '${gwNode['domain'] ?? 'IN'}'.toUpperCase(),
+                      labelText: 'Data Center',
+                      items: const ['IN', 'US', 'EU', 'AU', 'UK'],
+                      onChanged: (v) {
+                        if (v != null) setState(() => gwNode['domain'] = v);
+                      },
+                    ),
+                  )
+                else
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: FilterChip(
+                      label: const Text('Smart Collect (NEFT/RTGS VA)'),
+                      selected: gwNode['smart_collect_enabled'] != false,
+                      onSelected: (v) =>
+                          setState(() => gwNode['smart_collect_enabled'] = v),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            if (vaultKeys.isNotEmpty)
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: vaultKeys.entries.map((kv) {
+                  final ok = kv.value == true;
+                  return Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: (ok ? const Color(0xFF10B981) : const Color(0xFFF59E0B))
+                          .withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      '${ok ? '✓' : '○'} ${kv.key}',
+                      style: GoogleFonts.jetBrainsMono(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                        color: ok ? const Color(0xFF059669) : const Color(0xFFD97706),
+                      ),
+                    ),
+                  );
+                }).toList(),
+              ),
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              onPressed: _saving ? null : () => _openGatewayCredentialsModal(code),
+              icon: const Icon(Icons.vpn_key_rounded, size: 16),
+              label: Text(
+                isZoho ? 'Configure Zoho Vault Keys' : 'Configure Razorpay Vault Keys',
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: primary.withValues(alpha: 0.06),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: primary.withValues(alpha: 0.25)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.low_priority_rounded, size: 18, color: primary),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Dynamic Gateway Execution Priority & Auto-Failover',
+                      style: GoogleFonts.outfit(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Rank #1 runs first for Partner Onboarding, Subscription Invoices, and Storefront Orders. If Primary is unavailable and Failover is ON, traffic automatically shifts to #2.',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: isDark ? Colors.white70 : const Color(0xFF475569),
+                ),
+              ),
+              const SizedBox(height: 10),
+              ...List.generate(order.length, (idx) {
+                final code = order[idx];
+                final label = code == 'ZOHO_PAYMENTS'
+                    ? 'Zoho Payments (${gwZoho['domain'] ?? 'IN'})'
+                    : 'Razorpay & Smart Collect';
+                final gwNode = code == 'ZOHO_PAYMENTS' ? gwZoho : gwRzp;
+                final enabled = gwNode['enabled'] != false;
+                return Container(
+                  width: double.infinity,
+                  margin: EdgeInsets.only(bottom: idx == order.length - 1 ? 0 : 8),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: isDark ? const Color(0xFF0F172A) : Colors.white,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: idx == 0
+                          ? primary.withValues(alpha: 0.5)
+                          : (isDark ? Colors.white12 : const Color(0xFFE2E8F0)),
+                    ),
+                  ),
+                  child: Wrap(
+                    spacing: 10,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: (idx == 0 ? primary : const Color(0xFF64748B))
+                              .withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          idx == 0 ? 'PRIORITY #1 (PRIMARY)' : 'PRIORITY #${idx + 1} (FAILOVER)',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            color: idx == 0 ? primary : const Color(0xFF64748B),
+                          ),
+                        ),
+                      ),
+                      Text(
+                        label,
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      Text(
+                        enabled ? 'Enabled' : 'Disabled',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: enabled ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                        ),
+                      ),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            tooltip: 'Move Up in Priority',
+                            onPressed: idx == 0
+                                ? null
+                                : () {
+                                    setState(() {
+                                      final tmp = order[idx - 1];
+                                      order[idx - 1] = order[idx];
+                                      order[idx] = tmp;
+                                      pay['priority_order'] = List<String>.from(order);
+                                      pay['provider'] = order.first;
+                                    });
+                                  },
+                            icon: const Icon(Icons.arrow_upward_rounded, size: 18),
+                          ),
+                          IconButton(
+                            tooltip: 'Move Down in Priority',
+                            onPressed: idx == order.length - 1
+                                ? null
+                                : () {
+                                    setState(() {
+                                      final tmp = order[idx + 1];
+                                      order[idx + 1] = order[idx];
+                                      order[idx] = tmp;
+                                      pay['priority_order'] = List<String>.from(order);
+                                      pay['provider'] = order.first;
+                                    });
+                                  },
+                            icon: const Icon(Icons.arrow_downward_rounded, size: 18),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                );
+              }),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          children: [
+            _fieldBox(
+              label: 'Currency Code',
+              initial: '${pay['currency'] ?? 'INR'}',
+              width: 140,
+              onChanged: (v) => pay['currency'] = v.toUpperCase(),
+            ),
+            _fieldBox(
+              label: 'Default GST / Tax %',
+              initial: '${pay['tax_percent'] ?? 18}',
+              width: 160,
+              keyboardType: TextInputType.number,
+              onChanged: (v) => pay['tax_percent'] = double.tryParse(v) ?? 18.0,
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Automatic Priority Failover'),
+          subtitle: const Text(
+              'If Priority #1 fails or lacks Vault keys, automatically route checkout to Priority #2'),
+          value: pay['failover_enabled'] != false,
+          onChanged: (v) => setState(() => pay['failover_enabled'] = v),
+        ),
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Allow Customer Gateway Selection at Checkout'),
+          subtitle: const Text(
+              'Show Razorpay / Zoho Payments choice pills on Partner Onboarding & Store Checkout when both are active'),
+          value: pay['allow_customer_gateway_choice'] != false,
+          onChanged: (v) =>
+              setState(() => pay['allow_customer_gateway_choice'] = v),
+        ),
+        SwitchListTile.adaptive(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Enable UPI AutoPay & Instant QR Settlement'),
+          value: pay['upi_enabled'] != false,
+          onChanged: (v) => setState(() => pay['upi_enabled'] = v),
+        ),
+        const SizedBox(height: 10),
+        LayoutBuilder(
+          builder: (ctx, box) {
+            final rzpCard = gatewaySubCard(
+              code: 'RAZORPAY',
+              title: 'Razorpay & Smart Collect',
+              subtitle: 'Cards, UPI AutoPay, Net Banking & Virtual Account RTGS/NEFT',
+              gwNode: gwRzp,
+              runtime: rzpRuntime,
+              isZoho: false,
+            );
+            final zohoCard = gatewaySubCard(
+              code: 'ZOHO_PAYMENTS',
+              title: 'Zoho Payments (IN / Global)',
+              subtitle: 'Unified UPI, Cards & Net Banking with ZPayments Web SDK',
+              gwNode: gwZoho,
+              runtime: zohoRuntime,
+              isZoho: true,
+            );
+            if (box.maxWidth >= 760) {
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: rzpCard),
+                  const SizedBox(width: 12),
+                  Expanded(child: zohoCard),
+                ],
+              );
+            }
+            return Column(
+              children: [
+                rzpCard,
+                const SizedBox(height: 12),
+                zohoCard,
+              ],
+            );
+          },
+        ),
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            copyUrlChip(
+              'Zoho Billing Webhook',
+              'https://shamiit.com/api/platform/billing/webhooks/zoho',
+            ),
+            copyUrlChip(
+              'Zoho Partner Webhook',
+              'https://shamiit.com/api/v1/partners/payments/webhook/zoho',
+            ),
+            copyUrlChip(
+              'Razorpay Webhook',
+              'https://shamiit.com/api/platform/billing/webhooks/razorpay',
+            ),
+          ],
+        ),
+        _secretFieldsRow('payment_gateway', pay),
+      ],
+    );
+  }
+}
+
+class _GatewayVaultCredentialsDialog extends StatefulWidget {
+  final String providerCode;
+  final String initialEnvMode;
+  final String initialZohoDc;
+  final String initialAccountId;
+  final Map<String, dynamic> vaultKeys;
+
+  const _GatewayVaultCredentialsDialog({
+    required this.providerCode,
+    required this.initialEnvMode,
+    required this.initialZohoDc,
+    required this.initialAccountId,
+    required this.vaultKeys,
+  });
+
+  @override
+  State<_GatewayVaultCredentialsDialog> createState() =>
+      _GatewayVaultCredentialsDialogState();
+}
+
+class _GatewayVaultCredentialsDialogState
+    extends State<_GatewayVaultCredentialsDialog> {
+  late final Map<String, TextEditingController> _ctrls;
+  late String _envMode;
+  late String _zohoDc;
+  bool _submitting = false;
+
+  bool get _isZoho => widget.providerCode == 'ZOHO_PAYMENTS';
+
+  @override
+  void initState() {
+    super.initState();
+    _envMode = widget.initialEnvMode;
+    _zohoDc = widget.initialZohoDc;
+    _ctrls = _isZoho
+        ? {
+            'ZOHO_PAYMENTS_ACCOUNT_ID':
+                TextEditingController(text: widget.initialAccountId),
+            'ZOHO_PAYMENTS_API_KEY': TextEditingController(),
+            'ZOHO_PAYMENTS_SIGNING_KEY': TextEditingController(),
+            'ZOHO_PAYMENTS_CLIENT_ID': TextEditingController(),
+            'ZOHO_PAYMENTS_CLIENT_SECRET': TextEditingController(),
+            'ZOHO_PAYMENTS_REFRESH_TOKEN': TextEditingController(),
+          }
+        : {
+            'RAZORPAY_KEY_ID': TextEditingController(),
+            'RAZORPAY_SECRET': TextEditingController(),
+            'RAZORPAY_WEBHOOK_SECRET': TextEditingController(),
+          };
+  }
+
+  @override
+  void dispose() {
+    for (final c in _ctrls.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final labels = _isZoho
+        ? const {
+            'ZOHO_PAYMENTS_ACCOUNT_ID':
+                'Zoho Merchant Account ID (e.g. 60102575114)',
+            'ZOHO_PAYMENTS_API_KEY': 'Zoho Payments API Key (Developer Space)',
+            'ZOHO_PAYMENTS_SIGNING_KEY':
+                'Zoho Verification / Webhook Signing Key',
+            'ZOHO_PAYMENTS_CLIENT_ID':
+                'Zoho OAuth Self-Client ID (optional for Server Sessions)',
+            'ZOHO_PAYMENTS_CLIENT_SECRET': 'Zoho OAuth Self-Client Secret',
+            'ZOHO_PAYMENTS_REFRESH_TOKEN':
+                'Zoho OAuth Refresh Token (ZohoPaySandbox / ZohoPay)',
+          }
+        : const {
+            'RAZORPAY_KEY_ID': 'Razorpay Key ID (rzp_test_... / rzp_live_...)',
+            'RAZORPAY_SECRET': 'Razorpay Key Secret',
+            'RAZORPAY_WEBHOOK_SECRET': 'Razorpay Webhook Secret',
+          };
+
+    return AlertDialog(
+      title: Row(
+        children: [
+          Icon(
+            _isZoho ? Icons.payments_rounded : Icons.credit_score_rounded,
+            color: Theme.of(context).colorScheme.primary,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              _isZoho
+                  ? 'Configure Zoho Payments Vault Credentials'
+                  : 'Configure Razorpay Vault Credentials',
+              style: GoogleFonts.outfit(fontSize: 18, fontWeight: FontWeight.w700),
+            ),
+          ),
+        ],
+      ),
+      content: SizedBox(
+        width: 540,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Values entered here are encrypted with AES/PGP inside Platform Vault (platform_vault_secrets) and never exposed as plain text in Global Settings.',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: isDark ? Colors.white70 : const Color(0xFF475569),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Expanded(
+                    child: AppSearchableDropdownFormField<String>(
+                      value: _envMode,
+                      labelText: 'Vault Environment',
+                      items: const ['sandbox', 'production', 'staging'],
+                      onChanged: (v) {
+                        if (v != null) setState(() => _envMode = v);
+                      },
+                    ),
+                  ),
+                  if (_isZoho) ...[
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: AppSearchableDropdownFormField<String>(
+                        value: _zohoDc,
+                        labelText: 'Zoho Data Center',
+                        items: const ['IN', 'US', 'EU', 'AU', 'UK'],
+                        onChanged: (v) {
+                          if (v != null) setState(() => _zohoDc = v);
+                        },
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 12),
+              ..._ctrls.entries.map((entry) {
+                final isSet = widget.vaultKeys[entry.key] == true;
+                final obscure = entry.key.contains('SECRET') ||
+                    entry.key.contains('SIGNING') ||
+                    entry.key.contains('REFRESH') ||
+                    entry.key.contains('API_KEY');
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: TextField(
+                    controller: entry.value,
+                    obscureText: obscure,
+                    decoration: InputDecoration(
+                      labelText: labels[entry.key] ?? entry.key,
+                      hintText: isSet
+                          ? 'Configured in Vault (leave blank to keep existing)'
+                          : 'Enter ${entry.key}...',
+                      prefixIcon: Icon(
+                        isSet
+                            ? Icons.verified_user_rounded
+                            : Icons.vpn_key_outlined,
+                        size: 18,
+                        color: isSet ? const Color(0xFF10B981) : null,
+                      ),
+                    ),
+                  ),
+                );
+              }),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _submitting ? null : () => Navigator.of(context).pop(false),
+          child: const Text('Cancel'),
+        ),
+        FilledButton.icon(
+          onPressed: _submitting
+              ? null
+              : () async {
+                  setState(() => _submitting = true);
+                  try {
+                    final payload = <String, String>{};
+                    _ctrls.forEach((k, c) {
+                      final v = c.text.trim();
+                      if (v.isNotEmpty) payload[k] = v;
+                    });
+                    if (_isZoho) payload['ZOHO_PAYMENTS_DOMAIN'] = _zohoDc;
+                    await ApiService().post(
+                      '/platform/config/payment_gateway/save-credentials',
+                      {
+                        'provider': widget.providerCode,
+                        'environment': _envMode,
+                        'secrets': payload,
+                      },
+                    );
+                    if (mounted) Navigator.of(context).pop(true);
+                  } catch (e) {
+                    if (mounted) {
+                      setState(() => _submitting = false);
+                      showPlatformToast(context, e.toString(), isError: true);
+                    }
+                  }
+                },
+          icon: _submitting
+              ? const SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Colors.white,
+                  ),
+                )
+              : const Icon(Icons.lock_rounded, size: 16),
+          label: Text(_submitting ? 'Encrypting...' : 'Save to Platform Vault'),
+        ),
+      ],
     );
   }
 }

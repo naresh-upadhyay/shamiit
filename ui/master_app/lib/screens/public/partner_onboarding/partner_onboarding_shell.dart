@@ -47,21 +47,21 @@ class PartnerOnboardingShell extends StatelessWidget {
 
     return Scaffold(
       backgroundColor: const Color(0xFF04081A),
-      body: SelectionArea(
-        child: Stack(
+      body: Stack(
           children: [
-            // Cosmic top-left & top-right ambient radial glows matching reference screenshots
+            // Cosmic top-left & top-right ambient radial glows + glowing 3D horizon wave
             Positioned(
-              top: -160,
+              top: -150,
               left: -120,
               child: Container(
-                width: 520,
-                height: 520,
+                width: 560,
+                height: 560,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   gradient: RadialGradient(
                     colors: [
-                      const Color(0xFF5B21B6).withValues(alpha: 0.34),
+                      const Color(0xFF6D28D9).withValues(alpha: 0.44),
+                      const Color(0xFF4C1D95).withValues(alpha: 0.16),
                       Colors.transparent,
                     ],
                   ),
@@ -69,30 +69,32 @@ class PartnerOnboardingShell extends StatelessWidget {
               ),
             ),
             Positioned(
-              top: -140,
+              top: -130,
               right: -120,
               child: Container(
-                width: 520,
-                height: 520,
+                width: 560,
+                height: 560,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   gradient: RadialGradient(
                     colors: [
-                      const Color(0xFF1D4ED8).withValues(alpha: 0.28),
+                      const Color(0xFF2563EB).withValues(alpha: 0.36),
+                      const Color(0xFF06B6D4).withValues(alpha: 0.12),
                       Colors.transparent,
                     ],
                   ),
                 ),
               ),
             ),
-            if (isTrackerSidebar)
-              Positioned(
-                top: 90,
-                left: 0,
-                right: 0,
-                height: 160,
+            Positioned(
+              top: 56,
+              left: 0,
+              right: 0,
+              height: 175,
+              child: IgnorePointer(
                 child: CustomPaint(painter: _HeroWavePainter()),
               ),
+            ),
             Column(
               children: [
                 _ReferenceHeaderBar(isMobile: isMobile),
@@ -163,6 +165,8 @@ class PartnerOnboardingShell extends StatelessWidget {
                           _ReferenceStepper(
                             currentStep: currentStep,
                             completedSteps: completedSteps,
+                            hasActiveDraft: (sess.applicationId ?? '').isNotEmpty,
+                            sess: sess,
                             isMobile: isMobile,
                           ),
                           const SizedBox(height: 18),
@@ -232,7 +236,6 @@ class PartnerOnboardingShell extends StatelessWidget {
               ],
             ),
           ],
-        ),
       ),
     );
   }
@@ -267,20 +270,7 @@ class _ReferenceHeaderBar extends StatelessWidget {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Container(
-                        width: 32,
-                        height: 32,
-                        decoration: BoxDecoration(
-                          gradient: const LinearGradient(
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                            colors: [Color(0xFF7C3AED), Color(0xFF06B6D4)],
-                          ),
-                          borderRadius: BorderRadius.circular(9),
-                        ),
-                        child: const Icon(Icons.layers_rounded,
-                            size: 18, color: Colors.white),
-                      ),
+                      const _BrandStack3DLogo(size: 32),
                       const SizedBox(width: 8),
                       Flexible(
                         child: Text(
@@ -306,20 +296,7 @@ class _ReferenceHeaderBar extends StatelessWidget {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Container(
-                    width: 34,
-                    height: 34,
-                    decoration: BoxDecoration(
-                      gradient: const LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: [Color(0xFF7C3AED), Color(0xFF06B6D4)],
-                      ),
-                      borderRadius: BorderRadius.circular(9),
-                    ),
-                    child: const Icon(Icons.layers_rounded,
-                        size: 20, color: Colors.white),
-                  ),
+                  const _BrandStack3DLogo(size: 36),
                   const SizedBox(width: 10),
                   Column(
                     mainAxisAlignment: MainAxisAlignment.center,
@@ -536,11 +513,15 @@ class _TopNavText extends StatelessWidget {
 class _ReferenceStepper extends StatelessWidget {
   final int currentStep;
   final int completedSteps;
+  final bool hasActiveDraft;
+  final PartnerOnboardingSession? sess;
   final bool isMobile;
 
   const _ReferenceStepper({
     required this.currentStep,
     required this.completedSteps,
+    this.hasActiveDraft = false,
+    this.sess,
     required this.isMobile,
   });
 
@@ -550,6 +531,23 @@ class _ReferenceStepper extends StatelessWidget {
     (3, 'Zone\nSelection', '/partner/onboarding/zone-selection'),
     (4, 'Payment &\nActivation', '/partner/onboarding/payment'),
   ];
+
+  bool _isStepCompleted(int step) {
+    final s = sess;
+    if (s != null && s.application.isNotEmpty) {
+      switch (step) {
+        case 1:
+          return s.isStep1Complete;
+        case 2:
+          return s.isStep2Complete;
+        case 3:
+          return s.isStep3Complete;
+        case 4:
+          return s.isStep4Complete;
+      }
+    }
+    return completedSteps >= step || currentStep > step;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -566,11 +564,11 @@ class _ReferenceStepper extends StatelessWidget {
                   number: _steps[i].$1,
                   label: _steps[i].$2,
                   active: currentStep == _steps[i].$1,
-                  completed: completedSteps >= _steps[i].$1 ||
-                      currentStep > _steps[i].$1,
-                  useEmeraldFirstCheck: i == 0 && currentStep == 2,
+                  completed: _isStepCompleted(_steps[i].$1),
+                  useEmeraldFirstCheck: i == 0 && _isStepCompleted(1),
                   onTap: () {
-                    if (_steps[i].$1 <= math.max(currentStep, completedSteps)) {
+                    if (hasActiveDraft ||
+                        _steps[i].$1 <= math.max(currentStep, completedSteps)) {
                       context.go(_steps[i].$3);
                     }
                   },
@@ -581,13 +579,12 @@ class _ReferenceStepper extends StatelessWidget {
                       margin: const EdgeInsets.only(top: 17),
                       height: 2.2,
                       decoration: BoxDecoration(
-                        gradient: (completedSteps > i + 1 ||
-                                currentStep > i + 1)
+                        gradient: _isStepCompleted(i + 1)
                             ? const LinearGradient(
                                 colors: [Color(0xFF7C3AED), Color(0xFF22D3EE)],
                               )
                             : null,
-                        color: (completedSteps > i + 1 || currentStep > i + 1)
+                        color: _isStepCompleted(i + 1)
                             ? null
                             : Colors.white.withValues(alpha: 0.18),
                       ),
@@ -621,17 +618,12 @@ class _StepperNode extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fill = completed
-        ? (useEmeraldFirstCheck
-            ? const Color(0xFF10B981)
-            : const Color(0xFF7C3AED))
-        : (active ? const Color(0xFF7C3AED) : const Color(0xFF121A3A));
     final borderColor = completed
         ? (useEmeraldFirstCheck
-            ? const Color(0xFF34D399)
-            : const Color(0xFFC084FC))
+            ? const Color(0xFF6EE7B7)
+            : const Color(0xFFD8B4FE))
         : (active
-            ? const Color(0xFFC084FC)
+            ? const Color(0xFFD8B4FE)
             : Colors.white.withValues(alpha: 0.25));
 
     return InkWell(
@@ -642,24 +634,52 @@ class _StepperNode extends StatelessWidget {
         child: Column(
           children: [
             Container(
-              width: 34,
-              height: 34,
+              width: 36,
+              height: 36,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: fill,
-                border: Border.all(color: borderColor, width: 1.8),
+                gradient: (completed || active)
+                    ? RadialGradient(
+                        center: const Alignment(-0.35, -0.35),
+                        radius: 1.0,
+                        colors: useEmeraldFirstCheck && completed
+                            ? const [
+                                Color(0xFF6EE7B7),
+                                Color(0xFF10B981),
+                                Color(0xFF047857),
+                              ]
+                            : const [
+                                Color(0xFFC084FC),
+                                Color(0xFF7C3AED),
+                                Color(0xFF4C1D95),
+                              ],
+                      )
+                    : const RadialGradient(
+                        center: Alignment(-0.3, -0.3),
+                        colors: [
+                          Color(0xFF232C5C),
+                          Color(0xFF0E1436),
+                        ],
+                      ),
+                border: Border.all(color: borderColor, width: 1.6),
                 boxShadow: (active || completed)
                     ? [
                         BoxShadow(
-                          color: (useEmeraldFirstCheck
+                          color: (useEmeraldFirstCheck && completed
                                   ? const Color(0xFF10B981)
                                   : const Color(0xFF8B5CF6))
-                              .withValues(alpha: 0.65),
-                          blurRadius: 14,
-                          spreadRadius: 1,
+                              .withValues(alpha: 0.7),
+                          blurRadius: 16,
+                          spreadRadius: 1.5,
                         ),
                       ]
-                    : null,
+                    : [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.35),
+                          blurRadius: 8,
+                          offset: const Offset(0, 3),
+                        ),
+                      ],
               ),
               child: Center(
                 child: completed
@@ -713,30 +733,35 @@ class _LeftBecomePartnerCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(20),
         gradient: const LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
           colors: [
-            Color(0xFF111338),
-            Color(0xFF161346),
-            Color(0xFF281260),
+            Color(0xFF0D0A2E),
+            Color(0xFF141145),
+            Color(0xFF281263),
           ],
         ),
         border: Border.all(
-          color: const Color(0xFF7C3AED).withValues(alpha: 0.55),
-          width: 1.2,
+          color: const Color(0xFF8B5CF6).withValues(alpha: 0.58),
+          width: 1.3,
         ),
         boxShadow: [
           BoxShadow(
-            color: const Color(0xFF7C3AED).withValues(alpha: 0.25),
-            blurRadius: 28,
-            offset: const Offset(0, 10),
+            color: const Color(0xFF7C3AED).withValues(alpha: 0.34),
+            blurRadius: 30,
+            offset: const Offset(0, 12),
+          ),
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.45),
+            blurRadius: 24,
+            offset: const Offset(0, 14),
           ),
         ],
       ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(17),
+        borderRadius: BorderRadius.circular(19),
         child: Stack(
           children: [
             if (!compact)
@@ -744,18 +769,23 @@ class _LeftBecomePartnerCard extends StatelessWidget {
                 bottom: 0,
                 left: 0,
                 right: 0,
-                height: 80,
+                height: 88,
                 child: CustomPaint(painter: _BottomCardWavePainter()),
               ),
-            Padding(
-              padding: EdgeInsets.all(compact ? 16 : 20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (!compact) ...[
-                    const _GlowingLaptopHero(height: 162),
-                    const SizedBox(height: 10),
-                  ],
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (!compact) const _GlowingLaptopHero(height: 192),
+                Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    compact ? 16 : 20,
+                    compact ? 16 : 8,
+                    compact ? 16 : 20,
+                    compact ? 16 : 20,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
                   RichText(
                     text: TextSpan(
                       style: ShamiitPalette.serif(
@@ -806,15 +836,23 @@ class _LeftBecomePartnerCard extends StatelessWidget {
                     ),
                   ],
                   if (appCode != null && appCode!.isNotEmpty) ...[
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 14),
                     Container(
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 8),
+                          horizontal: 12, vertical: 10),
                       decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.08),
-                        borderRadius: BorderRadius.circular(10),
+                        color: const Color(0xFF171347).withValues(alpha: 0.94),
+                        borderRadius: BorderRadius.circular(12),
                         border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.16)),
+                            color: const Color(0xFF22D3EE)
+                                .withValues(alpha: 0.35)),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.28),
+                            blurRadius: 10,
+                            offset: const Offset(0, 4),
+                          ),
+                        ],
                       ),
                       child: Row(
                         children: [
@@ -827,7 +865,8 @@ class _LeftBecomePartnerCard extends StatelessWidget {
                                   style: ShamiitPalette.sans(
                                       fontSize: 10, color: Colors.white60),
                                 ),
-                                Text(
+                                const SizedBox(height: 2),
+                                SelectableText(
                                   appCode!,
                                   style: ShamiitPalette.sans(
                                     fontSize: 12,
@@ -841,12 +880,24 @@ class _LeftBecomePartnerCard extends StatelessWidget {
                           if (onStartFresh != null)
                             InkWell(
                               onTap: onStartFresh,
-                              child: Text(
-                                'Reset',
-                                style: ShamiitPalette.sans(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                  color: Colors.white70,
+                              borderRadius: BorderRadius.circular(8),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 9, vertical: 5),
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: 0.10),
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                      color: Colors.white
+                                          .withValues(alpha: 0.18)),
+                                ),
+                                child: Text(
+                                  'Reset',
+                                  style: ShamiitPalette.sans(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    color: Colors.white,
+                                  ),
                                 ),
                               ),
                             ),
@@ -854,8 +905,10 @@ class _LeftBecomePartnerCard extends StatelessWidget {
                       ),
                     ),
                   ],
-                ],
-              ),
+                    ],
+                  ),
+                ),
+              ],
             ),
           ],
         ),
@@ -882,16 +935,31 @@ class _RefBenefitRow extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Container(
-            width: 38,
-            height: 38,
+            width: 39,
+            height: 39,
             decoration: BoxDecoration(
-              color: const Color(0xFF6D28D9).withValues(alpha: 0.28),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(
-                color: const Color(0xFFA855F7).withValues(alpha: 0.45),
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  const Color(0xFF6D28D9).withValues(alpha: 0.55),
+                  const Color(0xFF1E1B4B).withValues(alpha: 0.85),
+                ],
               ),
+              borderRadius: BorderRadius.circular(11),
+              border: Border.all(
+                color: const Color(0xFFC084FC).withValues(alpha: 0.62),
+                width: 1.15,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: const Color(0xFF7C3AED).withValues(alpha: 0.42),
+                  blurRadius: 10,
+                  offset: const Offset(0, 3),
+                ),
+              ],
             ),
-            child: Icon(icon, size: 19, color: const Color(0xFFD8B4FE)),
+            child: Icon(icon, size: 19, color: const Color(0xFFE9D5FF)),
           ),
           const SizedBox(width: 11),
           Expanded(
@@ -933,36 +1001,47 @@ class _TrackerSidebarPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(20),
         gradient: const LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
           colors: [
-            Color(0xFF0E1334),
+            Color(0xFF0C0A2D),
             Color(0xFF151644),
             Color(0xFF28125C),
           ],
         ),
         border: Border.all(
-          color: const Color(0xFF7C3AED).withValues(alpha: 0.45),
+          color: const Color(0xFF8B5CF6).withValues(alpha: 0.52),
+          width: 1.2,
         ),
-      ),
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (!compact) ...[
-            const _GlowingLaptopHero(height: 138),
-            const SizedBox(height: 12),
-          ],
-          Text(
-            'Partner Onboarding',
-            style: ShamiitPalette.sans(
-              fontSize: 14.5,
-              fontWeight: FontWeight.w800,
-              color: Colors.white,
-            ),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF7C3AED).withValues(alpha: 0.3),
+            blurRadius: 28,
+            offset: const Offset(0, 12),
           ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(19),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (!compact) const _GlowingLaptopHero(height: 162),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Partner Onboarding',
+                    style: ShamiitPalette.sans(
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.white,
+                    ),
+                  ),
           const SizedBox(height: 12),
           _TrackerSideNavTile(
             icon: Icons.groups_outlined,
@@ -1047,7 +1126,11 @@ class _TrackerSidebarPanel extends StatelessWidget {
               ),
             ),
           ],
-        ],
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1111,10 +1194,54 @@ class _TrackerSideNavTile extends StatelessWidget {
   }
 }
 
-/// Futuristic 3D Laptop + S Logo + 3 Floating Glass Icon Cards + Ring Glow.
+/// Studio 3D Isometric Stacked Glass Brand Icon (`partner_brand_stack_3d.jpg`).
+class _BrandStack3DLogo extends StatelessWidget {
+  final double size;
+  const _BrandStack3DLogo({this.size = 36});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(10),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF7C3AED).withValues(alpha: 0.45),
+            blurRadius: 12,
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(10),
+        child: Image.asset(
+          'assets/images/partner_brand_stack_3d.jpg',
+          width: size,
+          height: size,
+          fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) => Container(
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Color(0xFF7C3AED), Color(0xFF06B6D4)],
+              ),
+            ),
+            child: const Icon(Icons.layers_rounded,
+                size: 20, color: Colors.white),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Photorealistic 3D Isometric Neon Laptop + Floating Glass Tiles (`partner_hero_laptop_3d.jpg`)
+/// seamlessly blended into the cosmic left showcase panel.
 class _GlowingLaptopHero extends StatelessWidget {
   final double height;
-  const _GlowingLaptopHero({this.height = 162});
+  const _GlowingLaptopHero({this.height = 192});
 
   @override
   Widget build(BuildContext context) {
@@ -1122,128 +1249,58 @@ class _GlowingLaptopHero extends StatelessWidget {
       height: height,
       width: double.infinity,
       child: Stack(
-        alignment: Alignment.center,
+        fit: StackFit.expand,
         children: [
-          // Neon ellipse base ring
-          Positioned(
-            bottom: 8,
-            child: Container(
-              width: 190,
-              height: 36,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(
-                  color: const Color(0xFF22D3EE).withValues(alpha: 0.55),
-                  width: 1.5,
+          Image.asset(
+            'assets/images/partner_hero_laptop_3d.jpg',
+            fit: BoxFit.cover,
+            alignment: Alignment.center,
+            errorBuilder: (_, __, ___) => const ColoredBox(
+              color: Color(0xFF141145),
+              child: Center(
+                child: Icon(
+                  Icons.laptop_mac_rounded,
+                  size: 64,
+                  color: Color(0xFF22D3EE),
                 ),
-                boxShadow: [
-                  BoxShadow(
-                    color: const Color(0xFF7C3AED).withValues(alpha: 0.45),
-                    blurRadius: 24,
-                    spreadRadius: 4,
-                  ),
-                ],
               ),
             ),
           ),
-          // Glowing Laptop Lid + Base
-          Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Transform(
-                alignment: Alignment.center,
-                transform: Matrix4.identity()
-                  ..setEntry(3, 2, 0.001)
-                  ..rotateY(-0.14),
-                child: Container(
-                  width: 112,
-                  height: height * 0.52,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(10),
-                    gradient: const LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [
-                        Color(0xFF6D28D9),
-                        Color(0xFF3B82F6),
-                        Color(0xFF0F172A),
-                      ],
-                    ),
-                    border: Border.all(
-                      color: const Color(0xFF22D3EE),
-                      width: 2,
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: const Color(0xFF22D3EE).withValues(alpha: 0.4),
-                        blurRadius: 18,
-                      ),
-                    ],
-                  ),
-                  child: const Center(
-                    child: ShamiitBrandMark(size: 40),
-                  ),
+          // Smooth bottom + soft radial edge feathering so the render melts seamlessly into the sidebar
+          const Positioned.fill(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: RadialGradient(
+                  center: Alignment(0.0, -0.08),
+                  radius: 0.92,
+                  stops: [0.55, 0.85, 1.0],
+                  colors: [
+                    Colors.transparent,
+                    Color(0x66120F3E),
+                    Color(0xFF110F3C),
+                  ],
                 ),
               ),
-              Container(
-                width: 126,
-                height: 11,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(6),
-                  gradient: const LinearGradient(
-                    colors: [Color(0xFF22D3EE), Color(0xFF8B5CF6)],
-                  ),
+            ),
+          ),
+          const Positioned.fill(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  stops: [0.0, 0.65, 1.0],
+                  colors: [
+                    Colors.transparent,
+                    Colors.transparent,
+                    Color(0xFF141145),
+                  ],
                 ),
               ),
-            ],
-          ),
-          // Floating icon tiles (top-left group, top-right handshake, bottom-right chart)
-          const Positioned(
-            top: 14,
-            left: 12,
-            child: _FloatingHeroBadge(icon: Icons.groups_rounded),
-          ),
-          const Positioned(
-            top: 18,
-            right: 12,
-            child: _FloatingHeroBadge(icon: Icons.handshake_outlined),
-          ),
-          const Positioned(
-            bottom: 22,
-            right: 20,
-            child: _FloatingHeroBadge(icon: Icons.bar_chart_rounded, small: true),
+            ),
           ),
         ],
       ),
-    );
-  }
-}
-
-class _FloatingHeroBadge extends StatelessWidget {
-  final IconData icon;
-  final bool small;
-  const _FloatingHeroBadge({required this.icon, this.small = false});
-
-  @override
-  Widget build(BuildContext context) {
-    final s = small ? 34.0 : 40.0;
-    return Container(
-      width: s,
-      height: s,
-      decoration: BoxDecoration(
-        color: const Color(0xFF312E81).withValues(alpha: 0.72),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-          color: const Color(0xFF22D3EE).withValues(alpha: 0.55),
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF7C3AED).withValues(alpha: 0.4),
-            blurRadius: 12,
-          ),
-        ],
-      ),
-      child: Icon(icon, size: small ? 18 : 21, color: Colors.white),
     );
   }
 }

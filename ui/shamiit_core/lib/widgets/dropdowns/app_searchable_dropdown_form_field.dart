@@ -607,7 +607,7 @@ class _FormFieldPopoverContentState<T>
                           suffixIconConstraints:
                               const BoxConstraints(minWidth: 28, minHeight: 28),
                           hintText:
-                              'Search ${widget.labelText.toLowerCase()}...',
+                              'Search ${widget.labelText.replaceAll('*', '').trim().toLowerCase()}...',
                           hintStyle: TextStyle(
                               fontSize: 12, color: secondaryTextColor),
                           isDense: true,
@@ -630,7 +630,7 @@ class _FormFieldPopoverContentState<T>
                 children: [
                   Flexible(
                     child: Text(
-                      '${filtered.length} of ${widget.items.length} ${widget.labelText.toLowerCase()}s',
+                      '${filtered.length} of ${widget.items.length} ${widget.labelText.replaceAll('*', '').trim().toLowerCase()}s',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(

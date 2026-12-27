@@ -125,6 +125,29 @@ class RazorpayVirtualAccountRequest(BaseModel):
     amount: Optional[float] = None
 
 
+class UnifiedCheckoutSessionRequest(BaseModel):
+    institute_id: Optional[str] = None
+    invoice_id: Optional[str] = None
+    plan_code: Optional[str] = None
+    billing_cycle: str = "monthly"
+    amount: Optional[float] = None
+    currency: str = "INR"
+    preferred_provider: Optional[str] = None
+
+
+class UnifiedCheckoutVerifyRequest(BaseModel):
+    institute_id: str
+    invoice_id: Optional[str] = None
+    gateway_provider: str = "RAZORPAY"
+    gateway_order_id: Optional[str] = None
+    payments_session_id: Optional[str] = None
+    gateway_payment_id: str
+    gateway_signature: Optional[str] = ""
+    plan_code: Optional[str] = None
+    billing_cycle: str = "monthly"
+    amount: Optional[float] = None
+
+
 def _extract_bank_and_vpa_from_va(va_data: Dict[str, Any]) -> Dict[str, Any]:
     bank_info: Dict[str, Any] = {}
     vpa_info: Dict[str, Any] = {}
@@ -246,17 +269,8 @@ async def create_razorpay_smart_collect_virtual_account(
 
 
 def _resolve_razorpay_credentials() -> Dict[str, str]:
-    try:
-        from app.services.supabase_client import load_active_vault_secrets_sync, apply_vault_secrets_to_env
-        vmap = load_active_vault_secrets_sync()
-        if vmap:
-            apply_vault_secrets_to_env(vmap)
-    except Exception:
-        pass
-    key_id = (os.environ.get("RAZORPAY_KEY_ID") or getattr(settings, "RAZORPAY_KEY_ID", "") or "").strip()
-    key_secret = (os.environ.get("RAZORPAY_SECRET") or os.environ.get("RAZORPAY_KEY_SECRET") or getattr(settings, "RAZORPAY_SECRET", "") or "").strip()
-    webhook_secret = (os.environ.get("RAZORPAY_WEBHOOK_SECRET") or getattr(settings, "RAZORPAY_WEBHOOK_SECRET", "") or key_secret).strip()
-    return {"key_id": key_id, "key_secret": key_secret, "webhook_secret": webhook_secret}
+    from app.services.payment_gateway_orchestrator import resolve_razorpay_credentials
+    return resolve_razorpay_credentials(refresh_vault=True)
 
 
 class InvoiceStatusUpdateRequest(BaseModel):
@@ -700,19 +714,188 @@ async def record_manual_subscription_payment(
 async def get_billing_gateway_config(
     _: dict = Depends(require_platform_permission("platform.subscriptions.read")),
 ):
-    creds = _resolve_razorpay_credentials()
-    kid = creds["key_id"]
-    configured = bool(kid and creds["key_secret"])
-    mode = "test" if kid.startswith("rzp_test_") else ("live" if kid.startswith("rzp_live_") else ("configured" if configured else "unconfigured"))
+    from app.services.payment_gateway_orchestrator import get_gateway_runtime_overview
+    overview = await get_gateway_runtime_overview(refresh_vault=True)
     return {
         "success": True,
         "data": {
-            "razorpay_configured": configured,
-            "key_id": kid if configured else "",
-            "mode": mode,
-            "currency": "INR",
+            **overview,
+            "key_id": overview.get("razorpay_key_id") or "",
         },
     }
+
+
+@router.post("/billing/checkout/create-session")
+async def create_prioritized_subscription_checkout(
+    body: UnifiedCheckoutSessionRequest,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.billing.manage")),
+):
+    from app.services.payment_gateway_orchestrator import create_prioritized_checkout_session
+
+    eff_inst = (body.institute_id or "").strip() or None
+    if eff_inst:
+        enforce_platform_institute_scope(actor, eff_inst)
+
+    inv_id = (body.invoice_id or "").strip() or None
+    amount_inr = float(body.amount or 0)
+    inv_num = inv_id or f"shm_{secrets.token_hex(5)}"
+
+    if inv_id:
+        inv_rows = await exec_sql(
+            "SELECT id::text, invoice_number, institute_id::text, total_amount, currency, billing_cycle, status FROM public.subscription_invoices WHERE id = %s::UUID LIMIT 1;",
+            (inv_id,),
+        )
+        if not inv_rows:
+            raise HTTPException(status_code=404, detail="Invoice not found")
+        inv = inv_rows[0]
+        if str(inv.get("status") or "").lower() == "paid":
+            raise HTTPException(status_code=400, detail="Invoice is already paid")
+        eff_inst = eff_inst or inv["institute_id"]
+        inv_num = str(inv.get("invoice_number") or inv_id)
+        if amount_inr <= 0:
+            amount_inr = float(inv.get("total_amount") or 0)
+
+    if amount_inr <= 0 and body.plan_code:
+        plan_rows = await exec_sql(
+            """
+            SELECT COALESCE(pp.monthly_fee, sp.price_per_month, 0) AS monthly_fee,
+                   COALESCE(pp.annual_fee, sp.price_per_year, 0) AS annual_fee
+            FROM public.partner_plans pp
+            FULL OUTER JOIN public.subscription_plans sp ON LOWER(sp.code) = LOWER(pp.code)
+            WHERE LOWER(COALESCE(pp.code, sp.code)) = LOWER(%s)
+            LIMIT 1;
+            """,
+            (body.plan_code.strip(),),
+        )
+        if plan_rows:
+            cyc = (body.billing_cycle or "monthly").strip().lower()
+            amount_inr = float(plan_rows[0]["annual_fee"] if cyc in ("yearly", "annual") else plan_rows[0]["monthly_fee"])
+
+    if amount_inr <= 0:
+        raise HTTPException(status_code=400, detail="Valid positive payable amount is required")
+
+    session = await create_prioritized_checkout_session(
+        amount_inr=amount_inr,
+        currency=body.currency or "INR",
+        reference_id=inv_num,
+        description=f"SHAMIIT Subscription {inv_num}",
+        notes={
+            "institute_id": eff_inst or "",
+            "invoice_id": inv_id or "",
+            "plan_code": body.plan_code or "",
+            "billing_cycle": body.billing_cycle or "monthly",
+            "actor_id": str(actor["id"]),
+        },
+        preferred_provider=body.preferred_provider,
+    )
+    await record_platform_audit(
+        actor,
+        f"{session['provider']}_CHECKOUT_INITIATED",
+        "subscription_payments",
+        str(session.get("payments_session_id") or session.get("order_id") or inv_num),
+        target_institute_id=eff_inst,
+        request=request,
+        metadata={"provider": session["provider"], "amount_inr": amount_inr, "invoice_id": inv_id, "failover_used": session.get("failover_used")},
+    )
+    return {
+        "success": True,
+        "data": {
+            **session,
+            "invoice_id": inv_id,
+            "institute_id": eff_inst,
+            "prefill": {
+                "name": actor.get("full_name") or "Partner Admin",
+                "email": actor.get("email") or "support@shamiit.com",
+            },
+        },
+    }
+
+
+@router.post("/billing/checkout/verify-payment")
+async def verify_prioritized_subscription_payment(
+    body: UnifiedCheckoutVerifyRequest,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.billing.manage")),
+):
+    from app.services.payment_gateway_orchestrator import (
+        normalize_provider_code,
+        resolve_razorpay_credentials,
+        verify_zoho_checkout_completion,
+    )
+
+    enforce_platform_institute_scope(actor, body.institute_id)
+    prov = normalize_provider_code(body.gateway_provider)
+    gw_name_db = "zoho_payments" if prov == "ZOHO_PAYMENTS" else "razorpay"
+
+    if prov == "ZOHO_PAYMENTS":
+        if not (body.payments_session_id or "").strip():
+            raise HTTPException(status_code=400, detail="payments_session_id is required for Zoho verification")
+        await verify_zoho_checkout_completion(
+            payment_id=body.gateway_payment_id.strip(),
+            payments_session_id=body.payments_session_id.strip(),
+            signature=body.gateway_signature or "",
+        )
+        gw_ref_id = body.payments_session_id.strip()
+    else:
+        creds = resolve_razorpay_credentials(refresh_vault=True)
+        if not creds["key_secret"]:
+            raise HTTPException(status_code=400, detail="Razorpay API secret is not configured in Platform Vault.")
+        expected_sig = hmac.new(
+            creds["key_secret"].encode("utf-8"),
+            f"{(body.gateway_order_id or '').strip()}|{body.gateway_payment_id.strip()}".encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+        if not hmac.compare_digest(expected_sig, (body.gateway_signature or "").strip()):
+            await record_platform_audit(actor, "RAZORPAY_SIGNATURE_INVALID", "subscription_payments", body.gateway_payment_id, target_institute_id=body.institute_id, status="denied", request=request)
+            raise HTTPException(status_code=400, detail="Invalid Razorpay payment signature")
+        gw_ref_id = (body.gateway_order_id or "").strip()
+
+    amount_inr = float(body.amount or 0)
+    if amount_inr <= 0 and body.invoice_id:
+        inv_rows = await exec_sql(
+            "SELECT total_amount FROM public.subscription_invoices WHERE id = %s::UUID LIMIT 1;",
+            (body.invoice_id,),
+        )
+        if inv_rows:
+            amount_inr = float(inv_rows[0].get("total_amount") or 0)
+
+    idem_key = f"{gw_name_db}_checkout:{body.gateway_payment_id.strip()}"
+    res = await call_sp(
+        "fn_platform_record_payment_idempotent",
+        "%s::UUID, %s::UUID, %s, %s, %s, %s, %s::NUMERIC, %s, %s::BOOLEAN, %s, %s::JSONB, %s::UUID",
+        (
+            body.institute_id,
+            body.invoice_id,
+            gw_name_db,
+            gw_ref_id,
+            body.gateway_payment_id.strip(),
+            idem_key,
+            amount_inr,
+            "captured",
+            True,
+            None,
+            json.dumps({
+                "verified_checkout": True,
+                "gateway_provider": prov,
+                "gateway_ref_id": gw_ref_id,
+                "payment_id": body.gateway_payment_id.strip(),
+                "plan_code": body.plan_code,
+                "billing_cycle": body.billing_cycle,
+            }),
+            actor["id"],
+        ),
+    )
+    await record_platform_audit(
+        actor,
+        f"{prov}_PAYMENT_VERIFIED",
+        "subscription_payments",
+        body.gateway_payment_id.strip(),
+        target_institute_id=body.institute_id,
+        request=request,
+        metadata={"gateway_ref_id": gw_ref_id, "invoice_id": body.invoice_id, "amount_inr": amount_inr},
+    )
+    return {"success": True, "data": res}
 
 
 @router.post("/billing/razorpay/create-order")
@@ -1074,5 +1257,134 @@ async def razorpay_subscription_webhook(
         target_institute_id=institute_id,
         request=request,
         metadata={"event": event_name, "duplicate": bool((res or {}).get("duplicate"))},
+    )
+    return {"success": True, "data": res}
+
+
+@router.post("/billing/webhooks/zoho")
+async def zoho_subscription_webhook(
+    request: Request,
+    x_zoho_webhook_signature: Optional[str] = Header(None, alias="X-Zoho-Webhook-Signature"),
+):
+    """
+    Verified, idempotent Zoho Payments webhook (`X-Zoho-Webhook-Signature: t=<ms>,v=<hex>`).
+    Routes settled events across SaaS Subscriptions, Partner Onboarding & Store Checkout.
+    """
+    from app.services.payment_gateway_orchestrator import (
+        resolve_zoho_credentials,
+        verify_zoho_webhook_signature,
+    )
+
+    raw_body = await request.body()
+    zoho_creds = resolve_zoho_credentials(refresh_vault=True)
+    if not zoho_creds["signing_key"]:
+        raise HTTPException(status_code=503, detail="Zoho Payments webhook signing key is not configured in Vault")
+    if not x_zoho_webhook_signature:
+        raise HTTPException(status_code=401, detail="Missing X-Zoho-Webhook-Signature header")
+
+    if not verify_zoho_webhook_signature(
+        raw_body=raw_body,
+        header_value=x_zoho_webhook_signature,
+        signing_key=zoho_creds["signing_key"],
+    ):
+        await record_platform_audit(None, "ZOHO_WEBHOOK_INVALID_SIGNATURE", "subscription_payments", None, status="denied", request=request)
+        raise HTTPException(status_code=401, detail="Invalid Zoho webhook signature")
+
+    try:
+        payload = json.loads(raw_body.decode("utf-8"))
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON webhook payload")
+
+    event_type = str(payload.get("event_type") or payload.get("event") or "").lower()
+    ev_obj = payload.get("event_object") or payload.get("data") or payload
+    pay_obj = ev_obj.get("payment") or ev_obj.get("payments") or ev_obj
+    payment_id = str(pay_obj.get("payment_id") or pay_obj.get("id") or payload.get("event_id") or "")
+    session_id = str(pay_obj.get("payments_session_id") or "")
+    amount = float(pay_obj.get("amount") or 0)
+    raw_meta = pay_obj.get("meta_data") or []
+    notes: Dict[str, str] = {}
+    if isinstance(raw_meta, list):
+        for item in raw_meta:
+            if isinstance(item, dict) and item.get("key"):
+                notes[str(item["key"])] = str(item.get("value") or "")
+    elif isinstance(raw_meta, dict):
+        notes = {str(k): str(v or "") for k, v in raw_meta.items()}
+
+    if not notes.get("institute_id") and (notes.get("application_id") or session_id):
+        from app.services.db_pool import exec_one as _exec_one, exec_sql as _exec_sql
+        p_pay = await _exec_one(
+            """
+            SELECT id::text, application_id::text, partner_id::text, transaction_ref, plan_code,
+                   base_amount::float8, zone_surcharge::float8, tax_amount::float8, total_amount::float8, status
+            FROM public.partner_payments
+            WHERE (NULLIF(%s, '') IS NOT NULL AND gateway_session_id = %s)
+               OR (NULLIF(%s, '') IS NOT NULL AND application_id::text = %s)
+            ORDER BY created_at DESC LIMIT 1;
+            """,
+            (session_id, session_id, notes.get("application_id") or "", notes.get("application_id") or ""),
+        )
+        if p_pay:
+            if "fail" in event_type:
+                await _exec_sql(
+                    "UPDATE public.partner_payments SET status = 'failed', failure_reason = 'Zoho payment failed', updated_at = NOW() WHERE id = %s::uuid;",
+                    (p_pay["id"],),
+                    fetch=False,
+                )
+                return {"success": True, "routed_to": "partner_onboarding", "payment_status": "failed"}
+            from app.routers.partner_onboarding import _finalize_verified_payment
+            res_onb = await _finalize_verified_payment(pay_row=p_pay, gateway_payment_id=payment_id or session_id, sig_verified=True)
+            return {"success": True, "routed_to": "partner_onboarding_zoho", "data": res_onb}
+
+    if not notes.get("institute_id") and notes.get("order_ref") and ("succeed" in event_type or "paid" in event_type):
+        from app.services.db_pool import exec_sql as _exec_sql
+        await _exec_sql(
+            """
+            UPDATE public.website_cart_orders
+            SET status = 'paid',
+                payment_gateway = 'ZOHO_PAYMENTS',
+                gateway_session_id = COALESCE(NULLIF(%s, ''), gateway_session_id),
+                gateway_payment_id = COALESCE(NULLIF(%s, ''), gateway_payment_id),
+                payment_method_pref = CONCAT('Zoho Payments Paid (', %s, ')'),
+                updated_at = NOW()
+            WHERE order_ref = %s;
+            """,
+            (session_id, payment_id, payment_id, notes["order_ref"]),
+            fetch=False,
+        )
+        return {"success": True, "routed_to": "shop_order_zoho", "order_ref": notes["order_ref"]}
+
+    institute_id = notes.get("institute_id")
+    invoice_id = notes.get("invoice_id")
+    if not institute_id or not payment_id:
+        return {"success": True, "ignored": True, "reason": "No matching subscription/partner/shop metadata"}
+
+    status = "captured" if ("succeed" in event_type or "paid" in event_type or "capture" in event_type) else ("failed" if "fail" in event_type else "pending")
+    idem_key = f"zoho_payments:{event_type or 'event'}:{payment_id}"
+    res = await call_sp(
+        "fn_platform_record_payment_idempotent",
+        "%s::UUID, %s::UUID, %s, %s, %s, %s, %s::NUMERIC, %s, %s::BOOLEAN, %s, %s::JSONB, %s::UUID",
+        (
+            institute_id,
+            invoice_id,
+            "zoho_payments",
+            session_id,
+            payment_id,
+            idem_key,
+            amount,
+            status,
+            True,
+            pay_obj.get("failure_reason"),
+            json.dumps(payload),
+            None,
+        ),
+    )
+    await record_platform_audit(
+        None,
+        "ZOHO_WEBHOOK_PROCESSED",
+        "subscription_payments",
+        payment_id,
+        target_institute_id=institute_id,
+        request=request,
+        metadata={"event": event_type, "duplicate": bool((res or {}).get("duplicate"))},
     )
     return {"success": True, "data": res}

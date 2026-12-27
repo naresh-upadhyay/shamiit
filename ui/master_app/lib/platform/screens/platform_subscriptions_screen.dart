@@ -601,14 +601,116 @@ class _PlatformSubscriptionsScreenState
     }
   }
 
-  Future<void> _payOnlineWithRazorpay(Map<String, dynamic> inv) async {
+  Future<void> _payOnlineWithGateway(
+    Map<String, dynamic> inv, {
+    String? preferredProvider,
+  }) async {
     try {
-      final orderRes = await ApiService().post('/platform/billing/razorpay/create-order', {
+      String selectedProvider = preferredProvider ?? 'AUTO';
+      try {
+        final gwInfoRes = await ApiService().get('/platform/billing/gateway-config', useCache: false);
+        final gwInfo = (gwInfoRes['data'] as Map?)?.cast<String, dynamic>() ?? {};
+        final ordered = (gwInfo['ordered_gateways'] as List<dynamic>? ?? [])
+            .whereType<Map>()
+            .where((g) => g['enabled'] == true && g['configured'] == true)
+            .toList();
+        if (ordered.length > 1 && preferredProvider == null && mounted) {
+          final picked = await showDialog<String>(
+            context: context,
+            builder: (ctx) => SimpleDialog(
+              title: Text(
+                'Choose Payment Gateway for ${inv['invoice_number']}',
+                style: GoogleFonts.outfit(fontSize: 17, fontWeight: FontWeight.w700),
+              ),
+              children: [
+                SimpleDialogOption(
+                  onPressed: () => Navigator.of(ctx).pop('AUTO'),
+                  child: ListTile(
+                    leading: const Icon(Icons.auto_awesome_rounded),
+                    title: Text('Auto Priority #1 (${gwInfo['active_primary'] ?? 'RAZORPAY'})'),
+                    subtitle: const Text('Uses configured platform priority with automatic failover'),
+                  ),
+                ),
+                ...ordered.map(
+                  (g) => SimpleDialogOption(
+                    onPressed: () => Navigator.of(ctx).pop('${g['provider']}'),
+                    child: ListTile(
+                      leading: Icon(
+                        '${g['provider']}' == 'ZOHO_PAYMENTS'
+                            ? Icons.payments_rounded
+                            : Icons.credit_score_rounded,
+                      ),
+                      title: Text('${g['label'] ?? g['provider']}'),
+                      subtitle: Text('Priority #${g['priority']} • ${g['mode']}'),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+          if (picked == null) return;
+          selectedProvider = picked;
+        }
+      } catch (_) {}
+
+      final orderRes = await ApiService().post('/platform/billing/checkout/create-session', {
         'institute_id': '${inv['institute_id']}',
         'invoice_id': '${inv['id']}',
         'billing_cycle': '${inv['billing_cycle'] ?? 'monthly'}',
+        'preferred_provider': selectedProvider,
       });
       final order = (orderRes['data'] as Map<String, dynamic>?) ?? {};
+      final provider = '${order['provider'] ?? 'RAZORPAY'}'.toUpperCase();
+      final prefill = (order['prefill'] as Map?) ?? {};
+      final companyName = ref.read(systemConfigProvider)?.companyName ??
+          'Shami Innovation & Technologies LLP';
+      final desc = 'Invoice ${inv['invoice_number']} • ${inv['institute_name'] ?? ''}';
+
+      if (provider == 'ZOHO_PAYMENTS') {
+        final accountId = '${order['account_id'] ?? ''}'.trim();
+        final apiKey = '${order['api_key'] ?? ''}'.trim();
+        final sessionId = '${order['payments_session_id'] ?? ''}'.trim();
+        if (accountId.isEmpty || apiKey.isEmpty || sessionId.isEmpty) {
+          if (mounted) {
+            showPlatformToast(context, 'Unable to initialize Zoho Payments session. Check Vault keys.', isError: true);
+          }
+          return;
+        }
+        final gwRes = await openZohoPaymentsCheckout(
+          accountId: accountId,
+          apiKey: apiKey,
+          paymentsSessionId: sessionId,
+          amount: '${order['amount'] ?? inv['total_amount'] ?? '0'}',
+          currency: '${order['currency'] ?? 'INR'}',
+          businessName: companyName,
+          description: desc,
+          domain: '${order['domain'] ?? 'IN'}',
+          isSandbox: order['is_sandbox'] == true,
+          prefillName: prefill['name']?.toString(),
+          prefillEmail: prefill['email']?.toString(),
+        );
+        if (gwRes['status'] != 'success') {
+          final msg = (gwRes['error'] ?? 'Zoho Payments checkout cancelled').toString();
+          if (mounted) showPlatformToast(context, msg, isError: gwRes['status'] == 'failed');
+          return;
+        }
+        await ApiService().post('/platform/billing/checkout/verify-payment', {
+          'gateway_provider': 'ZOHO_PAYMENTS',
+          'institute_id': '${inv['institute_id']}',
+          'invoice_id': '${inv['id']}',
+          'payments_session_id': gwRes['payments_session_id'] ?? sessionId,
+          'gateway_payment_id': gwRes['payment_id'],
+          'gateway_signature': gwRes['signature'],
+          'billing_cycle': '${inv['billing_cycle'] ?? 'monthly'}',
+          'amount': inv['total_amount'],
+        });
+        if (mounted) {
+          showPlatformToast(context, 'Payment verified & invoice ${inv['invoice_number']} settled via Zoho Payments!');
+        }
+        await _load();
+        return;
+      }
+
       final keyId = '${order['key_id'] ?? ''}'.trim();
       final orderId = '${order['order_id'] ?? ''}'.trim();
       final amountPaise = (order['amount_paise'] as num?)?.toInt() ?? 0;
@@ -619,15 +721,13 @@ class _PlatformSubscriptionsScreenState
         return;
       }
 
-      final prefill = (order['prefill'] as Map?) ?? {};
       final gwRes = await openRazorpayCheckout(
         keyId: keyId,
         orderId: orderId,
         amountPaise: amountPaise,
         currency: '${order['currency'] ?? 'INR'}',
-        companyName: ref.read(systemConfigProvider)?.companyName ??
-            'Shami Innovation & Technologies LLP',
-        description: 'Invoice ${inv['invoice_number']} • ${inv['institute_name'] ?? ''}',
+        companyName: companyName,
+        description: desc,
         prefillName: prefill['name']?.toString(),
         prefillEmail: prefill['email']?.toString(),
       );
@@ -638,12 +738,13 @@ class _PlatformSubscriptionsScreenState
         return;
       }
 
-      await ApiService().post('/platform/billing/razorpay/verify-payment', {
+      await ApiService().post('/platform/billing/checkout/verify-payment', {
+        'gateway_provider': 'RAZORPAY',
         'institute_id': '${inv['institute_id']}',
         'invoice_id': '${inv['id']}',
-        'razorpay_order_id': gwRes['razorpay_order_id'],
-        'razorpay_payment_id': gwRes['razorpay_payment_id'],
-        'razorpay_signature': gwRes['razorpay_signature'],
+        'gateway_order_id': gwRes['razorpay_order_id'],
+        'gateway_payment_id': gwRes['razorpay_payment_id'],
+        'gateway_signature': gwRes['razorpay_signature'],
         'billing_cycle': '${inv['billing_cycle'] ?? 'monthly'}',
         'amount': inv['total_amount'],
       });
@@ -657,8 +758,8 @@ class _PlatformSubscriptionsScreenState
       if (msg.toLowerCase().contains('not configured') || msg.contains('503')) {
         final fallback = await showPlatformConfirmDialog(
           context,
-          title: 'Razorpay Keys Not Configured in Vault',
-          message: 'Add RAZORPAY_KEY_ID and RAZORPAY_SECRET in Platform Vault Secrets to accept live/test Razorpay checkouts. Record an offline/UTR payment instead?',
+          title: 'Payment Gateway Vault Keys Needed',
+          message: 'Configure Razorpay or Zoho Payments keys in Platform Config → Providers / Vault Secrets. Record an offline/UTR payment instead?',
           confirmLabel: 'Record Offline Payment',
         );
         if (fallback && mounted) {
@@ -1736,7 +1837,7 @@ class _PlatformSubscriptionsScreenState
                           children: [
                             if (st != 'paid' && st != 'void') ...[
                               FilledButton.tonalIcon(
-                                onPressed: () => _payOnlineWithRazorpay(i),
+                                onPressed: () => _payOnlineWithGateway(i),
                                 icon: const Icon(Icons.lock_outline_rounded, size: 14),
                                 label: const Text('Pay Online', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
                                 style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4), minimumSize: Size.zero, tapTargetSize: MaterialTapTargetSize.shrinkWrap),
@@ -1794,7 +1895,7 @@ class _PlatformSubscriptionsScreenState
                             spacing: 8,
                             runSpacing: 8,
                             children: [
-                              PlatformPageHeader.primaryButton(onPressed: () => _payOnlineWithRazorpay(i), icon: Icons.lock_outline_rounded, label: 'Pay Online (Razorpay)'),
+                              PlatformPageHeader.primaryButton(onPressed: () => _payOnlineWithGateway(i), icon: Icons.lock_outline_rounded, label: 'Pay Online'),
                               PlatformPageHeader.secondaryButton(context: context, onPressed: () => _showSmartCollectBankDialog(i), icon: Icons.account_balance_rounded, label: 'RTGS / NEFT VA'),
                               PlatformPageHeader.secondaryButton(context: context, onPressed: () => _recordManualPayment(i), icon: Icons.payments_outlined, label: 'Record Offline'),
                             ],
@@ -1825,7 +1926,7 @@ class _PlatformSubscriptionsScreenState
                     ),
                     CommonGridFilter<Map<String, dynamic>>(
                       label: 'Gateway',
-                      options: const ['razorpay', 'bank_transfer', 'upi', 'manual'],
+                      options: const ['razorpay', 'zoho_payments', 'razorpay_smart_collect', 'bank_transfer', 'upi', 'manual'],
                       filterFn: (p, opt) => '${p['gateway']}'.toLowerCase() == opt.toLowerCase(),
                     ),
                     CommonGridFilter<Map<String, dynamic>>(

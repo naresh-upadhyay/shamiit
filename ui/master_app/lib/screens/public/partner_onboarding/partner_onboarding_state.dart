@@ -25,10 +25,123 @@ class PartnerOnboardingSession extends ChangeNotifier {
   Map<String, dynamic> application = {};
   Map<String, dynamic> kyc = {};
   Map<String, dynamic>? loanApplication;
+  Map<String, dynamic> progress = {};
   List<Map<String, dynamic>> documents = [];
   List<Map<String, dynamic>> plans = [];
   List<Map<String, dynamic>> catalogZones = [];
   Map<String, dynamic> financialRanges = {};
+  Map<String, List<SystemLookupOption>> lookups = {};
+
+  List<SystemLookupOption> lookupOptions(String keyCode) {
+    final k = keyCode.trim().toUpperCase();
+    final direct = lookups[k];
+    if (direct != null && direct.isNotEmpty) return direct;
+    return SystemLookupService.instance.cachedOptions(k);
+  }
+
+  Future<List<SystemLookupOption>> ensureLookupOptions(String keyCode) async {
+    final k = keyCode.trim().toUpperCase();
+    final direct = lookups[k];
+    if (direct != null && direct.isNotEmpty) return direct;
+    final fetched = await SystemLookupService.instance.getOptions(k, isPublic: true);
+    if (fetched.isNotEmpty) {
+      lookups[k] = fetched;
+      notifyListeners();
+    }
+    return fetched;
+  }
+
+  static const Set<String> _submittedStatuses = {
+    'KYC_UNDER_REVIEW',
+    'PAYMENT_VERIFICATION_PENDING',
+    'PAYMENT_SUCCESSFUL',
+    'LOAN_SUBMITTED',
+    'LOAN_UNDER_REVIEW',
+    'LOAN_DOCUMENTS_REQUIRED',
+    'LOAN_APPROVED',
+    'LOAN_REJECTED',
+    'ACTIVATION_PENDING',
+    'ACTIVE',
+  };
+
+  bool get isEmailVerified =>
+      progress['email_verified'] == true || application['email_verified'] == true;
+
+  bool get isPhoneVerified =>
+      progress['phone_verified'] == true || application['phone_verified'] == true;
+
+  bool get hasKycSaved =>
+      progress['has_kyc'] == true ||
+      (application['pan_masked'] ?? '').toString().trim().isNotEmpty ||
+      (kyc['pan_masked'] ?? '').toString().trim().isNotEmpty;
+
+  bool get isStep1Complete =>
+      progress['step1_done'] == true ||
+      (isEmailVerified &&
+          isPhoneVerified &&
+          hasKycSaved &&
+          application['declarations_accepted'] == true &&
+          application['terms_accepted'] == true);
+
+  bool get isStep2Complete =>
+      progress['step2_done'] == true ||
+      ((application['earning_type'] ?? '').toString().trim().isNotEmpty &&
+          (application['investment_budget'] ?? '').toString().trim().isNotEmpty &&
+          (application['funding_type'] ?? '').toString().trim().isNotEmpty);
+
+  bool get isStep3Complete =>
+      progress['step3_done'] == true ||
+      (application['plan_code'] ?? '').toString().trim().isNotEmpty;
+
+  bool get isStep4Complete =>
+      progress['step4_done'] == true ||
+      _submittedStatuses.contains((application['status'] ?? '').toString().toUpperCase()) ||
+      loanApplication != null;
+
+  int get firstIncompleteStep {
+    final pStep = int.tryParse('${progress['first_incomplete_step'] ?? ''}');
+    if (pStep != null && pStep >= 1 && pStep <= 5) return pStep;
+    if (!isStep1Complete) return 1;
+    if (!isStep2Complete) return 2;
+    if (!isStep3Complete) return 3;
+    if (!isStep4Complete) return 4;
+    return 5;
+  }
+
+  String get firstIncompleteRoute {
+    final pRoute = (progress['resume_route'] ?? '').toString().trim();
+    if (pRoute.isNotEmpty) return pRoute;
+    switch (firstIncompleteStep) {
+      case 1:
+        return '/partner/onboarding/personal-details';
+      case 2:
+        return '/partner/onboarding/financial-details';
+      case 3:
+        return '/partner/onboarding/zone-selection';
+      case 4:
+        return '/partner/onboarding/payment';
+      default:
+        return (application['funding_type'] ?? '').toString() == 'loan'
+            ? '/partner/onboarding/loan-submitted'
+            : '/partner/onboarding/success';
+    }
+  }
+
+  List<String> get missingRequirements {
+    final fromServer = (progress['missing_items'] as List?)
+        ?.map((e) => e.toString())
+        .where((e) => e.trim().isNotEmpty)
+        .toList();
+    if (fromServer != null && fromServer.isNotEmpty) return fromServer;
+    final list = <String>[];
+    if (!isEmailVerified) list.add('Verify Email address via OTP');
+    if (!isPhoneVerified) list.add('Verify Mobile number via OTP');
+    if (!hasKycSaved) list.add('Complete PAN & Aadhaar KYC details');
+    if (!isStep2Complete) list.add('Complete Financial & Funding profile (Step 2)');
+    if (!isStep3Complete) list.add('Select Territory & Partner Plan (Step 3)');
+    if (!isStep4Complete) list.add('Complete Payment or Loan Submission (Step 4)');
+    return list;
+  }
 
   Map<String, String> get _headers => {
         if (resumeToken != null && resumeToken!.isNotEmpty)
@@ -99,6 +212,7 @@ class PartnerOnboardingSession extends ChangeNotifier {
     application = {};
     kyc = {};
     loanApplication = null;
+    progress = {};
     documents = [];
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_kAppIdKey);
@@ -122,6 +236,20 @@ class PartnerOnboardingSession extends ChangeNotifier {
           (data['financial_criteria'] as Map?)?.cast<String, dynamic>() ??
               (configs['financial_ranges'] as Map?)?.cast<String, dynamic>() ??
               {};
+      final rawLookups = (data['lookups'] as Map?)?.cast<String, dynamic>() ?? {};
+      if (rawLookups.isNotEmpty) {
+        final parsed = <String, List<SystemLookupOption>>{};
+        rawLookups.forEach((k, v) {
+          final kc = k.toString().trim().toUpperCase();
+          if (kc.isEmpty || v is! List) return;
+          parsed[kc] = deduplicateLookupOptions(
+            v.whereType<Map>().map(
+              (item) => SystemLookupOption.fromJson(Map<String, dynamic>.from(item)),
+            ),
+          );
+        });
+        lookups = parsed;
+      }
 
       final zRes = await MasterApiService().get('/api/v1/partners/zones/available');
       catalogZones = ((zRes['data'] as List?) ?? [])
@@ -173,6 +301,8 @@ class PartnerOnboardingSession extends ChangeNotifier {
       kyc = (data['kyc'] as Map?)?.cast<String, dynamic>() ?? {};
       loanApplication =
           (data['loan'] as Map?)?.cast<String, dynamic>();
+      progress =
+          (data['progress'] as Map?)?.cast<String, dynamic>() ?? {};
       documents = ((data['documents'] as List?) ?? [])
           .whereType<Map>()
           .map((e) => e.cast<String, dynamic>())
@@ -192,14 +322,18 @@ class PartnerOnboardingSession extends ChangeNotifier {
   }
 
   Future<Map<String, dynamic>> savePersonalDetails(
-    Map<String, dynamic> payload,
-  ) async {
+    Map<String, dynamic> payload, {
+    bool draftSave = false,
+  }) async {
     await ensureDraftCreated(
       registrationType: (payload['registration_type'] ?? 'individual').toString(),
     );
     final res = await MasterApiService().put(
       '/api/v1/partners/applications/$applicationId/personal-details',
-      payload,
+      {
+        ...payload,
+        if (draftSave) 'draft_save': true,
+      },
       extraHeaders: _headers,
     );
     await reloadDraft();
@@ -211,15 +345,17 @@ class PartnerOnboardingSession extends ChangeNotifier {
     required String targetValue,
   }) async {
     await ensureDraftCreated();
-    final res = await MasterApiService().post(
-      '/api/v1/partners/verification/send-otp',
-      {
-        'application_id': applicationId,
-        'channel': channel,
-        'target_value': targetValue,
-      },
-      extraHeaders: _headers,
-    );
+    final res = await MasterApiService()
+        .post(
+          '/api/v1/partners/verification/send-otp',
+          {
+            'application_id': applicationId,
+            'channel': channel,
+            'target_value': targetValue,
+          },
+          extraHeaders: _headers,
+        )
+        .timeout(const Duration(seconds: 15));
     return (res['data'] as Map?)?.cast<String, dynamic>() ?? {};
   }
 
@@ -315,13 +451,27 @@ class PartnerOnboardingSession extends ChangeNotifier {
     return (res['data'] as Map?)?.cast<String, dynamic>() ?? {};
   }
 
-  Future<Map<String, dynamic>> initiatePayment(String paymentMethod) async {
+  Future<Map<String, dynamic>> loadPaymentGatewayOptions() async {
+    try {
+      final res = await MasterApiService().get('/api/public/website/payment-gateways');
+      return (res['data'] as Map?)?.cast<String, dynamic>() ?? {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<Map<String, dynamic>> initiatePayment(
+    String paymentMethod, {
+    String? gatewayProvider,
+  }) async {
     await ensureDraftCreated();
     final res = await MasterApiService().post(
       '/api/v1/partners/payments/initiate',
       {
         'application_id': applicationId,
         'payment_method': paymentMethod,
+        if (gatewayProvider != null && gatewayProvider.isNotEmpty)
+          'gateway_provider': gatewayProvider,
       },
       extraHeaders: _headers,
     );
@@ -330,7 +480,9 @@ class PartnerOnboardingSession extends ChangeNotifier {
 
   Future<Map<String, dynamic>> verifyPayment({
     required String paymentId,
+    String? gatewayProvider,
     String? gatewayOrderId,
+    String? paymentsSessionId,
     String? gatewayPaymentId,
     String? gatewaySignature,
     String? upiReference,
@@ -341,7 +493,9 @@ class PartnerOnboardingSession extends ChangeNotifier {
       {
         'application_id': applicationId,
         'payment_id': paymentId,
+        if (gatewayProvider != null) 'gateway_provider': gatewayProvider,
         if (gatewayOrderId != null) 'gateway_order_id': gatewayOrderId,
+        if (paymentsSessionId != null) 'payments_session_id': paymentsSessionId,
         if (gatewayPaymentId != null) 'gateway_payment_id': gatewayPaymentId,
         if (gatewaySignature != null) 'gateway_signature': gatewaySignature,
         if (upiReference != null) 'upi_reference': upiReference,
@@ -384,6 +538,51 @@ class PartnerOnboardingSession extends ChangeNotifier {
     final clean = Uri.encodeComponent(lookupRef.trim());
     final res = await MasterApiService().get('/api/v1/partners/tracking/$clean');
     return (res['data'] as Map?)?.cast<String, dynamic>() ?? {};
+  }
+
+  Future<Map<String, dynamic>> sendResumeOtp(String lookupRef) async {
+    final clean = Uri.encodeComponent(lookupRef.trim());
+    final res = await MasterApiService().post(
+      '/api/v1/partners/tracking/$clean/send-resume-otp',
+      {},
+    );
+    return (res['data'] as Map?)?.cast<String, dynamic>() ?? {};
+  }
+
+  Future<Map<String, dynamic>> verifyResumeOtp({
+    required String lookupRef,
+    required String otpCode,
+  }) async {
+    final clean = Uri.encodeComponent(lookupRef.trim());
+    final res = await MasterApiService().post(
+      '/api/v1/partners/tracking/$clean/verify-resume-otp',
+      {'otp_code': otpCode.trim()},
+    );
+    final data = (res['data'] as Map?)?.cast<String, dynamic>() ?? {};
+    final app = (data['application'] as Map?)?.cast<String, dynamic>() ?? {};
+    final tok = (data['resume_token'] ?? '').toString();
+    final aid = (app['id'] ?? '').toString();
+    final code = (app['application_code'] ?? '').toString();
+    final loan = (data['loan'] as Map?)?.cast<String, dynamic>();
+    final lref = (loan?['loan_reference'] ?? '').toString();
+    if (aid.isNotEmpty && tok.isNotEmpty) {
+      await _persistIds(
+        appId: aid,
+        token: tok,
+        appCode: code.isNotEmpty ? code : null,
+        loanRef: lref.isNotEmpty ? lref : null,
+      );
+      application = app;
+      kyc = (data['kyc'] as Map?)?.cast<String, dynamic>() ?? {};
+      loanApplication = loan;
+      progress = (data['progress'] as Map?)?.cast<String, dynamic>() ?? {};
+      documents = ((data['documents'] as List?) ?? [])
+          .whereType<Map>()
+          .map((e) => e.cast<String, dynamic>())
+          .toList();
+      notifyListeners();
+    }
+    return data;
   }
 
   String trackingSummaryDownloadUrl(String lookupRef) {

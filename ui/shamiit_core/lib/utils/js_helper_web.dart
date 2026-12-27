@@ -2056,6 +2056,101 @@ Future<Map<String, dynamic>> openRazorpayCheckout({
   return completer.future;
 }
 
+/// Opens the official Zoho Payments Checkout Widget (`window.ZPayments`) and
+/// awaits `requestPaymentMethod(...)`, returning `{status, payment_id, payments_session_id, signature}`.
+Future<Map<String, dynamic>> openZohoPaymentsCheckout({
+  required String accountId,
+  required String apiKey,
+  required String paymentsSessionId,
+  required String amount,
+  required String currency,
+  required String businessName,
+  required String description,
+  String domain = 'IN',
+  bool isSandbox = false,
+  String? prefillName,
+  String? prefillEmail,
+  String? prefillContact,
+}) {
+  final completer = Completer<Map<String, dynamic>>();
+  late StreamSubscription<html.Event> sub;
+  final eventName = '__shamiit_zpay_${DateTime.now().microsecondsSinceEpoch}';
 
+  void finish(Map<String, dynamic> res) {
+    if (!completer.isCompleted) {
+      sub.cancel();
+      completer.complete(res);
+    }
+  }
 
+  sub = html.window.on[eventName].listen((evt) {
+    try {
+      final ce = evt as html.CustomEvent;
+      final raw = ce.detail?.toString() ?? '{}';
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) {
+        finish(decoded);
+      } else {
+        finish({'status': 'error', 'error': 'Invalid Zoho Payments callback payload'});
+      }
+    } catch (e) {
+      finish({'status': 'error', 'error': e.toString()});
+    }
+  });
+
+  try {
+    final initConfigJson = jsonEncode({
+      'account_id': accountId,
+      'domain': domain.toUpperCase(),
+      'otherOptions': {
+        'api_key': apiKey,
+        'is_test_mode': isSandbox,
+      },
+    });
+    final reqOptsJson = jsonEncode({
+      'amount': amount,
+      'currency_code': currency.toUpperCase(),
+      'payments_session_id': paymentsSessionId,
+      'business': businessName,
+      'description': description,
+      'address': {
+        'name': prefillName ?? '',
+        'email': prefillEmail ?? '',
+        'phone': prefillContact ?? '',
+      },
+    });
+    final script = '''
+      (async function(cfg, opts, evName) {
+        var instance = null;
+        try {
+          if (typeof window.ZPayments !== 'function') {
+            window.dispatchEvent(new CustomEvent(evName, { detail: JSON.stringify({ status: 'error', error: 'Zoho Payments checkout script not loaded' }) }));
+            return;
+          }
+          instance = new window.ZPayments(cfg);
+          var data = await instance.requestPaymentMethod(opts);
+          window.dispatchEvent(new CustomEvent(evName, {
+            detail: JSON.stringify({
+              status: 'success',
+              payment_id: (data && data.payment_id) ? data.payment_id : '',
+              payments_session_id: (data && data.payments_session_id) ? data.payments_session_id : opts.payments_session_id,
+              signature: (data && data.signature) ? data.signature : ''
+            })
+          }));
+        } catch (err) {
+          var code = (err && err.code) ? String(err.code) : '';
+          var msg = (err && (err.message || err.description)) ? String(err.message || err.description) : String(err);
+          var st = (code === 'widget_closed' || code === 'user_cancelled') ? 'dismissed' : 'failed';
+          window.dispatchEvent(new CustomEvent(evName, { detail: JSON.stringify({ status: st, code: code, error: msg }) }));
+        } finally {
+          try { if (instance && typeof instance.close === 'function') { await instance.close(); } } catch (_) {}
+        }
+      })(${initConfigJson}, ${reqOptsJson}, ${jsonEncode(eventName)});
+    ''';
+    js.context.callMethod('eval', [script]);
+  } catch (e) {
+    finish({'status': 'error', 'error': e.toString()});
+  }
+  return completer.future;
+}
 

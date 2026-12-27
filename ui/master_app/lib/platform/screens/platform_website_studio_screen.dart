@@ -101,6 +101,9 @@ class _PlatformWebsiteStudioScreenState
       _error = null;
     });
     try {
+      await SystemLookupService.instance
+          .ensureLoaded(platformMode: true)
+          .catchError((_) {});
       final res =
           await ApiService().get('/platform/website/overview', useCache: false);
       final data = Map<String, dynamic>.from(res['data'] as Map? ?? {});
@@ -580,29 +583,14 @@ class _PlatformWebsiteStudioScreenState
                                   labelText: 'Category'))),
                       const SizedBox(width: 10),
                       Expanded(
-                        child: DropdownButtonFormField<String>(
-                          initialValue: [
-                            'Live',
-                            'In Development',
-                            'R&D',
-                            'Research',
-                            'Archived'
-                          ].contains(status)
-                              ? status
-                              : 'Live',
+                        child: AppSearchableDropdownFormField<String>.fromMenuItems(
+                          initialValue: status,
                           decoration:
                               const InputDecoration(labelText: 'Status'),
                           items: SystemLookupService.instance
                               .cachedLabels(
                                 'PRODUCT_STATUS',
                                 platformMode: true,
-                                fallback: const [
-                                  'Live',
-                                  'In Development',
-                                  'R&D',
-                                  'Research',
-                                  'Archived'
-                                ],
                               )
                               .map((s) =>
                                   DropdownMenuItem(value: s, child: Text(s)))
@@ -616,27 +604,17 @@ class _PlatformWebsiteStudioScreenState
                   Row(
                     children: [
                       Expanded(
-                        child: DropdownButtonFormField<String>(
-                          initialValue: [
-                            'store',
-                            'dedicated_platform',
-                            'pipeline'
-                          ].contains(catalogGroup)
-                              ? catalogGroup
-                              : 'dedicated_platform',
+                        child: AppSearchableDropdownFormField<String>.fromMenuItems(
+                          initialValue: catalogGroup,
                           decoration:
                               const InputDecoration(labelText: 'Catalog Group'),
-                          items: const [
-                            DropdownMenuItem(
-                                value: 'store',
-                                child: Text('Store (Purchasable License)')),
-                            DropdownMenuItem(
-                                value: 'dedicated_platform',
-                                child: Text('Dedicated Platform / External Site')),
-                            DropdownMenuItem(
-                                value: 'pipeline',
-                                child: Text('Innovation Pipeline / R&D')),
-                          ],
+                          items: SystemLookupService.instance
+                              .cachedOptions('CATALOG_GROUP', platformMode: true)
+                              .map((o) => DropdownMenuItem(
+                                    value: o.code,
+                                    child: Text(o.label),
+                                  ))
+                              .toList(),
                           onChanged: (v) => setD(() {
                             catalogGroup = v ?? catalogGroup;
                             if (catalogGroup == 'store') isPurchasable = true;
@@ -1487,22 +1465,13 @@ class _PlatformWebsiteStudioScreenState
                 children: [
                   Text('${o['customer_name'] ?? ''} (${o['customer_email'] ?? ''}) • ₹${o['subtotal_inr'] ?? 0}', style: const TextStyle(fontWeight: FontWeight.w700)),
                   const SizedBox(height: 12),
-                  DropdownButtonFormField<String>(
+                  AppSearchableDropdownFormField<String>.fromMenuItems(
                     value: status,
                     decoration: const InputDecoration(labelText: 'Order Status', border: OutlineInputBorder()),
                     items: SystemLookupService.instance
                         .cachedCodes(
                           'ORDER_STATUS',
                           platformMode: true,
-                          fallback: const [
-                            'pending_verification',
-                            'paid',
-                            'payment_confirmed',
-                            'license_issued',
-                            'refund_requested',
-                            'refunded',
-                            'cancelled',
-                          ],
                         )
                         .map((s) => DropdownMenuItem(value: s, child: Text(s)))
                         .toList(),
@@ -2037,21 +2006,14 @@ class _PlatformWebsiteStudioScreenState
                       label: const Text('Manage'),
                       onPressed: () => _openOrderManageDialog(o),
                     ),
-                    DropdownButton<String>(
+                    AppSearchableDropdown<String>.fromMenuItems(
                       value: curStatus,
+                      compact: true,
+                      hint: 'Order Status',
                       items: SystemLookupService.instance
                           .cachedCodes(
                             'ORDER_STATUS',
                             platformMode: true,
-                            fallback: const [
-                              'pending_verification',
-                              'paid',
-                              'payment_confirmed',
-                              'license_issued',
-                              'refund_requested',
-                              'refunded',
-                              'cancelled',
-                            ],
                           )
                           .map((st) =>
                               DropdownMenuItem(value: st, child: Text(st)))
@@ -2454,27 +2416,14 @@ class _PlatformWebsiteStudioScreenState
                   subtitle: Text(
                       '${b['reference_number']} • ${b['meeting_purpose']} • ${b['email']}\n${b['discussion_notes']}'),
                   isThreeLine: true,
-                  trailing: DropdownButton<String>(
-                    value: [
-                      'pending',
-                      'confirmed',
-                      'rescheduled',
-                      'completed',
-                      'cancelled'
-                    ].contains(b['status'])
-                        ? '${b['status']}'
-                        : 'confirmed',
+                  trailing: AppSearchableDropdown<String>.fromMenuItems(
+                    value: '${b['status'] ?? 'confirmed'}',
+                    compact: true,
+                    hint: 'Booking Status',
                     items: SystemLookupService.instance
                         .cachedCodes(
                           'DEMO_BOOKING_STATUS',
                           platformMode: true,
-                          fallback: const [
-                            'pending',
-                            'confirmed',
-                            'rescheduled',
-                            'completed',
-                            'cancelled'
-                          ],
                         )
                         .map((st) =>
                             DropdownMenuItem(value: st, child: Text(st)))
@@ -2512,21 +2461,14 @@ class _PlatformWebsiteStudioScreenState
             subtitle: Text(
                 '${e['reference_number']} • ${e['email']} • Timeline: ${e['estimated_timeline'] ?? 'TBD'}\n${e['project_details']}'),
             isThreeLine: true,
-            trailing: DropdownButton<String>(
-              value: [
-                'new',
-                'reviewing',
-                'proposal_sent',
-                'won',
-                'archived'
-              ].contains(e['status'])
-                  ? '${e['status']}'
-                  : 'new',
+            trailing: AppSearchableDropdown<String>.fromMenuItems(
+              value: '${e['status'] ?? 'new'}',
+              compact: true,
+              hint: 'Enquiry Status',
               items: SystemLookupService.instance
                   .cachedCodes(
                     'ENQUIRY_STATUS',
                     platformMode: true,
-                    fallback: const ['new', 'reviewing', 'proposal_sent', 'won', 'archived'],
                   )
                   .map((st) => DropdownMenuItem(value: st, child: Text(st)))
                   .toList(),

@@ -2,8 +2,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:shamiit_core/services/master_api_service.dart';
-import 'package:shamiit_core/services/system_lookup_service.dart';
+import 'package:shamiit_core/shamiit_core.dart';
 
 import 'public_website_provider.dart';
 import 'widgets/shamiit_design_tokens.dart';
@@ -1436,9 +1435,8 @@ class _StartProjectScreenState extends ConsumerState<StartProjectScreen> {
                     ),
                     SizedBox(
                       width: fw,
-                      child: DropdownButtonFormField<String>(
+                      child: AppSearchableDropdownFormField<String>.fromMenuItems(
                         initialValue: _projectType,
-                        isExpanded: true,
                         decoration: _dec('Project Type *', 'Select project type',
                             Icons.layers_outlined),
                         items: _types
@@ -1451,9 +1449,8 @@ class _StartProjectScreenState extends ConsumerState<StartProjectScreen> {
                     ),
                     SizedBox(
                       width: fw,
-                      child: DropdownButtonFormField<String>(
+                      child: AppSearchableDropdownFormField<String>.fromMenuItems(
                         initialValue: _timeline,
-                        isExpanded: true,
                         decoration: _dec('Estimated Timeline', 'Select timeline',
                             Icons.calendar_today_outlined),
                         items: _timelines
@@ -1469,9 +1466,8 @@ class _StartProjectScreenState extends ConsumerState<StartProjectScreen> {
               },
             ),
             const SizedBox(height: 14),
-            DropdownButtonFormField<String>(
+            AppSearchableDropdownFormField<String>.fromMenuItems(
               initialValue: _budget,
-              isExpanded: true,
               decoration: _dec('Optional Estimated Budget', 'Select budget range',
                   Icons.payments_outlined),
               items: _budgets

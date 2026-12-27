@@ -82,6 +82,9 @@ class _PlatformPartnerManagementScreenState
     });
     final api = MasterApiService();
     try {
+      await SystemLookupService.instance
+          .ensureLoaded(platformMode: true)
+          .catchError((_) {});
       final results = await Future.wait([
         api.get('/api/v1/admin/partners/dashboard'),
         api.get('/api/v1/admin/partners/applications', query: {
@@ -474,41 +477,45 @@ class _PlatformPartnerManagementScreenState
                 ),
               ),
             ),
-            DropdownButton<String>(
+            AppSearchableDropdown<String>.fromMenuItems(
               value: _appRegFilter,
-              items: const [
-                DropdownMenuItem(value: 'all', child: Text('All Types')),
-                DropdownMenuItem(value: 'individual', child: Text('Individual')),
-                DropdownMenuItem(value: 'business', child: Text('Business')),
+              compact: true,
+              hint: 'Registration Type',
+              items: [
+                const DropdownMenuItem(value: 'all', child: Text('All Types')),
+                ...SystemLookupService.instance
+                    .cachedOptions('PARTNER_REG_TYPE', platformMode: true)
+                    .map((o) => DropdownMenuItem(value: o.code, child: Text(o.label))),
               ],
               onChanged: (v) {
                 setState(() => _appRegFilter = v ?? 'all');
                 _reloadApps();
               },
             ),
-            DropdownButton<String>(
+            AppSearchableDropdown<String>.fromMenuItems(
               value: _appFundFilter,
-              items: const [
-                DropdownMenuItem(value: 'all', child: Text('All Funding')),
-                DropdownMenuItem(value: 'self_funded', child: Text('Self Funded')),
-                DropdownMenuItem(value: 'loan', child: Text('Partner Loan')),
+              compact: true,
+              hint: 'Funding Type',
+              items: [
+                const DropdownMenuItem(value: 'all', child: Text('All Funding')),
+                ...SystemLookupService.instance
+                    .cachedOptions('PARTNER_FUNDING_TYPE', platformMode: true)
+                    .map((o) => DropdownMenuItem(value: o.code, child: Text(o.label))),
               ],
               onChanged: (v) {
                 setState(() => _appFundFilter = v ?? 'all');
                 _reloadApps();
               },
             ),
-            DropdownButton<String>(
+            AppSearchableDropdown<String>.fromMenuItems(
               value: _appStatusFilter,
-              items: const [
-                DropdownMenuItem(value: 'all', child: Text('All Statuses')),
-                DropdownMenuItem(value: 'DRAFT', child: Text('Incomplete / Draft')),
-                DropdownMenuItem(value: 'KYC_PENDING', child: Text('KYC Pending')),
-                DropdownMenuItem(value: 'LOAN_SUBMITTED', child: Text('Loan Submitted')),
-                DropdownMenuItem(value: 'LOAN_APPROVED', child: Text('Loan Approved')),
-                DropdownMenuItem(value: 'PAYMENT_VERIFICATION_PENDING', child: Text('Payment Verifying')),
-                DropdownMenuItem(value: 'PARTNER_ACTIVATION_PENDING', child: Text('Ready to Activate')),
-                DropdownMenuItem(value: 'ACTIVE', child: Text('Active')),
+              compact: true,
+              hint: 'Application Status',
+              items: [
+                const DropdownMenuItem(value: 'all', child: Text('All Statuses')),
+                ...SystemLookupService.instance
+                    .cachedOptions('PARTNER_APPLICATION_STATUS', platformMode: true)
+                    .map((o) => DropdownMenuItem(value: o.code, child: Text(o.label))),
               ],
               onChanged: (v) {
                 setState(() => _appStatusFilter = v ?? 'all');
@@ -890,13 +897,13 @@ class _PlatformPartnerManagementScreenState
                   TextField(
                       controller: nameCtrl,
                       decoration: const InputDecoration(labelText: 'Zone Name *')),
-                  DropdownButtonFormField<String>(
+                  AppSearchableDropdownFormField<String>.fromMenuItems(
                     initialValue: zType,
                     decoration: const InputDecoration(labelText: 'Zone Type'),
-                    items: const [
-                      DropdownMenuItem(value: 'domestic', child: Text('India (Domestic)')),
-                      DropdownMenuItem(value: 'international', child: Text('International')),
-                    ],
+                    items: SystemLookupService.instance
+                        .cachedOptions('PARTNER_ZONE_TYPE', platformMode: true)
+                        .map((o) => DropdownMenuItem(value: o.code, child: Text(o.label)))
+                        .toList(),
                     onChanged: (v) => setD(() => zType = v ?? 'domestic'),
                   ),
                   TextField(
@@ -914,15 +921,13 @@ class _PlatformPartnerManagementScreenState
                   TextField(
                       controller: surCtrl,
                       decoration: const InputDecoration(labelText: 'Surcharge INR')),
-                  DropdownButtonFormField<String>(
+                  AppSearchableDropdownFormField<String>.fromMenuItems(
                     initialValue: avail,
                     decoration: const InputDecoration(labelText: 'Availability'),
-                    items: const [
-                      DropdownMenuItem(value: 'available', child: Text('Available')),
-                      DropdownMenuItem(value: 'assigned', child: Text('Assigned')),
-                      DropdownMenuItem(value: 'reserved', child: Text('Reserved')),
-                      DropdownMenuItem(value: 'disabled', child: Text('Disabled')),
-                    ],
+                    items: SystemLookupService.instance
+                        .cachedOptions('PARTNER_ZONE_AVAILABILITY', platformMode: true)
+                        .map((o) => DropdownMenuItem(value: o.code, child: Text(o.label)))
+                        .toList(),
                     onChanged: (v) => setD(() => avail = v ?? 'available'),
                   ),
                   TextField(

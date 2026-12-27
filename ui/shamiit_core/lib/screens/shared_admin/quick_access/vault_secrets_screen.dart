@@ -344,8 +344,10 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
     final descController =
         TextEditingController(text: isEdit ? secret['description'] : '');
     final valController = TextEditingController();
-    final pathController =
-        TextEditingController(text: isEdit ? secret['path'] : 'secret/data/');
+    final pathController = TextEditingController(
+        text: isEdit
+            ? (secret['path'] ?? secret['secret_path'] ?? 'secret/data/').toString()
+            : 'secret/data/');
 
     final List<String> standardTypes = List<String>.from(_secretTypeOptions);
 
@@ -452,7 +454,53 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
                           ),
                         ],
                       ),
-                      const SizedBox(height: 24),
+                      const SizedBox(height: 16),
+                      if (!isEdit) ...[
+                        Text('PAYMENT GATEWAY QUICK TEMPLATES',
+                            style: GoogleFonts.dmSans(
+                                fontSize: 10,
+                                fontWeight: FontWeight.bold,
+                                color: isDark
+                                    ? Colors.white38
+                                    : const Color(0xFF94A3B8),
+                                letterSpacing: 1.0)),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            for (final tpl in const [
+                              ('ZOHO_PAYMENTS_ACCOUNT_ID', 'billing/zoho-payments', 'API Key', 'Zoho Payments Merchant Account ID'),
+                              ('ZOHO_PAYMENTS_API_KEY', 'billing/zoho-payments', 'API Key', 'Zoho Payments Sandbox/Live API Key'),
+                              ('ZOHO_PAYMENTS_SIGNING_KEY', 'billing/zoho-payments', 'Webhook Secret', 'Zoho Payments Signing & Webhook Key'),
+                              ('ZOHO_PAYMENTS_CLIENT_ID', 'billing/zoho-payments', 'OAuth', 'Zoho OAuth Self-Client ID'),
+                              ('ZOHO_PAYMENTS_CLIENT_SECRET', 'billing/zoho-payments', 'OAuth', 'Zoho OAuth Self-Client Secret'),
+                              ('ZOHO_PAYMENTS_REFRESH_TOKEN', 'billing/zoho-payments', 'OAuth', 'Zoho OAuth Refresh Token'),
+                              ('RAZORPAY_KEY_ID', 'billing/razorpay', 'API Key', 'Razorpay Merchant Key ID'),
+                              ('RAZORPAY_SECRET', 'billing/razorpay', 'API Key', 'Razorpay Merchant Secret'),
+                              ('RAZORPAY_WEBHOOK_SECRET', 'billing/razorpay', 'Webhook Secret', 'Razorpay Webhook Secret'),
+                            ])
+                              ActionChip(
+                                visualDensity: VisualDensity.compact,
+                                label: Text(
+                                  tpl.$1,
+                                  style: GoogleFonts.jetBrainsMono(fontSize: 10.5),
+                                ),
+                                onPressed: () {
+                                  setModalState(() {
+                                    nameController.text = tpl.$1;
+                                    pathController.text = tpl.$2;
+                                    if (typeItems.contains(tpl.$3)) {
+                                      selectedType = tpl.$3;
+                                    }
+                                    descController.text = tpl.$4;
+                                  });
+                                },
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 16),
+                      ],
 
                       // Secret Name
                       Text('SECRET NAME',
@@ -1145,9 +1193,9 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
     // Apply client side filters
     final filteredSecrets = _secrets.where((s) {
       // 1. Search Query
-      final name = (s['name'] ?? '').toString().toLowerCase();
+      final name = (s['name'] ?? s['secret_name'] ?? '').toString().toLowerCase();
       final desc = (s['description'] ?? '').toString().toLowerCase();
-      final path = (s['path'] ?? '').toString().toLowerCase();
+      final path = (s['path'] ?? s['secret_path'] ?? '').toString().toLowerCase();
       final query = _searchQuery.toLowerCase();
       if (!name.contains(query) &&
           !desc.contains(query) &&
@@ -1196,9 +1244,13 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
 
     // Compute Metrics
     final totalSecrets = _secrets.length;
-    final activeSecrets = _secrets.where((s) => s['status'] == 'Active').length;
-    final expiringSoon =
-        _secrets.where((s) => s['status'] == 'Expiring Soon').length;
+    final activeSecrets = _secrets
+        .where((s) => '${s['status'] ?? ''}'.trim().toLowerCase() == 'active')
+        .length;
+    final expiringSoon = _secrets.where((s) {
+      final st = '${s['status'] ?? ''}'.trim().toLowerCase();
+      return st == 'expiring soon' || st == 'expiring_soon';
+    }).length;
     final activePct = totalSecrets > 0
         ? (activeSecrets / totalSecrets * 100).toStringAsFixed(1)
         : '0.0';
@@ -1845,8 +1897,11 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
           _buildFilterDropdown(
             'Path',
             _pathFilter,
-            [
+            {
               'All Paths',
+              'billing',
+              'zoho-payments',
+              'razorpay',
               'database',
               'aws',
               'google',
@@ -1854,8 +1909,11 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
               'github',
               'security',
               'azure',
-              'slack'
-            ],
+              'slack',
+              for (final s in _secrets)
+                if ('${s['path'] ?? s['secret_path'] ?? ''}'.trim().isNotEmpty)
+                  '${s['path'] ?? s['secret_path']}'.trim(),
+            }.toList(),
             (val) => setState(() {
               _pathFilter = val!;
               _currentPage = 1;
@@ -2120,7 +2178,7 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
                           final id = sec['id']?.toString() ?? '';
                           final name = sec['name']?.toString() ?? 'Secret';
                           final path =
-                              sec['path']?.toString() ?? 'secret/data/';
+                              (sec['path'] ?? sec['secret_path'])?.toString() ?? 'secret/data/';
                           final type =
                               sec['secret_type']?.toString() ?? 'API Key';
                           final status = sec['status']?.toString() ?? 'Active';
@@ -2413,8 +2471,8 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
       Color accentColor) {
     final sec = _selectedSecret;
     final id = sec['id']?.toString() ?? '';
-    final name = sec['name']?.toString() ?? '';
-    final path = sec['path']?.toString() ?? '';
+    final name = (sec['name'] ?? sec['secret_name'])?.toString() ?? '';
+    final path = (sec['path'] ?? sec['secret_path'])?.toString() ?? '';
     final type = sec['secret_type']?.toString() ?? '';
     final status = sec['status']?.toString() ?? 'Active';
     final desc = sec['description']?.toString() ?? '';
