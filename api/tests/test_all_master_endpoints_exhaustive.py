@@ -60,6 +60,7 @@ _PUBLIC_PATH_PREFIXES = (
     "/api/platform/auth/reset-password",
     "/api/platform/auth/refresh",
     "/api/platform/billing/webhooks",
+    "/api/v1/platform/billing/webhooks",
     "/api/payments/webhook",
     "/api/v1/payments/webhook",
     "/api/contact/public",

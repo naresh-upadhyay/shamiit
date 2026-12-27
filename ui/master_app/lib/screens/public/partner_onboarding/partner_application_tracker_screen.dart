@@ -971,8 +971,6 @@ class _IncompleteOnboardingResumeCard extends StatelessWidget {
 
     final emailOk = progress?['email_verified'] == true ||
         app['email_verified'] == true;
-    final phoneOk = progress?['phone_verified'] == true ||
-        app['phone_verified'] == true;
     final hasKyc = progress?['has_kyc'] == true;
 
     final missingItems = (progress?['missing_items'] as List?)
@@ -982,8 +980,6 @@ class _IncompleteOnboardingResumeCard extends StatelessWidget {
         [
           if (!emailOk && s == 'EMAIL_VERIFICATION_PENDING')
             'Verify Email address via OTP',
-          if (!phoneOk && s == 'PHONE_VERIFICATION_PENDING')
-            'Verify Mobile number via OTP',
           if (!hasKyc && (s == 'DRAFT' || s == 'KYC_PENDING'))
             'Complete PAN & Aadhaar KYC details',
           if (!step2Done) 'Complete Financial & Funding profile (Step 2)',
@@ -996,16 +992,14 @@ class _IncompleteOnboardingResumeCard extends StatelessWidget {
         step: 1,
         title: 'Step 1: Personal / Business & KYC',
         subtitle: step1Done
-            ? 'Details, KYC & Email/Mobile OTP verified'
+            ? 'Details, KYC & Email OTP verified'
             : [
                 if (!emailOk) 'Email OTP pending',
-                if (!phoneOk) 'Mobile OTP pending',
                 if (!hasKyc) 'Details/KYC incomplete',
               ].isEmpty
                 ? 'Incomplete details or declarations'
                 : [
                     if (!emailOk) 'Email OTP pending',
-                    if (!phoneOk) 'Mobile OTP pending',
                     if (!hasKyc) 'Details/KYC incomplete',
                   ].join(' • '),
         done: step1Done,

@@ -78,7 +78,6 @@ class PartnerOnboardingSession extends ChangeNotifier {
   bool get isStep1Complete =>
       progress['step1_done'] == true ||
       (isEmailVerified &&
-          isPhoneVerified &&
           hasKycSaved &&
           application['declarations_accepted'] == true &&
           application['terms_accepted'] == true);
@@ -135,7 +134,6 @@ class PartnerOnboardingSession extends ChangeNotifier {
     if (fromServer != null && fromServer.isNotEmpty) return fromServer;
     final list = <String>[];
     if (!isEmailVerified) list.add('Verify Email address via OTP');
-    if (!isPhoneVerified) list.add('Verify Mobile number via OTP');
     if (!hasKycSaved) list.add('Complete PAN & Aadhaar KYC details');
     if (!isStep2Complete) list.add('Complete Financial & Funding profile (Step 2)');
     if (!isStep3Complete) list.add('Select Territory & Partner Plan (Step 3)');

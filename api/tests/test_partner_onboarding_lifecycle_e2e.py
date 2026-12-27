@@ -791,18 +791,7 @@ def test_incomplete_draft_tracking_mobile_fallback_and_resume_otp_e2e(monkeypatc
             assert p_partial.json()["data"]["progress"]["is_incomplete"] is True
 
             # 2. Verify Email OTP only -> status becomes PHONE_VERIFICATION_PENDING
-            assert client.post(
-                "/api/v1/partners/verification/send-otp",
-                headers=hdr,
-                json={"application_id": aid, "channel": "email", "target_value": email_inc},
-            ).status_code == 200
-            assert client.post(
-                "/api/v1/partners/verification/verify-otp",
-                headers=hdr,
-                json={"application_id": aid, "channel": "email", "otp_code": captured_otps[f"email:{email_inc}"]},
-            ).status_code == 200
-
-            # Save full Step 1 details while Mobile OTP is still pending
+            # Save full Step 1 details while Email OTP is still pending (phone verification is optional)
             p_full = client.put(
                 f"/api/v1/partners/applications/{aid}/personal-details",
                 headers=hdr,
@@ -823,7 +812,7 @@ def test_incomplete_draft_tracking_mobile_fallback_and_resume_otp_e2e(monkeypatc
                 },
             )
             assert p_full.status_code == 200, p_full.text
-            assert p_full.json()["data"]["status"] == "PHONE_VERIFICATION_PENDING"
+            assert p_full.json()["data"]["status"] == "EMAIL_VERIFICATION_PENDING"
             assert p_full.json()["data"]["current_step"] == 1
 
             # 3. Public Tracker reports true incomplete state + zero raw PII leak
@@ -832,16 +821,34 @@ def test_incomplete_draft_tracking_mobile_fallback_and_resume_otp_e2e(monkeypatc
             trk_data = trk.json()["data"]
             assert "Private Sector 99 Road" not in json.dumps(trk_data)
             assert email_inc not in json.dumps(trk_data)
-            assert trk_data["application"]["status"] == "PHONE_VERIFICATION_PENDING"
+            assert trk_data["application"]["status"] == "EMAIL_VERIFICATION_PENDING"
             prog = trk_data["progress"]
             assert prog["is_incomplete"] is True
-            assert prog["email_verified"] is True
+            assert prog["email_verified"] is False
             assert prog["phone_verified"] is False
             assert prog["step1_details_done"] is True
             assert prog["step1_done"] is False
             assert prog["first_incomplete_step"] == 1
             assert prog["resume_route"] == "/partner/onboarding/personal-details"
-            assert any("Mobile" in m for m in prog["missing_items"])
+            assert any("Email" in m for m in prog["missing_items"])
+
+            # Verify Email OTP (and confirm Step 1 completes without requiring phone OTP)
+            assert client.post(
+                "/api/v1/partners/verification/send-otp",
+                headers=hdr,
+                json={"application_id": aid, "channel": "email", "target_value": email_inc},
+            ).status_code == 200
+            v_em = client.post(
+                "/api/v1/partners/verification/verify-otp",
+                headers=hdr,
+                json={"application_id": aid, "channel": "email", "otp_code": captured_otps[f"email:{email_inc}"]},
+            )
+            assert v_em.status_code == 200 and v_em.json()["data"]["email_verified"] is True
+
+            trk_after_em = client.get(f"/api/v1/partners/tracking/{app_code}").json()["data"]["progress"]
+            assert trk_after_em["step1_done"] is True
+            assert trk_after_em["phone_verified"] is False
+            assert trk_after_em["first_incomplete_step"] == 2
 
             # 4. Resume draft from a separate browser via Email OTP
             r_send = client.post(f"/api/v1/partners/tracking/{app_code}/send-resume-otp")
@@ -878,7 +885,20 @@ def test_incomplete_draft_tracking_mobile_fallback_and_resume_otp_e2e(monkeypatc
             )
             assert re_save.status_code == 200, re_save.text
 
-            # 6. Mobile OTP dispatches email fallback when WhatsApp/SMS is unavailable
+            # 6. Financial Step 2 succeeds WITHOUT phone OTP verification!
+            assert client.put(
+                f"/api/v1/partners/financial/{aid}",
+                headers=hdr2,
+                json={"earning_type": "Salaried", "annual_income_range": "10-25L", "investment_budget": "1-2L", "funding_type": "self_funded"},
+            ).status_code == 200
+            trk2 = client.get(f"/api/v1/partners/tracking/{app_code}").json()["data"]["progress"]
+            assert trk2["step1_done"] is True
+            assert trk2["step2_done"] is True
+            assert trk2["step3_done"] is False
+            assert trk2["first_incomplete_step"] == 3
+            assert trk2["resume_route"] == "/partner/onboarding/zone-selection"
+
+            # 7. Optional Mobile OTP still dispatches email fallback & verifies cleanly when requested
             s_mob = client.post(
                 "/api/v1/partners/verification/send-otp",
                 headers=hdr2,
@@ -893,18 +913,5 @@ def test_incomplete_draft_tracking_mobile_fallback_and_resume_otp_e2e(monkeypatc
                 json={"application_id": aid, "channel": "mobile", "otp_code": captured_otps[f"mobile_fb:{email_inc}"]},
             )
             assert v_mob.status_code == 200, v_mob.text
-
-            # 7. Financial Step 2 -> Tracker shows Step 1 & 2 done, first_incomplete_step == 3
-            assert client.put(
-                f"/api/v1/partners/financial/{aid}",
-                headers=hdr2,
-                json={"earning_type": "Salaried", "annual_income_range": "10-25L", "investment_budget": "1-2L", "funding_type": "self_funded"},
-            ).status_code == 200
-            trk2 = client.get(f"/api/v1/partners/tracking/{app_code}").json()["data"]["progress"]
-            assert trk2["step1_done"] is True
-            assert trk2["step2_done"] is True
-            assert trk2["step3_done"] is False
-            assert trk2["first_incomplete_step"] == 3
-            assert trk2["resume_route"] == "/partner/onboarding/zone-selection"
     finally:
         _cleanup_onboarding_test_artifacts(app_ids=app_ids, partner_ids=[], zone_ids=[], emails=[email_inc], plan_codes=[])

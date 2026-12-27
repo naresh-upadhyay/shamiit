@@ -368,7 +368,7 @@ def _compute_application_progress(
     consent_ok = bool(app_row.get("declarations_accepted")) and bool(app_row.get("terms_accepted"))
 
     step1_details_done = identity_ok and address_ok and has_kyc and consent_ok
-    step1_done = step1_details_done and email_verified and phone_verified
+    step1_done = step1_details_done and email_verified
     step2_done = bool(
         (app_row.get("earning_type") or "").strip()
         and (app_row.get("investment_budget") or "").strip()
@@ -404,8 +404,8 @@ def _compute_application_progress(
         missing_items.append("Fill complete address, state, and pincode")
     if not email_verified:
         missing_items.append("Verify Email address via OTP")
-    if not phone_verified:
-        missing_items.append("Verify Mobile number via OTP")
+    if not hasKyc if False else False:
+        pass
     if not has_kyc:
         missing_items.append("Complete PAN & Aadhaar KYC details")
     if not consent_ok:
@@ -989,7 +989,7 @@ async def save_partner_personal_and_kyc_details(
     addr_ok = bool((body.address or "").strip() and (body.state or "").strip() and (body.pincode or "").strip())
     kyc_ok = bool(pan_masked) and (True if reg_type == "business" else bool(aadhaar_last4))
     consent_ok = bool(body.declarations_accepted and body.terms_accepted)
-    step1_ready_for_step2 = name_ok and addr_ok and kyc_ok and consent_ok and email_verified and phone_verified
+    step1_ready_for_step2 = name_ok and addr_ok and kyc_ok and consent_ok and email_verified
     target_step = 2 if step1_ready_for_step2 else 1
 
     await exec_sql(
@@ -1092,10 +1092,8 @@ async def save_partner_personal_and_kyc_details(
             fetch=False,
         )
 
-    if email_verified and phone_verified:
+    if email_verified:
         next_status = "FINANCIAL_DETAILS_PENDING" if kyc_ok else "KYC_PENDING"
-    elif email_verified:
-        next_status = "PHONE_VERIFICATION_PENDING"
     elif email:
         next_status = "EMAIL_VERIFICATION_PENDING"
     else:
@@ -1308,23 +1306,23 @@ async def verify_onboarding_otp(
         (body.application_id,),
     )
     if refreshed:
-        both = bool(refreshed["email_verified"]) and bool(refreshed["phone_verified"])
+        email_ok = bool(refreshed["email_verified"])
         kyc_exists = await exec_one(
             "SELECT id FROM public.partner_kyc_records WHERE application_id = %s::uuid LIMIT 1;",
             (body.application_id,),
         )
         kyc_ready = bool(kyc_exists) or bool((refreshed.get("pan_masked") or "").strip())
-        if both and kyc_ready:
+        if email_ok and kyc_ready:
             await exec_sql(
                 "UPDATE public.partner_applications SET current_step = GREATEST(COALESCE(current_step, 1), 2), updated_at = NOW() WHERE id = %s::uuid;",
                 (body.application_id,),
                 fetch=False,
             )
         if curr["status"] in ("DRAFT", "EMAIL_VERIFICATION_PENDING", "PHONE_VERIFICATION_PENDING"):
-            if both:
+            if email_ok:
                 next_st = "FINANCIAL_DETAILS_PENDING" if kyc_ready else "KYC_PENDING"
             else:
-                next_st = "PHONE_VERIFICATION_PENDING" if refreshed["email_verified"] else "EMAIL_VERIFICATION_PENDING"
+                next_st = "EMAIL_VERIFICATION_PENDING"
             await _transition_app_status(
                 app_id=body.application_id,
                 new_status=next_st,
@@ -1426,10 +1424,10 @@ async def save_partner_financial_details(
     x_onboarding_token: Optional[str] = Header(None, alias="X-Onboarding-Token"),
 ):
     curr = await _authorize_applicant_access(app_id, x_onboarding_token)
-    if not (curr.get("email_verified") and curr.get("phone_verified")):
+    if not curr.get("email_verified"):
         raise HTTPException(
             status_code=400,
-            detail="Both Email OTP and Mobile OTP verification must be completed before continuing.",
+            detail="Email OTP verification must be completed before continuing.",
         )
     funding = body.funding_type.strip().lower()
     if funding not in ("self_funded", "loan"):
@@ -1687,10 +1685,10 @@ async def initiate_partner_payment(
     x_onboarding_token: Optional[str] = Header(None, alias="X-Onboarding-Token"),
 ):
     curr = await _authorize_applicant_access(body.application_id, x_onboarding_token)
-    if not (curr.get("email_verified") and curr.get("phone_verified")):
+    if not curr.get("email_verified"):
         raise HTTPException(
             status_code=400,
-            detail="Complete Email and Mobile OTP verification in Step 1 before initiating payment.",
+            detail="Complete Email OTP verification in Step 1 before initiating payment.",
         )
     if curr.get("funding_type") != "self_funded":
         raise HTTPException(status_code=400, detail="Only Self-Funded applications initiate payment collection")
@@ -2195,10 +2193,10 @@ async def submit_partner_loan_application(
     x_onboarding_token: Optional[str] = Header(None, alias="X-Onboarding-Token"),
 ):
     curr = await _authorize_applicant_access(body.application_id, x_onboarding_token)
-    if not (curr.get("email_verified") and curr.get("phone_verified")):
+    if not curr.get("email_verified"):
         raise HTTPException(
             status_code=400,
-            detail="Complete Email and Mobile OTP verification in Step 1 before submitting loan application.",
+            detail="Complete Email OTP verification in Step 1 before submitting loan application.",
         )
     if curr.get("funding_type") != "loan":
         raise HTTPException(status_code=400, detail="Only applications with Loan funding option can submit a loan request")

@@ -1003,10 +1003,10 @@ class _PartnerPersonalDetailsScreenState
         );
         return;
       }
-      if (!_emailVerified || !_mobileVerified) {
+      if (!_emailVerified) {
         showMasterToast(
           context,
-          'Complete both Email OTP and Phone OTP verification before proceeding.',
+          'Please verify your Email address via OTP before proceeding.',
           isError: true,
         );
         return;
@@ -1313,6 +1313,7 @@ class _PartnerPersonalDetailsScreenState
                       ),
                       _RefOtpInput(
                         label: 'Phone Number',
+                        optionalBadge: 'Verification Optional',
                         hint: 'Enter 10-digit mobile number',
                         prefixIcon: Icons.call_outlined,
                         controller: _phone,
@@ -1660,6 +1661,7 @@ class _PartnerPersonalDetailsScreenState
 
 class _RefOtpInput extends StatelessWidget {
   final String label;
+  final String? optionalBadge;
   final String hint;
   final IconData prefixIcon;
   final TextEditingController controller;
@@ -1675,6 +1677,7 @@ class _RefOtpInput extends StatelessWidget {
 
   const _RefOtpInput({
     required this.label,
+    this.optionalBadge,
     required this.hint,
     required this.prefixIcon,
     required this.controller,
@@ -1691,10 +1694,55 @@ class _RefOtpInput extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return _labeledField(
-      label: label,
-      field: Column(
-        children: [
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(bottom: 5),
+          child: Row(
+            children: [
+              Flexible(
+                child: RichText(
+                  text: TextSpan(
+                    style: ShamiitPalette.sans(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: _kRefInk,
+                    ),
+                    children: [
+                      TextSpan(text: label),
+                      const TextSpan(
+                        text: ' *',
+                        style: TextStyle(color: Color(0xFFDC2626)),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              if (optionalBadge != null && !verified) ...[
+                const SizedBox(width: 6),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF1F5F9),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: const Color(0xFFCBD5E1)),
+                  ),
+                  child: Text(
+                    optionalBadge!,
+                    style: const TextStyle(
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF64748B),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        Column(
+          children: [
           Row(
             children: [
               Expanded(
@@ -1712,7 +1760,7 @@ class _RefOtpInput extends StatelessWidget {
                       (v == null || v.trim().isEmpty) ? 'Required' : null,
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
               OutlinedButton(
                 onPressed: (verified || sending || cooldown > 0)
                     ? null
@@ -1726,8 +1774,10 @@ class _RefOtpInput extends StatelessWidget {
                         ? const Color(0xFF10B981)
                         : _kRefViolet.withValues(alpha: 0.45),
                   ),
+                  minimumSize: const Size(0, 38),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
                   shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(9)),
                 ),
@@ -1739,8 +1789,10 @@ class _RefOtpInput extends StatelessWidget {
                           : (cooldown > 0
                               ? '${cooldown}s'
                               : (otpSent ? 'Resend OTP' : 'Verify OTP'))),
+                  maxLines: 1,
+                  softWrap: false,
                   style: const TextStyle(
-                      fontSize: 12, fontWeight: FontWeight.w700),
+                      fontSize: 11.5, fontWeight: FontWeight.w700),
                 ),
               ),
             ],
@@ -1790,7 +1842,8 @@ class _RefOtpInput extends StatelessWidget {
             ),
           ],
         ],
-      ),
+        ),
+      ],
     );
   }
 }

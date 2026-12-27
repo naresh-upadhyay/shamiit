@@ -142,9 +142,9 @@ void main() {
               'id': '00000000-0000-0000-0000-000000939e45',
               'application_code': 'ESH-2026-939E45',
               'registration_type': 'individual',
-              'status': 'PHONE_VERIFICATION_PENDING',
+              'status': 'EMAIL_VERIFICATION_PENDING',
               'current_step': 1,
-              'email_verified': true,
+              'email_verified': false,
               'phone_verified': false,
               'funding_type': 'self_funded',
               'created_at': '2026-12-27T04:12:00Z',
@@ -152,7 +152,7 @@ void main() {
             },
             'progress': {
               'is_incomplete': true,
-              'email_verified': true,
+              'email_verified': false,
               'phone_verified': false,
               'has_kyc': true,
               'step1_done': false,
@@ -162,13 +162,13 @@ void main() {
               'first_incomplete_step': 1,
               'resume_route': '/partner/onboarding/personal-details',
               'missing_items': [
-                'Verify Mobile number via OTP',
+                'Verify Email address via OTP',
                 'Complete Financial & Funding profile (Step 2)',
               ],
             },
             'recent_updates': [
               {
-                'new_status': 'PHONE_VERIFICATION_PENDING',
+                'new_status': 'EMAIL_VERIFICATION_PENDING',
                 'reason': 'Personal/Business and tokenized KYC details saved.',
                 'created_at': '2026-12-27T04:17:00Z',
               },
@@ -184,7 +184,7 @@ void main() {
       );
       expect(find.textContaining('Registration Incomplete'), findsAtLeastNWidgets(2));
       expect(find.textContaining('Resume Registration (Step 1)'), findsOneWidget);
-      expect(find.text('Mobile OTP Verification Pending'), findsOneWidget);
+      expect(find.text('Email OTP Verification Pending'), findsOneWidget);
       expect(find.text('Onboarding Draft Initialized'), findsOneWidget);
       expect(find.text('Under Review'), findsNothing);
       expect(find.text('Application Submitted'), findsNothing);

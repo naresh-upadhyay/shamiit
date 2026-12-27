@@ -716,11 +716,16 @@ async def get_billing_gateway_config(
 ):
     from app.services.payment_gateway_orchestrator import get_gateway_runtime_overview
     overview = await get_gateway_runtime_overview(refresh_vault=True)
+    rzp_creds = _resolve_razorpay_credentials()
+    rzp_ok = bool(rzp_creds.get("key_id") and rzp_creds.get("key_secret"))
+    key_id = overview.get("razorpay_key_id") or (rzp_creds.get("key_id") if rzp_ok else "")
     return {
         "success": True,
         "data": {
             **overview,
-            "key_id": overview.get("razorpay_key_id") or "",
+            "razorpay_configured": bool(overview.get("razorpay_configured") or rzp_ok),
+            "razorpay_key_id": key_id,
+            "key_id": key_id,
         },
     }
 
@@ -1276,11 +1281,11 @@ async def zoho_subscription_webhook(
     )
 
     raw_body = await request.body()
+    if not x_zoho_webhook_signature:
+        raise HTTPException(status_code=401, detail="Missing X-Zoho-Webhook-Signature header")
     zoho_creds = resolve_zoho_credentials(refresh_vault=True)
     if not zoho_creds["signing_key"]:
         raise HTTPException(status_code=503, detail="Zoho Payments webhook signing key is not configured in Vault")
-    if not x_zoho_webhook_signature:
-        raise HTTPException(status_code=401, detail="Missing X-Zoho-Webhook-Signature header")
 
     if not verify_zoho_webhook_signature(
         raw_body=raw_body,
