@@ -1790,6 +1790,12 @@ class _PlatformWebsiteStudioScreenState
                   onPressed: () => context.go(clean),
                   icon: const Icon(Icons.open_in_new_rounded, size: 18),
                 ),
+                if ('${p['page_key'] ?? ''}' == 'announcements')
+                  FilledButton.tonalIcon(
+                    onPressed: () => context.go('/platform/announcements?tab=2'),
+                    icon: const Icon(Icons.campaign_outlined, size: 16),
+                    label: const Text('CMS & Subscribers'),
+                  ),
                 FilledButton.tonalIcon(
                   onPressed: () => _editPageDialog(p),
                   icon: const Icon(Icons.edit_outlined, size: 16),

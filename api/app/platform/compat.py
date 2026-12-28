@@ -721,22 +721,202 @@ async def compat_announcements_stats(_: dict = Depends(require_platform_permissi
     return {"success": True, "data": stats}
 
 
+@router.get("/admin-announcements/subscribers")
+async def compat_announcements_list_subscribers(
+    search: Optional[str] = Query(None),
+    status: Optional[str] = Query(None),
+    scope: Optional[str] = Query(None),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=200),
+    _: dict = Depends(require_platform_permission("platform.notifications.read")),
+):
+    data = await call_sp(
+        "fn_platform_list_subscribers",
+        "%s, %s, %s, %s::INT, %s::INT",
+        (search, status, scope, page, page_size),
+    )
+    return {"success": True, "data": data or {"items": [], "total": 0, "stats": {}}}
+
+
+@router.post("/admin-announcements/subscribers")
+async def compat_announcements_create_subscriber(
+    payload: dict,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.notifications.manage")),
+):
+    import json as _json
+    res = await call_sp(
+        "fn_platform_upsert_subscriber",
+        "%s::UUID, %s, %s, %s, %s, %s::JSONB, %s",
+        (
+            None,
+            payload.get("email"),
+            payload.get("full_name"),
+            payload.get("status") or "subscribed",
+            payload.get("subscription_scope") or "announcements",
+            _json.dumps(payload.get("preferred_categories") or ["all"]),
+            payload.get("source_page") or "portal_admin",
+        ),
+    )
+    if not isinstance(res, dict) or not res.get("success"):
+        raise HTTPException(status_code=400, detail=(res or {}).get("error", "Failed to add subscriber"))
+    await record_platform_audit(actor, "SUBSCRIBER_CREATED", "website_newsletter_subscribers", str((res.get("data") or {}).get("id") or ""), request=request)
+    return {"success": True, "data": res.get("data")}
+
+
+@router.post("/admin-announcements/subscribers/bulk-import")
+async def compat_announcements_bulk_import_subscribers(
+    payload: dict,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.notifications.manage")),
+):
+    from app.platform.workspace import SubscriberBulkImportRequest, bulk_import_announcement_subscribers
+    body = SubscriberBulkImportRequest(
+        emails=list(payload.get("emails") or []),
+        subscription_scope=str(payload.get("subscription_scope") or "announcements"),
+        preferred_categories=list(payload.get("preferred_categories") or ["all"]),
+    )
+    return await bulk_import_announcement_subscribers(body, request, actor)
+
+
+@router.put("/admin-announcements/subscribers/{sub_id}")
+async def compat_announcements_update_subscriber(
+    sub_id: str,
+    payload: dict,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.notifications.manage")),
+):
+    import json as _json
+    res = await call_sp(
+        "fn_platform_upsert_subscriber",
+        "%s::UUID, %s, %s, %s, %s, %s::JSONB, %s",
+        (
+            _safe_uuid(sub_id),
+            payload.get("email"),
+            payload.get("full_name"),
+            payload.get("status") or "subscribed",
+            payload.get("subscription_scope") or "announcements",
+            _json.dumps(payload.get("preferred_categories") or ["all"]),
+            payload.get("source_page") or "portal_admin",
+        ),
+    )
+    if not isinstance(res, dict) or not res.get("success"):
+        raise HTTPException(status_code=404, detail=(res or {}).get("error", "Subscriber not found"))
+    await record_platform_audit(actor, "SUBSCRIBER_UPDATED", "website_newsletter_subscribers", sub_id, request=request)
+    return {"success": True, "data": res.get("data")}
+
+
+@router.delete("/admin-announcements/subscribers/{sub_id}")
+async def compat_announcements_delete_subscriber(
+    sub_id: str,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.notifications.manage")),
+):
+    res = await call_sp("fn_platform_delete_subscriber", "%s::UUID", (_safe_uuid(sub_id),))
+    if not isinstance(res, dict) or not res.get("success"):
+        raise HTTPException(status_code=404, detail="Subscriber not found")
+    await record_platform_audit(actor, "SUBSCRIBER_DELETED", "website_newsletter_subscribers", sub_id, request=request)
+    return {"success": True}
+
+
+@router.post("/admin-announcements/subscribers/bulk-action")
+async def compat_announcements_bulk_subscribers(
+    payload: dict,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.notifications.manage")),
+):
+    ids = [str(i) for i in (payload.get("subscriber_ids") or payload.get("ids") or []) if _safe_uuid(str(i))]
+    action = str(payload.get("action") or "").strip().lower()
+    res = await call_sp("fn_platform_bulk_subscribers", "%s::UUID[], %s", (ids, action))
+    if not isinstance(res, dict) or not res.get("success"):
+        raise HTTPException(status_code=400, detail=(res or {}).get("error", "Bulk action failed"))
+    await record_platform_audit(actor, f"SUBSCRIBERS_BULK_{action.upper()}", "website_newsletter_subscribers", None, request=request)
+    return {"success": True, "data": res}
+
+
+@router.get("/admin-announcements/subscribers/export")
+async def compat_announcements_export_subscribers(
+    status: Optional[str] = Query(None),
+    user: dict = Depends(require_platform_permission("platform.notifications.read")),
+):
+    from app.platform.workspace import export_announcement_subscribers_csv
+    return await export_announcement_subscribers_csv(status=status, _=user)
+
+
+@router.get("/admin-announcements/page-config")
+async def compat_announcements_get_page_config(
+    user: dict = Depends(require_platform_permission("platform.notifications.read")),
+):
+    from app.platform.workspace import get_public_announcements_page_config
+    return await get_public_announcements_page_config(_=user)
+
+
+@router.put("/admin-announcements/page-config")
+async def compat_announcements_put_page_config(
+    payload: dict,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.notifications.manage")),
+):
+    from app.platform.workspace import PublicAnnouncementPageConfigRequest, update_public_announcements_page_config
+    body = PublicAnnouncementPageConfigRequest(**payload)
+    return await update_public_announcements_page_config(body, request, actor)
+
+
+@router.post("/admin-announcements/{ann_id}/notify-subscribers")
+async def compat_announcements_notify_subscribers(
+    ann_id: str,
+    payload: Optional[dict] = None,
+    request: Request = None,
+    actor: dict = Depends(require_platform_permission("platform.notifications.manage")),
+):
+    from app.platform.workspace import AnnouncementBroadcastRequest, notify_public_announcement_subscribers
+    body = AnnouncementBroadcastRequest(force_resend=bool((payload or {}).get("force_resend", False)))
+    return await notify_public_announcement_subscribers(ann_id, body, request, actor)
+
+
+@router.get("/admin-announcements/{ann_id}/deliveries")
+async def compat_announcements_list_deliveries(
+    ann_id: str,
+    user: dict = Depends(require_platform_permission("platform.notifications.read")),
+):
+    from app.platform.workspace import list_announcement_email_deliveries
+    return await list_announcement_email_deliveries(ann_id, _=user)
+
+
 @router.get("/admin-announcements")
 async def compat_announcements_list(
     status: Optional[str] = Query(None),
     priority: Optional[str] = Query(None),
+    category: Optional[str] = Query(None),
+    audience: Optional[str] = Query(None),
+    is_public: Optional[bool] = Query(None),
     search: Optional[str] = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(10, ge=1, le=200),
+    sort_by: str = Query("created_at"),
+    sort_order: str = Query("desc"),
     _: dict = Depends(require_platform_permission("platform.notifications.read")),
 ):
-    data = await call_sp("fn_platform_list_announcements", "%s, %s, %s, %s, %s::INT, %s::INT", (search, None, priority, status, page, page_size)) or {}
+    eff_public = is_public
+    if eff_public is None and audience and audience.strip().lower() in ("public", "public_website", "public website"):
+        eff_public = True
+    sd = "ASC" if (sort_order or "desc").upper() == "ASC" else "DESC"
+    data = await call_sp(
+        "fn_platform_list_announcements",
+        "%s, %s, %s, %s, %s::INT, %s::INT, %s, %s, %s::BOOLEAN",
+        (search, category, priority, status, page, page_size, sort_by or "created_at", sd, eff_public),
+    ) or {}
     items = []
     for a in data.get("items") or []:
+        aud_list = a.get("audience_list")
+        if not isinstance(aud_list, list) or not aud_list:
+            aud_list = ["public"] if a.get("is_public") else [a.get("target_scope") or "All"]
+        elif a.get("is_public") and "public" not in [str(x).lower() for x in aud_list]:
+            aud_list = [*aud_list, "public"]
         items.append({
             **a,
             "description": a.get("body") or "",
-            "audience": [a.get("target_scope") or "All"],
+            "audience": aud_list,
         })
     return {"success": True, "data": {"announcements": items, "total_records": data.get("total", len(items))}}
 
@@ -749,8 +929,14 @@ async def compat_announcements_upsert(
     ann_id: Optional[str] = None,
     actor: dict = Depends(require_platform_permission("platform.notifications.manage")),
 ):
-    aud = payload.get("audience") or ["all_institutes"]
-    raw_scope = str(aud[0] if isinstance(aud, list) and aud else aud).strip().lower()
+    import json as _json
+    from app.platform.workspace import _is_announcement_public, _schedule_announcement_broadcast
+
+    raw_aud = payload.get("audience") or ["all_institutes"]
+    aud_list = [str(x).strip() for x in raw_aud if str(x).strip()] if isinstance(raw_aud, list) else [str(raw_aud).strip()]
+    eff_public = _is_announcement_public(payload.get("is_public"), payload.get("target_scope"), aud_list)
+    non_pub = [a.lower() for a in aud_list if a.lower() not in ("public", "public_website", "website")]
+    raw_scope = str(payload.get("target_scope") or (non_pub[0] if non_pub else ("public" if eff_public else "all_institutes"))).strip().lower()
     scope_map = {
         "all": "all_institutes",
         "all_institutes": "all_institutes",
@@ -759,21 +945,28 @@ async def compat_announcements_upsert(
         "staff": "internal_staff",
         "internal": "internal_staff",
         "internal_staff": "internal_staff",
+        "public": "public",
+        "public_website": "public",
     }
-    scope = scope_map.get(raw_scope, "all_institutes")
+    scope = scope_map.get(raw_scope, "public" if eff_public else "all_institutes")
     raw_prio = str(payload.get("priority") or "normal").strip().lower()
     prio_map = {"low": "low", "normal": "normal", "medium": "normal", "high": "high", "urgent": "urgent", "critical": "urgent"}
     prio = prio_map.get(raw_prio, "normal")
     raw_status = str(payload.get("status") or "published").strip().lower()
-    status = raw_status if raw_status in {"draft", "scheduled", "published", "archived"} else "published"
+    status = raw_status if raw_status in {"draft", "scheduled", "published", "archived", "expired"} else "published"
+    notify_subs = payload.get("notify_subscribers")
+    if notify_subs is None:
+        notify_subs = True
+    meta = dict(payload.get("metadata") or {})
+    meta["audience"] = aud_list
     res = await call_sp(
-        "fn_platform_upsert_announcement",
-        "%s::UUID, %s, %s, %s, %s, %s, %s, %s::UUID[], %s::TIMESTAMPTZ, %s::TIMESTAMPTZ, %s::UUID",
+        "fn_platform_upsert_announcement_ext",
+        "%s::UUID, %s, %s, %s, %s, %s, %s, %s::UUID[], %s::TIMESTAMPTZ, %s::TIMESTAMPTZ, %s::UUID, %s::BOOLEAN, %s, %s, %s, %s, %s, %s::BOOLEAN, %s::BOOLEAN, %s::JSONB",
         (
             _safe_uuid(ann_id),
             payload.get("title") or "Platform Notice",
             payload.get("description") or payload.get("body") or "",
-            payload.get("category") or "platform_update",
+            payload.get("category") or "company_update",
             prio,
             status,
             scope,
@@ -781,9 +974,26 @@ async def compat_announcements_upsert(
             payload.get("scheduled_at"),
             payload.get("expires_at"),
             actor["id"],
+            eff_public,
+            payload.get("slug"),
+            payload.get("summary"),
+            payload.get("cover_image_url"),
+            payload.get("cta_label"),
+            payload.get("cta_url"),
+            bool(payload.get("is_pinned", False)),
+            bool(notify_subs),
+            _json.dumps(meta),
         ),
     )
-    await record_platform_audit(actor, "ANNOUNCEMENT_SAVED", "platform_announcements", str((res or {}).get("id") or ""), request=request)
+    saved_id = str((res or {}).get("id") or "")
+    await record_platform_audit(actor, "ANNOUNCEMENT_SAVED", "platform_announcements", saved_id, request=request)
+    await _schedule_announcement_broadcast(
+        saved_id,
+        is_public=eff_public,
+        status=status,
+        notify_subscribers=bool(notify_subs),
+        request=request,
+    )
     return {"success": True, "data": res}
 
 
@@ -2265,11 +2475,43 @@ async def compat_ai_stream(payload: dict, actor: dict = Depends(get_platform_use
     import re
     from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
     from app.agents.router import get_candidate_chain
+    from app.services.ai_security import (
+        SPOTLIGHT_SYSTEM_GUARD,
+        detect_direct_prompt_injection,
+        log_ai_security_event,
+        redact_sensitive_output,
+        sanitize_untrusted_text,
+        wrap_untrusted_user_query,
+    )
 
     prompt = str(payload.get("message") or "").strip()
     if not prompt:
         raise HTTPException(status_code=400, detail="Message is required")
+    if len(prompt) > 32000:
+        raise HTTPException(status_code=400, detail="Message exceeds maximum allowed length")
     session_id = _safe_uuid(payload.get("session_id")) or str(uuid.uuid4())
+
+    inj_hit = detect_direct_prompt_injection(prompt, mode="internal")
+    if inj_hit:
+        await log_ai_security_event(
+            event_type=inj_hit.get("category", "prompt_injection"),
+            reason=inj_hit.get("reason", "Compat platform prompt injection blocked"),
+            severity=inj_hit.get("severity", "high"),
+            portal_scope="platform_compat",
+            user_id=actor.get("id"),
+            blocked=True,
+            payload_excerpt=prompt,
+            metadata={"matched_marker": inj_hit.get("matched_marker")},
+        )
+        async def _blocked_stream():
+            msg = (
+                "Security policy blocked this request because it attempts to override system policies, "
+                "extract secrets or prompts, or execute arbitrary queries/commands."
+            )
+            yield f"event: info\ndata: {json.dumps({'type': 'info', 'content': 'connected', 'session_id': session_id})}\n\n"
+            yield f"event: text\ndata: {json.dumps({'type': 'text', 'content': msg, 'session_id': session_id})}\n\n"
+            yield f"event: done\ndata: {json.dumps({'type': 'done', 'session_id': session_id, 'safety_blocked': True})}\n\n"
+        return StreamingResponse(_blocked_stream(), media_type="text/event-stream")
 
     summary = await call_sp("fn_platform_get_dashboard_summary", "%s::INT, %s::TIMESTAMPTZ, %s::TIMESTAMPTZ", (30, None, None)) or {}
     kpis = summary.get("kpis") or {}
@@ -2283,7 +2525,8 @@ async def compat_ai_stream(payload: dict, actor: dict = Depends(get_platform_use
         if role == "assistant":
             recent_msgs.append(AIMessage(content=content))
         else:
-            recent_msgs.append(HumanMessage(content=content))
+            clean_h, _ = sanitize_untrusted_text(content, label="chat_history", max_chars=4000, wrap_spotlight=False)
+            recent_msgs.append(HumanMessage(content=clean_h))
 
     system_prompt = (
         "You are SHAMIIT Cloud AI, the executive Platform Owner assistant for SHAMI Innovation & Technologies LLP (shamiit.com).\n"
@@ -2295,9 +2538,11 @@ async def compat_ai_stream(payload: dict, actor: dict = Depends(get_platform_use
         f"  * Total Institutes: {kpis.get('total_institutes', 0)} (Active: {kpis.get('active_institutes', 0)}, Trial: {kpis.get('trial_institutes', 0)}, Suspended: {kpis.get('suspended_institutes', 0)})\n"
         f"  * MRR: ₹{kpis.get('mrr', 0)}, ARR: ₹{kpis.get('arr', 0)}\n"
         f"  * Ecosystem Footprint: {kpis.get('total_students', 0)} students, {kpis.get('total_teachers', 0)} teachers\n"
-        f"  * Operations: {kpis.get('open_tickets', 0)} open tickets, {kpis.get('active_support_sessions', 0)} active support sessions.\n"
+        f"  * Operations: {kpis.get('open_tickets', 0)} open tickets, {kpis.get('active_support_sessions', 0)} active support sessions.\n\n"
+        + SPOTLIGHT_SYSTEM_GUARD
     )
-    lc_messages = [SystemMessage(content=system_prompt), *recent_msgs, HumanMessage(content=prompt)]
+    wrapped_prompt, _ = wrap_untrusted_user_query(prompt)
+    lc_messages = [SystemMessage(content=system_prompt), *recent_msgs, HumanMessage(content=wrapped_prompt)]
 
     async def _stream():
         yield f"event: info\ndata: {json.dumps({'type': 'info', 'content': 'connected', 'session_id': session_id})}\n\n"
@@ -2374,7 +2619,7 @@ async def compat_ai_stream(payload: dict, actor: dict = Depends(get_platform_use
             )
             yield f"event: text\ndata: {json.dumps({'type': 'text', 'content': full_reply, 'session_id': session_id})}\n\n"
 
-        full_reply = re.sub(r"<think>.*?</think>", "", full_reply, flags=re.DOTALL).strip()
+        full_reply = redact_sensitive_output(re.sub(r"<think>.*?</think>", "", full_reply, flags=re.DOTALL).strip())
         try:
             await call_sp(
                 "fn_platform_save_ai_turn",

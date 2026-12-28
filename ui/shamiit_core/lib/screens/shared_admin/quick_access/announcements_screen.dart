@@ -3,10 +3,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:shamiit_core/shamiit_core.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 class AnnouncementsScreen extends ConsumerStatefulWidget {
   final String? initialNoticeId;
-  const AnnouncementsScreen({super.key, this.initialNoticeId});
+  final int initialTabIndex;
+  const AnnouncementsScreen({
+    super.key,
+    this.initialNoticeId,
+    this.initialTabIndex = 0,
+  });
 
   @override
   ConsumerState<AnnouncementsScreen> createState() => _AnnouncementsScreenState();
@@ -17,12 +23,22 @@ class _AdminFormControllers {
   final description = TextEditingController();
   final scheduledAt = TextEditingController();
   final expiresAt = TextEditingController();
+  final slug = TextEditingController();
+  final summary = TextEditingController();
+  final coverImageUrl = TextEditingController();
+  final ctaLabel = TextEditingController();
+  final ctaUrl = TextEditingController();
 
   void clear() {
     title.clear();
     description.clear();
     scheduledAt.clear();
     expiresAt.clear();
+    slug.clear();
+    summary.clear();
+    coverImageUrl.clear();
+    ctaLabel.clear();
+    ctaUrl.clear();
   }
 
   void dispose() {
@@ -30,6 +46,11 @@ class _AdminFormControllers {
     description.dispose();
     scheduledAt.dispose();
     expiresAt.dispose();
+    slug.dispose();
+    summary.dispose();
+    coverImageUrl.dispose();
+    ctaLabel.dispose();
+    ctaUrl.dispose();
   }
 }
 
@@ -38,6 +59,7 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
   final _rightScrollController = ScrollController();
   final _formControllers = _AdminFormControllers();
 
+  int _activePortalTab = 0;
   bool _isLoading = true;
   bool _isActionLoading = false;
   List<dynamic> _announcements = [];
@@ -75,16 +97,31 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
   String _formStatus = "Draft";
   DateTime? _formScheduledAt;
   DateTime? _formExpiresAt;
+  bool _formIsPublic = false;
+  bool _formIsPinned = false;
+  bool _formNotifySubscribers = true;
+  String _formCategory = 'company_update';
 
   // Bulk & Lookup state
   final Set<String> _selectedAnnIds = {};
   List<String> _statusOptions = ["Draft", "Published", "Scheduled", "Expired"];
   List<String> _priorityOptions = ["Low", "Medium", "High"];
   List<String> _audienceLookupOptions = [];
+  List<String> _categoryOptions = [
+    'company_update',
+    'product_launch',
+    'partnership',
+    'event',
+    'important_notice',
+    'platform_update',
+  ];
 
   @override
   void initState() {
     super.initState();
+    _activePortalTab = ApiService.isPlatformMode
+        ? widget.initialTabIndex.clamp(0, 2)
+        : 0;
     final perm = ref.read(permissionProvider);
     final user = ref.read(authProvider).userData;
     final sid = user?['institute_id']?.toString();
@@ -116,6 +153,8 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
           .get('/platform/compat/lookups/code/ANNOUNCEMENT_PRIORITY', useCache: true);
       final auRes = await ApiService()
           .get('/platform/compat/lookups/code/ANNOUNCEMENT_AUDIENCE', useCache: true);
+      final catRes = await ApiService()
+          .get('/platform/compat/lookups/code/ANNOUNCEMENT_CATEGORY', useCache: true);
       if (!mounted) return;
       setState(() {
         final st = (stRes['data'] as List? ?? [])
@@ -133,6 +172,14 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
             .where((s) => s.isNotEmpty)
             .toList();
         if (au.isNotEmpty) _audienceLookupOptions = au;
+        final cats = (catRes['data'] as List? ?? [])
+            .map((e) => (e['value_code'] ?? e['value_name'] ?? '')
+                .toString()
+                .trim()
+                .toLowerCase())
+            .where((s) => s.isNotEmpty)
+            .toList();
+        if (cats.isNotEmpty) _categoryOptions = cats;
       });
     } catch (_) {}
   }
@@ -317,20 +364,45 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
     _formControllers.clear();
     setState(() {
       _editingAnnouncement = null;
-      _formAudiences = [];
+      _formAudiences = ApiService.isPlatformMode ? ['public'] : [];
       _formInstituteId = null;
       _formPriority = "Medium";
-      _formStatus = "Draft";
+      _formStatus = "Published";
       _formScheduledAt = null;
       _formExpiresAt = null;
+      _formIsPublic = ApiService.isPlatformMode;
+      _formIsPinned = false;
+      _formNotifySubscribers = true;
+      _formCategory = _categoryOptions.contains('company_update')
+          ? 'company_update'
+          : _categoryOptions.first;
       _isCreatingOrEditing = true;
     });
+  }
+
+  String _matchLookupCase(String raw, List<String> opts, {String fallback = ''}) {
+    final low = raw.trim().toLowerCase();
+    for (final o in opts) {
+      if (o.toLowerCase() == low) return o;
+    }
+    if (low == 'normal') {
+      for (final o in opts) {
+        if (o.toLowerCase() == 'medium') return o;
+      }
+    }
+    return raw.trim().isNotEmpty ? raw.trim() : fallback;
   }
 
   void _openEditForm(Map<String, dynamic> announcement) {
     _formControllers.clear();
     _formControllers.title.text = announcement['title'] ?? "";
     _formControllers.description.text = announcement['description'] ?? "";
+    _formControllers.slug.text = '${announcement['slug'] ?? ''}';
+    _formControllers.summary.text = '${announcement['summary'] ?? ''}';
+    _formControllers.coverImageUrl.text =
+        '${announcement['cover_image_url'] ?? ''}';
+    _formControllers.ctaLabel.text = '${announcement['cta_label'] ?? ''}';
+    _formControllers.ctaUrl.text = '${announcement['cta_url'] ?? ''}';
 
     DateTime? scheduled = announcement['scheduled_at'] != null
         ? DateFormatter.parseUtc(announcement['scheduled_at'])
@@ -356,9 +428,29 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
       } else {
         _formAudiences = [];
       }
+      _formIsPublic = announcement['is_public'] == true ||
+          _formAudiences.any((a) => a.toLowerCase() == 'public');
+      if (_formIsPublic &&
+          !_formAudiences.any((a) => a.toLowerCase() == 'public')) {
+        _formAudiences.add('public');
+      }
+      _formIsPinned = announcement['is_pinned'] == true;
+      _formNotifySubscribers = announcement['notify_subscribers'] != false;
+      final cat = '${announcement['category'] ?? 'company_update'}'
+          .trim()
+          .toLowerCase();
+      _formCategory = cat.isNotEmpty ? cat : 'company_update';
       _formInstituteId = announcement['institute_id'];
-      _formPriority = announcement['priority'] ?? "Medium";
-      _formStatus = announcement['status'] ?? "Draft";
+      _formPriority = _matchLookupCase(
+        '${announcement['priority'] ?? 'Medium'}',
+        _priorityOptions,
+        fallback: 'Medium',
+      );
+      _formStatus = _matchLookupCase(
+        '${announcement['status'] ?? 'Draft'}',
+        _statusOptions,
+        fallback: 'Draft',
+      );
       _formScheduledAt = scheduled;
       _formExpiresAt = expires;
       _isCreatingOrEditing = true;
@@ -372,6 +464,10 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
       );
       return;
     }
+    if (_formIsPublic &&
+        !_formAudiences.any((a) => a.toLowerCase() == 'public')) {
+      _formAudiences.add('public');
+    }
     if (_formAudiences.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -384,7 +480,7 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
       _isActionLoading = true;
     });
 
-    final payload = {
+    final payload = <String, dynamic>{
       "title": _formControllers.title.text.trim(),
       "description": _formControllers.description.text.trim().isEmpty
           ? null
@@ -394,7 +490,23 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
       "priority": _formPriority,
       "status": _formStatus,
       "scheduled_at": _formScheduledAt?.toUtc().toIso8601String(),
-      "expires_at": _formExpiresAt?.toUtc().toIso8601String()
+      "expires_at": _formExpiresAt?.toUtc().toIso8601String(),
+      if (ApiService.isPlatformMode) ...{
+        "is_public": _formIsPublic,
+        "is_pinned": _formIsPinned,
+        "notify_subscribers": _formNotifySubscribers,
+        "category": _formCategory,
+        if (_formControllers.slug.text.trim().isNotEmpty)
+          "slug": _formControllers.slug.text.trim(),
+        if (_formControllers.summary.text.trim().isNotEmpty)
+          "summary": _formControllers.summary.text.trim(),
+        if (_formControllers.coverImageUrl.text.trim().isNotEmpty)
+          "cover_image_url": _formControllers.coverImageUrl.text.trim(),
+        if (_formControllers.ctaLabel.text.trim().isNotEmpty)
+          "cta_label": _formControllers.ctaLabel.text.trim(),
+        if (_formControllers.ctaUrl.text.trim().isNotEmpty)
+          "cta_url": _formControllers.ctaUrl.text.trim(),
+      },
     };
 
     try {
@@ -409,6 +521,10 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
       }
 
       if (res['success'] == true) {
+        final queuedEmail = ApiService.isPlatformMode &&
+            _formIsPublic &&
+            _formStatus.toLowerCase() == 'published' &&
+            _formNotifySubscribers;
         setState(() {
           _isCreatingOrEditing = false;
         });
@@ -417,8 +533,12 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(_editingAnnouncement == null
-                  ? "Announcement created successfully!"
-                  : "Announcement updated successfully!"),
+                  ? (queuedEmail
+                      ? "Announcement published & subscriber email alert queued!"
+                      : "Announcement created successfully!")
+                  : (queuedEmail
+                      ? "Announcement updated & subscriber email sync queued!"
+                      : "Announcement updated successfully!")),
               backgroundColor: const Color(0xFF10B981),
             ),
           );
@@ -503,6 +623,8 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
     final isDesktop = screenWidth > 1100;
     final isMobile = screenWidth < 700;
 
+    final showDesktopSidebar = isDesktop && _activePortalTab == 0;
+
     return Scaffold(
       backgroundColor:
           isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
@@ -519,19 +641,31 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   _buildHeader(theme, isDark),
+                  if (ApiService.isPlatformMode) ...[
+                    const SizedBox(height: 14),
+                    _buildPortalTabSwitcher(theme, isDark),
+                  ],
                   const SizedBox(height: 16),
-                  _buildMetricsGrid(isDark),
-                  const SizedBox(height: 16),
-                  _isCreatingOrEditing
-                      ? _buildFormCard(theme, isDark)
-                      : _buildTableCard(theme, isDark),
+                  if (_activePortalTab == 1 && ApiService.isPlatformMode)
+                    PublicSubscribersAdminTab(
+                      onSubscribersChanged: _fetchStats,
+                    )
+                  else if (_activePortalTab == 2 && ApiService.isPlatformMode)
+                    const PublicAnnouncementsCmsTab()
+                  else ...[
+                    _buildMetricsGrid(isDark),
+                    const SizedBox(height: 16),
+                    _isCreatingOrEditing
+                        ? _buildFormCard(theme, isDark)
+                        : _buildTableCard(theme, isDark),
+                  ],
                 ],
               ),
             ),
           ),
 
-          // Right Sidebar Panel (desktop only)
-          if (isDesktop)
+          // Right Sidebar Panel (desktop only on main tab)
+          if (showDesktopSidebar)
             Container(
               width: 290,
               decoration: BoxDecoration(
@@ -561,6 +695,98 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
     );
   }
 
+  Widget _buildPortalTabSwitcher(ThemeData theme, bool isDark) {
+    final tabs = [
+      (0, 'Announcements Feed', Icons.campaign_rounded, '${_stats['total'] ?? 0}'),
+      (
+        1,
+        'Public Subscribers',
+        Icons.mark_email_read_outlined,
+        '${_stats['active_subscribers'] ?? 0}'
+      ),
+      (2, 'Customize Public Page', Icons.web_outlined, 'CMS'),
+    ];
+    final primary = theme.colorScheme.primary;
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: tabs.map((t) {
+          final selected = _activePortalTab == t.$1;
+          return Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(10),
+              onTap: () => setState(() {
+                _activePortalTab = t.$1;
+                if (t.$1 != 0) _isCreatingOrEditing = false;
+              }),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 160),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                decoration: BoxDecoration(
+                  color: selected
+                      ? primary
+                      : (isDark ? const Color(0xFF1E293B) : Colors.white),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: selected
+                        ? primary
+                        : (isDark ? Colors.white12 : const Color(0xFFE2E8F0)),
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(t.$3,
+                        size: 16,
+                        color: selected
+                            ? Colors.white
+                            : (isDark
+                                ? Colors.white70
+                                : const Color(0xFF475569))),
+                    const SizedBox(width: 7),
+                    Text(
+                      t.$2,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: selected
+                            ? Colors.white
+                            : (isDark
+                                ? Colors.white
+                                : const Color(0xFF0F172A)),
+                      ),
+                    ),
+                    const SizedBox(width: 7),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 7, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: selected
+                            ? Colors.white.withValues(alpha: 0.22)
+                            : primary.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                      child: Text(
+                        t.$4,
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w800,
+                          color: selected ? Colors.white : primary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
+
   Widget _buildHeader(ThemeData theme, bool isDark) {
     final titleCol = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -576,7 +802,9 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
         ),
         const SizedBox(height: 4),
         Text(
-          'Create, manage and publish important announcements for institutions, staff, students and parents.',
+          ApiService.isPlatformMode
+              ? 'Manage internal notices, live /announcements website posts, email subscribers & CMS page customization.'
+              : 'Create, manage and publish important announcements for institutions, staff, students and parents.',
           style: TextStyle(
             color: isDark
                 ? const Color(0xFF94A3B8)
@@ -586,7 +814,25 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
         ),
       ],
     );
-    final createBtn = _isCreatingOrEditing
+    final openPublicBtn = ApiService.isPlatformMode
+        ? OutlinedButton.icon(
+            onPressed: () {
+              final target = Uri.base.scheme.startsWith('http')
+                  ? Uri.base.resolve('/announcements')
+                  : Uri.parse('https://shamiit.com/announcements');
+              launchUrl(target, mode: LaunchMode.externalApplication);
+            },
+            icon: const Icon(Icons.open_in_new_rounded, size: 15),
+            label: const Text('Public /announcements',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+            style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8)),
+            ),
+          )
+        : const SizedBox.shrink();
+    final createBtn = _isCreatingOrEditing || _activePortalTab != 0
         ? const SizedBox.shrink()
         : ElevatedButton.icon(
             onPressed: _openCreateForm,
@@ -606,15 +852,20 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        if (constraints.maxWidth < 540) {
+        if (constraints.maxWidth < 640) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               titleCol,
-              if (!_isCreatingOrEditing) ...[
-                const SizedBox(height: 12),
-                createBtn,
-              ],
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  if (ApiService.isPlatformMode) openPublicBtn,
+                  if (!_isCreatingOrEditing && _activePortalTab == 0) createBtn,
+                ],
+              ),
             ],
           );
         }
@@ -622,10 +873,15 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Expanded(child: titleCol),
-            if (!_isCreatingOrEditing) ...[
-              const SizedBox(width: 12),
-              createBtn,
-            ],
+            const SizedBox(width: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                if (ApiService.isPlatformMode) openPublicBtn,
+                if (!_isCreatingOrEditing && _activePortalTab == 0) createBtn,
+              ],
+            ),
           ],
         );
       },
@@ -637,21 +893,6 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
       builder: (context, constraints) {
         final width = constraints.maxWidth;
         const spacing = 10.0;
-        final int cols;
-        if (width >= 680) {
-          cols = 5;
-        } else if (width >= 480) {
-          cols = 3;
-        } else if (width >= 310) {
-          cols = 2;
-        } else {
-          cols = 1;
-        }
-
-        final double totalSpacing = (cols - 1) * spacing;
-        final double cardWidth =
-            ((width - totalSpacing) / cols).floorToDouble();
-
         final cards = [
           _buildMetricCard(
             title: "Total",
@@ -669,6 +910,24 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
             icon: Icons.send_rounded,
             isDark: isDark,
           ),
+          if (ApiService.isPlatformMode) ...[
+            _buildMetricCard(
+              title: "Public Live",
+              value: "${_stats['public_published'] ?? 0}",
+              subtitle: "Website",
+              color: const Color(0xFF7C3AED),
+              icon: Icons.public_rounded,
+              isDark: isDark,
+            ),
+            _buildMetricCard(
+              title: "Subscribers",
+              value: "${_stats['active_subscribers'] ?? 0}",
+              subtitle: "Email alerts",
+              color: const Color(0xFF06B6D4),
+              icon: Icons.mark_email_read_outlined,
+              isDark: isDark,
+            ),
+          ],
           _buildMetricCard(
             title: "Scheduled",
             value: "${_stats['scheduled']}",
@@ -694,6 +953,22 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
             isDark: isDark,
           ),
         ];
+
+        final int maxCols = ApiService.isPlatformMode ? 4 : 5;
+        final int cols;
+        if (width >= 680) {
+          cols = maxCols;
+        } else if (width >= 480) {
+          cols = 3;
+        } else if (width >= 310) {
+          cols = 2;
+        } else {
+          cols = 1;
+        }
+
+        final double totalSpacing = (cols - 1) * spacing;
+        final double cardWidth =
+            ((width - totalSpacing) / cols).floorToDouble();
 
         return Wrap(
           spacing: spacing,
@@ -882,13 +1157,13 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
                         child: ResizableTable(
                           columnWidths: const {
                             0: FixedColumnWidth(40),
-                            1: FlexColumnWidth(2.5),
+                            1: FlexColumnWidth(2.6),
                             2: FlexColumnWidth(1.0),
-                            3: FlexColumnWidth(1.8),
-                            4: FlexColumnWidth(1.0),
+                            3: FlexColumnWidth(1.6),
+                            4: FlexColumnWidth(0.9),
                             5: FlexColumnWidth(1.0),
-                            6: FlexColumnWidth(1.8),
-                            7: FlexColumnWidth(1.0),
+                            6: FlexColumnWidth(1.6),
+                            7: FlexColumnWidth(1.5),
                           },
                           children: [
                             TableRow(
@@ -982,17 +1257,31 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
                                       crossAxisAlignment:
                                           CrossAxisAlignment.start,
                                       children: [
-                                        Text(
-                                          ann['title'] ?? "",
-                                          style: const TextStyle(
-                                              fontWeight: FontWeight.bold,
-                                              fontSize: 12),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
+                                        Row(
+                                          children: [
+                                            if (ann['is_pinned'] == true) ...[
+                                              const Icon(
+                                                  Icons.push_pin_rounded,
+                                                  size: 13,
+                                                  color: Color(0xFF7C3AED)),
+                                              const SizedBox(width: 4),
+                                            ],
+                                            Expanded(
+                                              child: Text(
+                                                ann['title'] ?? "",
+                                                style: const TextStyle(
+                                                    fontWeight: FontWeight.bold,
+                                                    fontSize: 12),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                          ],
                                         ),
                                         const SizedBox(height: 4),
                                         Text(
-                                          ann['description'] ??
+                                          ann['summary'] ??
+                                              ann['description'] ??
                                               "No description",
                                           style: const TextStyle(
                                               fontSize: 10,
@@ -1000,6 +1289,55 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                         ),
+                                        if (ann['is_public'] == true) ...[
+                                          const SizedBox(height: 5),
+                                          Wrap(
+                                            spacing: 6,
+                                            runSpacing: 4,
+                                            children: [
+                                              Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                        horizontal: 6,
+                                                        vertical: 2),
+                                                decoration: BoxDecoration(
+                                                  color: const Color(0xFF7C3AED)
+                                                      .withValues(alpha: 0.12),
+                                                  borderRadius:
+                                                      BorderRadius.circular(4),
+                                                ),
+                                                child: Text(
+                                                  'PUBLIC • ${(ann['category'] ?? 'update').toString().toUpperCase()}',
+                                                  style: const TextStyle(
+                                                      fontSize: 9,
+                                                      fontWeight:
+                                                          FontWeight.bold,
+                                                      color: Color(0xFF7C3AED)),
+                                                ),
+                                              ),
+                                              Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                        horizontal: 6,
+                                                        vertical: 2),
+                                                decoration: BoxDecoration(
+                                                  color: const Color(0xFF0EA5E9)
+                                                      .withValues(alpha: 0.12),
+                                                  borderRadius:
+                                                      BorderRadius.circular(4),
+                                                ),
+                                                child: Text(
+                                                  '${ann['email_sent_count'] ?? 0} sent',
+                                                  style: const TextStyle(
+                                                      fontSize: 9,
+                                                      fontWeight:
+                                                          FontWeight.bold,
+                                                      color: Color(0xFF0284C7)),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ],
                                       ],
                                     ),
                                   ),
@@ -1045,11 +1383,43 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
                                   Padding(
                                     padding:
                                         const EdgeInsets.symmetric(vertical: 8),
-                                    child: Row(
+                                    child: Wrap(
+                                      spacing: 2,
                                       children: [
+                                        if (ApiService.isPlatformMode &&
+                                            ann['is_public'] == true) ...[
+                                          IconButton(
+                                            padding: EdgeInsets.zero,
+                                            constraints: const BoxConstraints(
+                                                minWidth: 28, minHeight: 28),
+                                            icon: const Icon(
+                                                Icons.forward_to_inbox_rounded,
+                                                size: 15,
+                                                color: Color(0xFF7C3AED)),
+                                            onPressed: () =>
+                                                _triggerManualEmailBlast(ann),
+                                            tooltip:
+                                                "Send Email Alert to Subscribers",
+                                          ),
+                                          IconButton(
+                                            padding: EdgeInsets.zero,
+                                            constraints: const BoxConstraints(
+                                                minWidth: 28, minHeight: 28),
+                                            icon: const Icon(
+                                                Icons.fact_check_outlined,
+                                                size: 15,
+                                                color: Color(0xFF0EA5E9)),
+                                            onPressed: () =>
+                                                _showDeliveryLogDialog(ann),
+                                            tooltip: "Email Delivery Log",
+                                          ),
+                                        ],
                                         IconButton(
+                                          padding: EdgeInsets.zero,
+                                          constraints: const BoxConstraints(
+                                              minWidth: 28, minHeight: 28),
                                           icon: Icon(Icons.edit_rounded,
-                                              size: 14,
+                                              size: 15,
                                               color: Theme.of(context)
                                                   .colorScheme
                                                   .primary),
@@ -1057,9 +1427,12 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
                                           tooltip: "Edit",
                                         ),
                                         IconButton(
+                                          padding: EdgeInsets.zero,
+                                          constraints: const BoxConstraints(
+                                              minWidth: 28, minHeight: 28),
                                           icon: const Icon(
                                               Icons.delete_outline_rounded,
-                                              size: 14,
+                                              size: 15,
                                               color: Color(0xFFEF4444)),
                                           onPressed: () =>
                                               _showConfirmDelete(ann['id']),
@@ -1341,9 +1714,21 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
   }
 
   Widget _buildPriorityBadge(String? priority) {
+    final low = (priority ?? 'Medium').trim().toLowerCase();
     Color color = Colors.blue;
-    if (priority == 'High') color = Colors.red;
-    if (priority == 'Medium') color = Colors.orange;
+    String label = 'Normal';
+    if (low == 'high' || low == 'urgent' || low == 'critical') {
+      color = Colors.red;
+      label = low == 'urgent' ? 'Urgent' : (low == 'critical' ? 'Critical' : 'High');
+    } else if (low == 'medium' || low == 'normal') {
+      color = Colors.orange;
+      label = low == 'normal' ? 'Normal' : 'Medium';
+    } else if (low == 'low') {
+      color = Colors.blue;
+      label = 'Low';
+    } else if ((priority ?? '').trim().isNotEmpty) {
+      label = priority!.trim();
+    }
 
     return Align(
       alignment: Alignment.centerLeft,
@@ -1354,7 +1739,7 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
           borderRadius: BorderRadius.circular(6),
         ),
         child: Text(
-          priority ?? "Medium",
+          label,
           style: TextStyle(
               color: color, fontSize: 10, fontWeight: FontWeight.bold),
         ),
@@ -1363,18 +1748,25 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
   }
 
   Widget _buildStatusBadge(String? status) {
+    final low = (status ?? 'Draft').trim().toLowerCase();
     Color bg = Colors.grey.withValues(alpha: 0.1);
     Color text = Colors.grey;
+    String label = 'Draft';
 
-    if (status == 'Published') {
+    if (low == 'published') {
       bg = const Color(0xFF10B981).withValues(alpha: 0.1);
       text = const Color(0xFF10B981);
-    } else if (status == 'Scheduled') {
+      label = 'Published';
+    } else if (low == 'scheduled') {
       bg = const Color(0xFF8B5CF6).withValues(alpha: 0.1);
       text = const Color(0xFF8B5CF6);
-    } else if (status == 'Expired') {
+      label = 'Scheduled';
+    } else if (low == 'expired' || low == 'archived') {
       bg = const Color(0xFFEF4444).withValues(alpha: 0.1);
       text = const Color(0xFFEF4444);
+      label = low == 'archived' ? 'Archived' : 'Expired';
+    } else if ((status ?? '').trim().isNotEmpty) {
+      label = status!.trim()[0].toUpperCase() + status.trim().substring(1);
     }
 
     return Align(
@@ -1384,7 +1776,7 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
         decoration:
             BoxDecoration(color: bg, borderRadius: BorderRadius.circular(6)),
         child: Text(
-          status ?? "Draft",
+          label,
           style:
               TextStyle(color: text, fontSize: 10, fontWeight: FontWeight.bold),
         ),
@@ -2021,10 +2413,10 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
                       spacing: 6,
                       runSpacing: 6,
                       children:
-                          (_roles.map((r) => r['name'].toString()).toList() +
-                                  ["public"])
+                          ({..._roles.map((r) => r['name'].toString()), "public"})
                               .map<Widget>((roleName) {
-                        final isSelected = _formAudiences.contains(roleName);
+                        final isSelected = _formAudiences
+                            .any((a) => a.toLowerCase() == roleName.toLowerCase());
                         return FilterChip(
                           label: Text(roleName.toUpperCase(),
                               style: const TextStyle(
@@ -2038,9 +2430,16 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
                           onSelected: (bool selected) {
                             setState(() {
                               if (selected) {
-                                _formAudiences.add(roleName);
+                                if (!isSelected) _formAudiences.add(roleName);
+                                if (roleName.toLowerCase() == 'public') {
+                                  _formIsPublic = true;
+                                }
                               } else {
-                                _formAudiences.remove(roleName);
+                                _formAudiences.removeWhere(
+                                    (a) => a.toLowerCase() == roleName.toLowerCase());
+                                if (roleName.toLowerCase() == 'public') {
+                                  _formIsPublic = false;
+                                }
                               }
                             });
                           },
@@ -2076,6 +2475,170 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
                 ),
             ],
           ),
+          if (ApiService.isPlatformMode) ...[
+            const SizedBox(height: 16),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.03)
+                    : const Color(0xFFF5F3FF),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                    color: const Color(0xFF7C3AED).withValues(alpha: 0.25)),
+              ),
+              child: Material(
+                type: MaterialType.transparency,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                  AppGradientSwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text(
+                      'Publish on Public Website (/announcements)',
+                      style:
+                          TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                    ),
+                    subtitle: const Text(
+                      'When enabled & Published, this post appears live on the SHAMIIT Public Announcements page.',
+                      style: TextStyle(fontSize: 11),
+                    ),
+                    value: _formIsPublic,
+                    onChanged: (v) {
+                      setState(() {
+                        _formIsPublic = v;
+                        if (v) {
+                          if (!_formAudiences
+                              .any((a) => a.toLowerCase() == 'public')) {
+                            _formAudiences.add('public');
+                          }
+                        } else {
+                          _formAudiences.removeWhere(
+                              (a) => a.toLowerCase() == 'public');
+                        }
+                      });
+                    },
+                  ),
+                  if (_formIsPublic) ...[
+                    const Divider(height: 18),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _buildFormDropdown(
+                            "Public Category",
+                            _formCategory,
+                            {..._categoryOptions, _formCategory}.toList(),
+                            (val) {
+                              if (val != null) {
+                                setState(() => _formCategory = val);
+                              }
+                            },
+                            theme,
+                            isDark,
+                            displayMapper: (c) =>
+                                c.replaceAll('_', ' ').toUpperCase(),
+                          ),
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: TextField(
+                            controller: _formControllers.slug,
+                            decoration: _buildInputDecoration(
+                                "URL Slug (optional)",
+                                "auto-generated-from-title",
+                                Icons.link_rounded,
+                                theme,
+                                isDark),
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _formControllers.summary,
+                      maxLines: 2,
+                      decoration: _buildInputDecoration(
+                          "Short Public Summary / Excerpt",
+                          "Concise 1-2 line card summary shown in the announcements list...",
+                          Icons.short_text_rounded,
+                          theme,
+                          isDark),
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _formControllers.coverImageUrl,
+                      decoration: _buildInputDecoration(
+                          "Cover Image URL / Asset (optional)",
+                          "assets/images/ann_thumb_notice_3d.jpg or https://...",
+                          Icons.image_outlined,
+                          theme,
+                          isDark),
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _formControllers.ctaLabel,
+                            decoration: _buildInputDecoration(
+                                "CTA Button Label (optional)",
+                                "e.g. Explore Release Notes",
+                                Icons.smart_button_rounded,
+                                theme,
+                                isDark),
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: TextField(
+                            controller: _formControllers.ctaUrl,
+                            decoration: _buildInputDecoration(
+                                "CTA Target Route / URL",
+                                "e.g. /products or https://...",
+                                Icons.open_in_new_rounded,
+                                theme,
+                                isDark),
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    AppGradientSwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text(
+                        'Pin to Top of Public Announcements',
+                        style: TextStyle(
+                            fontSize: 12.5, fontWeight: FontWeight.w600),
+                      ),
+                      value: _formIsPinned,
+                      onChanged: (v) => setState(() => _formIsPinned = v),
+                    ),
+                    AppGradientSwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text(
+                        'Send Email Notification to Subscribed Users When Published',
+                        style: TextStyle(
+                            fontSize: 12.5, fontWeight: FontWeight.w600),
+                      ),
+                      subtitle: const Text(
+                        'Deduplicated per subscriber so users never receive duplicate alerts for the same notice.',
+                        style: TextStyle(fontSize: 11),
+                      ),
+                      value: _formNotifySubscribers,
+                      onChanged: (v) =>
+                          setState(() => _formNotifySubscribers = v),
+                    ),
+                  ],
+                ],
+                ),
+              ),
+            ),
+          ],
           const SizedBox(height: 16),
           Row(
             children: [
@@ -2281,6 +2844,157 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
         borderRadius: BorderRadius.circular(8),
         borderSide: BorderSide(
             color: Theme.of(context).colorScheme.primary, width: 1.5),
+      ),
+    );
+  }
+
+  Future<void> _triggerManualEmailBlast(Map<String, dynamic> ann) async {
+    final alreadySent = (ann['email_sent_count'] as num?)?.toInt() ?? 0;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Send Subscriber Email Blast'),
+        content: Text(
+          alreadySent > 0
+              ? 'Emails were previously sent ($alreadySent recipient(s)). Do you want to send again to any unsent or all active subscribers?'
+              : 'Broadcast "${ann['title']}" via email to all active SHAMIIT public announcement subscribers?',
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel')),
+          ElevatedButton.icon(
+            onPressed: () => Navigator.pop(ctx, true),
+            icon: const Icon(Icons.send_rounded, size: 15),
+            label: Text(alreadySent > 0 ? 'Resend Blast' : 'Send Email Blast'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    setState(() => _isActionLoading = true);
+    try {
+      final res = await ApiService().post(
+        '/admin/announcements/${ann['id']}/notify-subscribers',
+        {'force_resend': alreadySent > 0},
+      );
+      final d = Map<String, dynamic>.from(res['data'] as Map? ?? {});
+      if (!mounted) return;
+      _refreshData();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+              'Email blast completed: ${d['sent'] ?? 0} sent, ${d['failed'] ?? 0} failed.'),
+          backgroundColor: const Color(0xFF10B981),
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+              content: Text('Email blast failed: $e'),
+              backgroundColor: Colors.redAccent),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isActionLoading = false);
+    }
+  }
+
+  Future<void> _showDeliveryLogDialog(Map<String, dynamic> ann) async {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        insetPadding: const ResponsiveInsetPadding(),
+        title: Text(
+          'Email Delivery Log • ${ann['title'] ?? ''}',
+          style: const TextStyle(
+              fontFamily: 'Outfit', fontWeight: FontWeight.bold, fontSize: 15),
+        ),
+        content: SizedBox(
+          width: 520,
+          height: 360,
+          child: FutureBuilder<dynamic>(
+            future: ApiService().get(
+                '/admin/announcements/${ann['id']}/deliveries',
+                useCache: false),
+            builder: (ctx, snap) {
+              if (snap.connectionState == ConnectionState.waiting) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              if (snap.hasError) {
+                return Center(
+                    child: Text('Failed to load delivery log: ${snap.error}'));
+              }
+              final res = snap.data as Map? ?? {};
+              final items =
+                  ((res['data'] as Map?)?['items'] as List? ?? [])
+                      .whereType<Map>()
+                      .toList();
+              if (items.isEmpty) {
+                return const Center(
+                  child: Text(
+                    'No emails have been sent for this announcement yet.\nUse the envelope button to broadcast to subscribers.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Color(0xFF64748B), fontSize: 12.5),
+                  ),
+                );
+              }
+              return ListView.separated(
+                itemCount: items.length,
+                separatorBuilder: (_, __) => const Divider(height: 1),
+                itemBuilder: (_, i) {
+                  final row = items[i];
+                  final st = '${row['status'] ?? 'sent'}'.toLowerCase();
+                  final ok = st == 'sent';
+                  return ListTile(
+                    dense: true,
+                    leading: Icon(
+                      ok
+                          ? Icons.check_circle_outline_rounded
+                          : Icons.error_outline_rounded,
+                      color: ok ? const Color(0xFF10B981) : Colors.redAccent,
+                      size: 18,
+                    ),
+                    title: Text('${row['recipient_email'] ?? ''}',
+                        style: const TextStyle(
+                            fontWeight: FontWeight.w600, fontSize: 12)),
+                    subtitle: Text(
+                      row['error_message'] != null &&
+                              '${row['error_message']}'.isNotEmpty
+                          ? '${row['error_message']}'
+                          : DateFormatter.formatDateTime(row['sent_at'],
+                              fallback: '--'),
+                      style: const TextStyle(fontSize: 11),
+                    ),
+                    trailing: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 7, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: (ok ? const Color(0xFF10B981) : Colors.redAccent)
+                            .withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(5),
+                      ),
+                      child: Text(
+                        st.toUpperCase(),
+                        style: TextStyle(
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.bold,
+                          color:
+                              ok ? const Color(0xFF10B981) : Colors.redAccent,
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              );
+            },
+          ),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+        ],
       ),
     );
   }

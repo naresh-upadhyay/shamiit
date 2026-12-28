@@ -1470,6 +1470,8 @@ void main() {
       '/privacy-policy',
       '/faq',
       '/blog',
+      '/announcements',
+      '/announcements/shamiit-test-slug',
       '/nonexistent-404-route',
       '/platform/dashboard',
       '/platform/contact-queries',
@@ -1528,6 +1530,7 @@ void main() {
       '/about-us': '/about',
       '/contact-us': '/contact',
       '/blogs': '/blog',
+      '/announcement': '/announcements',
       '/faqs': '/faq',
       // Authenticated router redirects /my-account -> /login -> /platform/dashboard
       '/my-account': '/platform/dashboard',

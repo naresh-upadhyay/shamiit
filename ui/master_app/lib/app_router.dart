@@ -40,9 +40,10 @@ import 'screens/public/company_home_screen.dart';
 import 'screens/public/solutions_industries_portfolio_screens.dart' deferred as d_pub_sol;
 import 'screens/public/products_about_screens.dart' deferred as d_pub_prod;
 import 'screens/public/contact_booking_screens.dart' deferred as d_pub_cnt;
-import 'screens/public/careers_project_screens.dart' deferred as d_pub_car;
+import 'screens/public/careers_project_screens.dart';
 import 'screens/public/shop_cart_screens.dart' deferred as d_pub_shop;
 import 'screens/public/partner_onboarding/partner_onboarding.dart' deferred as d_partner_onb;
+import 'screens/public/public_announcements_screen.dart' deferred as d_pub_ann;
 import 'screens/auth/company_login_screen.dart' deferred as d_login;
 import 'screens/auth/partner_activation_screen.dart' deferred as d_activate;
 
@@ -119,6 +120,7 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
         '/checkout',
         '/faq',
         '/blog',
+        '/announcements',
         '/testimonial',
         '/privacy-policy',
         '/app-privacy-policy',
@@ -177,6 +179,7 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
         '/about-us': '/about',
         '/contact-us': '/contact',
         '/blogs': '/blog',
+        '/announcement': '/announcements',
         '/faqs': '/faq',
         '/my-account': '/login',
         '/category/products': '/products',
@@ -209,6 +212,7 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           cleanPath.startsWith('/features/') ||
           cleanPath.startsWith('/product/') ||
           cleanPath.startsWith('/blog/') ||
+          cleanPath.startsWith('/announcements/') ||
           cleanPath.contains('open-source-stack-for-indian-msmes')) {
         return null;
       }
@@ -596,12 +600,12 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/careers',
-        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
-          key: const ValueKey('def_d_pub_car_32'),
-          chunkId: 'd_pub_car',
-          loader: d_pub_car.loadLibrary,
-          builder: (_) => d_pub_car.CareersScreen(),
-        )),
+        pageBuilder: (_, state) => NoTransitionPage(
+          key: state.pageKey,
+          child: CareersScreen(
+            initialJobSlug: state.uri.queryParameters['job'],
+          ),
+        ),
       ),
       GoRoute(
         path: '/careers/jobs/:slug',
@@ -609,12 +613,10 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/start-a-project',
-        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
-          key: const ValueKey('def_d_pub_car_33'),
-          chunkId: 'd_pub_car',
-          loader: d_pub_car.loadLibrary,
-          builder: (_) => d_pub_car.StartProjectScreen(),
-        )),
+        pageBuilder: (_, state) => NoTransitionPage(
+          key: state.pageKey,
+          child: const StartProjectScreen(),
+        ),
       ),
       GoRoute(
         path: '/blog',
@@ -634,6 +636,35 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           builder: (_) =>
               d_pub_prod.BlogDetailScreen(slug: state.pathParameters['slug'] ?? ''),
         )),
+      ),
+      GoRoute(
+        path: '/announcements',
+        pageBuilder: (_, state) => NoTransitionPage(
+          key: state.pageKey,
+          child: DeferredScreen(
+            key: const ValueKey('def_d_pub_ann_list'),
+            chunkId: 'd_pub_ann',
+            loader: d_pub_ann.loadLibrary,
+            builder: (_) => d_pub_ann.PublicAnnouncementsScreen(
+              initialCategory: state.uri.queryParameters['category'],
+              unsubscribeToken: state.uri.queryParameters['unsubscribe'],
+            ),
+          ),
+        ),
+      ),
+      GoRoute(
+        path: '/announcements/:slug',
+        pageBuilder: (_, state) => NoTransitionPage(
+          key: state.pageKey,
+          child: DeferredScreen(
+            key: const ValueKey('def_d_pub_ann_detail'),
+            chunkId: 'd_pub_ann',
+            loader: d_pub_ann.loadLibrary,
+            builder: (_) => d_pub_ann.PublicAnnouncementDetailScreen(
+              slug: state.pathParameters['slug'] ?? '',
+            ),
+          ),
+        ),
       ),
       GoRoute(
         path: '/generative-ai-adoption-in-indian-smes-where-it-pays-back-and-where-it-does-not',
@@ -2098,14 +2129,16 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
             path: '/platform/announcements',
             pageBuilder: (_, state) {
               final noticeId = state.uri.queryParameters['notice_id'];
+              final tabIdx = int.tryParse(state.uri.queryParameters['tab'] ?? '') ?? 0;
               return NoTransitionPage(
-                key: ValueKey('plat_ann_${noticeId ?? 'all'}'),
+                key: ValueKey('plat_ann_${noticeId ?? 'all'}_$tabIdx'),
                 child: DeferredScreen(
                   key: const ValueKey('def_d_core_126'),
                   chunkId: 'd_core',
                   loader: d_core.loadLibrary,
                   builder: (_) => d_core.AnnouncementsScreen(
                     initialNoticeId: noticeId,
+                    initialTabIndex: tabIdx,
                   ),
                 ),
               );

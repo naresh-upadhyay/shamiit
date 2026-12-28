@@ -1,0 +1,153 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shamiit_core/shamiit_core.dart';
+import 'package:master_shamiit_com/screens/public/public_announcements_screen.dart';
+
+void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
+
+  group('Public Announcements & Portal Management Tests', () {
+    testWidgets(
+      'PublicAnnouncementsScreen renders cleanly across Desktop (1440x900) and Mobile (390x844) with zero overflow',
+      (tester) async {
+        final origOnError = FlutterError.onError;
+        final errors = <String>[];
+        FlutterError.onError = (d) {
+          final s = d.toString();
+          if (s.contains('overflowed') || s.contains('Exception')) {
+            errors.add(s);
+          }
+        };
+        try {
+          for (final size in [const Size(1440, 900), const Size(390, 844)]) {
+            tester.view.physicalSize = size;
+            tester.view.devicePixelRatio = 1.0;
+
+            await tester.pumpWidget(
+              const ProviderScope(
+                child: MaterialApp(
+                  home: PublicAnnouncementsScreen(),
+                ),
+              ),
+            );
+            await tester.pump(const Duration(milliseconds: 200));
+            await tester.pump(const Duration(milliseconds: 200));
+
+            expect(find.textContaining('Latest Announcements'), findsOneWidget);
+            expect(
+                find.textContaining('Announcement Highlights'), findsOneWidget);
+            expect(
+                find.textContaining('Get Announcement Updates'), findsOneWidget);
+            expect(find.textContaining('Announcement Archives'), findsOneWidget);
+            expect(find.text('Subscribe'), findsOneWidget);
+          }
+        } finally {
+          FlutterError.onError = origOnError;
+          tester.view.resetPhysicalSize();
+        }
+
+        expect(errors, isEmpty, reason: 'Unexpected errors/overflow: $errors');
+      },
+    );
+
+    testWidgets(
+      'PublicAnnouncementsScreen validates subscriber email input cleanly',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+
+        await tester.pumpWidget(
+          const ProviderScope(
+            child: MaterialApp(
+              home: PublicAnnouncementsScreen(),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 250));
+
+        final subBtn = find.text('Subscribe');
+        await tester.ensureVisible(subBtn);
+        await tester.tap(subBtn);
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(
+            find.text('Please enter a valid email address.'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'PublicAnnouncementDetailScreen mounts cleanly without crashing',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+
+        await tester.pumpWidget(
+          const ProviderScope(
+            child: MaterialApp(
+              home: PublicAnnouncementDetailScreen(
+                slug: 'edushamiit-release-note',
+              ),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(find.byType(PublicAnnouncementDetailScreen), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'Portal AnnouncementsScreen exposes 3 Portal tabs and Public Website form fields',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+
+        final prevPlatformMode = ApiService.isPlatformMode;
+        ApiService.isPlatformMode = true;
+        addTearDown(() => ApiService.isPlatformMode = prevPlatformMode);
+
+        await tester.pumpWidget(
+          const ProviderScope(
+            child: MaterialApp(
+              home: AnnouncementsScreen(),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 250));
+
+        expect(find.text('Announcements Feed'), findsOneWidget);
+        expect(find.text('Public Subscribers'), findsOneWidget);
+        expect(find.text('Customize Public Page'), findsOneWidget);
+
+        // Open Create form and verify Public Website publish switch & options
+        await tester.tap(find.text('Create Announcement'));
+        await tester.pump(const Duration(milliseconds: 200));
+
+        expect(find.text('Publish on Public Website (/announcements)'),
+            findsOneWidget);
+        expect(
+            find.text(
+                'Send Email Notification to Subscribed Users When Published'),
+            findsOneWidget);
+
+        // Switch to Public Subscribers tab
+        await tester.tap(find.text('Public Subscribers'));
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(find.byType(PublicSubscribersAdminTab), findsOneWidget);
+        expect(find.text('Bulk Import'), findsOneWidget);
+        expect(find.text('Export CSV'), findsOneWidget);
+
+        // Switch to Customize Public Page tab
+        await tester.tap(find.text('Customize Public Page'));
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(find.byType(PublicAnnouncementsCmsTab), findsOneWidget);
+      },
+    );
+  });
+}

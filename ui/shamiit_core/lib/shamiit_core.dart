@@ -229,6 +229,7 @@ export 'widgets/platform_widgets.dart';
 export 'screens/auth/institute_activation_screen.dart';
 export 'screens/shared_admin/infra/infra_monitor_screen.dart';
 export 'screens/shared_admin/quick_access/announcements_screen.dart';
+export 'screens/shared_admin/quick_access/public_announcements_admin_tabs.dart';
 export 'screens/shared_admin/quick_access/apis_screen.dart';
 export 'screens/shared_admin/quick_access/audit_log_screen.dart';
 export 'screens/shared_admin/quick_access/module_toggle_screen.dart';

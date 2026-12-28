@@ -8,20 +8,22 @@ Direct Messaging, and Platform AI Assistant.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from app.config import settings
 from app.core.platform_security import (
     get_platform_user,
     record_platform_audit,
     require_platform_permission,
 )
-from app.services.db_pool import call_sp
+from app.services.db_pool import call_sp, exec_one
+from app.utils.csv_safety import SafeCsvWriter
 
 from app.services.vault_crypto import get_vault_encryption_key
 
@@ -123,13 +125,63 @@ class CalendarEventUpsertRequest(BaseModel):
 class AnnouncementUpsertRequest(BaseModel):
     title: str
     body: str
-    category: str = "platform_update"
+    category: str = "company_update"
     priority: str = "normal"
     status: str = "published"
     target_scope: str = "all_institutes"
     target_institute_ids: List[str] = []
     scheduled_at: Optional[str] = None
     expires_at: Optional[str] = None
+    is_public: bool = False
+    slug: Optional[str] = None
+    summary: Optional[str] = None
+    cover_image_url: Optional[str] = None
+    cta_label: Optional[str] = "Read More"
+    cta_url: Optional[str] = None
+    is_pinned: bool = False
+    notify_subscribers: bool = True
+    audience: Optional[List[str]] = None
+    metadata: Optional[Dict[str, Any]] = None
+
+
+class SubscriberUpsertRequest(BaseModel):
+    email: str
+    full_name: Optional[str] = None
+    status: str = "subscribed"
+    subscription_scope: str = "announcements"
+    preferred_categories: List[str] = ["all"]
+    source_page: Optional[str] = "portal_admin"
+
+
+class SubscriberBulkImportRequest(BaseModel):
+    emails: List[str]
+    subscription_scope: str = "announcements"
+    preferred_categories: List[str] = ["all"]
+
+
+class SubscriberBulkActionRequest(BaseModel):
+    subscriber_ids: List[str]
+    action: str
+
+
+class AnnouncementBroadcastRequest(BaseModel):
+    force_resend: bool = False
+
+
+class PublicAnnouncementPageConfigRequest(BaseModel):
+    eyebrow: Optional[str] = None
+    hero_title: Optional[str] = None
+    hero_highlight: Optional[str] = None
+    hero_subtitle: Optional[str] = None
+    hero_image_url: Optional[str] = None
+    primary_cta_label: Optional[str] = None
+    primary_cta_href: Optional[str] = None
+    secondary_cta_label: Optional[str] = None
+    secondary_cta_href: Optional[str] = None
+    seo_title: Optional[str] = None
+    seo_description: Optional[str] = None
+    sections_json: Optional[Dict[str, Any]] = None
+    is_published: Optional[bool] = None
 
 
 class MessageThreadCreateRequest(BaseModel):
@@ -311,6 +363,15 @@ async def delete_platform_work_item(
 # ============================================================================
 # ENCRYPTED VAULT SECRETS
 # ============================================================================
+@router.get("/vault/ai-providers")
+async def get_platform_vault_ai_providers(
+    actor: dict = Depends(require_platform_permission("platform.security.read")),
+):
+    """Return masked status of canonical AI provider credentials (Grok, Gemini, Groq, OpenAI, OpenRouter, Cloudflare)."""
+    items = await call_sp("fn_platform_get_ai_provider_catalog", "%s::UUID", (actor["id"],))
+    return {"success": True, "data": items if isinstance(items, list) else []}
+
+
 @router.get("/vault/secrets")
 async def list_platform_vault_secrets(
     search: Optional[str] = Query(None),
@@ -569,14 +630,56 @@ async def delete_platform_calendar_event(
 
 
 # ============================================================================
-# PLATFORM ANNOUNCEMENTS
+# PLATFORM ANNOUNCEMENTS, PUBLIC WEBSITE PUBLISHING & SUBSCRIBERS
 # ============================================================================
+def _is_announcement_public(
+    is_public: Optional[bool],
+    target_scope: Optional[str],
+    audience: Optional[List[str]],
+) -> bool:
+    if is_public:
+        return True
+    if str(target_scope or "").strip().lower() in ("public", "public_website"):
+        return True
+    for a in audience or []:
+        if str(a or "").strip().lower() in ("public", "public_website", "website"):
+            return True
+    return False
+
+
+async def _schedule_announcement_broadcast(
+    ann_id: Optional[str],
+    *,
+    is_public: bool,
+    status: str,
+    notify_subscribers: bool,
+    request: Request,
+    await_in_tests: bool = False,
+) -> Optional[Dict[str, Any]]:
+    if not ann_id or not is_public or not notify_subscribers:
+        return None
+    if str(status or "").strip().lower() != "published":
+        return None
+    from app.services.announcement_broadcast_service import dispatch_public_announcement_emails
+
+    fwd_host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip()
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "https").split(",")[0].strip()
+    site_origin = f"{proto}://{fwd_host}".rstrip("/") if fwd_host else None
+    if await_in_tests or os.environ.get("TESTING") == "1":
+        return await dispatch_public_announcement_emails(ann_id, force_resend=False, site_origin=site_origin)
+    asyncio.create_task(
+        dispatch_public_announcement_emails(ann_id, force_resend=False, site_origin=site_origin)
+    )
+    return None
+
+
 @router.get("/announcements")
 async def list_platform_announcements(
     search: Optional[str] = Query(None),
     category: Optional[str] = Query(None),
     priority: Optional[str] = Query(None),
     status: Optional[str] = Query(None),
+    is_public: Optional[bool] = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=200),
     sort_by: str = Query("created_at"),
@@ -587,10 +690,236 @@ async def list_platform_announcements(
     sd = "ASC" if (sort_dir or sort_order or "DESC").upper() == "ASC" else "DESC"
     data = await call_sp(
         "fn_platform_list_announcements",
-        "%s, %s, %s, %s, %s::INT, %s::INT, %s, %s",
-        (search, category, priority, status, page, page_size, sort_by or "created_at", sd),
+        "%s, %s, %s, %s, %s::INT, %s::INT, %s, %s, %s::BOOLEAN",
+        (search, category, priority, status, page, page_size, sort_by or "created_at", sd, is_public),
     )
     return {"success": True, "data": data or {"items": [], "total": 0, "page": page, "page_size": page_size}}
+
+
+@router.get("/announcements/subscribers")
+async def list_announcement_subscribers(
+    search: Optional[str] = Query(None),
+    status: Optional[str] = Query(None),
+    scope: Optional[str] = Query(None),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=200),
+    _: dict = Depends(require_platform_permission("platform.notifications.read")),
+):
+    data = await call_sp(
+        "fn_platform_list_subscribers",
+        "%s, %s, %s, %s::INT, %s::INT",
+        (search, status, scope, page, page_size),
+    )
+    return {"success": True, "data": data or {"items": [], "total": 0, "stats": {}}}
+
+
+@router.post("/announcements/subscribers")
+async def create_announcement_subscriber(
+    body: SubscriberUpsertRequest,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.notifications.manage")),
+):
+    res = await call_sp(
+        "fn_platform_upsert_subscriber",
+        "%s::UUID, %s, %s, %s, %s, %s::JSONB, %s",
+        (
+            None,
+            body.email,
+            body.full_name,
+            body.status,
+            body.subscription_scope,
+            json.dumps(body.preferred_categories or ["all"]),
+            body.source_page or "portal_admin",
+        ),
+    )
+    if not isinstance(res, dict) or not res.get("success"):
+        raise HTTPException(status_code=400, detail=(res or {}).get("error", "Failed to save subscriber"))
+    await record_platform_audit(actor, "SUBSCRIBER_CREATED", "website_newsletter_subscribers", str((res.get("data") or {}).get("id") or ""), request=request)
+    return {"success": True, "data": res.get("data")}
+
+
+@router.post("/announcements/subscribers/bulk-import")
+async def bulk_import_announcement_subscribers(
+    body: SubscriberBulkImportRequest,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.notifications.manage")),
+):
+    imported = 0
+    invalid = 0
+    for raw in body.emails:
+        em = str(raw or "").strip().lower()
+        if "@" not in em or "." not in em.split("@")[-1]:
+            invalid += 1
+            continue
+        r = await call_sp(
+            "fn_platform_upsert_subscriber",
+            "%s::UUID, %s, %s, %s, %s, %s::JSONB, %s",
+            (None, em, None, "subscribed", body.subscription_scope, json.dumps(body.preferred_categories or ["all"]), "portal_bulk_import"),
+        )
+        if isinstance(r, dict) and r.get("success"):
+            imported += 1
+    await record_platform_audit(actor, "SUBSCRIBERS_BULK_IMPORT", "website_newsletter_subscribers", None, request=request, metadata={"imported": imported, "invalid": invalid})
+    return {"success": True, "data": {"imported": imported, "invalid": invalid}}
+
+
+@router.put("/announcements/subscribers/{sub_id}")
+async def update_announcement_subscriber(
+    sub_id: str,
+    body: SubscriberUpsertRequest,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.notifications.manage")),
+):
+    res = await call_sp(
+        "fn_platform_upsert_subscriber",
+        "%s::UUID, %s, %s, %s, %s, %s::JSONB, %s",
+        (
+            sub_id,
+            body.email,
+            body.full_name,
+            body.status,
+            body.subscription_scope,
+            json.dumps(body.preferred_categories or ["all"]),
+            body.source_page or "portal_admin",
+        ),
+    )
+    if not isinstance(res, dict) or not res.get("success"):
+        raise HTTPException(status_code=404, detail=(res or {}).get("error", "Subscriber not found"))
+    await record_platform_audit(actor, "SUBSCRIBER_UPDATED", "website_newsletter_subscribers", sub_id, request=request)
+    return {"success": True, "data": res.get("data")}
+
+
+@router.delete("/announcements/subscribers/{sub_id}")
+async def delete_announcement_subscriber(
+    sub_id: str,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.notifications.manage")),
+):
+    res = await call_sp("fn_platform_delete_subscriber", "%s::UUID", (sub_id,))
+    if not isinstance(res, dict) or not res.get("success"):
+        raise HTTPException(status_code=404, detail=(res or {}).get("error", "Subscriber not found"))
+    await record_platform_audit(actor, "SUBSCRIBER_DELETED", "website_newsletter_subscribers", sub_id, request=request)
+    return {"success": True, "data": res}
+
+
+@router.post("/announcements/subscribers/bulk-action")
+async def bulk_action_announcement_subscribers(
+    body: SubscriberBulkActionRequest,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.notifications.manage")),
+):
+    res = await call_sp(
+        "fn_platform_bulk_subscribers",
+        "%s::UUID[], %s",
+        (body.subscriber_ids, body.action),
+    )
+    if not isinstance(res, dict) or not res.get("success"):
+        raise HTTPException(status_code=400, detail=(res or {}).get("error", "Bulk action failed"))
+    await record_platform_audit(actor, f"SUBSCRIBERS_BULK_{body.action.upper()}", "website_newsletter_subscribers", None, request=request, metadata={"count": len(body.subscriber_ids)})
+    return {"success": True, "data": res}
+
+
+@router.get("/announcements/subscribers/export")
+async def export_announcement_subscribers_csv(
+    status: Optional[str] = Query(None),
+    _: dict = Depends(require_platform_permission("platform.notifications.read")),
+):
+    import io
+    data = await call_sp("fn_platform_list_subscribers", "%s, %s, %s, %s::INT, %s::INT", (None, status, None, 1, 5000)) or {}
+    items = data.get("items") or []
+    buf = io.StringIO()
+    w = SafeCsvWriter(buf)
+    w.writerow(["Email", "Full Name", "Status", "Scope", "Source Page", "Emails Sent", "Last Notified At", "Subscribed At"])
+    for r in items:
+        w.writerow([
+            r.get("email") or "",
+            r.get("full_name") or "",
+            r.get("status") or "",
+            r.get("subscription_scope") or "",
+            r.get("source_page") or "",
+            r.get("emails_sent_count") or 0,
+            r.get("last_notified_at") or "",
+            r.get("created_at") or "",
+        ])
+    buf.seek(0)
+    return StreamingResponse(
+        iter([buf.getvalue()]),
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="shamiit_announcement_subscribers.csv"'},
+    )
+
+
+@router.get("/announcements/page-config")
+async def get_public_announcements_page_config(
+    _: dict = Depends(require_platform_permission("platform.notifications.read")),
+):
+    row = await exec_one("SELECT * FROM public.website_pages WHERE page_key = 'announcements' LIMIT 1;")
+    return {"success": True, "data": row or {}}
+
+
+@router.put("/announcements/page-config")
+async def update_public_announcements_page_config(
+    body: PublicAnnouncementPageConfigRequest,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.notifications.manage")),
+):
+    payload = body.model_dump(exclude_none=True)
+    if not payload:
+        raise HTTPException(status_code=400, detail="No page configuration fields provided")
+    sets: List[str] = []
+    params: List[Any] = []
+    for k, v in payload.items():
+        if k == "sections_json":
+            sets.append("sections_json = %s::jsonb")
+            params.append(json.dumps(v))
+        else:
+            sets.append(f"{k} = %s")
+            params.append(v)
+    sets.append("updated_by = %s::uuid")
+    params.append(actor["id"])
+    sets.append("updated_at = NOW()")
+    params.append("announcements")
+    row = await exec_one(
+        f"UPDATE public.website_pages SET {', '.join(sets)} WHERE page_key = %s RETURNING *;",
+        tuple(params),
+    )
+    try:
+        from app.routers.website_cms import _invalidate_seo_ssr_cache
+        await _invalidate_seo_ssr_cache()
+    except Exception:
+        pass
+    await record_platform_audit(actor, "ANNOUNCEMENTS_PAGE_CMS_UPDATED", "website_pages", "announcements", request=request)
+    return {"success": True, "data": row}
+
+
+@router.post("/announcements/{ann_id}/notify-subscribers")
+async def notify_public_announcement_subscribers(
+    ann_id: str,
+    body: Optional[AnnouncementBroadcastRequest] = None,
+    request: Request = None,
+    actor: dict = Depends(require_platform_permission("platform.notifications.manage")),
+):
+    from app.services.announcement_broadcast_service import dispatch_public_announcement_emails
+    fwd_host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",")[0].strip() if request else ""
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "https").split(",")[0].strip() if request else "https"
+    site_origin = f"{proto}://{fwd_host}".rstrip("/") if fwd_host else None
+    result = await dispatch_public_announcement_emails(
+        ann_id,
+        force_resend=bool(body.force_resend) if body else False,
+        site_origin=site_origin,
+    )
+    if not result.get("found"):
+        raise HTTPException(status_code=404, detail="Announcement not found")
+    await record_platform_audit(actor, "ANNOUNCEMENT_SUBSCRIBER_BLAST", "platform_announcements", ann_id, request=request, metadata=result)
+    return {"success": True, "data": result}
+
+
+@router.get("/announcements/{ann_id}/deliveries")
+async def list_announcement_email_deliveries(
+    ann_id: str,
+    _: dict = Depends(require_platform_permission("platform.notifications.read")),
+):
+    rows = await call_sp("fn_platform_list_announcement_deliveries", "%s::UUID", (ann_id,))
+    return {"success": True, "data": rows if isinstance(rows, list) else []}
 
 
 @router.post("/announcements")
@@ -599,9 +928,14 @@ async def create_platform_announcement(
     request: Request,
     actor: dict = Depends(require_platform_permission("platform.notifications.manage")),
 ):
+    eff_public = _is_announcement_public(body.is_public, body.target_scope, body.audience)
+    eff_scope = "public" if (eff_public and str(body.target_scope or "").lower() not in ("all_institutes", "selected_institutes", "internal_staff")) else body.target_scope
+    meta = dict(body.metadata or {})
+    if body.audience is not None:
+        meta["audience"] = body.audience
     res = await call_sp(
-        "fn_platform_upsert_announcement",
-        "%s::UUID, %s, %s, %s, %s, %s, %s, %s::UUID[], %s::TIMESTAMPTZ, %s::TIMESTAMPTZ, %s::UUID",
+        "fn_platform_upsert_announcement_ext",
+        "%s::UUID, %s, %s, %s, %s, %s, %s, %s::UUID[], %s::TIMESTAMPTZ, %s::TIMESTAMPTZ, %s::UUID, %s::BOOLEAN, %s, %s, %s, %s, %s, %s::BOOLEAN, %s::BOOLEAN, %s::JSONB",
         (
             None,
             body.title,
@@ -609,27 +943,36 @@ async def create_platform_announcement(
             body.category,
             body.priority,
             body.status,
-            body.target_scope,
+            eff_scope,
             body.target_institute_ids,
             body.scheduled_at,
             body.expires_at,
             actor["id"],
+            eff_public,
+            body.slug,
+            body.summary,
+            body.cover_image_url,
+            body.cta_label,
+            body.cta_url,
+            body.is_pinned,
+            body.notify_subscribers,
+            json.dumps(meta),
         ),
     )
     if not isinstance(res, dict) or not res.get("success"):
         raise HTTPException(status_code=400, detail=(res or {}).get("error", "Failed to publish announcement"))
-    await record_platform_audit(actor, "ANNOUNCEMENT_CREATED", "platform_announcements", str(res.get("id")), request=request)
+    ann_id = str(res.get("id") or "")
+    await record_platform_audit(actor, "ANNOUNCEMENT_CREATED", "platform_announcements", ann_id, request=request)
     try:
         if str(body.status or "").lower() in ("published", "active", "live"):
             from app.services.notification_hub import emit_notification
-            ann_id = str(res.get("id") or "") or None
             await emit_notification(
                 title=f"Announcement: {body.title}",
                 message=(body.body or body.title)[:280],
                 notif_type="announcement",
                 category="Announcement",
                 priority=(body.priority or "normal").lower(),
-                reference_id=ann_id,
+                reference_id=ann_id or None,
                 reference_type="platform_announcement",
                 action_url="/platform/announcements",
                 portal_scope="platform",
@@ -639,6 +982,13 @@ async def create_platform_announcement(
             )
     except Exception:
         pass
+    await _schedule_announcement_broadcast(
+        ann_id,
+        is_public=eff_public,
+        status=body.status,
+        notify_subscribers=body.notify_subscribers,
+        request=request,
+    )
     return {"success": True, "data": res}
 
 
@@ -649,9 +999,14 @@ async def update_platform_announcement(
     request: Request,
     actor: dict = Depends(require_platform_permission("platform.notifications.manage")),
 ):
+    eff_public = _is_announcement_public(body.is_public, body.target_scope, body.audience)
+    eff_scope = "public" if (eff_public and str(body.target_scope or "").lower() not in ("all_institutes", "selected_institutes", "internal_staff")) else body.target_scope
+    meta = dict(body.metadata or {})
+    if body.audience is not None:
+        meta["audience"] = body.audience
     res = await call_sp(
-        "fn_platform_upsert_announcement",
-        "%s::UUID, %s, %s, %s, %s, %s, %s, %s::UUID[], %s::TIMESTAMPTZ, %s::TIMESTAMPTZ, %s::UUID",
+        "fn_platform_upsert_announcement_ext",
+        "%s::UUID, %s, %s, %s, %s, %s, %s, %s::UUID[], %s::TIMESTAMPTZ, %s::TIMESTAMPTZ, %s::UUID, %s::BOOLEAN, %s, %s, %s, %s, %s, %s::BOOLEAN, %s::BOOLEAN, %s::JSONB",
         (
             ann_id,
             body.title,
@@ -659,16 +1014,32 @@ async def update_platform_announcement(
             body.category,
             body.priority,
             body.status,
-            body.target_scope,
+            eff_scope,
             body.target_institute_ids,
             body.scheduled_at,
             body.expires_at,
             actor["id"],
+            eff_public,
+            body.slug,
+            body.summary,
+            body.cover_image_url,
+            body.cta_label,
+            body.cta_url,
+            body.is_pinned,
+            body.notify_subscribers,
+            json.dumps(meta),
         ),
     )
     if not isinstance(res, dict) or not res.get("success"):
         raise HTTPException(status_code=400, detail=(res or {}).get("error", "Failed to update announcement"))
     await record_platform_audit(actor, "ANNOUNCEMENT_UPDATED", "platform_announcements", ann_id, request=request)
+    await _schedule_announcement_broadcast(
+        ann_id,
+        is_public=eff_public,
+        status=body.status,
+        notify_subscribers=body.notify_subscribers,
+        request=request,
+    )
     return {"success": True, "data": res}
 
 
@@ -760,43 +1131,25 @@ async def send_platform_ai_message(body: AiChatSendRequest, actor: dict = Depend
     if not prompt:
         raise HTTPException(status_code=400, detail="Message cannot be empty")
 
-    # Fetch live SaaS summary via stored procedure (zero institute student PII)
-    summary: Dict[str, Any] = await call_sp("fn_platform_get_dashboard_summary", "%s::INT, %s::TIMESTAMPTZ, %s::TIMESTAMPTZ", (30, None, None)) or {}
-    kpis = summary.get("kpis") or {}
+    from app.services.platform_ai_tools import (
+        actor_has_any_permission,
+        run_platform_ai_chat,
+    )
 
-    reply_text = None
-    openai_key = (os.getenv("OPENAI_API_KEY") or getattr(settings, "OPENAI_API_KEY", "") or "").strip()
-    if openai_key.startswith("sk-"):
-        try:
-            from openai import AsyncOpenAI
-            oai = AsyncOpenAI(api_key=openai_key)
-            resp = await oai.chat.completions.create(
-                model="gpt-4o-mini",
-                messages=[
-                    {
-                        "role": "system",
-                        "content": (
-                            f"You are SHAMIIT Cloud Platform Intelligence Copilot. Live telemetry: "
-                            f"{kpis.get('total_institutes', 0)} orgs ({kpis.get('active_institutes', 0)} active), "
-                            f"MRR INR {kpis.get('mrr', 0)}, open tickets {kpis.get('open_tickets', 0)}, "
-                            f"active support sessions {kpis.get('active_support_sessions', 0)}."
-                        ),
-                    },
-                    {"role": "user", "content": prompt},
-                ],
-                max_tokens=400,
-            )
-            reply_text = (resp.choices[0].message.content or "").strip() or None
-        except Exception:
-            reply_text = None
+    history: List[Dict[str, str]] = []
+    if body.conversation_id:
+        prev = await call_sp("fn_platform_get_ai_messages", "%s::UUID, %s::UUID", (body.conversation_id, actor["id"]))
+        if isinstance(prev, dict) and prev.get("success"):
+            for m in (prev.get("messages") or [])[-12:]:
+                history.append({"role": str(m.get("role") or "user"), "content": str(m.get("content") or "")})
 
-    if not reply_text:
-        reply_text = (
-            f"SHAMIIT Cloud Live Telemetry Summary:\n"
-            f"- Organizations: {kpis.get('total_institutes', 0)} (Active: {kpis.get('active_institutes', 0)}, Trial: {kpis.get('trial_institutes', 0)}, Suspended: {kpis.get('suspended_institutes', 0)})\n"
-            f"- Monthly Recurring Revenue (MRR): ₹{kpis.get('mrr', 0)} | Open Tickets: {kpis.get('open_tickets', 0)} | Active Support Sessions: {kpis.get('active_support_sessions', 0)}\n\n"
-            f"Query: \"{prompt}\" — Use Partner Directory for lifecycle updates, Support Sessions for audited access, and Billing for plan/webhook verification."
-        )
+    ai_result = await run_platform_ai_chat(actor=actor, prompt=prompt, history=history)
+    reply_text = ai_result.get("reply") or "Unable to generate a response."
+
+    kpis: Dict[str, Any] = ai_result.get("telemetry") or {}
+    if not kpis and actor_has_any_permission(actor, ("platform.dashboard.read", "platform.analytics.read")):
+        summary = await call_sp("fn_platform_get_dashboard_summary", "%s::INT, %s::TIMESTAMPTZ, %s::TIMESTAMPTZ", (30, None, None)) or {}
+        kpis = summary.get("kpis") or {}
 
     saved = await call_sp(
         "fn_platform_save_ai_turn",
@@ -807,7 +1160,12 @@ async def send_platform_ai_message(body: AiChatSendRequest, actor: dict = Depend
             body.title,
             prompt,
             reply_text,
-            json.dumps({"kpis": kpis}),
+            json.dumps({
+                "kpis": kpis,
+                "provider": ai_result.get("provider"),
+                "model": ai_result.get("model"),
+                "tools_used": ai_result.get("tools_used") or [],
+            }),
         ),
     )
     if not isinstance(saved, dict) or not saved.get("success"):
@@ -818,6 +1176,10 @@ async def send_platform_ai_message(body: AiChatSendRequest, actor: dict = Depend
         "data": {
             "conversation_id": saved.get("conversation_id"),
             "reply": reply_text,
+            "provider": ai_result.get("provider"),
+            "model": ai_result.get("model"),
+            "tools_used": ai_result.get("tools_used") or [],
+            "granted_tools": ai_result.get("granted_tools") or [],
             "telemetry": kpis,
         },
     }

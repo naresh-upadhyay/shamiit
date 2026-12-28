@@ -86,6 +86,7 @@ void main() {
         '/privacy-policy',
         '/faq',
         '/blog',
+        '/announcements',
         '/nonexistent-404-route',
         '/platform/dashboard',
         '/platform/contact-queries',

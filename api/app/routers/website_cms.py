@@ -194,7 +194,19 @@ class StatusUpdateRequest(BaseModel):
 class NewsletterSubscribeRequest(BaseModel):
     email: str = Field(..., min_length=5, max_length=180)
     full_name: Optional[str] = Field(None, max_length=120)
-    source_page: Optional[str] = Field("careers", max_length=80)
+    source_page: Optional[str] = Field("announcements", max_length=80)
+    subscription_scope: Optional[str] = Field("announcements", max_length=40)
+    preferred_categories: Optional[List[str]] = None
+    website_url: Optional[str] = None  # Honeypot
+
+    @field_validator("email")
+    @classmethod
+    def check_email(cls, v: str) -> str:
+        return _validate_email(v)
+
+
+class AnnouncementUnsubscribeRequest(BaseModel):
+    token: str = Field(..., min_length=8, max_length=256)
 
 
 class RedirectUpsertRequest(BaseModel):
@@ -875,44 +887,151 @@ async def track_careers_application(
     email: str = Query(..., min_length=5, max_length=180),
 ):
     """Public self-service career application tracker."""
-    rows = await exec_sql(
-        """
-        SELECT a.application_reference, a.stage AS current_stage, a.status, a.applied_date,
-               a.updated_at, j.job_title, j.department, j.location, j.employment_type,
-               c.full_name AS candidate_name
-        FROM public.recruitment_applications a
-        JOIN public.recruitment_candidates c ON c.id = a.candidate_id
-        JOIN public.recruitment_jobs j ON j.id = a.job_id
-        WHERE UPPER(a.application_reference) = UPPER(%s) AND LOWER(c.email) = LOWER(%s)
-        LIMIT 1;
-        """,
+    import json
+    from app.services.db_pool import call_sp
+    res = await call_sp(
+        "fn_recruitment_track_public_application",
+        "%s, %s",
         (application_reference.strip(), email.strip()),
-    ) or []
-    if not rows:
+    ) or {}
+    if isinstance(res, str):
+        res = json.loads(res)
+    if not res.get("found") or not res.get("data"):
         raise HTTPException(status_code=404, detail="Application not found for that reference ID and email.")
-    return {"success": True, "data": _serialize_row(rows[0])}
+    return {"success": True, "data": _serialize_row(res["data"])}
 
 
 @router.post("/api/public/website/newsletter", tags=["Public Website CMS"])
-async def subscribe_public_newsletter(body: NewsletterSubscribeRequest):
-    """Persist talent/product newsletter subscription."""
+@router.post("/api/public/website/announcements/subscribe", tags=["Public Website CMS"])
+async def subscribe_public_newsletter(body: NewsletterSubscribeRequest, request: Request):
+    """Persist public announcement / product / talent email subscription."""
+    if body.website_url and body.website_url.strip():
+        return {"success": True, "message": "Subscribed.", "data": {"status": "subscribed"}}
     clean_email = body.email.strip().lower()
-    if "@" not in clean_email or "." not in clean_email.split("@")[-1]:
-        raise HTTPException(status_code=400, detail="Please enter a valid email address.")
-    row = await exec_one(
-        """
-        INSERT INTO public.website_newsletter_subscribers (email, full_name, source_page, status, updated_at)
-        VALUES (%s, %s, %s, 'subscribed', NOW())
-        ON CONFLICT (email) DO UPDATE SET
-            full_name = COALESCE(EXCLUDED.full_name, public.website_newsletter_subscribers.full_name),
-            source_page = EXCLUDED.source_page,
-            status = 'subscribed',
-            updated_at = NOW()
-        RETURNING id::text, email, status, created_at;
-        """,
-        (clean_email, (body.full_name or "").strip() or None, (body.source_page or "careers").strip()),
+    cats = body.preferred_categories or ["all"]
+    cats_clean = [str(c).strip().lower() for c in cats if str(c).strip()] or ["all"]
+    src_domain = (
+        request.headers.get("x-forwarded-host")
+        or request.headers.get("host")
+        or ""
+    ).split(",")[0].strip().lower()
+    row = await call_sp(
+        "fn_public_subscribe_announcements",
+        "%s, %s, %s, %s, %s::JSONB, %s",
+        (
+            clean_email,
+            (body.full_name or "").strip() or None,
+            (body.source_page or "announcements").strip(),
+            (body.subscription_scope or "announcements").strip().lower(),
+            json.dumps(cats_clean),
+            src_domain or None,
+        ),
     )
-    return {"success": True, "message": "Subscribed to SHAMIIT updates & talent alerts.", "data": _serialize_row(row)}
+    if not isinstance(row, dict) or not row.get("success"):
+        raise HTTPException(status_code=400, detail="Unable to process subscription")
+    if os.environ.get("TESTING") != "1" and not row.get("already_subscribed"):
+        try:
+            from app.services.announcement_broadcast_service import send_subscriber_welcome_email
+            asyncio.create_task(
+                send_subscriber_welcome_email(row, site_origin=_site_origin(request))
+            )
+        except Exception:
+            pass
+    msg = (
+        "You are already subscribed to SHAMIIT public announcements."
+        if row.get("already_subscribed")
+        else "Subscribed to SHAMIIT public announcement updates."
+    )
+    return {"success": True, "message": msg, "data": row}
+
+
+@router.get("/api/public/website/announcements/unsubscribe", tags=["Public Website CMS"])
+async def unsubscribe_public_announcements_get(token: str = Query(..., min_length=8), request: Request = None):
+    """One-click email unsubscribe link handler."""
+    import html as htmllib
+    res = await call_sp("fn_public_unsubscribe_announcements", "%s", (token.strip(),))
+    ok = isinstance(res, dict) and bool(res.get("success"))
+    accept = (request.headers.get("accept") or "").lower() if request else ""
+    if "application/json" in accept and "text/html" not in accept:
+        if not ok:
+            raise HTTPException(status_code=404, detail="Invalid or expired unsubscribe token")
+        return {"success": True, "data": res}
+    if not ok:
+        return HTMLResponse(
+            "<!DOCTYPE html><html><body style='font-family:sans-serif;padding:48px;text-align:center;background:#f8fafc;'>"
+            "<h2>Invalid or Expired Unsubscribe Link</h2><p>This unsubscribe link is no longer valid.</p>"
+            "<p><a href='/announcements'>Return to Public Announcements</a></p></body></html>",
+            status_code=404,
+        )
+    email_esc = htmllib.escape(str(res.get("email") or ""))
+    return HTMLResponse(
+        f"<!DOCTYPE html><html><body style='font-family:sans-serif;padding:48px;text-align:center;background:#f4f3ff;'>"
+        f"<div style='max-width:520px;margin:0 auto;background:#fff;padding:32px;border-radius:16px;border:1px solid #e2e8f0;'>"
+        f"<h2>You've Been Unsubscribed</h2>"
+        f"<p><strong>{email_esc}</strong> has been removed from SHAMIIT public announcement email alerts.</p>"
+        f"<p style='margin-top:20px;'><a href='/announcements' style='color:#4f46e5;font-weight:700;'>Browse Public Announcements &rarr;</a></p>"
+        f"</div></body></html>",
+        status_code=200,
+    )
+
+
+@router.post("/api/public/website/announcements/unsubscribe", tags=["Public Website CMS"])
+async def unsubscribe_public_announcements_post(body: AnnouncementUnsubscribeRequest):
+    res = await call_sp("fn_public_unsubscribe_announcements", "%s", (body.token.strip(),))
+    if not isinstance(res, dict) or not res.get("success"):
+        raise HTTPException(status_code=404, detail="Invalid or expired unsubscribe token")
+    return {"success": True, "data": res}
+
+
+@router.get("/api/public/website/announcements", tags=["Public Website CMS"])
+async def list_public_announcements(
+    category: Optional[str] = Query(None),
+    search: Optional[str] = Query(None),
+    month: Optional[str] = Query(None, description="YYYY-MM archive month filter"),
+    sort: str = Query("most_recent"),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(10, ge=1, le=50),
+):
+    """Public announcements newsroom feed with live CMS configuration, archives & category counts."""
+    data, page_row = await asyncio.gather(
+        call_sp(
+            "fn_public_list_announcements",
+            "%s, %s, %s, %s, %s::INT, %s::INT",
+            (category, search, month, sort, page, page_size),
+        ),
+        exec_one(
+            "SELECT page_key, slug, nav_label, eyebrow, hero_title, hero_highlight, hero_subtitle, "
+            "primary_cta_label, primary_cta_href, secondary_cta_label, secondary_cta_href, hero_image_url, "
+            "trust_strip, sections_json, seo_title, seo_description, og_image_url, canonical_path "
+            "FROM public.website_pages WHERE page_key = 'announcements' AND is_published = TRUE LIMIT 1;"
+        ),
+    )
+    payload = data if isinstance(data, dict) else {"items": [], "total": 0, "archives": [], "category_counts": {}}
+    payload["page_config"] = _serialize_row(page_row) if page_row else None
+    return {"success": True, "data": payload}
+
+
+@router.get("/api/public/website/announcements/{slug_or_id}", tags=["Public Website CMS"])
+async def get_public_announcement_detail(slug_or_id: str):
+    """Single published public announcement detail by URL slug or UUID."""
+    res, page_row = await asyncio.gather(
+        call_sp("fn_public_get_announcement_by_slug", "%s", (slug_or_id.strip(),)),
+        exec_one(
+            "SELECT page_key, slug, nav_label, eyebrow, hero_title, hero_highlight, hero_subtitle, "
+            "sections_json, seo_title, seo_description, canonical_path "
+            "FROM public.website_pages WHERE page_key = 'announcements' AND is_published = TRUE LIMIT 1;"
+        ),
+    )
+    if not isinstance(res, dict) or not res.get("found"):
+        raise HTTPException(status_code=404, detail="Public announcement not found")
+    return {
+        "success": True,
+        "data": {
+            "item": res.get("item"),
+            "related": res.get("related") or [],
+            "page_config": _serialize_row(page_row) if page_row else None,
+        },
+    }
 
 
 class ShopRazorpayOrderRequest(BaseModel):
@@ -2853,6 +2972,17 @@ async def public_sitemap_xml(request: Request):
         "SELECT slug, updated_at FROM public.website_shop_items WHERE is_active = TRUE ORDER BY sort_order ASC;"
     )
 
+    pub_anns = await exec_sql(
+        """
+        SELECT COALESCE(NULLIF(slug, ''), id::text) AS slug, updated_at
+        FROM public.platform_announcements
+        WHERE is_public = TRUE AND LOWER(status) = 'published'
+          AND (expires_at IS NULL OR expires_at > NOW())
+        ORDER BY COALESCE(published_at, created_at) DESC
+        LIMIT 100;
+        """
+    )
+
     urls: List[tuple[str, str, str]] = []
     seen = set()
 
@@ -2869,6 +2999,11 @@ async def public_sitemap_xml(request: Request):
         _add_url(cp, lm, "1.0" if cp == "/" else "0.9")
 
     _add_url("/shop/", "2026-12-20", "0.9")
+    _add_url("/announcements/", "2026-12-28", "0.9")
+
+    for pa in (pub_anns or []):
+        lm = pa["updated_at"].date().isoformat() if pa.get("updated_at") else "2026-12-28"
+        _add_url(f"/announcements/{pa['slug']}/", lm, "0.75")
 
     for pr in (products or []):
         href = pr["href"].split("#")[0]
@@ -3163,8 +3298,24 @@ async def seo_crawler_render(request: Request, path: str = Query("/")):
     _top_level_reserved = {
         "", "products", "solutions", "industries", "portfolio", "about",
         "careers", "contact", "book-a-meeting", "start-a-project",
-        "service", "blog", "faq", "testimonial", "shop", "store",
+        "service", "blog", "announcements", "faq", "testimonial", "shop", "store",
     }
+    matched_announcement = None
+    if bare.startswith("announcements/"):
+        a_slug = unquote(bare[len("announcements/"):]).lower().strip("/")
+        if a_slug:
+            matched_announcement = await exec_one(
+                """
+                SELECT id::text, COALESCE(NULLIF(slug, ''), id::text) AS slug, title, summary, body,
+                       category, priority, cover_image_url, published_at, updated_at
+                FROM public.platform_announcements
+                WHERE is_public = TRUE AND LOWER(status) = 'published'
+                  AND (expires_at IS NULL OR expires_at > NOW())
+                  AND (LOWER(COALESCE(slug, '')) = %s OR id::text = %s)
+                LIMIT 1;
+                """,
+                (a_slug, a_slug),
+            )
     matched_product = (
         None
         if bare in _top_level_reserved
@@ -3213,7 +3364,29 @@ async def seo_crawler_render(request: Request, path: str = Query("/")):
     robots_directive = "index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1"
     og_image_url = seo_company.get("logo_url") or f"{_base}/icons/Icon-512.png"
 
-    if matched_legal:
+    if matched_announcement:
+        og_type = "article"
+        a_slug = matched_announcement["slug"]
+        canon = f"{_base}/announcements/{a_slug}/" if _base else f"/announcements/{a_slug}/"
+        title = f"{matched_announcement['title']} — {org_name} Announcements"
+        desc = matched_announcement.get("summary") or (matched_announcement.get("body") or "")[:180] or company_desc
+        h1 = matched_announcement["title"]
+        sub = matched_announcement.get("summary") or ""
+        main_sections_html = (
+            f'<article><header><p>Category: {e(matched_announcement.get("category") or "Company Update")}</p></header>'
+            f'<section>{_md_to_semantic_html(matched_announcement.get("body") or "")}</section></article>'
+            f'<p><a href="/announcements/">View all Public Announcements</a></p>'
+        )
+        graph.append({
+            "@type": "NewsArticle",
+            "headline": h1[:110],
+            "description": desc,
+            "publisher": {"@id": f"{_base}/#organization"},
+            "mainEntityOfPage": {"@type": "WebPage", "@id": canon},
+        })
+        graph.append(_breadcrumb([("Home", f"{_base}/"), ("Announcements", f"{_base}/announcements/"), (h1, canon)]))
+
+    elif matched_legal:
         canon = (f"{_base}/{matched_legal['doc_key']}/" if _base else f"/{matched_legal['doc_key']}/")
         title = matched_legal.get("seo_title") or f"{matched_legal['title']} — {org_name}"
         desc = matched_legal.get("seo_description") or matched_legal.get("subtitle") or company_desc
@@ -3477,6 +3650,23 @@ async def seo_crawler_render(request: Request, path: str = Query("/")):
             elif pk == "blog":
                 main_sections_html = f'<section><h2>Research &amp; Engineering Articles</h2><ul>{blog_html}</ul></section>'
                 graph.append({"@type": "Blog", "name": h1, "description": desc, "url": canon, "publisher": {"@id": f"{_base}/#organization"}})
+            elif pk == "announcements":
+                pub_anns = await exec_sql(
+                    """
+                    SELECT COALESCE(NULLIF(slug, ''), id::text) AS slug, title, summary, category
+                    FROM public.platform_announcements
+                    WHERE is_public = TRUE AND LOWER(status) = 'published'
+                      AND (expires_at IS NULL OR expires_at > NOW())
+                    ORDER BY is_pinned DESC, COALESCE(published_at, created_at) DESC
+                    LIMIT 30;
+                    """
+                ) or []
+                ann_html = "".join(
+                    f'<li><a href="/announcements/{e(a["slug"])}/"><strong>{e(a["title"])}</strong></a> ({e(a.get("category") or "")}): {e(a.get("summary") or "")}</li>'
+                    for a in pub_anns
+                )
+                main_sections_html = f'<section><h2>Latest Public Announcements</h2><ul>{ann_html}</ul></section>'
+                graph.append({"@type": "CollectionPage", "name": h1, "description": desc, "url": canon, "publisher": {"@id": f"{_base}/#organization"}})
             elif pk == "faq":
                 main_sections_html = f'<section><h2>Frequently Asked Questions</h2>{faq_html}</section>'
                 graph.append({
