@@ -339,10 +339,13 @@ def _compute_application_progress(
 
     step1_details_done = identity_ok and address_ok and has_kyc and consent_ok
     step1_done = step1_details_done and email_verified
-    step2_done = bool(
-        (app_row.get("earning_type") or "").strip()
-        and (app_row.get("investment_budget") or "").strip()
-        and (app_row.get("funding_type") or "").strip()
+    step2_done = bool((app_row.get("funding_type") or "").strip()) and (
+        int(app_row.get("current_step") or 1) >= 3
+        or bool((app_row.get("business_category") or "").strip())
+        or bool((app_row.get("business_experience") or "").strip())
+        or bool((app_row.get("annual_income_range") or "").strip())
+        or bool((app_row.get("annual_turnover_range") or "").strip())
+        or bool((app_row.get("earning_type") or "").strip())
     )
     step3_done = bool((app_row.get("plan_code") or "").strip()) and (
         bool((app_row.get("zone_summary") or "").strip())
@@ -538,12 +541,12 @@ class ResumeOtpVerifyRequest(BaseModel):
 
 
 class FinancialDetailsRequest(BaseModel):
-    earning_type: str
+    earning_type: Optional[str] = ""
     annual_income_range: Optional[str] = ""
     annual_turnover_range: Optional[str] = ""
     business_category: Optional[str] = ""
     business_experience: Optional[str] = ""
-    investment_budget: str
+    investment_budget: Optional[str] = ""
     funding_type: str  # self_funded | loan
 
 
@@ -1131,18 +1134,23 @@ async def save_partner_financial_details(
     if funding not in ("self_funded", "loan"):
         raise HTTPException(status_code=400, detail="funding_type must be 'self_funded' or 'loan'")
 
+    eff_earning_type = (body.earning_type or "").strip() or (
+        "Company / Business Income"
+        if str(curr.get("registration_type") or "").strip().lower() == "business"
+        else "Personal Income"
+    )
     res = await call_sp(
         "fn_partner_app_save_financial",
         "%s::UUID, %s::JSONB",
         (
             app_id,
             json.dumps({
-                "earning_type": body.earning_type.strip(),
+                "earning_type": eff_earning_type,
                 "annual_income_range": (body.annual_income_range or "").strip(),
                 "annual_turnover_range": (body.annual_turnover_range or "").strip(),
                 "business_category": (body.business_category or "").strip(),
                 "business_experience": (body.business_experience or "").strip(),
-                "investment_budget": body.investment_budget.strip(),
+                "investment_budget": (body.investment_budget or "").strip(),
                 "funding_type": funding,
             }),
         ),

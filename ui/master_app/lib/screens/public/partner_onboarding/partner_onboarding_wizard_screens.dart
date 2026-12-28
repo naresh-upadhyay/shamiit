@@ -1862,11 +1862,12 @@ class PartnerFinancialDetailsScreen extends StatefulWidget {
 class _PartnerFinancialDetailsScreenState
     extends State<PartnerFinancialDetailsScreen> {
   final _sess = PartnerOnboardingSession.instance;
+  final _otherSectorCtrl = TextEditingController();
   bool _saving = false;
+  bool _isBusiness = false;
   String _earningType = 'Personal Income';
   String _incomeRange = '';
   String _turnoverRange = '';
-  String _budget = '';
   String _businessCategory = '';
   String _businessExperience = '';
   String _funding = 'self_funded';
@@ -1877,75 +1878,117 @@ class _PartnerFinancialDetailsScreenState
     _init();
   }
 
+  @override
+  void dispose() {
+    _otherSectorCtrl.dispose();
+    super.dispose();
+  }
+
   Future<void> _init() async {
     await _sess.ensureLoaded(refreshApp: true);
     await Future.wait([
       _sess.ensureLookupOptions('PARTNER_SALARY_RANGE'),
       _sess.ensureLookupOptions('PARTNER_TURNOVER_RANGE'),
-      _sess.ensureLookupOptions('PARTNER_INVESTMENT_BUDGET'),
       _sess.ensureLookupOptions('PARTNER_BUSINESS_CATEGORY'),
       _sess.ensureLookupOptions('PARTNER_EXPERIENCE'),
     ]);
     final a = _sess.application;
+    final regType = '${a['registration_type'] ?? 'individual'}'.trim().toLowerCase();
+    _isBusiness = regType == 'business';
+    _earningType =
+        _isBusiness ? 'Company / Business Income' : 'Personal Income';
+    final categories = _categoryOptions();
     if (a.isNotEmpty) {
-      if ('${a['registration_type']}' == 'business' ||
-          '${a['earning_type']}'.toLowerCase().contains('business') ||
-          '${a['earning_type']}'.toLowerCase().contains('company')) {
-        _earningType = 'Company / Business Income';
-      }
-      _incomeRange = '${a['annual_income_range'] ?? ''}';
-      _turnoverRange = '${a['annual_turnover_range'] ?? ''}';
-      if ('${a['investment_budget'] ?? ''}'.isNotEmpty) {
-        _budget = '${a['investment_budget']}';
-      }
-      if ('${a['business_category'] ?? ''}'.isNotEmpty) {
-        _businessCategory = '${a['business_category']}';
+      _incomeRange =
+          sanitizeMojibakeLabel('${a['annual_income_range'] ?? ''}');
+      _turnoverRange =
+          sanitizeMojibakeLabel('${a['annual_turnover_range'] ?? ''}');
+      final savedCat = sanitizeMojibakeLabel('${a['business_category'] ?? ''}');
+      if (savedCat.isNotEmpty) {
+        if (categories.any((c) => c.toLowerCase() == savedCat.toLowerCase())) {
+          _businessCategory = categories.firstWhere(
+              (c) => c.toLowerCase() == savedCat.toLowerCase());
+        } else {
+          _businessCategory = 'Others';
+          _otherSectorCtrl.text = savedCat;
+        }
       }
       if ('${a['business_experience'] ?? ''}'.isNotEmpty) {
-        _businessExperience = '${a['business_experience']}';
+        _businessExperience =
+            sanitizeMojibakeLabel('${a['business_experience']}');
       }
       if ('${a['funding_type'] ?? ''}'.isNotEmpty) {
-        _funding = '${a['funding_type']}';
+        _funding = '${a['funding_type']}'.trim().toLowerCase();
       }
     }
-    final budgetOpts = _sess.lookupOptions('PARTNER_INVESTMENT_BUDGET');
-    if (_budget.isEmpty && budgetOpts.isNotEmpty) {
-      _budget = budgetOpts.first.label;
-    }
-    final catOpts = _sess.lookupOptions('PARTNER_BUSINESS_CATEGORY');
-    if (_businessCategory.isEmpty && catOpts.isNotEmpty) {
-      _businessCategory = catOpts.first.label;
+    if (_businessCategory.isEmpty && categories.isNotEmpty) {
+      _businessCategory = categories.first;
     }
     final expOpts = _sess.lookupOptions('PARTNER_EXPERIENCE');
     if (_businessExperience.isEmpty && expOpts.isNotEmpty) {
-      _businessExperience = expOpts.first.label;
+      _businessExperience = sanitizeMojibakeLabel(expOpts.first.label);
     }
     if (mounted) setState(() {});
   }
 
   List<String> _lookupOrCfgLabels(String lookupKey, String cfgKey) {
+    final seen = <String>{};
+    final out = <String>[];
+    void addClean(String raw) {
+      final clean = sanitizeMojibakeLabel(raw);
+      if (clean.isEmpty) return;
+      final norm = clean.toUpperCase();
+      if (seen.add(norm)) out.add(clean);
+    }
+
     final fromLookup = _sess.lookupOptions(lookupKey).map((o) => o.label).toList();
-    if (fromLookup.isNotEmpty) return fromLookup;
+    if (fromLookup.isNotEmpty) {
+      for (final s in fromLookup) {
+        addClean(s);
+      }
+      return out;
+    }
     final v = _sess.financialRanges[cfgKey];
     if (v is List && v.isNotEmpty) {
-      return v
-          .map((e) => e is Map ? '${e['label'] ?? e['value'] ?? ''}' : '$e')
-          .where((s) => s.trim().isNotEmpty)
-          .toList();
+      for (final e in v) {
+        addClean(e is Map ? '${e['label'] ?? e['value'] ?? ''}' : '$e');
+      }
     }
-    return const [];
+    return out;
+  }
+
+  List<String> _categoryOptions() {
+    final list = _lookupOrCfgLabels(
+      'PARTNER_BUSINESS_CATEGORY',
+      'business_categories',
+    );
+    if (!list.any((e) => e.trim().toLowerCase() == 'others')) {
+      list.add('Others');
+    }
+    return list;
   }
 
   Future<void> _save({required bool advance}) async {
+    final isOthers = _businessCategory.trim().toLowerCase() == 'others';
+    final effectiveCategory =
+        isOthers ? _otherSectorCtrl.text.trim() : _businessCategory.trim();
+    if (isOthers && effectiveCategory.isEmpty) {
+      showMasterToast(
+        context,
+        'Please specify your sector or category under "Others".',
+        isError: true,
+      );
+      return;
+    }
     setState(() => _saving = true);
     try {
       await _sess.saveFinancialDetails({
         'earning_type': _earningType,
-        'annual_income_range': _incomeRange,
-        'annual_turnover_range': _turnoverRange,
-        'business_category': _businessCategory,
+        'annual_income_range': _isBusiness ? '' : _incomeRange,
+        'annual_turnover_range': _isBusiness ? _turnoverRange : '',
+        'business_category': effectiveCategory,
         'business_experience': _businessExperience,
-        'investment_budget': _budget,
+        'investment_budget': '',
         'funding_type': _funding,
       });
       if (!mounted) return;
@@ -1971,18 +2014,13 @@ class _PartnerFinancialDetailsScreenState
       ..._lookupOrCfgLabels('PARTNER_TURNOVER_RANGE', 'turnover_ranges'),
       if (_turnoverRange.isNotEmpty) _turnoverRange,
     }.toList();
-    final budgets = {
-      ..._lookupOrCfgLabels('PARTNER_INVESTMENT_BUDGET', 'investment_budgets'),
-      if (_budget.isNotEmpty) _budget,
-    }.toList();
-    final categories = {
-      ..._lookupOrCfgLabels('PARTNER_BUSINESS_CATEGORY', 'business_categories'),
-      if (_businessCategory.isNotEmpty) _businessCategory,
-    }.toList();
+    final categories = _categoryOptions();
     final experiences = {
       ..._lookupOrCfgLabels('PARTNER_EXPERIENCE', 'business_experience_options'),
       if (_businessExperience.isNotEmpty) _businessExperience,
     }.toList();
+    final isOthersSelected =
+        _businessCategory.trim().toLowerCase() == 'others';
 
     return PartnerOnboardingShell(
       currentStep: 2,
@@ -1995,168 +2033,144 @@ class _PartnerFinancialDetailsScreenState
               step: 2,
               title: 'Financial Details',
               subtitle:
-                  'Help us understand your financial profile and investment preference for the partner program.',
+                  'Complete your optional earning details, sector background, and funding preference.',
             ),
             const SizedBox(height: 16),
             _PriorStepsWarningBanner(sess: _sess, currentStep: 2),
 
-            // Section 1: Earning Profile
+            // Section 1: Earning Profile (adapts cleanly to Step 1 registration_type; optional)
             _lavenderSection(
-              icon: Icons.storage_rounded,
-              title: 'Earning Profile',
+              icon: _isBusiness
+                  ? Icons.apartment_rounded
+                  : Icons.person_outline_rounded,
+              title: _isBusiness
+                  ? 'Business Turnover Profile (Optional)'
+                  : 'Earning Profile (Optional)',
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  RichText(
-                    text: TextSpan(
-                      style: ShamiitPalette.sans(
-                          fontSize: 12.2,
-                          fontWeight: FontWeight.w700,
-                          color: _kRefInk),
-                      children: const [
-                        TextSpan(text: 'Earning Type '),
-                        TextSpan(
-                            text: '*',
-                            style: TextStyle(color: Color(0xFFDC2626))),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  _responsiveRow([
-                    _radioTileCard(
-                      icon: Icons.person_outline_rounded,
-                      title: 'Personal Income',
-                      subtitle: 'You are joining as an individual',
-                      selected: _earningType == 'Personal Income',
-                      onTap: () =>
-                          setState(() => _earningType = 'Personal Income'),
-                    ),
-                    _radioTileCard(
-                      icon: Icons.apartment_rounded,
-                      title: 'Company / Business Income',
-                      subtitle: 'You are joining on behalf of a company',
-                      selected: _earningType == 'Company / Business Income',
-                      onTap: () => setState(
-                          () => _earningType = 'Company / Business Income'),
-                    ),
-                  ]),
-                  const SizedBox(height: 14),
-                  LayoutBuilder(
-                    builder: (_, cons) {
-                      final sal = _labeledField(
-                        label: 'Annual Salary (Approx.)',
-                        requiredMark: false,
-                        field: AppSearchableDropdownFormField<String>(
-                          isExpanded: true,
-                          value: incomes.contains(_incomeRange)
-                              ? _incomeRange
-                              : null,
-                          initialValue: incomes.contains(_incomeRange)
-                              ? _incomeRange
-                              : null,
-                          decoration: _refInputDeco(
-                            'Select salary range',
-                            prefixIcon: Icons.currency_rupee_rounded,
-                          ),
-                          items: incomes,
-                          itemLabel: (e) => e,
-                          onChanged: (v) =>
-                              setState(() => _incomeRange = v ?? ''),
-                        ),
-                      );
-                      final turn = _labeledField(
-                        label: 'Annual Turnover (Last Financial Year)',
-                        requiredMark: false,
-                        field: AppSearchableDropdownFormField<String>(
-                          isExpanded: true,
-                          value: turnovers.contains(_turnoverRange)
-                              ? _turnoverRange
-                              : null,
-                          initialValue: turnovers.contains(_turnoverRange)
-                              ? _turnoverRange
-                              : null,
-                          decoration: _refInputDeco(
-                            'Select turnover range',
-                            prefixIcon: Icons.bar_chart_rounded,
-                          ),
-                          items: turnovers,
-                          itemLabel: (e) => e,
-                          onChanged: (v) =>
-                              setState(() => _turnoverRange = v ?? ''),
-                        ),
-                      );
-                      final orBadge = Container(
-                        width: 28,
-                        height: 28,
-                        margin: const EdgeInsets.only(top: 22),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 11, vertical: 6),
                         decoration: BoxDecoration(
-                          color: Colors.white,
-                          shape: BoxShape.circle,
-                          border: Border.all(color: _kRefSectionBorder),
+                          color: const Color(0xFFECE9FE),
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(
+                              color: _kRefViolet.withValues(alpha: 0.25)),
                         ),
-                        child: Center(
-                          child: Text(
-                            'Or',
-                            style: ShamiitPalette.sans(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w700,
-                              color: _kRefMuted,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              _isBusiness
+                                  ? Icons.business_center_rounded
+                                  : Icons.badge_outlined,
+                              size: 14,
+                              color: _kRefViolet,
                             ),
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                _isBusiness
+                                    ? 'Selected Profile: Business Entity'
+                                    : 'Selected Profile: Individual Partner',
+                                style: ShamiitPalette.sans(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: _kRefViolet,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () =>
+                            context.go('/partner/onboarding/personal-details'),
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 4),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        child: Text(
+                          'Change in Step 1',
+                          style: ShamiitPalette.sans(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: _kRefViolet,
                           ),
                         ),
-                      );
-                      if (cons.maxWidth < 600) {
-                        return Column(
-                          children: [
-                            sal,
-                            const SizedBox(height: 10),
-                            turn,
-                          ],
-                        );
-                      }
-                      return Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(child: sal),
-                          const SizedBox(width: 10),
-                          orBadge,
-                          const SizedBox(width: 10),
-                          Expanded(child: turn),
-                        ],
-                      );
-                    },
+                      ),
+                    ],
                   ),
+                  const SizedBox(height: 12),
+                  if (_isBusiness)
+                    _labeledField(
+                      label: 'Annual Turnover (Last Financial Year) — Optional',
+                      requiredMark: false,
+                      field: AppSearchableDropdownFormField<String>(
+                        isExpanded: true,
+                        value: turnovers.contains(_turnoverRange)
+                            ? _turnoverRange
+                            : null,
+                        initialValue: turnovers.contains(_turnoverRange)
+                            ? _turnoverRange
+                            : null,
+                        decoration: _refInputDeco(
+                          'Select turnover range (optional)',
+                          prefixIcon: Icons.bar_chart_rounded,
+                        ),
+                        items: turnovers,
+                        itemLabel: (e) => e,
+                        onChanged: (v) =>
+                            setState(() => _turnoverRange = v ?? ''),
+                      ),
+                    )
+                  else
+                    _labeledField(
+                      label: 'Annual Salary / Income (Approx.) — Optional',
+                      requiredMark: false,
+                      field: AppSearchableDropdownFormField<String>(
+                        isExpanded: true,
+                        value: incomes.contains(_incomeRange)
+                            ? _incomeRange
+                            : null,
+                        initialValue: incomes.contains(_incomeRange)
+                            ? _incomeRange
+                            : null,
+                        decoration: _refInputDeco(
+                          'Select salary range (optional)',
+                          prefixIcon: Icons.currency_rupee_rounded,
+                        ),
+                        items: incomes,
+                        itemLabel: (e) => e,
+                        onChanged: (v) =>
+                            setState(() => _incomeRange = v ?? ''),
+                      ),
+                    ),
                 ],
               ),
             ),
             const SizedBox(height: 14),
 
-            // Section 2: Investment & Funding
+            // Section 2: Sector Background & Funding (Investment Budget removed; 'Others' supported)
             _lavenderSection(
               icon: Icons.account_balance_wallet_outlined,
-              title: 'Investment & Funding',
+              title: 'Sector Profile & Funding',
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   _responsiveRow([
                     _labeledField(
-                      label: 'Investment Budget',
-                      field: AppSearchableDropdownFormField<String>(
-                        isExpanded: true,
-                        value: budgets.contains(_budget) ? _budget : null,
-                        initialValue:
-                            budgets.contains(_budget) ? _budget : null,
-                        decoration: _refInputDeco(
-                          'Select investment budget',
-                          prefixIcon: Icons.account_balance_wallet_outlined,
-                        ),
-                        items: budgets,
-                        itemLabel: (b) => b,
-                        onChanged: (v) => setState(() => _budget = v ?? _budget),
-                      ),
-                    ),
-                    _labeledField(
-                      label: 'Business / Sector Category',
+                      label: _isBusiness
+                          ? 'Business / Sector Category'
+                          : 'Sector / Occupation Category',
                       requiredMark: false,
                       field: AppSearchableDropdownFormField<String>(
                         isExpanded: true,
@@ -2167,17 +2181,24 @@ class _PartnerFinancialDetailsScreenState
                             ? _businessCategory
                             : null,
                         decoration: _refInputDeco(
-                          'Select category',
+                          'Select sector category',
                           prefixIcon: Icons.category_outlined,
                         ),
                         items: categories,
                         itemLabel: (c) => c,
-                        onChanged: (v) => setState(
-                            () => _businessCategory = v ?? _businessCategory),
+                        onChanged: (v) {
+                          setState(() {
+                            _businessCategory = v ?? _businessCategory;
+                            if (_businessCategory.trim().toLowerCase() !=
+                                'others') {
+                              _otherSectorCtrl.clear();
+                            }
+                          });
+                        },
                       ),
                     ),
                     _labeledField(
-                      label: 'Business Experience',
+                      label: 'Business / Industry Experience',
                       requiredMark: false,
                       field: AppSearchableDropdownFormField<String>(
                         isExpanded: true,
@@ -2198,7 +2219,20 @@ class _PartnerFinancialDetailsScreenState
                       ),
                     ),
                   ]),
-                  const SizedBox(height: 12),
+                  if (isOthersSelected) ...[
+                    const SizedBox(height: 12),
+                    _labeledField(
+                      label: 'Specify Sector / Category',
+                      field: TextFormField(
+                        controller: _otherSectorCtrl,
+                        decoration: _refInputDeco(
+                          'Enter your business or industry sector',
+                          prefixIcon: Icons.edit_note_rounded,
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 14),
                   RichText(
                     text: TextSpan(
                       style: ShamiitPalette.sans(
@@ -3327,9 +3361,8 @@ class _PartnerPaymentActivationScreenState
     setState(() => _localFundingOverride = targetType);
     if (_sess.applicationId == null) return;
     final a = _sess.application;
-    final budget = '${a['investment_budget'] ?? ''}'.trim();
-    if (!_sess.isStep1Complete || budget.isEmpty) {
-      // Unverified or Step-2-incomplete draft switches interactively in UI without
+    if (!_sess.isStep1Complete) {
+      // Unverified Step-1 draft switches interactively in UI without
       // triggering a 400 validation failure on /financial/{id}.
       return;
     }
@@ -3344,7 +3377,11 @@ class _PartnerPaymentActivationScreenState
           'annual_income_range': a['annual_income_range'],
         if ('${a['annual_turnover_range'] ?? ''}'.isNotEmpty)
           'annual_turnover_range': a['annual_turnover_range'],
-        'investment_budget': budget,
+        if ('${a['business_category'] ?? ''}'.isNotEmpty)
+          'business_category': a['business_category'],
+        if ('${a['business_experience'] ?? ''}'.isNotEmpty)
+          'business_experience': a['business_experience'],
+        'investment_budget': '${a['investment_budget'] ?? ''}',
         'funding_type': targetType,
       });
       if (mounted) setState(() => _localFundingOverride = null);

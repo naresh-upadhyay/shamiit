@@ -72,6 +72,11 @@ void main() {
       (tester) async {
     for (final vp in const [Size(1440, 900), Size(390, 844)]) {
       await pumpAndVerifyNoOverflow(tester, vp, const PartnerFinancialDetailsScreen());
+      expect(find.text('Personal Income'), findsNothing);
+      expect(find.text('Company / Business Income'), findsNothing);
+      expect(find.textContaining('Investment Budget', findRichText: true), findsNothing);
+      expect(find.textContaining('Selected Profile: Individual Partner'), findsOneWidget);
+      expect(find.textContaining('Annual Salary / Income', findRichText: true), findsOneWidget);
       expect(find.text('Self Funded'), findsAtLeastNWidgets(1));
       expect(find.text('Loan'), findsAtLeastNWidgets(1));
 
@@ -310,8 +315,12 @@ void main() {
       'PARTNER_SALARY_RANGE': const [
         SystemLookupOption(code: '5_10L', label: '₹5L – ₹10L / Year'),
       ],
-      'PARTNER_INVESTMENT_BUDGET': const [
-        SystemLookupOption(code: '2_5L', label: '₹2L – ₹5L'),
+      'PARTNER_BUSINESS_CATEGORY': const [
+        SystemLookupOption(code: 'EDTECH', label: 'EdTech / IT Reseller'),
+        SystemLookupOption(code: 'Others', label: 'Others'),
+      ],
+      'PARTNER_EXPERIENCE': const [
+        SystemLookupOption(code: '0_2', label: '0 - 2 Years'),
       ],
       'PARTNER_COUNTRY': const [
         SystemLookupOption(code: 'IN', label: 'India'),
@@ -321,6 +330,8 @@ void main() {
       ],
     };
     addTearDown(() => PartnerOnboardingSession.instance.lookups = prevLookups);
+
+    expect(sanitizeMojibakeLabel('Below â‚¹5,00,000 / Year'), 'Below ₹5,00,000 / Year');
 
     await pumpAndVerifyNoOverflow(tester, const Size(1440, 900), const PartnerPersonalDetailsScreen());
     expect(find.byType(AppSearchableDropdownFormField<String>), findsAtLeastNWidgets(2));
@@ -343,9 +354,26 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Karnataka'), findsAtLeastNWidgets(1));
 
-    // Verify Step 2 & Step 3 render searchable lookup dropdowns cleanly
+    // Verify Step 2 renders optional earning + sector with Others custom input and no Investment Budget
     await pumpAndVerifyNoOverflow(tester, const Size(1440, 900), const PartnerFinancialDetailsScreen());
-    expect(find.byType(AppSearchableDropdownFormField<String>), findsAtLeastNWidgets(2));
+    expect(find.byType(AppSearchableDropdownFormField<String>), findsAtLeastNWidgets(3));
+    expect(find.textContaining('Specify Sector / Category', findRichText: true), findsNothing);
+    final sectorField = find.text('EdTech / IT Reseller');
+    await tester.ensureVisible(sectorField);
+    await tester.tap(sectorField);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Others').last);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Specify Sector / Category', findRichText: true), findsOneWidget);
+
+    // Verify Step 2 adapts cleanly to Business Entity selected in Step 1
+    final prevApp = PartnerOnboardingSession.instance.application;
+    PartnerOnboardingSession.instance.application = {'registration_type': 'business'};
+    addTearDown(() => PartnerOnboardingSession.instance.application = prevApp);
+    await pumpAndVerifyNoOverflow(tester, const Size(1440, 900), const PartnerFinancialDetailsScreen(key: ValueKey('biz_step2')));
+    expect(find.textContaining('Selected Profile: Business Entity'), findsOneWidget);
+    expect(find.textContaining('Annual Turnover (Last Financial Year)', findRichText: true), findsOneWidget);
+    expect(find.textContaining('Annual Salary / Income', findRichText: true), findsNothing);
 
     await pumpAndVerifyNoOverflow(tester, const Size(1440, 900), const PartnerZoneSelectionScreen());
     expect(find.byType(AppSearchableDropdownFormField<String>), findsOneWidget);

@@ -3,6 +3,20 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shamiit_core/shamiit_core.dart';
 
+/// Normalizes legacy double-encoded UTF-8 mojibake sequences defensively.
+String sanitizeMojibakeLabel(String raw) {
+  return raw
+      .replaceAll('â‚¹', '₹')
+      .replaceAll('â‚¬', '€')
+      .replaceAll('â€“', '–')
+      .replaceAll('â€”', '—')
+      .replaceAll('â†’', '→')
+      .replaceAll('â€¢', '•')
+      .replaceAll('â€™', "'")
+      .replaceAll('â€œ', '"')
+      .trim();
+}
+
 /// Shared persistent state & typed REST client for EduSHAMIIT Partner Onboarding.
 class PartnerOnboardingSession extends ChangeNotifier {
   PartnerOnboardingSession._();
@@ -46,8 +60,19 @@ class PartnerOnboardingSession extends ChangeNotifier {
     if (direct != null && direct.isNotEmpty) return direct;
     final fetched = await SystemLookupService.instance.getOptions(k, isPublic: true);
     if (fetched.isNotEmpty) {
-      lookups[k] = fetched;
+      lookups[k] = deduplicateLookupOptions(
+        fetched.map(
+          (opt) => SystemLookupOption(
+            id: opt.id,
+            code: sanitizeMojibakeLabel(opt.code),
+            label: sanitizeMojibakeLabel(opt.label),
+            description: sanitizeMojibakeLabel(opt.description),
+            sortOrder: opt.sortOrder,
+          ),
+        ),
+      );
       notifyListeners();
+      return lookups[k]!;
     }
     return fetched;
   }
@@ -85,9 +110,12 @@ class PartnerOnboardingSession extends ChangeNotifier {
 
   bool get isStep2Complete =>
       progress['step2_done'] == true ||
-      ((application['earning_type'] ?? '').toString().trim().isNotEmpty &&
-          (application['investment_budget'] ?? '').toString().trim().isNotEmpty &&
-          (application['funding_type'] ?? '').toString().trim().isNotEmpty);
+      ((application['funding_type'] ?? '').toString().trim().isNotEmpty &&
+          ((int.tryParse('${application['current_step'] ?? 1}') ?? 1) >= 3 ||
+              (application['business_category'] ?? '').toString().trim().isNotEmpty ||
+              (application['business_experience'] ?? '').toString().trim().isNotEmpty ||
+              (application['annual_income_range'] ?? '').toString().trim().isNotEmpty ||
+              (application['annual_turnover_range'] ?? '').toString().trim().isNotEmpty));
 
   bool get isStep3Complete =>
       progress['step3_done'] == true ||
@@ -242,9 +270,16 @@ class PartnerOnboardingSession extends ChangeNotifier {
           final kc = k.toString().trim().toUpperCase();
           if (kc.isEmpty || v is! List) return;
           parsed[kc] = deduplicateLookupOptions(
-            v.whereType<Map>().map(
-              (item) => SystemLookupOption.fromJson(Map<String, dynamic>.from(item)),
-            ),
+            v.whereType<Map>().map((item) {
+              final opt = SystemLookupOption.fromJson(Map<String, dynamic>.from(item));
+              return SystemLookupOption(
+                id: opt.id,
+                code: sanitizeMojibakeLabel(opt.code),
+                label: sanitizeMojibakeLabel(opt.label),
+                description: sanitizeMojibakeLabel(opt.description),
+                sortOrder: opt.sortOrder,
+              );
+            }),
           );
         });
         lookups = parsed;

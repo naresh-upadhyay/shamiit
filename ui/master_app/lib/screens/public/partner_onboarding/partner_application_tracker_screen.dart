@@ -1007,7 +1007,12 @@ class _IncompleteOnboardingResumeCard extends StatelessWidget {
     final s = '${app['status'] ?? 'DRAFT'}'.toUpperCase();
     final step1Done = progress?['step1_done'] == true;
     final step2Done = progress?['step2_done'] == true ||
-        '${app['earning_type'] ?? ''}'.trim().isNotEmpty;
+        ('${app['funding_type'] ?? ''}'.trim().isNotEmpty &&
+            ((int.tryParse('${app['current_step'] ?? 1}') ?? 1) >= 3 ||
+                '${app['business_category'] ?? ''}'.trim().isNotEmpty ||
+                '${app['business_experience'] ?? ''}'.trim().isNotEmpty ||
+                '${app['annual_income_range'] ?? ''}'.trim().isNotEmpty ||
+                '${app['annual_turnover_range'] ?? ''}'.trim().isNotEmpty));
     final step3Done = progress?['step3_done'] == true ||
         '${app['plan_code'] ?? ''}'.trim().isNotEmpty;
     final step4Done = progress?['step4_done'] == true;
