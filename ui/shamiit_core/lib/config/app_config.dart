@@ -130,8 +130,16 @@ class AppConfig {
     }
 
     // Flutter Web: route by browser host dynamically (always prefer same-origin /api gateway!).
+    // On live domains (!isWebLocalHost), never stall startup on an HTTP health probe before runApp().
     final host = getWebHostname();
     final webOrigin = getWebOrigin().replaceAll(RegExp(r'/+$'), '');
+    if (!isWebLocalHost(host) && webOrigin.isNotEmpty) {
+      _useLiveRuntime = true;
+      _runtimeWebSameOrigin = webOrigin;
+      _runtimeLocalSupabaseUrl = webOrigin;
+      _initialized = true;
+      return;
+    }
     if (webOrigin.isNotEmpty && await probeEduShamiitGateway(webOrigin)) {
       _runtimeWebSameOrigin = webOrigin;
       _runtimeLocalSupabaseUrl = webOrigin;

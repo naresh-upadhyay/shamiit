@@ -118,8 +118,10 @@ _AUTH_PREFIXES = (
     "/api/v1/identity/mfa/",
     "/api/v1/identity/password/",
     "/api/v1/identity/register",
+    "/api/v1/partners/verification/",
+    "/api/v1/partners/tracking/",
 )
-_OTP_OR_MFA_MARKERS = ("/otp/", "/mfa/", "/reset-password", "/password/reset", "/verify-otp", "/verify-login-otp")
+_OTP_OR_MFA_MARKERS = ("/otp/", "/mfa/", "/reset-password", "/password/reset", "/verify-otp", "/verify-login-otp", "/verification/", "-resume-otp")
 _FORM_PREFIXES = (
     "/api/contact",
     "/api/public/contact",
@@ -130,6 +132,8 @@ _FORM_PREFIXES = (
     "/api/website/book",
     "/api/website/newsletter",
     "/api/shop/order",
+    "/api/v1/partners/applications",
+    "/api/public/website/blogs/",
 )
 _EXPENSIVE_MARKERS = (
     "/ai-chat",

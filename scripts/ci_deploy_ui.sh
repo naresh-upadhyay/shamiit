@@ -89,11 +89,20 @@ for attempt in 1 2 3 4; do
     test "$MISSING" -eq 0
     echo "VERIFIED_DEFERRED_CHUNKS=$TOTAL_PARTS"
     touch .ui_swap_active
+    # Retain previous deferred JS chunks temporarily so active open browser tabs never hit 404 mid-deploy
+    if [ -d web ]; then
+      find web -maxdepth 1 -name "main.dart.js_*.part.js" -exec cp -n {} web_next/ \; 2>/dev/null || true
+    fi
     rm -rf web_previous
     if [ -d web ]; then mv web web_previous; fi
     mv web_next web
     cd /root/shamiit-master
-    docker compose up -d --force-recreate --no-deps master-nginx
+    if docker ps --format "{{.Names}}" | grep -q "^shamiit-master-nginx$"; then
+      docker exec shamiit-master-nginx nginx -t
+      docker exec shamiit-master-nginx nginx -s reload
+    else
+      docker compose up -d --no-deps master-nginx
+    fi
   ' >ui_swap.log 2>&1; then
     cat ui_swap.log
     SWAP_OK=1

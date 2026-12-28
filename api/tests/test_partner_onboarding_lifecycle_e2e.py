@@ -913,5 +913,47 @@ def test_incomplete_draft_tracking_mobile_fallback_and_resume_otp_e2e(monkeypatc
                 json={"application_id": aid, "channel": "mobile", "otp_code": captured_otps[f"mobile_fb:{email_inc}"]},
             )
             assert v_mob.status_code == 200, v_mob.text
+
+            # 8. Unauthenticated draft code resumption returns 403; unauthenticated tracking redacts applicant name
+            unauth_resume = client.post(
+                "/api/v1/partners/applications",
+                json={"registration_type": "individual", "application_code": app_code},
+            )
+            assert unauth_resume.status_code == 403, unauth_resume.text
+
+            trk_masked = client.get(f"/api/v1/partners/tracking/{app_code}").json()["data"]["application"]
+            assert trk_masked.get("identity_redacted") is True
+            assert f"Partial Partner {suffix}" not in (trk_masked.get("full_name") or "")
+
+            trk_authed = client.get(f"/api/v1/partners/tracking/{app_code}", headers=hdr2).json()["data"]["application"]
+            assert trk_authed.get("identity_redacted") is False
+            assert trk_authed.get("full_name") == f"Partial Partner {suffix}"
+
+            # 9. Failed storage upload fails closed with 503 and creates zero ghost partner_documents rows
+            async def _failing_storage(*_a, **_kw):
+                raise RuntimeError("Storage offline simulated")
+            monkeypatch.setattr("app.routers.partner_onboarding.storage_upload_object", _failing_storage)
+            fail_up = client.post(
+                f"/api/v1/partners/applications/{aid}/documents",
+                headers=hdr2,
+                data={"document_type": "pan_card"},
+                files={"file": ("pan.pdf", b"%PDF-1.4\n%%EOF\n", "application/pdf")},
+            )
+            assert fail_up.status_code == 503, fail_up.text
+            doc_cnt = exec_one_sync("SELECT COUNT(*)::int AS c FROM public.partner_documents WHERE application_id = %s::uuid;", (aid,))
+            assert (doc_cnt or {}).get("c") == 0
+
+            # 10. Admin request_info transitions non-loan apps to KYC_DOCUMENTS_REQUIRED (not KYC_REJECTED)
+            owner_email, owner_password = owner_creds()
+            adm_login = client.post("/api/auth/login", json={"email": owner_email, "password": owner_password})
+            assert adm_login.status_code == 200
+            adm_hdrs = {"Authorization": f"Bearer {adm_login.json()['data']['token']}"}
+            req_info = client.post(
+                f"/api/v1/admin/partners/applications/{aid}/review",
+                headers=adm_hdrs,
+                json={"action": "request_info", "public_comment": "Please upload clear PAN scan"},
+            )
+            assert req_info.status_code == 200, req_info.text
+            assert req_info.json()["data"]["status"] == "KYC_DOCUMENTS_REQUIRED"
     finally:
         _cleanup_onboarding_test_artifacts(app_ids=app_ids, partner_ids=[], zone_ids=[], emails=[email_inc], plan_codes=[])

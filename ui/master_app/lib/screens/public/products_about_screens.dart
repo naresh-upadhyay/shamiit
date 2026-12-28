@@ -751,9 +751,14 @@ class _FocusedProductDetail extends ConsumerWidget {
             }),
             if (key.contains('edushamiit')) ...[
               ShamiitGradientButton(
-                label: 'Become EduSHAMIIT Partner →',
-                route: '/partner-program',
+                label: 'Explore ERP Features →',
+                route: '/features',
+                onPressed: () => context.go('/features'),
+              ),
+              OutlinedButton.icon(
                 onPressed: () => context.go('/partner-program'),
+                icon: const Icon(Icons.handshake_outlined, size: 16),
+                label: const Text('Become EduSHAMIIT Partner'),
               ),
               OutlinedButton.icon(
                 onPressed: () => context.go('/partner/onboarding/personal-details'),

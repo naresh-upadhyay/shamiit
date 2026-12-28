@@ -20,6 +20,7 @@ class PartnerOnboardingShell extends StatelessWidget {
   final String? heroSubtitle;
   final Widget? footer;
   final VoidCallback? onStartFresh;
+  final String activeNav;
 
   const PartnerOnboardingShell({
     super.key,
@@ -36,6 +37,7 @@ class PartnerOnboardingShell extends StatelessWidget {
     this.heroSubtitle,
     this.footer,
     this.onStartFresh,
+    this.activeNav = 'partner_program',
   });
 
   @override
@@ -92,12 +94,15 @@ class PartnerOnboardingShell extends StatelessWidget {
               right: 0,
               height: 175,
               child: IgnorePointer(
-                child: CustomPaint(painter: _HeroWavePainter()),
+                child: CustomPaint(painter: PartnerHeroWavePainter()),
               ),
             ),
             Column(
               children: [
-                _ReferenceHeaderBar(isMobile: isMobile),
+                PartnerPortalHeaderBar(
+                  isMobile: isMobile,
+                  activeNav: activeNav,
+                ),
                 Expanded(
                   child: SingleChildScrollView(
                     physics: const BouncingScrollPhysics(),
@@ -241,257 +246,369 @@ class PartnerOnboardingShell extends StatelessWidget {
   }
 }
 
-class _ReferenceHeaderBar extends StatelessWidget {
+/// Shared top navigation bar across EduSHAMIIT Features, Partner Program & Onboarding.
+/// Uses the canonical SHAMIIT® company brand mark & legal name consistently with ShamiitPublicScaffold.
+class PartnerPortalHeaderBar extends StatelessWidget {
   final bool isMobile;
-  const _ReferenceHeaderBar({required this.isMobile});
+  final String activeNav; // 'features' | 'partner_program' | 'resources'
+
+  const PartnerPortalHeaderBar({
+    super.key,
+    required this.isMobile,
+    this.activeNav = 'partner_program',
+  });
 
   @override
   Widget build(BuildContext context) {
+    final screenW = MediaQuery.of(context).size.width;
+    final compactNav = isMobile || screenW < 920;
     return Container(
-      height: 64,
+      height: 72,
       decoration: BoxDecoration(
-        color: const Color(0xFF060B24).withValues(alpha: 0.96),
+        color: ShamiitPalette.navy.withValues(alpha: 0.97),
         border: Border(
           bottom: BorderSide(
-            color: const Color(0xFF7C3AED).withValues(alpha: 0.25),
+            color: Colors.white.withValues(alpha: 0.09),
           ),
         ),
       ),
-      padding: EdgeInsets.symmetric(horizontal: isMobile ? 14 : 28),
-      child: Row(
-        children: [
-          if (isMobile)
-            Expanded(
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: InkWell(
-                  onTap: () => shamiitSmartNavigate(context, '/partner-program'),
-                  borderRadius: BorderRadius.circular(10),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const _BrandStack3DLogo(size: 32),
-                      const SizedBox(width: 8),
-                      Flexible(
-                        child: Text(
-                          'EduSHAMIIT ERP®',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: ShamiitPalette.sans(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w800,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            )
-          else ...[
-            InkWell(
-              onTap: () => shamiitSmartNavigate(context, '/partner-program'),
-              borderRadius: BorderRadius.circular(10),
+      child: SafeArea(
+        bottom: false,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 1320),
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: compactNav ? 14 : 36),
               child: Row(
-                mainAxisSize: MainAxisSize.min,
                 children: [
-                  const _BrandStack3DLogo(size: 36),
-                  const SizedBox(width: 10),
-                  Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'EduSHAMIIT ERP®',
-                        style: ShamiitPalette.sans(
-                          fontSize: 15.5,
-                          fontWeight: FontWeight.w800,
-                          color: Colors.white,
-                        ),
-                      ),
-                      Text(
-                        'A Complete Education Management Platform',
-                        style: ShamiitPalette.sans(
-                          fontSize: 10,
-                          color: Colors.white60,
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 18),
-            Container(width: 1, height: 24, color: Colors.white12),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Align(
-                alignment: Alignment.center,
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _TopNavText(
-                        label: 'Features',
-                        onTap: () =>
-                            shamiitSmartNavigate(context, '/edushamiit'),
-                      ),
-                      _TopNavText(
-                        label: 'Plans',
-                        onTap: () =>
-                            shamiitSmartNavigate(context, '/partner-program'),
-                      ),
-                      Container(
-                        margin: const EdgeInsets.symmetric(horizontal: 6),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF1E1B4B).withValues(alpha: 0.9),
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(
-                            color: const Color(0xFF6366F1)
-                                .withValues(alpha: 0.55),
-                          ),
-                        ),
+                  if (compactNav) ...[
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.centerLeft,
                         child: InkWell(
-                          onTap: () =>
-                              shamiitSmartNavigate(context, '/partner-program'),
-                          borderRadius: BorderRadius.circular(999),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 14, vertical: 7),
-                            child: Text(
-                              'Partner Program',
-                              style: ShamiitPalette.sans(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w700,
-                                color: Colors.white,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                      PopupMenuButton<String>(
-                        color: const Color(0xFF101735),
-                        offset: const Offset(0, 40),
-                        onSelected: (r) => shamiitSmartNavigate(context, r),
-                        itemBuilder: (_) => const [
-                          PopupMenuItem(
-                            value: '/partner/application/track',
-                            child: Text('Track Application Status',
-                                style: TextStyle(color: Colors.white)),
-                          ),
-                          PopupMenuItem(
-                            value: '/partner/activate',
-                            child: Text('Verify Invitation Token',
-                                style: TextStyle(color: Colors.white)),
-                          ),
-                          PopupMenuItem(
-                            value: '/faq',
-                            child: Text('Partner FAQs',
-                                style: TextStyle(color: Colors.white)),
-                          ),
-                          PopupMenuItem(
-                            value: '/',
-                            child: Text('Back to SHAMIIT.com',
-                                style: TextStyle(color: Colors.white70)),
-                          ),
-                        ],
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 12, vertical: 8),
+                          onTap: () => shamiitSmartNavigate(context, '/'),
+                          borderRadius: BorderRadius.circular(10),
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Text(
-                                'Resources',
-                                style: ShamiitPalette.sans(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: Colors.white70,
+                              const ShamiitBrandMark(size: 36),
+                              const SizedBox(width: 10),
+                              ConstrainedBox(
+                                constraints: BoxConstraints(
+                                    maxWidth: screenW >= 660 ? 200 : 135),
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Flexible(
+                                          child: Text(
+                                            'SHAMIIT',
+                                            overflow: TextOverflow.ellipsis,
+                                            style: ShamiitPalette.sans(
+                                              fontSize: 17,
+                                              fontWeight: FontWeight.w800,
+                                              color: Colors.white,
+                                              height: 1.05,
+                                            ),
+                                          ),
+                                        ),
+                                        Text(
+                                          '®',
+                                          style: ShamiitPalette.sans(
+                                            fontSize: 10,
+                                            color: Colors.white70,
+                                            height: 1,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    if (screenW >= 660)
+                                      Text(
+                                        'Shami Innovation and Technologies LLP',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: ShamiitPalette.sans(
+                                          fontSize: 9.8,
+                                          color: Colors.white
+                                              .withValues(alpha: 0.72),
+                                          height: 1.2,
+                                        ),
+                                      ),
+                                  ],
                                 ),
                               ),
-                              const SizedBox(width: 3),
-                              const Icon(Icons.keyboard_arrow_down_rounded,
-                                  size: 16, color: Colors.white70),
                             ],
                           ),
                         ),
                       ),
-                    ],
+                    ),
+                    PopupMenuButton<String>(
+                      color: const Color(0xFF101735),
+                      offset: const Offset(0, 40),
+                      tooltip: 'Browse Menu',
+                      onSelected: (r) => shamiitSmartNavigate(context, r),
+                      itemBuilder: (_) => const [
+                        PopupMenuItem(
+                          value: '/features',
+                          child: Text('Features',
+                              style: TextStyle(color: Colors.white)),
+                        ),
+                        PopupMenuItem(
+                          value: '/partner-program',
+                          child: Text('Partner Program',
+                              style: TextStyle(color: Colors.white)),
+                        ),
+                        PopupMenuItem(
+                          value: '/partner/application/track',
+                          child: Text('Track Application Status',
+                              style: TextStyle(color: Colors.white)),
+                        ),
+                        PopupMenuItem(
+                          value: '/partner/activate',
+                          child: Text('Verify Invitation Token',
+                              style: TextStyle(color: Colors.white)),
+                        ),
+                        PopupMenuItem(
+                          value: '/',
+                          child: Text('Back to SHAMIIT.com',
+                              style: TextStyle(color: Colors.white70)),
+                        ),
+                      ],
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 6),
+                        child: Icon(
+                          Icons.menu_rounded,
+                          size: 22,
+                          color: Colors.white.withValues(alpha: 0.88),
+                        ),
+                      ),
+                    ),
+                  ] else ...[
+                    InkWell(
+                      onTap: () => shamiitSmartNavigate(context, '/'),
+                      borderRadius: BorderRadius.circular(10),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const ShamiitBrandMark(size: 36),
+                          const SizedBox(width: 10),
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 215),
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        'SHAMIIT',
+                                        overflow: TextOverflow.ellipsis,
+                                        style: ShamiitPalette.sans(
+                                          fontSize: 19,
+                                          fontWeight: FontWeight.w800,
+                                          color: Colors.white,
+                                          height: 1.05,
+                                        ),
+                                      ),
+                                    ),
+                                    Text(
+                                      '®',
+                                      style: ShamiitPalette.sans(
+                                        fontSize: 10,
+                                        color: Colors.white70,
+                                        height: 1,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                Text(
+                                  'Shami Innovation and Technologies LLP',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: ShamiitPalette.sans(
+                                    fontSize: 9.8,
+                                    color: Colors.white.withValues(alpha: 0.72),
+                                    height: 1.2,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 16),
+                    Container(
+                      width: 1,
+                      height: 26,
+                      color: Colors.white.withValues(alpha: 0.16),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.center,
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              _TopNavItem(
+                                label: 'Features',
+                                active: activeNav == 'features',
+                                onTap: () =>
+                                    shamiitSmartNavigate(context, '/features'),
+                              ),
+                              _TopNavItem(
+                                label: 'Partner Program',
+                                active: activeNav == 'partner_program',
+                                onTap: () => shamiitSmartNavigate(
+                                    context, '/partner-program'),
+                              ),
+                              PopupMenuButton<String>(
+                                color: const Color(0xFF101735),
+                                offset: const Offset(0, 40),
+                                onSelected: (r) =>
+                                    shamiitSmartNavigate(context, r),
+                                itemBuilder: (_) => const [
+                                  PopupMenuItem(
+                                    value: '/partner/application/track',
+                                    child: Text('Track Application Status',
+                                        style: TextStyle(color: Colors.white)),
+                                  ),
+                                  PopupMenuItem(
+                                    value: '/partner/activate',
+                                    child: Text('Verify Invitation Token',
+                                        style: TextStyle(color: Colors.white)),
+                                  ),
+                                  PopupMenuItem(
+                                    value: '/faq',
+                                    child: Text('Partner FAQs',
+                                        style: TextStyle(color: Colors.white)),
+                                  ),
+                                  PopupMenuItem(
+                                    value: '/',
+                                    child: Text('Back to SHAMIIT.com',
+                                        style:
+                                            TextStyle(color: Colors.white70)),
+                                  ),
+                                ],
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 12, vertical: 8),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        'Resources',
+                                        style: ShamiitPalette.sans(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: Colors.white70,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 3),
+                                      const Icon(
+                                        Icons.keyboard_arrow_down_rounded,
+                                        size: 16,
+                                        color: Colors.white70,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(width: 10),
+                  OutlinedButton(
+                    onPressed: () =>
+                        shamiitSmartNavigate(context, '/partner/login'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      backgroundColor: Colors.white.withValues(alpha: 0.04),
+                      side: BorderSide(
+                          color: Colors.white.withValues(alpha: 0.25)),
+                      padding: EdgeInsets.symmetric(
+                        horizontal: compactNav ? 12 : 20,
+                        vertical: 11,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                    child: Text(
+                      'Login',
+                      style: ShamiitPalette.sans(
+                        fontSize: compactNav ? 12 : 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
+                      ),
+                    ),
                   ),
-                ),
-              ),
-            ),
-          ],
-          const SizedBox(width: 10),
-          OutlinedButton(
-            onPressed: () => shamiitSmartNavigate(context, '/partner/login'),
-            style: OutlinedButton.styleFrom(
-              foregroundColor: Colors.white,
-              backgroundColor: Colors.white.withValues(alpha: 0.04),
-              side: BorderSide(color: Colors.white.withValues(alpha: 0.25)),
-              padding: EdgeInsets.symmetric(
-                horizontal: isMobile ? 10 : 18,
-                vertical: 10,
-              ),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
-              ),
-            ),
-            child: Text(
-              'Login',
-              style: ShamiitPalette.sans(
-                fontSize: isMobile ? 12 : 12.5,
-                fontWeight: FontWeight.w700,
-                color: Colors.white,
+                ],
               ),
             ),
           ),
-          SizedBox(width: isMobile ? 6 : 10),
-          DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                colors: [Color(0xFF7C3AED), Color(0xFF06B6D4)],
-              ),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: ElevatedButton(
-              onPressed: () => shamiitSmartNavigate(
-                context,
-                '/partner/onboarding/personal-details',
-              ),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.transparent,
-                shadowColor: Colors.transparent,
-                foregroundColor: Colors.white,
-                padding: EdgeInsets.symmetric(
-                  horizontal: isMobile ? 10 : 16,
-                  vertical: 10,
-                ),
-              ),
-              child: Text(
-                isMobile ? 'Start →' : 'Start Onboarding →',
-                style: TextStyle(
-                  fontSize: isMobile ? 12 : 12.5,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
 }
 
-class _TopNavText extends StatelessWidget {
+class _TopNavItem extends StatelessWidget {
   final String label;
+  final bool active;
   final VoidCallback onTap;
-  const _TopNavText({required this.label, required this.onTap});
+  const _TopNavItem({
+    required this.label,
+    required this.active,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
+    if (active) {
+      return Container(
+        margin: const EdgeInsets.symmetric(horizontal: 6),
+        decoration: BoxDecoration(
+          color: const Color(0xFF1E1B4B).withValues(alpha: 0.92),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: const Color(0xFF7C3AED).withValues(alpha: 0.65),
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: const Color(0xFF7C3AED).withValues(alpha: 0.35),
+              blurRadius: 12,
+            ),
+          ],
+        ),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(999),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 7),
+            child: Text(
+              label,
+              style: ShamiitPalette.sans(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: Colors.white,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(8),
@@ -1195,9 +1312,9 @@ class _TrackerSideNavTile extends StatelessWidget {
 }
 
 /// Studio 3D Isometric Stacked Glass Brand Icon (`partner_brand_stack_3d.jpg`).
-class _BrandStack3DLogo extends StatelessWidget {
+class PartnerBrandStack3DLogo extends StatelessWidget {
   final double size;
-  const _BrandStack3DLogo({this.size = 36});
+  const PartnerBrandStack3DLogo({super.key, this.size = 36});
 
   @override
   Widget build(BuildContext context) {
@@ -1305,7 +1422,7 @@ class _GlowingLaptopHero extends StatelessWidget {
   }
 }
 
-class _HeroWavePainter extends CustomPainter {
+class PartnerHeroWavePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final p = Paint()

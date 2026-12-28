@@ -23,11 +23,13 @@ from app.core.platform_security import (
 )
 from app.services.db_pool import call_sp
 
+from app.services.vault_crypto import get_vault_encryption_key
+
 router = APIRouter(tags=["Platform Workspace"])
 
 
 def _vault_enc_key() -> str:
-    return (settings.SUPABASE_JWT_SECRET or settings.JWT_SECRET or "edushamiit_platform_vault_key")[:64]
+    return get_vault_encryption_key()
 
 
 def _normalize_vault_type(raw: Optional[str]) -> str:

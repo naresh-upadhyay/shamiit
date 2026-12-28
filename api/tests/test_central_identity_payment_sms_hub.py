@@ -71,7 +71,7 @@ def test_oidc_jwks_and_context_resolution():
         assert ctx_unknown.json()["data"]["domain_organization"] is None
 
 
-def test_central_identity_multi_org_isolation_switch_otp_and_admin_governance():
+def test_central_identity_multi_org_isolation_switch_otp_and_admin_governance(monkeypatch):
     suffix = secrets.token_hex(4)
     org_stranger_id = str(uuid.uuid4())
     org_b_id = str(uuid.uuid4())
@@ -259,42 +259,61 @@ def test_central_identity_multi_org_isolation_switch_otp_and_admin_governance():
             boot = client.get("/api/internal/identity/bootstrap", headers=sync_hdr)
             assert boot.status_code == 200 and len(boot.json()["organizations"]) >= 1
 
-            # 8. OTP flow (login / password_reset)
+            # 8. OTP flow (login / password_reset) — verify zero plaintext OTP in DB & real email-dispatched OTP verification
+            import re
+            captured_otps: dict[str, str] = {}
+            from app.services import email_service as _email_mod
+            orig_email_svc = _email_mod.get_email_service
+
+            class _OtpCaptureEmailSvc:
+                def send_login_otp_email(self, to_email: str, otp: str, full_name=None):
+                    captured_otps["login"] = str(otp)
+                    return True
+
+                def send_otp_email(self, to_email: str, otp: str, full_name=None):
+                    captured_otps["password_reset"] = str(otp)
+                    return True
+
+                def send_password_reset_confirmation(self, to_email: str, full_name=None):
+                    return True
+
+            monkeypatch.setattr(_email_mod, "get_email_service", lambda: _OtpCaptureEmailSvc())
             otp_req = client.post(
                 "/api/identity/otp/send",
                 json={"identifier": user_email, "purpose": "login", "host": dom_a},
             )
             assert otp_req.status_code == 200, otp_req.text
             otp_rows = exec_sql_sync(
-                "SELECT id::text, otp_code FROM public.platform_auth_otps WHERE LOWER(email) = LOWER(%s) ORDER BY created_at DESC LIMIT 1;",
+                "SELECT id::text, otp_code, otp_hash FROM public.platform_auth_otps WHERE LOWER(email) = LOWER(%s) ORDER BY created_at DESC LIMIT 1;",
                 (user_email,),
             )
-            if otp_rows and otp_rows[0].get("otp_code"):
-                v_otp = client.post(
-                    "/api/identity/otp/verify",
-                    json={"identifier": user_email, "otp": otp_rows[0]["otp_code"], "purpose": "login", "host": dom_a},
-                )
-                assert v_otp.status_code == 200, v_otp.text
-                assert v_otp.json()["data"]["token"]
+            assert otp_rows and otp_rows[0]["otp_code"] == "[hashed]" and otp_rows[0]["otp_hash"]
+            v_otp = client.post(
+                "/api/identity/otp/verify",
+                json={"identifier": user_email, "otp": captured_otps["login"], "purpose": "login", "host": dom_a},
+            )
+            assert v_otp.status_code == 200, v_otp.text
+            assert v_otp.json()["data"]["token"]
 
             # Password reset request + reset
             rst_send = client.post("/api/identity/otp/send", json={"identifier": user_email, "purpose": "password_reset"})
             assert rst_send.status_code == 200, rst_send.text
             rst_rows = exec_sql_sync(
-                "SELECT otp_code FROM public.platform_auth_otps WHERE LOWER(email) = LOWER(%s) AND purpose = 'password_reset' ORDER BY created_at DESC LIMIT 1;",
+                "SELECT otp_code, otp_hash FROM public.platform_auth_otps WHERE LOWER(email) = LOWER(%s) AND purpose = 'password_reset' ORDER BY created_at DESC LIMIT 1;",
                 (user_email,),
             )
-            if rst_rows and rst_rows[0].get("otp_code"):
-                rst_done = client.post(
-                    "/api/identity/password/reset",
-                    json={"identifier": user_email, "otp": rst_rows[0]["otp_code"], "new_password": reset_pw},
-                )
-                assert rst_done.status_code == 200, rst_done.text
-                relogin = client.post(
-                    "/api/identity/login",
-                    json={"email": user_email, "password": reset_pw, "host": dom_b},
-                )
-                assert relogin.status_code == 200, relogin.text
+            assert rst_rows and rst_rows[0]["otp_code"] == "[hashed]" and rst_rows[0]["otp_hash"]
+            rst_done = client.post(
+                "/api/identity/password/reset",
+                json={"identifier": user_email, "otp": captured_otps["password_reset"], "new_password": reset_pw},
+            )
+            assert rst_done.status_code == 200, rst_done.text
+            relogin = client.post(
+                "/api/identity/login",
+                json={"email": user_email, "password": reset_pw, "host": dom_b},
+            )
+            assert relogin.status_code == 200, relogin.text
+            assert orig_email_svc is not None
 
             # Logout
             lo = client.post("/api/identity/logout", headers={"Authorization": f"Bearer {sw_data['token']}"})

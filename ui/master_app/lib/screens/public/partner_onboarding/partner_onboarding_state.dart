@@ -15,6 +15,7 @@ class PartnerOnboardingSession extends ChangeNotifier {
 
   bool initialized = false;
   bool loading = false;
+  bool staleDraftCleared = false;
   String? applicationId;
   String? resumeToken;
   String? applicationCode;
@@ -314,6 +315,7 @@ class PartnerOnboardingSession extends ChangeNotifier {
       notifyListeners();
     } on MasterApiException catch (e) {
       if (e.statusCode == 404 || e.statusCode == 403) {
+        staleDraftCleared = true;
         await clearDraft();
       }
     }
@@ -585,6 +587,12 @@ class PartnerOnboardingSession extends ChangeNotifier {
 
   String trackingSummaryDownloadUrl(String lookupRef) {
     final base = MasterConfig.baseUrl.replaceAll(RegExp(r'/+$'), '');
-    return '$base/api/v1/partners/tracking/${Uri.encodeComponent(lookupRef.trim())}/summary';
+    final url =
+        '$base/api/v1/partners/tracking/${Uri.encodeComponent(lookupRef.trim())}/summary';
+    final tok = (resumeToken ?? '').trim();
+    if (tok.isNotEmpty) {
+      return '$url?token=${Uri.encodeQueryComponent(tok)}';
+    }
+    return url;
   }
 }

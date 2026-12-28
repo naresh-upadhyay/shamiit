@@ -1,4 +1,5 @@
 // ignore_for_file: avoid_web_libraries_in_flutter, deprecated_member_use
+import 'dart:async';
 import 'dart:html' as html;
 
 const String _kChunkReloadTsKey = 'shamiit_chunk_reload_ts';
@@ -35,24 +36,22 @@ void forceHardReloadForLatestBuild() {
 }
 
 void _purgeLegacySwAndReload() {
+  unawaited(_asyncPurgeAndReload());
+}
+
+Future<void> _asyncPurgeAndReload() async {
   try {
     final sw = html.window.navigator.serviceWorker;
     if (sw != null) {
-      sw.getRegistrations().then((regs) {
-        for (final r in regs) {
-          r.unregister();
-        }
-      }).catchError((_) {});
+      final regs = await sw.getRegistrations().timeout(const Duration(seconds: 2));
+      await Future.wait(regs.map((r) => r.unregister())).timeout(const Duration(seconds: 2));
     }
   } catch (_) {}
   try {
     final caches = html.window.caches;
     if (caches != null) {
-      caches.keys().then((keys) {
-        for (final k in keys) {
-          caches.delete(k);
-        }
-      }).catchError((_) {});
+      final keys = await caches.keys().timeout(const Duration(seconds: 2));
+      await Future.wait(keys.map((k) => caches.delete(k))).timeout(const Duration(seconds: 2));
     }
   } catch (_) {}
   try {

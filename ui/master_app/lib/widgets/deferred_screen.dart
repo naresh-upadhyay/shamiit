@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'chunk_reload_helper.dart';
 
@@ -51,6 +52,25 @@ class _DeferredScreenState extends State<DeferredScreen> {
     }
   }
 
+  Future<void> _loadWithRetry() async {
+    const delays = [Duration(milliseconds: 300), Duration(milliseconds: 800)];
+    Object? lastErr;
+    StackTrace? lastSt;
+    for (int attempt = 0; attempt <= delays.length; attempt++) {
+      try {
+        await widget.loader();
+        return;
+      } catch (err, st) {
+        lastErr = err;
+        lastSt = st;
+        if (attempt < delays.length) {
+          await Future<void>.delayed(delays[attempt]);
+        }
+      }
+    }
+    Error.throwWithStackTrace(lastErr!, lastSt!);
+  }
+
   void _initOrReuseFuture() {
     final cid = widget.chunkId;
     if (cid != null) {
@@ -61,7 +81,7 @@ class _DeferredScreenState extends State<DeferredScreen> {
       }
       _future = _inFlightChunks.putIfAbsent(
         cid,
-        () => widget.loader().then((_) {
+        () => _loadWithRetry().then((_) {
           _loadedChunks.add(cid);
           _inFlightChunks.remove(cid);
         }, onError: (Object err, StackTrace st) {
@@ -73,7 +93,7 @@ class _DeferredScreenState extends State<DeferredScreen> {
         }),
       );
     } else {
-      _future = widget.loader().then((_) {
+      _future = _loadWithRetry().then((_) {
         if (mounted) _readyInState = true;
       }, onError: (Object err, StackTrace st) {
         if (!_reloadingForUpdate && tryAutoReloadForStaleChunk()) {

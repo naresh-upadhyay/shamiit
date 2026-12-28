@@ -12,6 +12,7 @@ const Set<String> _kIncompleteDraftStatuses = {
   'EMAIL_VERIFICATION_PENDING',
   'PHONE_VERIFICATION_PENDING',
   'KYC_PENDING',
+  'KYC_DOCUMENTS_REQUIRED',
   'FINANCIAL_DETAILS_PENDING',
   'ZONE_SELECTION_PENDING',
   'PLAN_SELECTION_PENDING',
@@ -311,6 +312,48 @@ class _PartnerApplicationTrackerScreenState
               isMobile: isMobile,
               onSearch: () => _lookup(),
             ),
+            if (sess.staleDraftCleared && _tracking == null) ...[
+              const SizedBox(height: 14),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 12,
+                ),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFFBEB),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: const Color(0xFFFDE68A)),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.info_outline_rounded,
+                      color: Color(0xFFD97706),
+                      size: 18,
+                    ),
+                    const SizedBox(width: 10),
+                    const Expanded(
+                      child: Text(
+                        'Your previous browser draft was cleared because it expired or was already finalized. Enter your Application ID to resume via OTP or start a fresh application.',
+                        style: TextStyle(
+                          color: Color(0xFF92400E),
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Dismiss',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () =>
+                          setState(() => sess.staleDraftCleared = false),
+                      icon: const Icon(Icons.close_rounded,
+                          size: 16, color: Color(0xFF92400E)),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             if (_error != null) ...[
               const SizedBox(height: 14),
               Container(
@@ -2614,6 +2657,7 @@ String _humanStatusTitle(String status) {
     case 'LOAN_SUBMITTED':
       return 'Application Submitted';
     case 'DOCUMENTS_REQUIRED':
+    case 'KYC_DOCUMENTS_REQUIRED':
     case 'LOAN_DOCUMENTS_REQUIRED':
       return 'Additional Documents Requested';
     case 'APPROVED':

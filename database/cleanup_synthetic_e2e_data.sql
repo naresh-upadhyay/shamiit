@@ -1369,6 +1369,9 @@ BEGIN
             DELETE FROM public.partner_status_history WHERE application_id = ANY(v_app_ids);
             DELETE FROM public.partner_zone_assignments WHERE application_id = ANY(v_app_ids);
             DELETE FROM public.partner_licenses WHERE application_id = ANY(v_app_ids);
+            IF to_regclass('public.partner_provisioning_outbox') IS NOT NULL THEN
+                DELETE FROM public.partner_provisioning_outbox WHERE application_id = ANY(v_app_ids);
+            END IF;
             DELETE FROM public.partner_applications WHERE id = ANY(v_app_ids);
         END IF;
     END IF;

@@ -5,7 +5,8 @@ SHAMIIT EduSHAMIIT ERP Partner Onboarding, KYC, Zones, Plans, Payments, Loans
 Implements the complete public self-serve partner onboarding pipeline
 (`/api/v1/partners/*`) and Master Admin review/governance lifecycle
 (`/api/v1/admin/partners/*`) backed strictly by PostgreSQL stored functions,
-private Storage, Vault credentials, HMAC-signed payment webhooks, RBAC, and audit logs.
+private Storage, Vault credentials, HMAC-signed payment webhooks, transactional
+provisioning outbox, RBAC, and audit logs.
 """
 from __future__ import annotations
 
@@ -20,19 +21,22 @@ import os
 import re
 import secrets
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-import httpx
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel
 
 from app.config import settings
 from app.core.platform_security import record_platform_audit, require_platform_permission
-from app.services.db_pool import call_sp, exec_one, exec_sql
+from app.services.db_pool import call_sp
 from app.services.email_service import get_email_service
 from app.services.notification_hub import emit_company_usecase_notifications
+from app.services.partner_provisioning_worker import (
+    enqueue_and_run_partner_provisioning,
+    process_partner_provisioning_outbox_batch,
+)
 from app.services.supabase_service import storage_upload_object
 from app.services.upi_service import generate_upi_qr_data
 from app.utils.csv_safety import SafeCsvWriter
@@ -83,6 +87,19 @@ def _mask_phone(raw: str) -> str:
     return f"******{digits[-4:]}"
 
 
+def _mask_name(raw: str) -> str:
+    parts = [p for p in (raw or "").strip().split() if p]
+    if not parts:
+        return "Partner Applicant"
+    masked = []
+    for p in parts[:3]:
+        if len(p) <= 2:
+            masked.append(p[0] + "*")
+        else:
+            masked.append(p[:2] + "*" * min(len(p) - 2, 5))
+    return " ".join(masked)
+
+
 def _hash_secret(val: str) -> str:
     salt = settings.JWT_SECRET or "shamiit_partner_salt"
     return hashlib.sha256(f"{salt}:{val}".encode()).hexdigest()
@@ -99,11 +116,7 @@ def _safe_uuid(val: Optional[str]) -> Optional[str]:
 
 
 async def _get_cfg(config_key: str) -> Dict[str, Any]:
-    row = await exec_one(
-        "SELECT config_value FROM public.partner_onboarding_configs WHERE config_key = %s LIMIT 1;",
-        (config_key,),
-    )
-    val = (row or {}).get("config_value")
+    val = await call_sp("fn_partner_get_config", "%s", (config_key,))
     return val if isinstance(val, dict) else {}
 
 
@@ -138,61 +151,27 @@ async def _transition_app_status(
     extra_updates: Optional[Dict[str, Any]] = None,
     metadata: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    curr = await exec_one(
-        "SELECT id::text, status, application_code, email, phone, full_name, legal_business_name FROM public.partner_applications WHERE id = %s::uuid AND deleted_at IS NULL;",
-        (app_id,),
-    )
-    if not curr:
-        raise HTTPException(status_code=404, detail="Partner application not found")
-
-    prev = curr["status"]
-    valid = await call_sp("fn_validate_partner_app_transition", "%s, %s", (prev, new_status))
-    if not valid:
+    res = await call_sp(
+        "fn_partner_transition_app_status",
+        "%s::UUID, %s, %s::UUID, %s, %s, %s, %s::BOOLEAN, %s::JSONB, %s::JSONB",
+        (
+            app_id,
+            new_status,
+            _safe_uuid(actor_id),
+            actor_email,
+            actor_role,
+            reason,
+            bool(is_public),
+            json.dumps(extra_updates or {}, default=str),
+            json.dumps(metadata or {}, default=str),
+        ),
+    ) or {}
+    if not res.get("success"):
         raise HTTPException(
-            status_code=409,
-            detail=f"Invalid partner application state transition: {prev} -> {new_status}",
+            status_code=int(res.get("status_code") or 400),
+            detail=res.get("error") or f"Unable to transition partner status to {new_status}",
         )
-
-    set_parts = ["status = %s", "updated_at = NOW()"]
-    params: List[Any] = [new_status]
-    if extra_updates:
-        for col, v in extra_updates.items():
-            if col in {
-                "current_step",
-                "public_review_comment",
-                "internal_notes",
-                "assigned_reviewer_id",
-                "submitted_at",
-                "kyc_status",
-                "funding_type",
-                "missing_info_requests",
-            }:
-                if col in ("assigned_reviewer_id",):
-                    set_parts.append(f"{col} = %s::uuid")
-                    params.append(v)
-                elif col == "missing_info_requests":
-                    set_parts.append(f"{col} = %s::jsonb")
-                    params.append(json.dumps(v))
-                else:
-                    set_parts.append(f"{col} = %s")
-                    params.append(v)
-
-    params.append(app_id)
-    await exec_sql(
-        f"UPDATE public.partner_applications SET {', '.join(set_parts)} WHERE id = %s::uuid;",
-        tuple(params),
-        fetch=False,
-    )
-    await exec_sql(
-        """
-        INSERT INTO public.partner_status_history
-            (application_id, previous_status, new_status, actor_id, actor_email, actor_role, reason, is_public, metadata)
-        VALUES (%s::uuid, %s, %s, %s::uuid, %s, %s, %s, %s, %s::jsonb);
-        """,
-        (app_id, prev, new_status, _safe_uuid(actor_id), actor_email, actor_role, reason, is_public, json.dumps(metadata or {})),
-        fetch=False,
-    )
-    return {**curr, "previous_status": prev, "status": new_status}
+    return res
 
 
 async def _notify_applicant(
@@ -269,32 +248,23 @@ async def _compute_server_pricing(
     zone_type: str,
     wants_dedicated_zone: bool,
 ) -> Dict[str, Any]:
-    plan = await exec_one(
-        """
-        SELECT id::text, code, name, description, plan_tier,
-               COALESCE(NULLIF(one_time_fee, 0), annual_fee, monthly_fee)::float8 AS price,
-               COALESCE(tax_rate_pct, 18.0)::float8 AS tax_rate_pct,
-               COALESCE(default_revenue_share_pct, 15.0)::float8 AS revenue_share_pct,
-               max_institutes, max_students, supports_dedicated_zone, exclusive_zone_eligible,
-               benefits, limits_json, version_number, support_level, training_entitlement
-        FROM public.partner_plans
-        WHERE LOWER(code) = LOWER(%s) AND is_active = TRUE
-        LIMIT 1;
-        """,
-        (plan_code,),
-    )
-    if not plan:
+    ctx = await call_sp(
+        "fn_partner_get_pricing_context",
+        "%s, %s::UUID",
+        (plan_code, _safe_uuid(zone_id)),
+    ) or {}
+    plan = ctx.get("plan")
+    if not isinstance(plan, dict) or not plan.get("id"):
         raise HTTPException(status_code=404, detail=f"Active partner plan '{plan_code}' not found")
 
     surcharge = 0.0
     if wants_dedicated_zone:
         if zone_id and _safe_uuid(zone_id):
-            z = await exec_one("SELECT COALESCE(zone_surcharge, 0)::float8 AS surcharge FROM public.partner_zones WHERE id = %s::uuid;", (zone_id,))
-            surcharge = float((z or {}).get("surcharge") or 0.0)
+            surcharge = float(ctx.get("zone_surcharge") or 0.0)
         elif zone_type == "international":
             surcharge = 25000.0
 
-    prereq = await _get_cfg("activation_prerequisites")
+    prereq = ctx.get("prereq") if isinstance(ctx.get("prereq"), dict) else {}
     gst_rate = float(plan.get("tax_rate_pct") or prereq.get("gst_rate_pct") or 18.0)
     base_amt = round(float(plan["price"]), 2)
     subtotal = round(base_amt + surcharge, 2)
@@ -317,11 +287,11 @@ async def _compute_server_pricing(
 
 
 async def _authorize_applicant_access(app_id: str, resume_token: Optional[str]) -> Dict[str, Any]:
-    row = await exec_one(
-        "SELECT *, id::text AS id_str, zone_id::text AS zone_id_str, plan_id::text AS plan_id_str, partner_id::text AS partner_id_str FROM public.partner_applications WHERE id = %s::uuid AND deleted_at IS NULL;",
-        (app_id,),
-    )
-    if not row:
+    uid = _safe_uuid(app_id)
+    if not uid:
+        raise HTTPException(status_code=404, detail="Partner application not found")
+    row = await call_sp("fn_partner_authorize_access", "%s::UUID", (uid,))
+    if not isinstance(row, dict) or not row.get("id"):
         raise HTTPException(status_code=404, detail="Partner application not found")
     stored_hash = row.get("resume_token_hash") or ""
     if stored_hash and resume_token:
@@ -393,6 +363,7 @@ def _compute_application_progress(
         "LOAN_APPROVED",
         "LOAN_REJECTED",
         "ACTIVATION_PENDING",
+        "PARTNER_ACTIVATION_PENDING",
         "ACTIVE",
     }
     step4_done = (status_upper in submitted_statuses) or loan_exists or (pay_status in ("pending", "successful", "verified"))
@@ -404,12 +375,12 @@ def _compute_application_progress(
         missing_items.append("Fill complete address, state, and pincode")
     if not email_verified:
         missing_items.append("Verify Email address via OTP")
-    if not hasKyc if False else False:
-        pass
     if not has_kyc:
         missing_items.append("Complete PAN & Aadhaar KYC details")
     if not consent_ok:
         missing_items.append("Accept Partner Declarations and Terms & Conditions")
+    if status_upper == "KYC_DOCUMENTS_REQUIRED":
+        missing_items.append("Upload requested additional KYC verification documents")
     if not step2_done:
         missing_items.append("Complete Financial & Funding profile (Step 2)")
     if not step3_done:
@@ -417,7 +388,7 @@ def _compute_application_progress(
     if not step4_done:
         missing_items.append("Complete Payment or Loan Submission (Step 4)")
 
-    if not step1_done:
+    if not step1_done or status_upper == "KYC_DOCUMENTS_REQUIRED":
         first_incomplete_step = 1
     elif not step2_done:
         first_incomplete_step = 2
@@ -464,81 +435,54 @@ def _compute_application_progress(
 
 
 async def _sync_activated_partner_downstream(partner_id: str, app_row: Dict[str, Any]) -> Dict[str, Any]:
-    """Create partner invitation, Central Org + membership, and push to EduSHAMIIT Edge."""
+    """Create partner invitation via SP & persist all downstream syncs in provisioning outbox."""
     email = (app_row.get("email") or "").strip().lower()
-    owner_name = (app_row.get("authorized_representative") or app_row.get("full_name") or app_row.get("legal_business_name") or "Partner").strip()
+    phone = (app_row.get("phone") or "").strip()
+    owner_name = (
+        app_row.get("authorized_representative")
+        or app_row.get("full_name")
+        or app_row.get("legal_business_name")
+        or "Partner"
+    ).strip()
     company_name = (app_row.get("legal_business_name") or app_row.get("full_name") or "EduSHAMIIT Partner").strip()
+    app_id = _safe_uuid(app_row.get("id_str") or app_row.get("id"))
+    app_code = str(app_row.get("application_code") or "").strip()
+    partner_code = str(app_row.get("partner_code") or partner_id[:8]).strip()
     invite_token = None
+    activate_url = ""
 
     if email and "@" in email:
         invite_token = secrets.token_urlsafe(24)
-        await exec_sql(
-            """
-            INSERT INTO public.partner_invitations (partner_id, email, full_name, phone, token_hash, expires_at)
-            VALUES (%s::uuid, %s, %s, %s, %s, NOW() + INTERVAL '7 days');
-            """,
-            (partner_id, email, owner_name, (app_row.get("phone") or "").strip(), hashlib.sha256(invite_token.encode()).hexdigest()),
-            fetch=False,
+        await call_sp(
+            "fn_partner_create_invitation",
+            "%s::UUID, %s, %s, %s, %s",
+            (partner_id, email, owner_name, phone, hashlib.sha256(invite_token.encode()).hexdigest()),
         )
-        try:
-            from app.middleware.auth import get_central_login_url
-            activate_url = get_central_login_url(f"/partner/activate?token={invite_token}")
-            await _notify_applicant(
-                email=email,
-                phone=app_row.get("phone"),
-                subject=f"Partner Account Activated — {company_name}",
-                message=f"Congratulations! Your EduSHAMIIT Partner Account is now ACTIVE. Activate your Partner Portal login here: {activate_url}",
-                app_code=str(app_row.get("application_code") or ""),
-            )
-        except Exception:
-            pass
+        from app.middleware.auth import get_central_login_url
+        activate_url = get_central_login_url(f"/partner/activate?token={invite_token}")
 
-    try:
-        from app.services.central_identity_service import ensure_central_identity_membership, ensure_central_org
-        await ensure_central_org(
-            org_id=partner_id,
-            name=company_name,
-            code=str(app_row.get("partner_code") or partner_id[:8]),
-            org_type="PARTNER",
-            app_code="edushamiit_partners",
-            parent_org_id=settings.SHAMIIT_HQ_INSTITUTE_ID,
-            root_partner_id=partner_id,
-            status="active",
-            primary_domain="",
-            owner_email=email,
-            owner_name=owner_name,
-        )
-        if email and "@" in email:
-            await ensure_central_identity_membership(
-                email=email,
-                org_id=partner_id,
-                role_code="platform_owner",
-                portal_scope="partner",
-                app_code="edushamiit_partners",
-                full_name=owner_name,
-                phone=(app_row.get("phone") or "").strip(),
-                source_stack="master",
-                is_primary=True,
-            )
-    except Exception as exc:
-        logger.debug("[partner_activate] central identity sync warning: %s", exc)
+    base_payload = {
+        "email": email,
+        "phone": phone,
+        "owner_name": owner_name,
+        "company_name": company_name,
+        "partner_code": partner_code,
+        "application_code": app_code,
+        "activate_url": activate_url,
+    }
+    tasks: Dict[str, Dict[str, Any]] = {
+        "central_identity_sync": base_payload,
+        "federated_edge_sync": base_payload,
+    }
+    if invite_token and activate_url:
+        tasks["welcome_invite"] = base_payload
 
-    try:
-        from app.platform.institutes import _sync_partner_owner_and_federated_edge
-        await _sync_partner_owner_and_federated_edge(
-            institute_id=partner_id,
-            old_owner_email=email,
-            new_owner_email=email,
-            owner_name=owner_name,
-            owner_password=None,
-            company_name=company_name,
-            custom_domain="",
-            branding={"application_code": app_row.get("application_code")},
-        )
-    except Exception as exc:
-        logger.debug("[partner_activate] edge sync warning: %s", exc)
-
-    return {"invite_token": invite_token}
+    provisioning_status = await enqueue_and_run_partner_provisioning(
+        partner_id=partner_id,
+        application_id=app_id,
+        tasks=tasks,
+    )
+    return {"invite_token": invite_token, "provisioning_status": provisioning_status}
 
 
 # ---------------------------------------------------------------------------
@@ -651,7 +595,7 @@ class LoanSubmitRequest(BaseModel):
 # Pydantic Models — Admin Governance
 # ---------------------------------------------------------------------------
 class AdminApplicationReviewRequest(BaseModel):
-    action: str  # assign_reviewer | request_info | approve | reject | note
+    action: str  # assign_reviewer | request_info | approve | reject | add_note
     reviewer_id: Optional[str] = None
     public_comment: Optional[str] = None
     internal_notes: Optional[str] = None
@@ -727,32 +671,14 @@ class AdminPaymentReconcileRequest(BaseModel):
 # ===========================================================================
 @router.get("/api/v1/partners/public/program")
 async def get_public_partner_program():
-    plans = await exec_sql(
-        """
-        SELECT id::text, code, name, description, program_code, plan_tier,
-               COALESCE(NULLIF(one_time_fee, 0), annual_fee)::float8 AS one_time_fee,
-               monthly_fee::float8, annual_fee::float8, tax_rate_pct::float8,
-               default_revenue_share_pct::float8 AS revenue_share_pct,
-               max_institutes, max_students, supports_dedicated_zone, exclusive_zone_eligible,
-               support_level, training_entitlement, product_access, benefits, features,
-               limits_json, version_number, is_recommended, sort_order
-        FROM public.partner_plans
-        WHERE is_active = TRUE AND COALESCE(program_code, 'edushamiit') = 'edushamiit'
-        ORDER BY sort_order ASC, one_time_fee ASC;
-        """
-    )
-    program_cfg = await _get_cfg("program_content")
-    financial_cfg = await _get_cfg("financial_criteria")
-    prereq_cfg = await _get_cfg("activation_prerequisites")
-    zones = await exec_sql(
-        """
-        SELECT id::text, zone_code, zone_name, zone_type, country, state, district, city, pincode,
-               coverage_radius_km, is_exclusive, availability_status, zone_surcharge::float8
-        FROM public.partner_zones
-        WHERE is_active = TRUE
-        ORDER BY zone_type, country, state, zone_name;
-        """
-    )
+    bundle = await call_sp("fn_partner_get_public_program_bundle") or {}
+    plans = bundle.get("plans") or []
+    zones = bundle.get("zones") or []
+    program_cfg = bundle.get("program_content") or {}
+    financial_cfg = bundle.get("financial_criteria") or {}
+    prereq_cfg = bundle.get("activation_prerequisites") or {}
+    raw_lookups = bundle.get("lookups") or {}
+
     lookup_keys = (
         "GENDER",
         "PARTNER_BUSINESS_TYPE",
@@ -768,36 +694,7 @@ async def get_public_partner_program():
         "PARTNER_FUNDING_TYPE",
         "PARTNER_ZONE_TYPE",
     )
-    lookup_rows = await exec_sql(
-        """
-        SELECT UPPER(k.key_code) AS key_code,
-               v.id::text AS id,
-               v.value_code AS code,
-               v.value_name AS label,
-               COALESCE(v.description, '') AS description,
-               COALESCE(v.sort_order, 10) AS sort_order
-        FROM public.platform_lookup_keys k
-        JOIN public.platform_lookup_values v ON v.lookup_key_id = k.id
-        WHERE UPPER(k.key_code) = ANY(%s)
-          AND k.deleted_at IS NULL
-          AND v.deleted_at IS NULL
-          AND UPPER(COALESCE(k.status, 'ACTIVE')) = 'ACTIVE'
-          AND UPPER(COALESCE(v.status, 'ACTIVE')) = 'ACTIVE'
-        ORDER BY UPPER(k.key_code) ASC, COALESCE(v.sort_order, 10) ASC, v.value_name ASC;
-        """,
-        (list(lookup_keys),),
-    )
-    lookups: Dict[str, List[Dict[str, Any]]] = {k: [] for k in lookup_keys}
-    for lr in lookup_rows or []:
-        kc = str(lr.get("key_code") or "").upper()
-        if kc in lookups:
-            lookups[kc].append({
-                "id": lr.get("id") or "",
-                "code": lr.get("code") or "",
-                "label": lr.get("label") or "",
-                "description": lr.get("description") or "",
-                "sort_order": int(lr.get("sort_order") or 10),
-            })
+    lookups: Dict[str, List[Dict[str, Any]]] = {k: list(raw_lookups.get(k) or []) for k in lookup_keys}
 
     from app.services.payment_gateway_orchestrator import get_gateway_runtime_overview
     gw_overview = await get_gateway_runtime_overview(refresh_vault=True)
@@ -841,42 +738,39 @@ async def get_public_partner_program():
 
 
 @router.post("/api/v1/partners/applications")
-async def create_or_resume_partner_application(body: ApplicationCreateRequest):
+async def create_or_resume_partner_application(
+    body: ApplicationCreateRequest,
+    x_onboarding_token: Optional[str] = Header(None, alias="X-Onboarding-Token"),
+):
     reg_type = (body.registration_type or "individual").strip().lower()
     if reg_type not in ("individual", "business"):
         raise HTTPException(status_code=400, detail="registration_type must be individual or business")
 
-    if body.application_code:
-        existing = await exec_one(
-            "SELECT id::text, application_code, status, current_step FROM public.partner_applications WHERE UPPER(application_code) = UPPER(%s) AND deleted_at IS NULL;",
-            (body.application_code.strip(),),
-        )
-        if existing:
-            return {"success": True, "data": existing, "resumed": True}
-
     year = datetime.now(timezone.utc).year
-    app_code = f"ESH-{year}-{secrets.token_hex(2).upper()}{int(datetime.now().timestamp()) % 100:02d}"
+    app_code = (body.application_code or "").strip() or f"ESH-{year}-{secrets.token_hex(3).upper()}"
     resume_tok = secrets.token_urlsafe(24)
+    provided_tok_hash = _hash_secret(x_onboarding_token.strip()) if x_onboarding_token else ""
 
-    created = await exec_one(
-        """
-        INSERT INTO public.partner_applications (
-            application_code, registration_type, status, current_step, resume_token_hash, email, phone
-        ) VALUES (%s, %s, 'DRAFT', 1, %s, %s, %s)
-        RETURNING id::text, application_code, registration_type, status, current_step, created_at;
-        """,
-        (app_code, reg_type, _hash_secret(resume_tok), (body.email or "").strip().lower(), (body.phone or "").strip()),
-    )
-    await exec_sql(
-        """
-        INSERT INTO public.partner_status_history
-            (application_id, previous_status, new_status, actor_email, actor_role, reason, is_public)
-        VALUES (%s::uuid, '', 'DRAFT', %s, 'applicant', 'Partner onboarding draft initialized.', TRUE);
-        """,
-        (created["id"], (body.email or "applicant").strip().lower()),
-        fetch=False,
-    )
-    return {"success": True, "data": {**created, "resume_token": resume_tok}}
+    res = await call_sp(
+        "fn_partner_app_create_or_resume",
+        "%s, %s, %s, %s, %s, %s",
+        (
+            reg_type,
+            app_code,
+            _hash_secret(resume_tok),
+            provided_tok_hash,
+            (body.email or "").strip().lower(),
+            (body.phone or "").strip(),
+        ),
+    ) or {}
+    if not res.get("success"):
+        raise HTTPException(
+            status_code=int(res.get("status_code") or 403),
+            detail=res.get("error") or "Verification required to resume this application.",
+        )
+    if res.get("resumed"):
+        return {"success": True, "data": res.get("data"), "resumed": True}
+    return {"success": True, "data": {**(res.get("data") or {}), "resume_token": resume_tok}}
 
 
 @router.get("/api/v1/partners/applications/{app_id}")
@@ -886,36 +780,24 @@ async def get_partner_application_progress(
     token: Optional[str] = Query(None),
 ):
     row = await _authorize_applicant_access(app_id, x_onboarding_token or token)
-    kyc = await exec_one(
-        "SELECT id::text, pan_masked, pan_verified, aadhaar_last4, aadhaar_verified, gstin, gst_verified, verification_status, public_notes FROM public.partner_kyc_records WHERE application_id = %s::uuid;",
-        (app_id,),
-    )
-    docs = await exec_sql(
-        "SELECT id::text, document_type, file_name, mime_type, file_size_bytes, review_status, reviewer_notes, created_at FROM public.partner_documents WHERE application_id = %s::uuid ORDER BY created_at DESC;",
-        (app_id,),
-    )
-    loan = await exec_one(
-        "SELECT id::text, loan_reference, status, public_comments, submitted_at, decided_at FROM public.partner_loan_applications WHERE application_id = %s::uuid;",
-        (app_id,),
-    )
-    pay = await exec_one(
-        "SELECT id::text, transaction_ref, total_amount::float8, status, payment_method, paid_at FROM public.partner_payments WHERE application_id = %s::uuid ORDER BY created_at DESC LIMIT 1;",
-        (app_id,),
-    )
-    history = await exec_sql(
-        "SELECT previous_status, new_status, reason, created_at FROM public.partner_status_history WHERE application_id = %s::uuid AND is_public = TRUE ORDER BY created_at DESC LIMIT 20;",
-        (app_id,),
-    )
+    bundle_res = await call_sp("fn_partner_app_get_bundle", "%s::UUID, %s::BOOLEAN", (app_id, False)) or {}
+    if not bundle_res.get("success"):
+        raise HTTPException(status_code=404, detail="Partner application not found")
+    d = bundle_res.get("data") or {}
+    app_d = d.get("application") or row
+    kyc = d.get("kyc")
+    loan = d.get("loan")
+    pay = d.get("latest_payment")
     return {
         "success": True,
         "data": {
-            "application": _sanitize_public_app(row),
+            "application": _sanitize_public_app(app_d),
             "kyc": kyc,
-            "documents": docs,
+            "documents": d.get("documents") or [],
             "loan": loan,
             "latest_payment": pay,
-            "history": history,
-            "progress": _compute_application_progress(row, kyc_row=kyc, loan_row=loan, pay_row=pay),
+            "history": d.get("history") or [],
+            "progress": _compute_application_progress(app_d, kyc_row=kyc, loan_row=loan, pay_row=pay),
         },
     }
 
@@ -992,106 +874,6 @@ async def save_partner_personal_and_kyc_details(
     step1_ready_for_step2 = name_ok and addr_ok and kyc_ok and consent_ok and email_verified
     target_step = 2 if step1_ready_for_step2 else 1
 
-    await exec_sql(
-        """
-        UPDATE public.partner_applications
-        SET registration_type = %s,
-            full_name = %s,
-            date_of_birth = %s,
-            gender = %s,
-            father_or_spouse_name = %s,
-            legal_business_name = %s,
-            business_type = %s,
-            authorized_representative = %s,
-            business_registration_number = %s,
-            gstin = %s,
-            email = COALESCE(NULLIF(%s, ''), email),
-            phone = COALESCE(NULLIF(%s, ''), phone),
-            email_verified = %s,
-            phone_verified = %s,
-            address = %s,
-            country = %s,
-            state = %s,
-            district = %s,
-            city = %s,
-            pincode = %s,
-            pan_masked = COALESCE(NULLIF(%s, ''), pan_masked),
-            aadhaar_last4 = COALESCE(NULLIF(%s, ''), aadhaar_last4),
-            declarations_accepted = %s,
-            terms_accepted = %s,
-            consent_timestamp = CASE WHEN %s THEN COALESCE(consent_timestamp, NOW()) ELSE consent_timestamp END,
-            current_step = GREATEST(COALESCE(current_step, 1), %s),
-            updated_at = NOW()
-        WHERE id = %s::uuid;
-        """,
-        (
-            reg_type,
-            (body.full_name or "").strip(),
-            (body.date_of_birth or "").strip(),
-            (body.gender or "").strip(),
-            (body.father_or_spouse_name or "").strip(),
-            (body.legal_business_name or "").strip(),
-            (body.business_type or "").strip(),
-            (body.authorized_representative or "").strip(),
-            (body.business_registration_number or "").strip(),
-            gstin,
-            email,
-            phone_raw,
-            email_verified,
-            phone_verified,
-            (body.address or "").strip(),
-            (body.country or "").strip() or "India",
-            (body.state or "").strip(),
-            (body.district or "").strip(),
-            (body.city or "").strip(),
-            (body.pincode or "").strip(),
-            pan_masked,
-            aadhaar_last4,
-            bool(body.declarations_accepted),
-            bool(body.terms_accepted),
-            consent_ok,
-            target_step,
-            app_id,
-        ),
-        fetch=False,
-    )
-
-    aadhaar_hash = _hash_secret(aadhaar_clean) if aadhaar_clean else ""
-    if pan_masked or aadhaar_last4 or gstin:
-        await exec_sql(
-            """
-            INSERT INTO public.partner_kyc_records (
-                application_id, registration_type, pan_masked, pan_hash, pan_verified,
-                aadhaar_last4, aadhaar_hash, aadhaar_token_ref, aadhaar_verified,
-                gstin, gst_verified, business_reg_number, verification_status
-            ) VALUES (
-                %s::uuid, %s, %s, %s, %s,
-                %s, COALESCE(NULLIF(%s, ''), ''), %s, %s,
-                %s, %s, %s, %s
-            )
-            ON CONFLICT (application_id) DO UPDATE SET
-                registration_type = EXCLUDED.registration_type,
-                pan_masked = COALESCE(NULLIF(EXCLUDED.pan_masked, ''), public.partner_kyc_records.pan_masked),
-                pan_hash = COALESCE(NULLIF(EXCLUDED.pan_hash, ''), public.partner_kyc_records.pan_hash),
-                pan_verified = (COALESCE(NULLIF(EXCLUDED.pan_masked, ''), public.partner_kyc_records.pan_masked) <> ''),
-                aadhaar_last4 = COALESCE(NULLIF(EXCLUDED.aadhaar_last4, ''), public.partner_kyc_records.aadhaar_last4),
-                aadhaar_hash = COALESCE(NULLIF(EXCLUDED.aadhaar_hash, ''), public.partner_kyc_records.aadhaar_hash),
-                gstin = EXCLUDED.gstin,
-                gst_verified = EXCLUDED.gst_verified,
-                business_reg_number = EXCLUDED.business_reg_number,
-                verification_status = CASE WHEN %s THEN 'under_review' ELSE public.partner_kyc_records.verification_status END,
-                updated_at = NOW();
-            """,
-            (
-                app_id, reg_type, pan_masked, pan_hash, bool(pan_masked),
-                aadhaar_last4, aadhaar_hash, aadhaar_token_ref, bool(aadhaar_last4),
-                gstin, bool(gstin), (body.business_registration_number or "").strip(),
-                "under_review" if kyc_ok else "pending",
-                kyc_ok,
-            ),
-            fetch=False,
-        )
-
     if email_verified:
         next_status = "FINANCIAL_DETAILS_PENDING" if kyc_ok else "KYC_PENDING"
     elif email:
@@ -1099,15 +881,43 @@ async def save_partner_personal_and_kyc_details(
     else:
         next_status = "DRAFT"
 
-    if curr["status"] in ("DRAFT", "EMAIL_VERIFICATION_PENDING", "PHONE_VERIFICATION_PENDING", "KYC_PENDING", "KYC_REJECTED"):
-        if next_status != curr["status"]:
-            await _transition_app_status(
-                app_id=app_id,
-                new_status=next_status,
-                actor_email=email or (curr.get("email") or "applicant"),
-                actor_role="applicant",
-                reason="Partial onboarding draft saved." if body.draft_save else "Personal/Business and tokenized KYC details saved.",
-            )
+    sp_payload = {
+        "registration_type": reg_type,
+        "draft_save": bool(body.draft_save),
+        "full_name": (body.full_name or "").strip(),
+        "date_of_birth": (body.date_of_birth or "").strip(),
+        "gender": (body.gender or "").strip(),
+        "father_or_spouse_name": (body.father_or_spouse_name or "").strip(),
+        "legal_business_name": (body.legal_business_name or "").strip(),
+        "business_type": (body.business_type or "").strip(),
+        "authorized_representative": (body.authorized_representative or "").strip(),
+        "business_registration_number": (body.business_registration_number or "").strip(),
+        "gstin": gstin,
+        "email": email,
+        "phone": phone_raw,
+        "email_verified": email_verified,
+        "phone_verified": phone_verified,
+        "address": (body.address or "").strip(),
+        "country": (body.country or "").strip() or "India",
+        "state": (body.state or "").strip(),
+        "district": (body.district or "").strip(),
+        "city": (body.city or "").strip(),
+        "pincode": (body.pincode or "").strip(),
+        "pan_masked": pan_masked,
+        "pan_hash": pan_hash,
+        "aadhaar_last4": aadhaar_last4,
+        "aadhaar_hash": _hash_secret(aadhaar_clean) if aadhaar_clean else "",
+        "aadhaar_token_ref": aadhaar_token_ref,
+        "declarations_accepted": bool(body.declarations_accepted),
+        "terms_accepted": bool(body.terms_accepted),
+        "kyc_ok": kyc_ok,
+        "consent_ok": consent_ok,
+        "target_step": target_step,
+        "next_status": next_status,
+    }
+    res = await call_sp("fn_partner_app_save_personal_kyc", "%s::UUID, %s::JSONB", (app_id, json.dumps(sp_payload))) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Failed to save personal details")
 
     if not body.draft_save:
         await emit_company_usecase_notifications(
@@ -1124,21 +934,18 @@ async def save_partner_personal_and_kyc_details(
             action_url=f"/platform/partners/hub?tab=1&app_id={app_id}",
         )
 
-    updated = await exec_one(
-        "SELECT *, id::text AS id_str FROM public.partner_applications WHERE id = %s::uuid;",
-        (app_id,),
-    )
-    prog = _compute_application_progress(updated or {})
+    updated = res.get("application") or {}
+    prog = _compute_application_progress(updated)
     return {
         "success": True,
         "data": {
-            "id": (updated or {}).get("id_str") or app_id,
-            "application_code": (updated or {}).get("application_code"),
-            "status": (updated or {}).get("status"),
-            "email_verified": bool((updated or {}).get("email_verified")),
-            "phone_verified": bool((updated or {}).get("phone_verified")),
-            "kyc_status": (updated or {}).get("kyc_status"),
-            "current_step": int((updated or {}).get("current_step") or 1),
+            "id": updated.get("id_str") or app_id,
+            "application_code": updated.get("application_code"),
+            "status": updated.get("status"),
+            "email_verified": bool(updated.get("email_verified")),
+            "phone_verified": bool(updated.get("phone_verified")),
+            "kyc_status": updated.get("kyc_status"),
+            "current_step": int(updated.get("current_step") or 1),
             "progress": prog,
         },
     }
@@ -1160,44 +967,18 @@ async def send_onboarding_otp(
     if ch == "mobile" and len(re.sub(r"\D+", "", target)) < 10:
         raise HTTPException(status_code=400, detail="Enter a valid 10+ digit mobile number")
 
-    # Resend cooldown check (30 seconds)
-    recent = await exec_one(
-        """
-        SELECT created_at FROM public.partner_onboarding_otps
-        WHERE application_id = %s::uuid AND channel = %s
-          AND COALESCE(target_value, '') NOT LIKE 'resume:%%'
-        ORDER BY created_at DESC LIMIT 1;
-        """,
-        (body.application_id, ch),
-    )
-    if recent and recent.get("created_at"):
-        elapsed = (datetime.now(timezone.utc) - recent["created_at"]).total_seconds()
-        if elapsed < 25:
-            raise HTTPException(status_code=429, detail=f"Please wait {int(25 - elapsed)}s before requesting a new OTP")
-
     code = f"{secrets.randbelow(900000) + 100000}"
-    await exec_sql(
-        """
-        UPDATE public.partner_onboarding_otps SET status = 'expired'
-        WHERE application_id = %s::uuid AND channel = %s
-          AND COALESCE(target_value, '') NOT LIKE 'resume:%%' AND status = 'pending';
-        """,
-        (body.application_id, ch),
-        fetch=False,
-    )
-    await exec_sql(
-        """
-        INSERT INTO public.partner_onboarding_otps (application_id, channel, target_value, otp_hash, expires_at)
-        VALUES (%s::uuid, %s, %s, %s, NOW() + INTERVAL '10 minutes');
-        """,
-        (body.application_id, ch, target, _hash_secret(code)),
-        fetch=False,
-    )
+    sp_res = await call_sp(
+        "fn_partner_otp_send",
+        "%s::UUID, %s, %s, %s, %s::BOOLEAN, %s::INTEGER",
+        (body.application_id, ch, target, _hash_secret(code), False, 25),
+    ) or {}
+    if not sp_res.get("success"):
+        raise HTTPException(status_code=int(sp_res.get("status_code") or 429), detail=sp_res.get("error") or "Please wait before requesting a new OTP")
 
     email_fallback_sent = False
     fallback_email_masked = ""
     if ch == "email":
-        await exec_sql("UPDATE public.partner_applications SET email = %s WHERE id = %s::uuid;", (target.lower(), body.application_id), fetch=False)
         await _notify_applicant(
             email=target,
             phone=None,
@@ -1206,7 +987,6 @@ async def send_onboarding_otp(
             app_code=curr["application_code"],
         )
     else:
-        await exec_sql("UPDATE public.partner_applications SET phone = %s WHERE id = %s::uuid;", (target, body.application_id), fetch=False)
         channels = await _notify_applicant(
             email=None,
             phone=target,
@@ -1255,89 +1035,26 @@ async def verify_onboarding_otp(
     body: VerifyOtpRequest,
     x_onboarding_token: Optional[str] = Header(None, alias="X-Onboarding-Token"),
 ):
-    curr = await _authorize_applicant_access(body.application_id, x_onboarding_token)
+    await _authorize_applicant_access(body.application_id, x_onboarding_token)
     ch = body.channel.strip().lower()
     if ch not in ("email", "mobile"):
         raise HTTPException(status_code=400, detail="channel must be 'email' or 'mobile'")
 
-    otp_row = await exec_one(
-        """
-        SELECT id::text, otp_hash, attempts, max_attempts, expires_at, status
-        FROM public.partner_onboarding_otps
-        WHERE application_id = %s::uuid AND channel = %s
-          AND COALESCE(target_value, '') NOT LIKE 'resume:%%' AND status = 'pending'
-        ORDER BY created_at DESC LIMIT 1;
-        """,
-        (body.application_id, ch),
-    )
-    if not otp_row:
-        raise HTTPException(status_code=400, detail="No active OTP challenge found. Please request a new OTP.")
-    if otp_row["expires_at"] < datetime.now(timezone.utc):
-        await exec_sql("UPDATE public.partner_onboarding_otps SET status = 'expired' WHERE id = %s::uuid;", (otp_row["id"],), fetch=False)
-        raise HTTPException(status_code=400, detail="OTP has expired. Request a new one.")
-
-    if not hmac.compare_digest(otp_row["otp_hash"], _hash_secret(body.otp_code.strip())):
-        next_att = int(otp_row["attempts"]) + 1
-        max_att = int(otp_row["max_attempts"] or 5)
-        new_stat = "locked" if next_att >= max_att else "pending"
-        await exec_sql(
-            "UPDATE public.partner_onboarding_otps SET attempts = %s, status = %s WHERE id = %s::uuid;",
-            (next_att, new_stat, otp_row["id"]),
-            fetch=False,
-        )
-        if new_stat == "locked":
-            raise HTTPException(status_code=429, detail="Maximum OTP attempts exceeded. Please request a fresh OTP.")
-        raise HTTPException(status_code=400, detail=f"Invalid OTP code. {max_att - next_att} attempts remaining.")
-
-    await exec_sql(
-        "UPDATE public.partner_onboarding_otps SET status = 'verified', verified_at = NOW() WHERE id = %s::uuid;",
-        (otp_row["id"],),
-        fetch=False,
-    )
-    col = "email_verified" if ch == "email" else "phone_verified"
-    await exec_sql(
-        f"UPDATE public.partner_applications SET {col} = TRUE, updated_at = NOW() WHERE id = %s::uuid;",
-        (body.application_id,),
-        fetch=False,
-    )
-
-    refreshed = await exec_one(
-        "SELECT email_verified, phone_verified, pan_masked, status FROM public.partner_applications WHERE id = %s::uuid;",
-        (body.application_id,),
-    )
-    if refreshed:
-        email_ok = bool(refreshed["email_verified"])
-        kyc_exists = await exec_one(
-            "SELECT id FROM public.partner_kyc_records WHERE application_id = %s::uuid LIMIT 1;",
-            (body.application_id,),
-        )
-        kyc_ready = bool(kyc_exists) or bool((refreshed.get("pan_masked") or "").strip())
-        if email_ok and kyc_ready:
-            await exec_sql(
-                "UPDATE public.partner_applications SET current_step = GREATEST(COALESCE(current_step, 1), 2), updated_at = NOW() WHERE id = %s::uuid;",
-                (body.application_id,),
-                fetch=False,
-            )
-        if curr["status"] in ("DRAFT", "EMAIL_VERIFICATION_PENDING", "PHONE_VERIFICATION_PENDING"):
-            if email_ok:
-                next_st = "FINANCIAL_DETAILS_PENDING" if kyc_ready else "KYC_PENDING"
-            else:
-                next_st = "EMAIL_VERIFICATION_PENDING"
-            await _transition_app_status(
-                app_id=body.application_id,
-                new_status=next_st,
-                actor_email=curr["email"] or "applicant",
-                actor_role="applicant",
-                reason=f"{ch.title()} OTP verified.",
-            )
+    res = await call_sp(
+        "fn_partner_otp_verify",
+        "%s::UUID, %s, %s, %s::BOOLEAN, %s",
+        (body.application_id, ch, _hash_secret(body.otp_code.strip()), False, None),
+    ) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Invalid OTP code.")
 
     return {
         "success": True,
         "data": {
             "channel": ch,
             "verified": True,
-            "email_verified": bool((refreshed or {}).get("email_verified")),
-            "phone_verified": bool((refreshed or {}).get("phone_verified")),
+            "email_verified": bool(res.get("email_verified")),
+            "phone_verified": bool(res.get("phone_verified")),
         },
     }
 
@@ -1363,42 +1080,23 @@ async def upload_partner_onboarding_document(
     obj_path = f"partner_onboarding/{app_id}/{uuid.uuid4().hex}_{safe_name}"
     content_type = file.content_type or "application/pdf"
 
+    # Fail-closed: never record orphan partner_documents rows if object upload fails
     try:
         await storage_upload_object("master-assets", obj_path, data, content_type)
     except Exception as exc:
-        logger.warning("[partner_doc_upload] Storage fallback notice: %s", exc)
+        logger.error("[partner_doc_upload] Storage upload failed for app=%s: %s", app_id, exc)
+        raise HTTPException(
+            status_code=503,
+            detail="Document storage upload failed. Please retry uploading your file.",
+        )
 
-    doc_row = await exec_one(
-        """
-        INSERT INTO public.partner_documents
-            (application_id, document_type, file_name, mime_type, file_size_bytes, storage_bucket, storage_path, review_status)
-        VALUES (%s::uuid, %s, %s, %s, %s, 'master-assets', %s, 'pending')
-        RETURNING id::text, document_type, file_name, mime_type, file_size_bytes, review_status, created_at;
-        """,
-        (app_id, document_type.strip(), safe_name, content_type, len(data), obj_path),
-    )
-
-    if curr["status"] == "LOAN_DOCUMENTS_REQUIRED":
-        await _transition_app_status(
-            app_id=app_id,
-            new_status="LOAN_UNDER_REVIEW",
-            actor_email=curr["email"] or "applicant",
-            actor_role="applicant",
-            reason=f"Applicant uploaded requested document: {safe_name}",
-        )
-        await exec_sql(
-            "UPDATE public.partner_loan_applications SET status = 'UNDER_REVIEW', updated_at = NOW() WHERE application_id = %s::uuid;",
-            (app_id,),
-            fetch=False,
-        )
-    elif curr["status"] == "KYC_REJECTED":
-        await _transition_app_status(
-            app_id=app_id,
-            new_status="KYC_UNDER_REVIEW",
-            actor_email=curr["email"] or "applicant",
-            actor_role="applicant",
-            reason=f"Applicant uploaded updated KYC document: {safe_name}",
-        )
+    sp_res = await call_sp(
+        "fn_partner_document_record",
+        "%s::UUID, %s, %s, %s, %s::BIGINT, %s, %s, %s",
+        (app_id, document_type.strip(), safe_name, content_type, len(data), "master-assets", obj_path, curr.get("email") or "applicant"),
+    ) or {}
+    if not sp_res.get("success"):
+        raise HTTPException(status_code=int(sp_res.get("status_code") or 400), detail=sp_res.get("error") or "Failed to record uploaded document")
 
     await emit_company_usecase_notifications(
         topic="partner_lifecycle_approvals",
@@ -1414,7 +1112,7 @@ async def upload_partner_onboarding_document(
         action_url=f"/platform/partners/hub?tab=2&app_id={app_id}",
     )
 
-    return {"success": True, "data": doc_row}
+    return {"success": True, "data": sp_res.get("data")}
 
 
 @router.put("/api/v1/partners/financial/{app_id}")
@@ -1433,41 +1131,25 @@ async def save_partner_financial_details(
     if funding not in ("self_funded", "loan"):
         raise HTTPException(status_code=400, detail="funding_type must be 'self_funded' or 'loan'")
 
-    await exec_sql(
-        """
-        UPDATE public.partner_applications
-        SET earning_type = %s,
-            annual_income_range = %s,
-            annual_turnover_range = %s,
-            business_category = %s,
-            business_experience = %s,
-            investment_budget = %s,
-            funding_type = %s,
-            current_step = GREATEST(current_step, 3),
-            updated_at = NOW()
-        WHERE id = %s::uuid;
-        """,
+    res = await call_sp(
+        "fn_partner_app_save_financial",
+        "%s::UUID, %s::JSONB",
         (
-            body.earning_type.strip(),
-            (body.annual_income_range or "").strip(),
-            (body.annual_turnover_range or "").strip(),
-            (body.business_category or "").strip(),
-            (body.business_experience or "").strip(),
-            body.investment_budget.strip(),
-            funding,
             app_id,
+            json.dumps({
+                "earning_type": body.earning_type.strip(),
+                "annual_income_range": (body.annual_income_range or "").strip(),
+                "annual_turnover_range": (body.annual_turnover_range or "").strip(),
+                "business_category": (body.business_category or "").strip(),
+                "business_experience": (body.business_experience or "").strip(),
+                "investment_budget": body.investment_budget.strip(),
+                "funding_type": funding,
+            }),
         ),
-        fetch=False,
-    )
-    if curr["status"] in ("KYC_PENDING", "FINANCIAL_DETAILS_PENDING", "EMAIL_VERIFICATION_PENDING", "PHONE_VERIFICATION_PENDING"):
-        await _transition_app_status(
-            app_id=app_id,
-            new_status="ZONE_SELECTION_PENDING",
-            actor_email=curr["email"] or "applicant",
-            actor_role="applicant",
-            reason=f"Financial profile saved ({funding}).",
-        )
-    return {"success": True, "data": {"application_id": app_id, "funding_type": funding, "current_step": 3}}
+    ) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Failed to save financial details")
+    return {"success": True, "data": res.get("data")}
 
 
 @router.get("/api/v1/partners/zones/available")
@@ -1476,29 +1158,12 @@ async def get_available_partner_zones(
     country: Optional[str] = None,
     state: Optional[str] = None,
 ):
-    clauses = ["is_active = TRUE"]
-    params: List[Any] = []
-    if zone_type and zone_type.lower() != "all":
-        clauses.append("zone_type = %s")
-        params.append(zone_type.lower())
-    if country:
-        clauses.append("LOWER(country) = LOWER(%s)")
-        params.append(country.strip())
-    if state:
-        clauses.append("LOWER(state) = LOWER(%s)")
-        params.append(state.strip())
-
-    rows = await exec_sql(
-        f"""
-        SELECT id::text, zone_code, zone_name, zone_type, country, state, district, city, pincode,
-               coverage_radius_km, is_exclusive, availability_status, zone_surcharge::float8, restrictions
-        FROM public.partner_zones
-        WHERE {' AND '.join(clauses)}
-        ORDER BY zone_type, country, state, zone_name;
-        """,
-        tuple(params),
+    rows = await call_sp(
+        "fn_partner_list_public_zones",
+        "%s, %s, %s",
+        (zone_type, country, state),
     )
-    return {"success": True, "data": rows}
+    return {"success": True, "data": rows if isinstance(rows, list) else []}
 
 
 @router.post("/api/v1/partners/zones/check")
@@ -1529,7 +1194,7 @@ async def select_partner_zone(
 ):
     if not body.application_id:
         raise HTTPException(status_code=400, detail="application_id is required")
-    curr = await _authorize_applicant_access(body.application_id, x_onboarding_token)
+    await _authorize_applicant_access(body.application_id, x_onboarding_token)
 
     zone_id = _safe_uuid(body.zone_id)
     surcharge = 0.0
@@ -1562,67 +1227,35 @@ async def select_partner_zone(
         eff_zone_type = "non_dedicated"
         zone_summary = "Pan-Territory (Non-Dedicated)"
 
-    await exec_sql(
-        """
-        UPDATE public.partner_applications
-        SET wants_dedicated_zone = %s,
-            zone_type = %s,
-            zone_id = %s::uuid,
-            zone_country = %s,
-            zone_state = %s,
-            zone_district = %s,
-            zone_city = %s,
-            zone_pincode = %s,
-            coverage_radius_km = %s,
-            zone_summary = %s,
-            zone_surcharge = %s,
-            updated_at = NOW()
-        WHERE id = %s::uuid;
-        """,
+    res = await call_sp(
+        "fn_partner_zone_select",
+        "%s::UUID, %s::JSONB",
         (
-            body.wants_dedicated_zone,
-            eff_zone_type,
-            zone_id,
-            body.country,
-            body.state,
-            body.district,
-            body.city,
-            body.pincode,
-            body.coverage_radius_km,
-            zone_summary,
-            surcharge,
             body.application_id,
+            json.dumps({
+                "wants_dedicated_zone": body.wants_dedicated_zone,
+                "zone_type": eff_zone_type,
+                "zone_id": zone_id,
+                "country": body.country,
+                "state": body.state,
+                "district": body.district,
+                "city": body.city,
+                "pincode": body.pincode,
+                "coverage_radius_km": body.coverage_radius_km,
+                "zone_summary": zone_summary,
+                "zone_surcharge": surcharge,
+            }),
         ),
-        fetch=False,
-    )
-    if curr["status"] in ("ZONE_SELECTION_PENDING", "FINANCIAL_DETAILS_PENDING"):
-        await _transition_app_status(
-            app_id=body.application_id,
-            new_status="PLAN_SELECTION_PENDING",
-            actor_email=curr["email"] or "applicant",
-            actor_role="applicant",
-            reason=f"Territory preference saved: {zone_summary}",
-        )
+    ) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Failed to save zone selection")
     return {"success": True, "data": {"zone_summary": zone_summary, "zone_surcharge": surcharge, "zone_id": zone_id}}
 
 
 @router.get("/api/v1/partners/plans")
 async def list_public_partner_plans():
-    rows = await exec_sql(
-        """
-        SELECT id::text, code, name, description, program_code, plan_tier,
-               COALESCE(NULLIF(one_time_fee, 0), annual_fee)::float8 AS one_time_fee,
-               monthly_fee::float8, annual_fee::float8, tax_rate_pct::float8,
-               default_revenue_share_pct::float8 AS revenue_share_pct,
-               max_institutes, max_students, supports_dedicated_zone, exclusive_zone_eligible,
-               support_level, training_entitlement, product_access, benefits, features,
-               limits_json, version_number, is_recommended
-        FROM public.partner_plans
-        WHERE is_active = TRUE AND COALESCE(program_code, 'edushamiit') = 'edushamiit'
-        ORDER BY sort_order ASC, one_time_fee ASC;
-        """
-    )
-    return {"success": True, "data": rows}
+    rows = await call_sp("fn_partner_list_public_plans")
+    return {"success": True, "data": rows if isinstance(rows, list) else []}
 
 
 @router.put("/api/v1/partners/plans/select")
@@ -1637,45 +1270,15 @@ async def select_partner_plan(
         zone_type=curr.get("zone_type") or "domestic",
         wants_dedicated_zone=bool(curr.get("wants_dedicated_zone")),
     )
-    await exec_sql(
-        """
-        UPDATE public.partner_applications
-        SET plan_id = %s::uuid,
-            plan_code = %s,
-            plan_version = %s,
-            base_amount = %s,
-            zone_surcharge = %s,
-            discount_amount = %s,
-            tax_amount = %s,
-            total_payable = %s,
-            pricing_snapshot = %s::jsonb,
-            current_step = GREATEST(current_step, 4),
-            updated_at = NOW()
-        WHERE id = %s::uuid;
-        """,
-        (
-            pricing["plan_id"],
-            pricing["plan_code"],
-            pricing["plan_version"],
-            pricing["base_amount"],
-            pricing["zone_surcharge"],
-            pricing["discount_amount"],
-            pricing["tax_amount"],
-            pricing["total_payable"],
-            json.dumps(pricing),
-            body.application_id,
-        ),
-        fetch=False,
-    )
     target_status = "PAYMENT_PENDING" if curr.get("funding_type") == "self_funded" else "PLAN_SELECTION_PENDING"
-    if curr["status"] in ("ZONE_SELECTION_PENDING", "PLAN_SELECTION_PENDING"):
-        await _transition_app_status(
-            app_id=body.application_id,
-            new_status=target_status,
-            actor_email=curr["email"] or "applicant",
-            actor_role="applicant",
-            reason=f"Selected plan: {pricing['plan_name']} (Total: {pricing['total_payable']})",
-        )
+    reason = f"Selected plan: {pricing['plan_name']} (Total: {pricing['total_payable']})"
+    res = await call_sp(
+        "fn_partner_plan_select",
+        "%s::UUID, %s::JSONB, %s, %s",
+        (body.application_id, json.dumps(pricing), target_status, reason),
+    ) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Failed to save plan selection")
     return {"success": True, "data": pricing}
 
 
@@ -1797,46 +1400,34 @@ async def initiate_partner_payment(
         transaction_id=tx_ref,
     )
 
-    pay = await exec_one(
-        """
-        INSERT INTO public.partner_payments (
-            transaction_ref, application_id, plan_code, base_amount, zone_surcharge,
-            tax_amount, discount_amount, total_amount, payment_method, gateway_name, gateway_provider,
-            gateway_order_id, gateway_session_id, gateway_virtual_account_id, virtual_account_json, upi_qr_data, idempotency_key, status
-        ) VALUES (
-            %s, %s::uuid, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s, %s, 'pending'
-        )
-        RETURNING id::text, transaction_ref, total_amount::float8, payment_method, gateway_name, gateway_provider, gateway_order_id, gateway_session_id, gateway_virtual_account_id, virtual_account_json, upi_qr_data, status, created_at;
-        """,
+    sp_res = await call_sp(
+        "fn_partner_payment_initiate",
+        "%s::UUID, %s::JSONB",
         (
-            tx_ref,
             body.application_id,
-            pricing["plan_code"],
-            pricing["base_amount"],
-            pricing["zone_surcharge"],
-            pricing["tax_amount"],
-            pricing["discount_amount"],
-            pricing["total_payable"],
-            method,
-            gateway_name,
-            gateway_provider_code,
-            gateway_order_id,
-            gateway_session_id,
-            gateway_va_id,
-            json.dumps(virtual_account or {}),
-            upi_qr,
-            idem_key,
+            json.dumps({
+                "transaction_ref": tx_ref,
+                "plan_code": pricing["plan_code"],
+                "base_amount": pricing["base_amount"],
+                "zone_surcharge": pricing["zone_surcharge"],
+                "tax_amount": pricing["tax_amount"],
+                "discount_amount": pricing["discount_amount"],
+                "total_amount": pricing["total_payable"],
+                "payment_method": method,
+                "gateway_name": gateway_name,
+                "gateway_provider": gateway_provider_code,
+                "gateway_order_id": gateway_order_id,
+                "gateway_session_id": gateway_session_id or "",
+                "gateway_virtual_account_id": gateway_va_id or "",
+                "virtual_account_json": virtual_account or {},
+                "upi_qr_data": upi_qr,
+                "idempotency_key": idem_key,
+            }),
         ),
-    )
-
-    if curr["status"] in ("PLAN_SELECTION_PENDING", "PAYMENT_PENDING"):
-        await _transition_app_status(
-            app_id=body.application_id,
-            new_status="PAYMENT_VERIFICATION_PENDING",
-            actor_email=curr["email"] or "applicant",
-            actor_role="applicant",
-            reason=f"Payment order {tx_ref} initiated ({method.upper()} / {gateway_provider_code}).",
-        )
+    ) or {}
+    if not sp_res.get("success"):
+        raise HTTPException(status_code=int(sp_res.get("status_code") or 400), detail=sp_res.get("error") or "Payment initiation failed")
+    pay = sp_res.get("payment") or {}
 
     return {
         "success": True,
@@ -1871,64 +1462,21 @@ async def _finalize_verified_payment(
     actor_id: Optional[str] = None,
     reconcile_reason: str = "Verified payment & idempotent partner activation",
 ) -> Dict[str, Any]:
-    app_id = str(pay_row["application_id"])
-    if pay_row["status"] == "successful" and pay_row.get("partner_id"):
-        act = await call_sp("fn_activate_partner_from_application", "%s::UUID, %s::UUID", (app_id, actor_id))
+    res = await call_sp(
+        "fn_partner_payment_finalize",
+        "%s::UUID, %s, %s::BOOLEAN, %s::UUID",
+        (str(pay_row["id"]), gateway_payment_id, bool(sig_verified), _safe_uuid(actor_id)),
+    ) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or reconcile_reason)
+
+    act = res.get("activation") or {}
+    if res.get("idempotent"):
         return {"payment_status": "successful", "activation": act, "idempotent": True}
 
-    await exec_sql(
-        """
-        UPDATE public.partner_payments
-        SET status = 'successful',
-            gateway_payment_id = COALESCE(NULLIF(%s, ''), gateway_payment_id),
-            gateway_signature_verified = %s,
-            paid_at = COALESCE(paid_at, NOW()),
-            reconciled_at = NOW(),
-            reconciled_by = %s::uuid,
-            updated_at = NOW()
-        WHERE id = %s::uuid;
-        """,
-        (gateway_payment_id, sig_verified, _safe_uuid(actor_id), pay_row["id"]),
-        fetch=False,
-    )
-
-    await exec_sql(
-        "UPDATE public.partner_applications SET status = 'PARTNER_ACTIVATION_PENDING', submitted_at = COALESCE(submitted_at, NOW()), updated_at = NOW() WHERE id = %s::uuid AND status <> 'ACTIVE';",
-        (app_id,),
-        fetch=False,
-    )
-
-    act = await call_sp("fn_activate_partner_from_application", "%s::UUID, %s::UUID", (app_id, _safe_uuid(actor_id)))
-    if not isinstance(act, dict) or not act.get("success"):
-        raise HTTPException(status_code=400, detail=(act or {}).get("error") or reconcile_reason)
-
     partner_id = str(act["partner_id"])
-    # Create GST Invoice row linked to master_partners & partner_payments
-    inv = await exec_one(
-        """
-        INSERT INTO public.partner_invoices (
-            invoice_number, partner_id, amount, tax_amount, total_amount, status, paid_at, payment_reference, line_items
-        ) VALUES (
-            %s, %s::uuid, %s, %s, %s, 'paid', NOW(), %s, %s::jsonb
-        )
-        ON CONFLICT (invoice_number) DO NOTHING
-        RETURNING id::text;
-        """,
-        (
-            f"INV-{pay_row['transaction_ref']}",
-            partner_id,
-            float(pay_row["base_amount"]) + float(pay_row.get("zone_surcharge") or 0),
-            float(pay_row["tax_amount"]),
-            float(pay_row["total_amount"]),
-            gateway_payment_id or pay_row["transaction_ref"],
-            json.dumps([{"plan_code": pay_row["plan_code"], "total_inr": float(pay_row["total_amount"])}]),
-        ),
-    )
-    if inv and inv.get("id"):
-        await exec_sql("UPDATE public.partner_payments SET invoice_id = %s::uuid WHERE id = %s::uuid;", (inv["id"], pay_row["id"]), fetch=False)
-
-    app_full = await exec_one("SELECT *, id::text AS id_str FROM public.partner_applications WHERE id = %s::uuid;", (app_id,))
-    downstream = await _sync_activated_partner_downstream(partner_id, app_full or {})
+    app_full = res.get("application") or {}
+    downstream = await _sync_activated_partner_downstream(partner_id, app_full)
 
     await emit_company_usecase_notifications(
         topic="partner_lifecycle_approvals",
@@ -1953,17 +1501,12 @@ async def verify_partner_payment(
     x_onboarding_token: Optional[str] = Header(None, alias="X-Onboarding-Token"),
 ):
     curr = await _authorize_applicant_access(body.application_id, x_onboarding_token)
-    pay = await exec_one(
-        """
-        SELECT id::text, application_id::text, partner_id::text, transaction_ref, plan_code,
-               base_amount::float8, zone_surcharge::float8, tax_amount::float8, total_amount::float8,
-               gateway_name, gateway_provider, gateway_order_id, gateway_session_id, status
-        FROM public.partner_payments
-        WHERE id = %s::uuid AND application_id = %s::uuid;
-        """,
-        (body.payment_id, body.application_id),
+    pay = await call_sp(
+        "fn_partner_payment_find_for_verify",
+        "%s::UUID, %s::UUID",
+        (_safe_uuid(body.payment_id), _safe_uuid(body.application_id)),
     )
-    if not pay:
+    if not isinstance(pay, dict) or not pay.get("id"):
         raise HTTPException(status_code=404, detail="Payment transaction not found")
 
     is_zoho = (
@@ -1980,37 +1523,29 @@ async def verify_partner_payment(
                 payment_id=body.gateway_payment_id.strip(),
                 payments_session_id=sess_id,
                 signature=body.gateway_signature or "",
+                expected_amount_inr=float(pay.get("total_amount") or 0.0),
+                expected_currency="INR",
+                expected_session_id=sess_id or None,
             )
         except HTTPException:
-            await exec_sql(
-                "UPDATE public.partner_payments SET status = 'failed', failure_reason = 'Zoho payment verification failed', updated_at = NOW() WHERE id = %s::uuid;",
-                (pay["id"],),
-                fetch=False,
-            )
+            await call_sp("fn_partner_payment_mark_failed", "%s::UUID, %s", (pay["id"], "Zoho payment verification failed"))
             raise
         final = await _finalize_verified_payment(pay_row=pay, gateway_payment_id=body.gateway_payment_id.strip(), sig_verified=True)
         return {"success": True, "data": final}
 
     gw = _resolve_gateway_secrets()
-    sig_verified = False
     if body.gateway_order_id and body.gateway_payment_id and body.gateway_signature and gw["razorpay_secret"]:
         msg = f"{body.gateway_order_id}|{body.gateway_payment_id}".encode()
         expected = hmac.new(gw["razorpay_secret"].encode(), msg, hashlib.sha256).hexdigest()
         if not hmac.compare_digest(expected.lower(), body.gateway_signature.strip().lower()):
-            await exec_sql("UPDATE public.partner_payments SET status = 'failed', failure_reason = 'Invalid cryptographic gateway signature', updated_at = NOW() WHERE id = %s::uuid;", (pay["id"],), fetch=False)
+            await call_sp("fn_partner_payment_mark_failed", "%s::UUID, %s", (pay["id"], "Invalid cryptographic gateway signature"))
             raise HTTPException(status_code=400, detail="Invalid Razorpay payment signature")
-        sig_verified = True
         final = await _finalize_verified_payment(pay_row=pay, gateway_payment_id=body.gateway_payment_id, sig_verified=True)
         return {"success": True, "data": final}
 
-    # Direct UPI UTR / Bank reference submitted by applicant -> stays PAYMENT_VERIFICATION_PENDING until Admin reconciles or signed webhook arrives
     if body.upi_reference and len(body.upi_reference.strip()) >= 6:
         utr = body.upi_reference.strip()
-        await exec_sql(
-            "UPDATE public.partner_payments SET gateway_payment_id = %s, status = 'pending', raw_metadata = jsonb_set(raw_metadata, '{upi_reference}', to_jsonb(%s::text)), updated_at = NOW() WHERE id = %s::uuid;",
-            (utr, utr, pay["id"]),
-            fetch=False,
-        )
+        await call_sp("fn_partner_payment_record_utr", "%s::UUID, %s", (pay["id"], utr))
         await _transition_app_status(
             app_id=body.application_id,
             new_status="PAYMENT_VERIFICATION_PENDING",
@@ -2065,19 +1600,11 @@ async def partner_payment_signed_webhook(
     payload = json.loads(raw_body.decode() or "{}")
     event_id = str(payload.get("event_id") or payload.get("id") or "")
     event_type = str(payload.get("event") or payload.get("event_type") or "payment.captured")
-    if event_id:
-        dup = await exec_one("SELECT id FROM public.partner_payment_events WHERE event_id = %s;", (event_id,))
-        if dup:
-            return {"success": True, "duplicate_ignored": True}
 
     va_entity = (((payload.get("payload") or {}).get("virtual_account") or {}).get("entity") or {})
     pay_entity = (((payload.get("payload") or {}).get("payment") or {}).get("entity") or {})
     va_id = str(payload.get("virtual_account_id") or va_entity.get("id") or "")
-    order_id = str(
-        payload.get("order_id")
-        or pay_entity.get("order_id")
-        or ""
-    )
+    order_id = str(payload.get("order_id") or pay_entity.get("order_id") or "")
     gw_pay_id = str(
         payload.get("payment_id")
         or pay_entity.get("id")
@@ -2087,32 +1614,27 @@ async def partner_payment_signed_webhook(
     )
     tx_ref = str(payload.get("transaction_ref") or "")
 
-    pay = await exec_one(
-        """
-        SELECT id::text, application_id::text, partner_id::text, transaction_ref, plan_code,
-               base_amount::float8, zone_surcharge::float8, tax_amount::float8, total_amount::float8, status
-        FROM public.partner_payments
-        WHERE (NULLIF(%s, '') IS NOT NULL AND gateway_virtual_account_id = %s)
-           OR (NULLIF(%s, '') IS NOT NULL AND gateway_order_id = %s)
-           OR (NULLIF(%s, '') IS NOT NULL AND transaction_ref = %s)
-        LIMIT 1;
-        """,
-        (va_id, va_id, order_id, order_id, tx_ref, tx_ref),
+    pay = await call_sp(
+        "fn_partner_payment_find_for_webhook",
+        "%s, %s, %s, %s",
+        (va_id, order_id, "", tx_ref),
     )
-    if not pay:
+    if not isinstance(pay, dict) or not pay.get("id"):
         raise HTTPException(status_code=404, detail="Referenced partner payment order not found")
 
-    await exec_sql(
-        "INSERT INTO public.partner_payment_events (payment_id, event_id, event_type, signature_valid, payload) VALUES (%s::uuid, NULLIF(%s, ''), %s, TRUE, %s::jsonb) ON CONFLICT DO NOTHING;",
+    ev_res = await call_sp(
+        "fn_partner_payment_record_event",
+        "%s::UUID, %s, %s, %s::JSONB",
         (pay["id"], event_id, event_type, json.dumps(payload)),
-        fetch=False,
-    )
+    ) or {}
+    if ev_res.get("duplicate"):
+        return {"success": True, "duplicate_ignored": True}
 
     if "failed" in event_type.lower():
-        await exec_sql(
-            "UPDATE public.partner_payments SET status = 'failed', failure_reason = %s, updated_at = NOW() WHERE id = %s::uuid;",
-            (str(payload.get("reason") or "Gateway payment failed"), pay["id"]),
-            fetch=False,
+        await call_sp(
+            "fn_partner_payment_mark_failed",
+            "%s::UUID, %s",
+            (pay["id"], str(payload.get("reason") or "Gateway payment failed")),
         )
         return {"success": True, "payment_status": "failed"}
 
@@ -2144,10 +1666,6 @@ async def partner_payment_zoho_webhook(
     payload = json.loads(raw_body.decode() or "{}")
     event_id = str(payload.get("event_id") or payload.get("id") or "")
     event_type = str(payload.get("event_type") or payload.get("event") or "payment.succeeded")
-    if event_id:
-        dup = await exec_one("SELECT id FROM public.partner_payment_events WHERE event_id = %s;", (event_id,))
-        if dup:
-            return {"success": True, "duplicate_ignored": True}
 
     ev_obj = payload.get("event_object") or payload.get("data") or payload
     pay_obj = ev_obj.get("payment") or ev_obj.get("payments") or ev_obj
@@ -2155,32 +1673,24 @@ async def partner_payment_zoho_webhook(
     gw_pay_id = str(pay_obj.get("payment_id") or pay_obj.get("id") or session_id or "")
     tx_ref = str(pay_obj.get("reference_number") or payload.get("transaction_ref") or "")
 
-    pay = await exec_one(
-        """
-        SELECT id::text, application_id::text, partner_id::text, transaction_ref, plan_code,
-               base_amount::float8, zone_surcharge::float8, tax_amount::float8, total_amount::float8, status
-        FROM public.partner_payments
-        WHERE (NULLIF(%s, '') IS NOT NULL AND gateway_session_id = %s)
-           OR (NULLIF(%s, '') IS NOT NULL AND transaction_ref = %s)
-        LIMIT 1;
-        """,
-        (session_id, session_id, tx_ref, tx_ref),
+    pay = await call_sp(
+        "fn_partner_payment_find_for_webhook",
+        "%s, %s, %s, %s",
+        ("", "", session_id, tx_ref),
     )
-    if not pay:
+    if not isinstance(pay, dict) or not pay.get("id"):
         raise HTTPException(status_code=404, detail="Referenced Zoho partner payment not found")
 
-    await exec_sql(
-        "INSERT INTO public.partner_payment_events (payment_id, event_id, event_type, signature_valid, payload) VALUES (%s::uuid, NULLIF(%s, ''), %s, TRUE, %s::jsonb) ON CONFLICT DO NOTHING;",
+    ev_res = await call_sp(
+        "fn_partner_payment_record_event",
+        "%s::UUID, %s, %s, %s::JSONB",
         (pay["id"], event_id, event_type, json.dumps(payload)),
-        fetch=False,
-    )
+    ) or {}
+    if ev_res.get("duplicate"):
+        return {"success": True, "duplicate_ignored": True}
 
     if "fail" in event_type.lower():
-        await exec_sql(
-            "UPDATE public.partner_payments SET status = 'failed', failure_reason = 'Zoho payment failed', updated_at = NOW() WHERE id = %s::uuid;",
-            (pay["id"],),
-            fetch=False,
-        )
+        await call_sp("fn_partner_payment_mark_failed", "%s::UUID, %s", (pay["id"], "Zoho payment failed"))
         return {"success": True, "payment_status": "failed"}
 
     res = await _finalize_verified_payment(pay_row=pay, gateway_payment_id=gw_pay_id, sig_verified=True)
@@ -2203,31 +1713,18 @@ async def submit_partner_loan_application(
     if not (curr.get("plan_code") or "").strip():
         raise HTTPException(status_code=400, detail="Select a partner plan before submitting loan application")
 
-    existing_loan = await exec_one(
-        "SELECT id::text, loan_reference, status, submitted_at FROM public.partner_loan_applications WHERE application_id = %s::uuid;",
-        (body.application_id,),
-    )
-    if existing_loan:
-        return {"success": True, "data": existing_loan, "idempotent": True}
-
     year = datetime.now(timezone.utc).year
-    loan_ref = f"LOAN-ESH-{year}-{secrets.token_hex(2).upper()}{int(datetime.now().timestamp()) % 100:02d}"
+    loan_ref = f"LOAN-ESH-{year}-{secrets.token_hex(3).upper()}"
     applicant_name = (curr.get("legal_business_name") or curr.get("full_name") or "Partner Applicant").strip()
     income_or_turn = curr.get("annual_turnover_range") or curr.get("annual_income_range") or ""
     financing_amt = float(body.requested_financing_amount or curr.get("total_payable") or 0.0)
 
-    loan = await exec_one(
-        """
-        INSERT INTO public.partner_loan_applications (
-            loan_reference, application_id, applicant_name, registration_type,
-            earning_type, annual_income_or_turnover, investment_budget,
-            requested_financing_amount, plan_code, zone_summary, status
-        ) VALUES (%s, %s::uuid, %s, %s, %s, %s, %s, %s, %s, %s, 'SUBMITTED')
-        RETURNING id::text, loan_reference, status, submitted_at;
-        """,
+    sp_res = await call_sp(
+        "fn_partner_loan_submit",
+        "%s::UUID, %s, %s, %s, %s, %s, %s, %s::NUMERIC, %s, %s, %s",
         (
-            loan_ref,
             body.application_id,
+            loan_ref,
             applicant_name,
             curr.get("registration_type") or "individual",
             curr.get("earning_type") or "",
@@ -2236,17 +1733,12 @@ async def submit_partner_loan_application(
             financing_amt,
             curr.get("plan_code") or "",
             curr.get("zone_summary") or "",
+            curr.get("email") or "applicant",
         ),
-    )
-
-    await _transition_app_status(
-        app_id=body.application_id,
-        new_status="LOAN_SUBMITTED",
-        actor_email=curr["email"] or "applicant",
-        actor_role="applicant",
-        reason=f"Loan application {loan_ref} submitted for Finance review.",
-        extra_updates={"current_step": 5, "submitted_at": datetime.now(timezone.utc)},
-    )
+    ) or {}
+    if sp_res.get("idempotent"):
+        return {"success": True, "data": sp_res.get("data"), "idempotent": True}
+    loan = sp_res.get("data") or {}
 
     await _notify_applicant(
         email=curr.get("email"),
@@ -2264,81 +1756,75 @@ async def submit_partner_loan_application(
         notif_type="partner_loan_submitted",
         category="Finance",
         priority="high",
-        reference_id=loan["id"],
+        reference_id=loan.get("id"),
         reference_type="partner_loan",
-        action_url=f"/platform/partners/hub?tab=3&loan_id={loan['id']}",
+        action_url=f"/platform/partners/hub?tab=3&loan_id={loan.get('id')}",
     )
 
     return {"success": True, "data": loan}
 
 
 @router.get("/api/v1/partners/tracking/{lookup_ref}")
-async def track_partner_application_status(lookup_ref: str):
+async def track_partner_application_status(
+    lookup_ref: str,
+    x_onboarding_token: Optional[str] = Header(None, alias="X-Onboarding-Token"),
+    token: Optional[str] = Query(None),
+):
     clean = lookup_ref.strip()
     if not clean:
         raise HTTPException(status_code=400, detail="Application ID or Loan ID is required")
 
-    app_row = await exec_one(
-        """
-        SELECT a.id::text, a.application_code, a.registration_type, a.status, a.current_step,
-               a.full_name, a.legal_business_name, a.authorized_representative,
-               a.email, a.phone, a.email_verified, a.phone_verified,
-               a.address, a.state, a.pincode, a.pan_masked, a.aadhaar_last4,
-               a.declarations_accepted, a.terms_accepted, a.wants_dedicated_zone,
-               a.funding_type, a.earning_type, a.annual_income_range, a.annual_turnover_range, a.investment_budget,
-               a.zone_summary, a.plan_code, a.total_payable::float8, a.kyc_status,
-               a.public_review_comment, a.missing_info_requests,
-               a.partner_id::text, a.partner_code, a.submitted_at, a.activated_at,
-               a.created_at, a.updated_at
-        FROM public.partner_applications a
-        LEFT JOIN public.partner_loan_applications l ON l.application_id = a.id
-        WHERE a.deleted_at IS NULL
-          AND (UPPER(a.application_code) = UPPER(%s) OR UPPER(COALESCE(l.loan_reference, '')) = UPPER(%s) OR a.id::text = %s)
-        LIMIT 1;
-        """,
-        (clean, clean, clean),
-    )
-    if not app_row:
-        raise HTTPException(status_code=404, detail=f"No partner application found matching '{clean}'")
-
-    app_id = app_row["id"]
-    loan = await exec_one(
-        "SELECT id::text, loan_reference, status, public_comments, decision_reason, submitted_at, decided_at FROM public.partner_loan_applications WHERE application_id = %s::uuid;",
-        (app_id,),
-    )
-    kyc = await exec_one(
-        "SELECT verification_status, pan_masked, aadhaar_last4, gstin, public_notes FROM public.partner_kyc_records WHERE application_id = %s::uuid;",
-        (app_id,),
-    )
-    pay = await exec_one(
-        "SELECT id::text, transaction_ref, total_amount::float8, status, payment_method, paid_at FROM public.partner_payments WHERE application_id = %s::uuid ORDER BY created_at DESC LIMIT 1;",
-        (app_id,),
-    )
-    docs = await exec_sql(
-        "SELECT id::text, document_type, file_name, review_status, reviewer_notes, created_at FROM public.partner_documents WHERE application_id = %s::uuid ORDER BY created_at DESC;",
-        (app_id,),
-    )
-    updates = await exec_sql(
-        "SELECT previous_status, new_status, reason, created_at FROM public.partner_status_history WHERE application_id = %s::uuid AND is_public = TRUE ORDER BY created_at DESC LIMIT 25;",
-        (app_id,),
-    )
+    bundle_res = await call_sp("fn_partner_tracking_lookup", "%s", (clean,)) or {}
+    if not bundle_res.get("success"):
+        raise HTTPException(
+            status_code=int(bundle_res.get("status_code") or 404),
+            detail=bundle_res.get("error") or f"No partner application found matching '{clean}'",
+        )
+    d = bundle_res.get("data") or {}
+    app_row = d.get("application") or {}
+    loan = d.get("loan")
+    kyc = d.get("kyc")
+    pay = d.get("latest_payment")
+    docs = d.get("documents") or []
+    updates = d.get("history") or []
     prereq = await _get_cfg("activation_prerequisites")
     progress = _compute_application_progress(app_row, kyc_row=kyc, loan_row=loan, pay_row=pay)
 
-    # Mask sensitive applicant identifiers & exclude raw address on unauthenticated tracking endpoint
+    raw_tok = (x_onboarding_token or token or "").strip()
+    has_valid_token = False
+    if raw_tok:
+        has_valid_token = bool(
+            await call_sp(
+                "fn_partner_tracking_verify_token",
+                "%s, %s",
+                (clean, _hash_secret(raw_tok)),
+            )
+        )
+
+    # Strictly mask PII on unauthenticated public lookup; return unmasked names only to token holder
     public_keys = {
         "id", "application_code", "registration_type", "status", "current_step",
-        "full_name", "legal_business_name", "funding_type", "earning_type",
-        "annual_income_range", "annual_turnover_range", "investment_budget",
-        "zone_summary", "plan_code", "total_payable", "kyc_status",
+        "funding_type", "earning_type", "annual_income_range", "annual_turnover_range",
+        "investment_budget", "zone_summary", "plan_code", "total_payable", "kyc_status",
         "public_review_comment", "missing_info_requests",
         "partner_id", "partner_code", "submitted_at", "activated_at",
         "created_at", "updated_at", "email_verified", "phone_verified",
     }
     safe_app = {
         **{k: v for k, v in app_row.items() if k in public_keys},
+        "full_name": (
+            app_row.get("full_name") or ""
+            if has_valid_token
+            else (_mask_name(app_row.get("full_name") or "") if (app_row.get("full_name") or "").strip() else "")
+        ),
+        "legal_business_name": (
+            app_row.get("legal_business_name") or ""
+            if has_valid_token
+            else (_mask_name(app_row.get("legal_business_name") or "") if (app_row.get("legal_business_name") or "").strip() else "")
+        ),
         "email": _mask_email(app_row.get("email") or ""),
         "phone": _mask_phone(app_row.get("phone") or ""),
+        "identity_redacted": not has_valid_token,
     }
     return {
         "success": True,
@@ -2365,50 +1851,27 @@ async def send_draft_resume_otp(lookup_ref: str):
     if not clean:
         raise HTTPException(status_code=400, detail="Application ID or Loan ID is required")
 
-    app_row = await exec_one(
-        """
-        SELECT a.id::text, a.application_code, a.email
-        FROM public.partner_applications a
-        LEFT JOIN public.partner_loan_applications l ON l.application_id = a.id
-        WHERE a.deleted_at IS NULL
-          AND (UPPER(a.application_code) = UPPER(%s) OR UPPER(COALESCE(l.loan_reference, '')) = UPPER(%s) OR a.id::text = %s)
-        LIMIT 1;
-        """,
-        (clean, clean, clean),
-    )
-    if not app_row:
+    bundle_res = await call_sp("fn_partner_tracking_lookup", "%s", (clean,)) or {}
+    if not bundle_res.get("success"):
         raise HTTPException(status_code=404, detail=f"No partner application found matching '{clean}'")
+    app_row = (bundle_res.get("data") or {}).get("application") or {}
 
     email = (app_row.get("email") or "").strip().lower()
     if not email or "@" not in email:
         raise HTTPException(status_code=400, detail="No registered email address is associated with this draft.")
 
-    recent = await exec_one(
-        """
-        SELECT created_at FROM public.partner_onboarding_otps
-        WHERE application_id = %s::uuid AND channel = 'email' AND target_value LIKE 'resume:%%'
-          AND created_at > NOW() - INTERVAL '30 seconds'
-        ORDER BY created_at DESC LIMIT 1;
-        """,
-        (app_row["id"],),
-    )
-    if recent:
-        raise HTTPException(status_code=429, detail="Please wait 30 seconds before requesting another Resume OTP.")
-
     code = f"{secrets.randbelow(900000) + 100000}"
-    await exec_sql(
-        "UPDATE public.partner_onboarding_otps SET status = 'locked' WHERE application_id = %s::uuid AND channel = 'email' AND target_value LIKE 'resume:%%' AND status = 'pending';",
-        (app_row["id"],),
-        fetch=False,
-    )
-    await exec_sql(
-        """
-        INSERT INTO public.partner_onboarding_otps (application_id, channel, target_value, otp_hash, expires_at, attempts, max_attempts, status)
-        VALUES (%s::uuid, 'email', %s, %s, NOW() + INTERVAL '10 minutes', 0, 5, 'pending');
-        """,
-        (app_row["id"], f"resume:{email}", _hash_secret(code)),
-        fetch=False,
-    )
+    sp_res = await call_sp(
+        "fn_partner_otp_send",
+        "%s::UUID, %s, %s, %s, %s::BOOLEAN, %s::INTEGER",
+        (app_row["id"], "email", email, _hash_secret(code), True, 30),
+    ) or {}
+    if not sp_res.get("success"):
+        raise HTTPException(
+            status_code=int(sp_res.get("status_code") or 429),
+            detail=sp_res.get("error") or "Please wait 30 seconds before requesting another Resume OTP.",
+        )
+
     await _notify_applicant(
         email=email,
         phone=None,
@@ -2434,110 +1897,53 @@ async def verify_draft_resume_otp(lookup_ref: str, body: ResumeOtpVerifyRequest)
     if not clean:
         raise HTTPException(status_code=400, detail="Application ID or Loan ID is required")
 
-    app_row = await exec_one(
-        """
-        SELECT a.id::text, a.application_code, a.email, a.email_verified, a.phone_verified, a.pan_masked, a.status
-        FROM public.partner_applications a
-        LEFT JOIN public.partner_loan_applications l ON l.application_id = a.id
-        WHERE a.deleted_at IS NULL
-          AND (UPPER(a.application_code) = UPPER(%s) OR UPPER(COALESCE(l.loan_reference, '')) = UPPER(%s) OR a.id::text = %s)
-        LIMIT 1;
-        """,
-        (clean, clean, clean),
-    )
-    if not app_row:
+    bundle_res = await call_sp("fn_partner_tracking_lookup", "%s", (clean,)) or {}
+    if not bundle_res.get("success"):
         raise HTTPException(status_code=404, detail=f"No partner application found matching '{clean}'")
+    app_id = ((bundle_res.get("data") or {}).get("application") or {}).get("id")
 
-    app_id = app_row["id"]
-    otp_row = await exec_one(
-        """
-        SELECT id::text, otp_hash, attempts, max_attempts, expires_at, status
-        FROM public.partner_onboarding_otps
-        WHERE application_id = %s::uuid AND channel = 'email' AND target_value LIKE 'resume:%%' AND status = 'pending'
-        ORDER BY created_at DESC LIMIT 1;
-        """,
-        (app_id,),
-    )
-    if not otp_row:
-        raise HTTPException(status_code=400, detail="No active Resume OTP challenge found. Request a new OTP.")
-    if otp_row["expires_at"] < datetime.now(timezone.utc):
-        await exec_sql("UPDATE public.partner_onboarding_otps SET status = 'expired' WHERE id = %s::uuid;", (otp_row["id"],), fetch=False)
-        raise HTTPException(status_code=400, detail="Resume OTP has expired. Request a new one.")
-
-    if not hmac.compare_digest(otp_row["otp_hash"], _hash_secret(body.otp_code.strip())):
-        next_att = int(otp_row["attempts"]) + 1
-        max_att = int(otp_row["max_attempts"] or 5)
-        new_stat = "locked" if next_att >= max_att else "pending"
-        await exec_sql(
-            "UPDATE public.partner_onboarding_otps SET attempts = %s, status = %s WHERE id = %s::uuid;",
-            (next_att, new_stat, otp_row["id"]),
-            fetch=False,
-        )
-        if new_stat == "locked":
-            raise HTTPException(status_code=429, detail="Maximum OTP attempts exceeded. Request a fresh Resume OTP.")
-        raise HTTPException(status_code=400, detail=f"Invalid Resume OTP. {max_att - next_att} attempts remaining.")
-
-    await exec_sql(
-        "UPDATE public.partner_onboarding_otps SET status = 'verified', verified_at = NOW() WHERE id = %s::uuid;",
-        (otp_row["id"],),
-        fetch=False,
-    )
     new_resume_tok = secrets.token_urlsafe(24)
-    await exec_sql(
-        """
-        UPDATE public.partner_applications
-        SET resume_token_hash = %s,
-            email_verified = TRUE,
-            updated_at = NOW()
-        WHERE id = %s::uuid;
-        """,
-        (_hash_secret(new_resume_tok), app_id),
-        fetch=False,
-    )
+    ver_res = await call_sp(
+        "fn_partner_otp_verify",
+        "%s::UUID, %s, %s, %s::BOOLEAN, %s",
+        (app_id, "email", _hash_secret(body.otp_code.strip()), True, _hash_secret(new_resume_tok)),
+    ) or {}
+    if not ver_res.get("success"):
+        raise HTTPException(status_code=int(ver_res.get("status_code") or 400), detail=ver_res.get("error") or "Invalid Resume OTP.")
 
-    updated_app = await exec_one(
-        "SELECT *, id::text AS id_str, zone_id::text AS zone_id_str, plan_id::text AS plan_id_str, partner_id::text AS partner_id_str FROM public.partner_applications WHERE id = %s::uuid;",
-        (app_id,),
-    )
-    kyc = await exec_one(
-        "SELECT id::text, pan_masked, pan_verified, aadhaar_last4, aadhaar_verified, gstin, gst_verified, verification_status, public_notes FROM public.partner_kyc_records WHERE application_id = %s::uuid;",
-        (app_id,),
-    )
-    docs = await exec_sql(
-        "SELECT id::text, document_type, file_name, mime_type, file_size_bytes, review_status, reviewer_notes, created_at FROM public.partner_documents WHERE application_id = %s::uuid ORDER BY created_at DESC;",
-        (app_id,),
-    )
-    loan = await exec_one(
-        "SELECT id::text, loan_reference, status, public_comments, submitted_at, decided_at FROM public.partner_loan_applications WHERE application_id = %s::uuid;",
-        (app_id,),
-    )
-    pay = await exec_one(
-        "SELECT id::text, transaction_ref, total_amount::float8, status, payment_method, paid_at FROM public.partner_payments WHERE application_id = %s::uuid ORDER BY created_at DESC LIMIT 1;",
-        (app_id,),
-    )
-    history = await exec_sql(
-        "SELECT previous_status, new_status, reason, created_at FROM public.partner_status_history WHERE application_id = %s::uuid AND is_public = TRUE ORDER BY created_at DESC LIMIT 20;",
-        (app_id,),
-    )
-    progress = _compute_application_progress(updated_app or {}, kyc_row=kyc, loan_row=loan, pay_row=pay)
+    full_res = await call_sp("fn_partner_app_get_bundle", "%s::UUID, %s::BOOLEAN", (app_id, False)) or {}
+    d = full_res.get("data") or {}
+    updated_app = d.get("application") or {}
+    kyc = d.get("kyc")
+    loan = d.get("loan")
+    pay = d.get("latest_payment")
+    progress = _compute_application_progress(updated_app, kyc_row=kyc, loan_row=loan, pay_row=pay)
     return {
         "success": True,
         "data": {
             "resume_token": new_resume_tok,
-            "application": _sanitize_public_app(updated_app or {}),
+            "application": _sanitize_public_app(updated_app),
             "kyc": kyc,
-            "documents": docs,
+            "documents": d.get("documents") or [],
             "loan": loan,
             "latest_payment": pay,
-            "history": history,
+            "history": d.get("history") or [],
             "progress": progress,
         },
     }
 
 
 @router.get("/api/v1/partners/tracking/{lookup_ref}/summary", response_class=HTMLResponse)
-async def download_partner_application_summary(lookup_ref: str):
-    res = await track_partner_application_status(lookup_ref)
+async def download_partner_application_summary(
+    lookup_ref: str,
+    x_onboarding_token: Optional[str] = Header(None, alias="X-Onboarding-Token"),
+    token: Optional[str] = Query(None),
+):
+    res = await track_partner_application_status(
+        lookup_ref=lookup_ref,
+        x_onboarding_token=x_onboarding_token,
+        token=token,
+    )
     d = res["data"]
     app_d = d["application"]
     loan = d.get("loan") or {}
@@ -2570,65 +1976,8 @@ async def admin_partner_dashboard_metrics(
     actor: dict = Depends(require_platform_permission("partner.reports.view", "partner.application.view", "master.partners.read")),
 ):
     _require_hq_admin(actor)
-    app_metrics = await exec_one(
-        """
-        SELECT
-            (SELECT COUNT(*) FROM public.master_partners WHERE deleted_at IS NULL) AS total_partners,
-            (SELECT COUNT(*) FROM public.master_partners WHERE deleted_at IS NULL AND status = 'active') AS active_partners,
-            (SELECT COUNT(*) FROM public.master_partners WHERE deleted_at IS NULL AND status = 'suspended') AS suspended_partners,
-            COUNT(*) FILTER (WHERE deleted_at IS NULL AND status IN ('DRAFT','EMAIL_VERIFICATION_PENDING','PHONE_VERIFICATION_PENDING','KYC_PENDING','FINANCIAL_DETAILS_PENDING','ZONE_SELECTION_PENDING','PLAN_SELECTION_PENDING')) AS pending_applications,
-            COUNT(*) FILTER (WHERE deleted_at IS NULL AND status IN ('KYC_PENDING','KYC_UNDER_REVIEW')) AS under_kyc_verification,
-            COUNT(*) FILTER (WHERE deleted_at IS NULL AND status IN ('LOAN_SUBMITTED','LOAN_UNDER_REVIEW','LOAN_DOCUMENTS_REQUIRED')) AS pending_loan_applications,
-            COUNT(*) FILTER (WHERE deleted_at IS NULL AND status = 'LOAN_APPROVED') AS approved_loans,
-            COUNT(*) FILTER (WHERE deleted_at IS NULL AND status IN ('KYC_REJECTED','LOAN_REJECTED','CANCELLED')) AS rejected_applications,
-            COUNT(*) FILTER (WHERE deleted_at IS NULL AND status IN ('PAYMENT_PENDING','PAYMENT_VERIFICATION_PENDING')) AS pending_payments,
-            (SELECT COALESCE(SUM(total_amount), 0)::float8 FROM public.partner_payments WHERE status = 'successful') AS total_partner_revenue,
-            (SELECT COUNT(*) FROM public.partner_zones WHERE is_active = TRUE AND availability_status = 'assigned') AS zones_assigned,
-            (SELECT COUNT(*) FROM public.partner_zones WHERE is_active = TRUE) AS total_zones
-        FROM public.partner_applications;
-        """
-    )
-    plan_dist = await exec_sql(
-        """
-        SELECT COALESCE(NULLIF(plan_code, ''), 'unselected') AS plan_code,
-               COUNT(*)::int AS count,
-               COALESCE(SUM(total_payable), 0)::float8 AS pipeline_value
-        FROM public.partner_applications
-        WHERE deleted_at IS NULL
-        GROUP BY COALESCE(NULLIF(plan_code, ''), 'unselected')
-        ORDER BY count DESC;
-        """
-    )
-    geo_dist = await exec_sql(
-        """
-        SELECT COALESCE(NULLIF(zone_state, ''), NULLIF(zone_country, ''), 'Unassigned') AS region,
-               COUNT(*)::int AS count
-        FROM public.partner_applications
-        WHERE deleted_at IS NULL
-        GROUP BY COALESCE(NULLIF(zone_state, ''), NULLIF(zone_country, ''), 'Unassigned')
-        ORDER BY count DESC
-        LIMIT 10;
-        """
-    )
-    daily_trend = await exec_sql(
-        """
-        SELECT to_char(d::date, 'DD Mon') AS day,
-               (SELECT COUNT(*) FROM public.partner_applications a WHERE a.deleted_at IS NULL AND a.created_at::date = d::date)::int AS applications,
-               (SELECT COUNT(*) FROM public.partner_applications a WHERE a.deleted_at IS NULL AND a.activated_at::date = d::date)::int AS activations,
-               (SELECT COALESCE(SUM(p.total_amount), 0)::float8 FROM public.partner_payments p WHERE p.status = 'successful' AND p.paid_at::date = d::date) AS revenue
-        FROM generate_series(CURRENT_DATE - INTERVAL '13 days', CURRENT_DATE, INTERVAL '1 day') d
-        ORDER BY d ASC;
-        """
-    )
-    return {
-        "success": True,
-        "data": {
-            "kpis": app_metrics or {},
-            "plan_distribution": plan_dist,
-            "geographic_distribution": geo_dist,
-            "trends": daily_trend,
-        },
-    }
+    data = await call_sp("fn_partner_admin_dashboard") or {}
+    return {"success": True, "data": data}
 
 
 @router.get("/api/v1/admin/partners/applications")
@@ -2644,60 +1993,12 @@ async def admin_list_partner_applications(
     actor: dict = Depends(require_platform_permission("partner.application.view", "master.partners.read")),
 ):
     _require_hq_admin(actor)
-    allowed_sort = {"created_at", "application_code", "status", "total_payable", "registration_type", "funding_type"}
-    col = sort_by if sort_by in allowed_sort else "created_at"
-    direction = "ASC" if sort_dir.upper() == "ASC" else "DESC"
-
-    clauses = ["a.deleted_at IS NULL"]
-    params: List[Any] = []
-    if registration_type and registration_type.lower() != "all":
-        clauses.append("a.registration_type = %s")
-        params.append(registration_type.lower())
-    if funding_type and funding_type.lower() != "all":
-        clauses.append("a.funding_type = %s")
-        params.append(funding_type.lower())
-    if status and status.lower() != "all":
-        st = status.strip().upper()
-        if st == "PENDING":
-            clauses.append("a.status IN ('DRAFT','EMAIL_VERIFICATION_PENDING','PHONE_VERIFICATION_PENDING','KYC_PENDING','FINANCIAL_DETAILS_PENDING','ZONE_SELECTION_PENDING','PLAN_SELECTION_PENDING','PAYMENT_PENDING','PAYMENT_VERIFICATION_PENDING','LOAN_SUBMITTED','PARTNER_ACTIVATION_PENDING')")
-        elif st == "UNDER_REVIEW":
-            clauses.append("a.status IN ('KYC_UNDER_REVIEW','LOAN_UNDER_REVIEW','LOAN_DOCUMENTS_REQUIRED')")
-        elif st == "APPROVED":
-            clauses.append("a.status IN ('LOAN_APPROVED','ACTIVE')")
-        elif st == "REJECTED":
-            clauses.append("a.status IN ('KYC_REJECTED','LOAN_REJECTED')")
-        elif st == "INCOMPLETE":
-            clauses.append("a.status IN ('DRAFT','EMAIL_VERIFICATION_PENDING','PHONE_VERIFICATION_PENDING')")
-        else:
-            clauses.append("a.status = %s")
-            params.append(st)
-    if search:
-        like = f"%{search.strip()}%"
-        clauses.append("(a.application_code ILIKE %s OR a.full_name ILIKE %s OR a.legal_business_name ILIKE %s OR a.email ILIKE %s OR a.zone_summary ILIKE %s)")
-        params.extend([like, like, like, like, like])
-
-    where = " AND ".join(clauses)
-    offset = (page - 1) * page_size
-    cnt_row = await exec_one(f"SELECT COUNT(*)::int AS cnt FROM public.partner_applications a WHERE {where};", tuple(params))
-    rows = await exec_sql(
-        f"""
-        SELECT a.id::text, a.application_code, a.registration_type,
-               COALESCE(NULLIF(a.legal_business_name, ''), NULLIF(a.full_name, ''), 'Unnamed Applicant') AS applicant_name,
-               a.email, a.phone, a.funding_type, a.plan_code, a.zone_summary,
-               a.status, a.kyc_status, a.total_payable::float8,
-               a.assigned_reviewer_id::text, a.partner_id::text, a.partner_code,
-               a.submitted_at, a.created_at, a.updated_at
-        FROM public.partner_applications a
-        WHERE {where}
-        ORDER BY a.{col} {direction}
-        LIMIT %s OFFSET %s;
-        """,
-        (*params, page_size, offset),
-    )
-    return {
-        "success": True,
-        "data": {"items": rows, "total": int((cnt_row or {}).get("cnt") or 0), "page": page, "page_size": page_size},
-    }
+    data = await call_sp(
+        "fn_partner_admin_list_applications",
+        "%s, %s, %s, %s, %s, %s, %s::INTEGER, %s::INTEGER",
+        (search, registration_type, funding_type, status, sort_by, sort_dir, page, page_size),
+    ) or {"items": [], "total": 0, "page": page, "page_size": page_size}
+    return {"success": True, "data": data}
 
 
 @router.get("/api/v1/admin/partners/applications/{app_id}")
@@ -2706,33 +2007,10 @@ async def admin_get_partner_application_detail(
     actor: dict = Depends(require_platform_permission("partner.application.view", "master.partners.read")),
 ):
     _require_hq_admin(actor)
-    row = await exec_one(
-        "SELECT *, id::text, zone_id::text, plan_id::text, partner_id::text, assigned_reviewer_id::text FROM public.partner_applications WHERE id = %s::uuid AND deleted_at IS NULL;",
-        (app_id,),
-    )
-    if not row:
+    res = await call_sp("fn_partner_app_get_bundle", "%s::UUID, %s::BOOLEAN", (_safe_uuid(app_id), True)) or {}
+    if not res.get("success"):
         raise HTTPException(status_code=404, detail="Partner application not found")
-    kyc = await exec_one(
-        "SELECT id::text, pan_masked, pan_verified, aadhaar_last4, aadhaar_token_ref, aadhaar_verified, gstin, gst_verified, business_reg_number, verification_status, reviewer_notes, public_notes, verified_at FROM public.partner_kyc_records WHERE application_id = %s::uuid;",
-        (app_id,),
-    )
-    docs = await exec_sql(
-        "SELECT id::text, document_type, file_name, mime_type, file_size_bytes, review_status, reviewer_notes, created_at FROM public.partner_documents WHERE application_id = %s::uuid ORDER BY created_at DESC;",
-        (app_id,),
-    )
-    loan = await exec_one(
-        "SELECT *, id::text, application_id::text, assigned_finance_reviewer_id::text FROM public.partner_loan_applications WHERE application_id = %s::uuid;",
-        (app_id,),
-    )
-    payments = await exec_sql(
-        "SELECT id::text, transaction_ref, total_amount::float8, payment_method, status, gateway_payment_id, paid_at, created_at FROM public.partner_payments WHERE application_id = %s::uuid ORDER BY created_at DESC;",
-        (app_id,),
-    )
-    history = await exec_sql(
-        "SELECT previous_status, new_status, actor_email, actor_role, reason, is_public, created_at FROM public.partner_status_history WHERE application_id = %s::uuid ORDER BY created_at DESC;",
-        (app_id,),
-    )
-    return {"success": True, "data": {"application": row, "kyc": kyc, "documents": docs, "loan": loan, "payments": payments, "history": history}}
+    return {"success": True, "data": res.get("data")}
 
 
 @router.post("/api/v1/admin/partners/applications/{app_id}/review")
@@ -2744,87 +2022,51 @@ async def admin_review_partner_application(
 ):
     _require_hq_admin(actor)
     act = body.action.strip().lower()
-    curr = await exec_one("SELECT id::text, status, email, phone, application_code, missing_info_requests FROM public.partner_applications WHERE id = %s::uuid AND deleted_at IS NULL;", (app_id,))
-    if not curr:
-        raise HTTPException(status_code=404, detail="Partner application not found")
+    if act == "note":
+        act = "add_note"
+    res = await call_sp(
+        "fn_partner_admin_review_application",
+        "%s::UUID, %s, %s::UUID, %s, %s::UUID, %s, %s, %s::JSONB",
+        (
+            _safe_uuid(app_id),
+            act,
+            _safe_uuid(str(actor["id"])),
+            actor["email"],
+            _safe_uuid(body.reviewer_id),
+            body.public_comment or "",
+            body.internal_notes or "",
+            json.dumps(body.missing_items or []),
+        ),
+    ) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Invalid review action")
 
-    if act == "assign_reviewer":
-        if not _safe_uuid(body.reviewer_id):
-            raise HTTPException(status_code=400, detail="Valid reviewer_id required")
-        await exec_sql(
-            "UPDATE public.partner_applications SET assigned_reviewer_id = %s::uuid, updated_at = NOW() WHERE id = %s::uuid;",
-            (body.reviewer_id, app_id),
-            fetch=False,
-        )
-        reason = f"Assigned reviewer {body.reviewer_id}"
-        target_status = curr["status"]
-    elif act == "request_info":
-        target_status = "LOAN_DOCUMENTS_REQUIRED" if "LOAN" in curr["status"] else "KYC_REJECTED"
-        await _transition_app_status(
-            app_id=app_id,
-            new_status=target_status,
-            actor_id=str(actor["id"]),
-            actor_email=actor["email"],
-            actor_role="admin_reviewer",
-            reason=body.public_comment or "Additional information/documents requested by reviewer.",
-            extra_updates={
-                "public_review_comment": body.public_comment or "",
-                "internal_notes": body.internal_notes or "",
-                "missing_info_requests": body.missing_items or [],
-            },
-        )
+    if act == "request_info":
         await _notify_applicant(
-            email=curr.get("email"),
-            phone=curr.get("phone"),
-            subject=f"Action Required: Partner Application {curr['application_code']}",
+            email=res.get("email"),
+            phone=res.get("phone"),
+            subject=f"Action Required: Partner Application {res.get('application_code')}",
             message=body.public_comment or "Please upload requested documents or details in Track Application Status.",
-            app_code=curr["application_code"],
+            app_code=str(res.get("application_code") or ""),
         )
-        reason = "Requested additional information"
-    elif act == "approve":
-        target_status = "PARTNER_ACTIVATION_PENDING"
-        await _transition_app_status(
-            app_id=app_id,
-            new_status=target_status,
-            actor_id=str(actor["id"]),
-            actor_email=actor["email"],
-            actor_role="admin_reviewer",
-            reason=body.public_comment or "Application approved and queued for Partner Activation.",
-            extra_updates={"public_review_comment": body.public_comment or "", "internal_notes": body.internal_notes or ""},
-        )
-        reason = "Approved application"
     elif act == "reject":
-        target_status = "LOAN_REJECTED" if "LOAN" in curr["status"] else "KYC_REJECTED"
-        await _transition_app_status(
-            app_id=app_id,
-            new_status=target_status,
-            actor_id=str(actor["id"]),
-            actor_email=actor["email"],
-            actor_role="admin_reviewer",
-            reason=body.public_comment or "Application declined after review.",
-            extra_updates={"public_review_comment": body.public_comment or "", "internal_notes": body.internal_notes or ""},
-        )
         await _notify_applicant(
-            email=curr.get("email"),
-            phone=curr.get("phone"),
-            subject=f"Application Update: {curr['application_code']}",
-            message=body.public_comment or "Your application was declined after review.",
-            app_code=curr["application_code"],
+            email=res.get("email"),
+            phone=res.get("phone"),
+            subject=f"Application Decision — {res.get('application_code')}",
+            message=body.public_comment or "Your partner application could not be approved at this stage.",
+            app_code=str(res.get("application_code") or ""),
         )
-        reason = "Rejected application"
-    elif act == "note":
-        await exec_sql(
-            "UPDATE public.partner_applications SET internal_notes = COALESCE(%s, internal_notes), public_review_comment = COALESCE(%s, public_review_comment), updated_at = NOW() WHERE id = %s::uuid;",
-            (body.internal_notes, body.public_comment, app_id),
-            fetch=False,
-        )
-        target_status = curr["status"]
-        reason = "Updated reviewer notes"
-    else:
-        raise HTTPException(status_code=400, detail="Invalid review action")
 
-    await record_platform_audit(actor, f"PARTNER_APP_{act.upper()}", "partner_applications", app_id, reason=reason, request=request)
-    return {"success": True, "data": {"application_id": app_id, "status": target_status}}
+    await record_platform_audit(
+        actor,
+        f"PARTNER_APP_{act.upper()}",
+        "partner_applications",
+        app_id,
+        reason=str(res.get("reason") or act),
+        request=request,
+    )
+    return {"success": True, "data": {"application_id": app_id, "status": res.get("status")}}
 
 
 @router.get("/api/v1/admin/partners/kyc")
@@ -2834,31 +2076,8 @@ async def admin_list_kyc_records(
     actor: dict = Depends(require_platform_permission("partner.kyc.verify", "partner.application.view")),
 ):
     _require_hq_admin(actor)
-    clauses = ["a.deleted_at IS NULL"]
-    params: List[Any] = []
-    if status and status.lower() != "all":
-        clauses.append("k.verification_status = %s")
-        params.append(status.lower())
-    if search:
-        like = f"%{search.strip()}%"
-        clauses.append("(a.application_code ILIKE %s OR a.full_name ILIKE %s OR a.legal_business_name ILIKE %s OR k.pan_masked ILIKE %s)")
-        params.extend([like, like, like, like])
-    rows = await exec_sql(
-        f"""
-        SELECT k.id::text, k.application_id::text, a.application_code,
-               COALESCE(NULLIF(a.legal_business_name, ''), NULLIF(a.full_name, ''), 'Applicant') AS applicant_name,
-               k.registration_type, k.pan_masked, k.pan_verified,
-               k.aadhaar_last4, k.aadhaar_token_ref, k.aadhaar_verified,
-               k.gstin, k.gst_verified, k.business_reg_number,
-               k.verification_status, k.public_notes, k.verified_at, k.created_at
-        FROM public.partner_kyc_records k
-        JOIN public.partner_applications a ON a.id = k.application_id
-        WHERE {' AND '.join(clauses)}
-        ORDER BY k.created_at DESC LIMIT 200;
-        """,
-        tuple(params),
-    )
-    return {"success": True, "data": rows}
+    rows = await call_sp("fn_partner_admin_list_kyc", "%s, %s", (status, search))
+    return {"success": True, "data": rows if isinstance(rows, list) else []}
 
 
 @router.post("/api/v1/admin/partners/kyc/{kyc_id}/decision")
@@ -2869,74 +2088,22 @@ async def admin_decide_kyc(
     actor: dict = Depends(require_platform_permission("partner.kyc.verify")),
 ):
     _require_hq_admin(actor)
-    krow = await exec_one(
-        """
-        SELECT k.id::text, k.application_id::text, a.application_code, a.email, a.phone, a.status AS app_status
-        FROM public.partner_kyc_records k
-        JOIN public.partner_applications a ON a.id = k.application_id
-        WHERE k.id = %s::uuid;
-        """,
-        (kyc_id,),
-    )
-    if not krow:
-        raise HTTPException(status_code=404, detail="KYC record not found")
-
     act = body.action.strip().lower()
-    st_map = {
-        "approve": "verified",
-        "reject": "rejected",
-        "request_document": "resubmit_required",
-        "mark_pending": "pending",
-    }
-    if act not in st_map:
-        raise HTTPException(status_code=400, detail="Invalid KYC action")
-    new_kyc_stat = st_map[act]
+    res = await call_sp(
+        "fn_partner_admin_decide_kyc",
+        "%s::UUID, %s, %s::UUID, %s, %s, %s",
+        (_safe_uuid(kyc_id), act, _safe_uuid(str(actor["id"])), actor["email"], body.public_notes, body.reviewer_notes),
+    ) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "KYC update failed")
 
-    await exec_sql(
-        """
-        UPDATE public.partner_kyc_records
-        SET verification_status = %s,
-            reviewer_id = %s::uuid,
-            public_notes = COALESCE(%s, public_notes),
-            reviewer_notes = COALESCE(%s, reviewer_notes),
-            verified_at = CASE WHEN %s = 'verified' THEN NOW() ELSE verified_at END,
-            updated_at = NOW()
-        WHERE id = %s::uuid;
-        """,
-        (new_kyc_stat, str(actor["id"]), body.public_notes, body.reviewer_notes, new_kyc_stat, kyc_id),
-        fetch=False,
-    )
-    await exec_sql(
-        "UPDATE public.partner_applications SET kyc_status = %s, updated_at = NOW() WHERE id = %s::uuid;",
-        (new_kyc_stat, krow["application_id"]),
-        fetch=False,
-    )
-
-    if act in ("reject", "request_document") and krow["app_status"] in ("KYC_PENDING", "KYC_UNDER_REVIEW", "FINANCIAL_DETAILS_PENDING"):
-        await _transition_app_status(
-            app_id=krow["application_id"],
-            new_status="KYC_REJECTED",
-            actor_id=str(actor["id"]),
-            actor_email=actor["email"],
-            actor_role="kyc_reviewer",
-            reason=body.public_notes or f"KYC updated to {new_kyc_stat}",
-        )
-    elif act == "approve" and krow["app_status"] in ("KYC_PENDING", "KYC_UNDER_REVIEW", "KYC_REJECTED"):
-        await _transition_app_status(
-            app_id=krow["application_id"],
-            new_status="FINANCIAL_DETAILS_PENDING",
-            actor_id=str(actor["id"]),
-            actor_email=actor["email"],
-            actor_role="kyc_reviewer",
-            reason="KYC identity verification approved.",
-        )
-
+    new_kyc_stat = str(res.get("verification_status") or "")
     await _notify_applicant(
-        email=krow.get("email"),
-        phone=krow.get("phone"),
-        subject=f"KYC Update ({new_kyc_stat.replace('_', ' ').title()}) — {krow['application_code']}",
+        email=res.get("email"),
+        phone=res.get("phone"),
+        subject=f"KYC Update ({new_kyc_stat.replace('_', ' ').title()}) — {res.get('application_code')}",
         message=body.public_notes or f"Your KYC status has been updated to {new_kyc_stat}.",
-        app_code=krow["application_code"],
+        app_code=str(res.get("application_code") or ""),
     )
     await record_platform_audit(actor, f"PARTNER_KYC_{act.upper()}", "partner_kyc_records", kyc_id, request=request)
     return {"success": True, "data": {"kyc_id": kyc_id, "verification_status": new_kyc_stat}}
@@ -2949,32 +2116,8 @@ async def admin_list_partner_loans(
     actor: dict = Depends(require_platform_permission("partner.loan.review", "partner.loan.approve", "partner.application.view")),
 ):
     _require_hq_admin(actor)
-    clauses = ["a.deleted_at IS NULL"]
-    params: List[Any] = []
-    if status and status.lower() != "all":
-        clauses.append("l.status = %s")
-        params.append(status.upper())
-    if search:
-        like = f"%{search.strip()}%"
-        clauses.append("(l.loan_reference ILIKE %s OR l.applicant_name ILIKE %s OR a.application_code ILIKE %s)")
-        params.extend([like, like, like])
-
-    rows = await exec_sql(
-        f"""
-        SELECT l.id::text, l.loan_reference, l.application_id::text, a.application_code,
-               l.applicant_name, l.registration_type, l.earning_type,
-               l.annual_income_or_turnover, l.investment_budget,
-               l.requested_financing_amount::float8, l.plan_code, l.zone_summary,
-               l.status, l.assigned_finance_reviewer_id::text, l.public_comments,
-               l.internal_comments, l.submitted_at, l.decided_at, a.email, a.phone
-        FROM public.partner_loan_applications l
-        JOIN public.partner_applications a ON a.id = l.application_id
-        WHERE {' AND '.join(clauses)}
-        ORDER BY l.submitted_at DESC LIMIT 200;
-        """,
-        tuple(params),
-    )
-    return {"success": True, "data": rows}
+    rows = await call_sp("fn_partner_admin_list_loans", "%s, %s", (status, search))
+    return {"success": True, "data": rows if isinstance(rows, list) else []}
 
 
 @router.post("/api/v1/admin/partners/loans/{loan_id}/decision")
@@ -2985,87 +2128,41 @@ async def admin_decide_partner_loan(
     actor: dict = Depends(require_platform_permission("partner.loan.review", "partner.loan.approve")),
 ):
     _require_hq_admin(actor)
-    loan = await exec_one(
-        """
-        SELECT l.*, l.id::text AS lid, l.application_id::text AS app_id, a.application_code, a.email, a.phone
-        FROM public.partner_loan_applications l
-        JOIN public.partner_applications a ON a.id = l.application_id
-        WHERE l.id = %s::uuid;
-        """,
-        (loan_id,),
-    )
-    if not loan:
-        raise HTTPException(status_code=404, detail="Loan application not found")
-
     act = body.action.strip().lower()
-    prev_loan_stat = loan["status"]
+    res = await call_sp(
+        "fn_partner_admin_decide_loan",
+        "%s::UUID, %s, %s::UUID, %s, %s, %s::UUID, %s, %s",
+        (
+            _safe_uuid(loan_id),
+            act,
+            _safe_uuid(str(actor["id"])),
+            actor.get("full_name") or actor["email"],
+            actor["email"],
+            _safe_uuid(body.finance_reviewer_id),
+            body.public_comment or "",
+            body.internal_comment or "",
+        ),
+    ) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Invalid loan decision action")
 
     if act == "assign_reviewer":
-        if not _safe_uuid(body.finance_reviewer_id):
-            raise HTTPException(status_code=400, detail="Valid finance_reviewer_id required")
-        await exec_sql("UPDATE public.partner_loan_applications SET assigned_finance_reviewer_id = %s::uuid, updated_at = NOW() WHERE id = %s::uuid;", (body.finance_reviewer_id, loan_id), fetch=False)
-        return {"success": True, "data": {"loan_id": loan_id, "assigned_finance_reviewer_id": body.finance_reviewer_id}}
+        return {"success": True, "data": {"loan_id": loan_id, "assigned_finance_reviewer_id": res.get("assigned_finance_reviewer_id")}}
 
-    loan_to_app_map = {
-        "under_review": ("UNDER_REVIEW", "LOAN_UNDER_REVIEW"),
-        "request_documents": ("DOCUMENTS_REQUIRED", "LOAN_DOCUMENTS_REQUIRED"),
-        "approve": ("APPROVED", "LOAN_APPROVED"),
-        "reject": ("REJECTED", "LOAN_REJECTED"),
-    }
-    if act not in loan_to_app_map:
-        raise HTTPException(status_code=400, detail="Invalid loan decision action")
+    act_res = res.get("activation")
+    if act == "approve" and isinstance(act_res, dict) and act_res.get("success"):
+        await _sync_activated_partner_downstream(str(act_res["partner_id"]), res.get("application") or {})
 
-    new_loan_stat, new_app_stat = loan_to_app_map[act]
-    await exec_sql(
-        """
-        UPDATE public.partner_loan_applications
-        SET status = %s,
-            public_comments = COALESCE(NULLIF(%s, ''), public_comments),
-            internal_comments = COALESCE(NULLIF(%s, ''), internal_comments),
-            decision_reason = COALESCE(NULLIF(%s, ''), decision_reason),
-            decided_by = CASE WHEN %s IN ('APPROVED', 'REJECTED') THEN %s::uuid ELSE decided_by END,
-            decided_at = CASE WHEN %s IN ('APPROVED', 'REJECTED') THEN NOW() ELSE decided_at END,
-            updated_at = NOW()
-        WHERE id = %s::uuid;
-        """,
-        (new_loan_stat, body.public_comment, body.internal_comment, body.public_comment, new_loan_stat, str(actor["id"]), new_loan_stat, loan_id),
-        fetch=False,
-    )
-    await exec_sql(
-        """
-        INSERT INTO public.partner_loan_reviews (loan_application_id, reviewer_id, reviewer_name, action, previous_status, new_status, is_public, comment)
-        VALUES (%s::uuid, %s::uuid, %s, %s, %s, %s, %s, %s);
-        """,
-        (loan_id, str(actor["id"]), actor.get("full_name") or actor["email"], act, prev_loan_stat, new_loan_stat, bool(body.public_comment), body.public_comment or body.internal_comment or f"Loan status -> {new_loan_stat}"),
-        fetch=False,
-    )
-    await _transition_app_status(
-        app_id=loan["app_id"],
-        new_status=new_app_stat,
-        actor_id=str(actor["id"]),
-        actor_email=actor["email"],
-        actor_role="finance_reviewer",
-        reason=body.public_comment or f"Loan status updated to {new_loan_stat}",
-        extra_updates={"public_review_comment": body.public_comment or ""},
-    )
-
-    activation_res = None
-    if act == "approve":
-        act_check = await call_sp("fn_activate_partner_from_application", "%s::UUID, %s::UUID", (loan["app_id"], str(actor["id"])))
-        if isinstance(act_check, dict) and act_check.get("success"):
-            activation_res = act_check
-            app_full = await exec_one("SELECT *, id::text AS id_str FROM public.partner_applications WHERE id = %s::uuid;", (loan["app_id"],))
-            await _sync_activated_partner_downstream(str(act_check["partner_id"]), app_full or {})
-
+    new_loan_stat = str(res.get("status") or "")
     await _notify_applicant(
-        email=loan.get("email"),
-        phone=loan.get("phone"),
-        subject=f"Partner Loan {new_loan_stat.replace('_', ' ').title()} — {loan['loan_reference']}",
-        message=body.public_comment or f"Your loan application {loan['loan_reference']} status is now {new_loan_stat}.",
-        app_code=loan["loan_reference"],
+        email=res.get("email"),
+        phone=res.get("phone"),
+        subject=f"Partner Loan {new_loan_stat.replace('_', ' ').title()} — {res.get('loan_reference')}",
+        message=body.public_comment or f"Your loan application {res.get('loan_reference')} status is now {new_loan_stat}.",
+        app_code=str(res.get("loan_reference") or ""),
     )
     await record_platform_audit(actor, f"PARTNER_LOAN_{act.upper()}", "partner_loan_applications", loan_id, request=request)
-    return {"success": True, "data": {"loan_id": loan_id, "status": new_loan_stat, "activation": activation_res}}
+    return {"success": True, "data": {"loan_id": loan_id, "status": new_loan_stat, "activation": act_res}}
 
 
 @router.get("/api/v1/admin/partners/zones")
@@ -3073,18 +2170,8 @@ async def admin_list_partner_zones(
     actor: dict = Depends(require_platform_permission("partner.zone.manage", "partner.application.view")),
 ):
     _require_hq_admin(actor)
-    rows = await exec_sql(
-        """
-        SELECT z.id::text, z.zone_code, z.zone_name, z.zone_type, z.country, z.state, z.district, z.city,
-               z.pincode, z.coverage_radius_km, z.is_exclusive, z.is_active, z.availability_status,
-               z.zone_surcharge::float8, z.restrictions, z.assigned_partner_id::text,
-               mp.company_name AS assigned_partner_name, z.override_reason, z.updated_at
-        FROM public.partner_zones z
-        LEFT JOIN public.master_partners mp ON mp.id = z.assigned_partner_id
-        ORDER BY z.zone_type, z.country, z.state, z.zone_name;
-        """
-    )
-    return {"success": True, "data": rows}
+    rows = await call_sp("fn_partner_admin_list_zones")
+    return {"success": True, "data": rows if isinstance(rows, list) else []}
 
 
 @router.post("/api/v1/admin/partners/zones")
@@ -3094,67 +2181,36 @@ async def admin_upsert_partner_zone(
     actor: dict = Depends(require_platform_permission("partner.zone.manage")),
 ):
     _require_hq_admin(actor)
-    if body.assigned_partner_id and body.is_exclusive:
-        conflict = await exec_one(
-            """
-            SELECT id::text, zone_code, assigned_partner_id::text
-            FROM public.partner_zones
-            WHERE is_exclusive = TRUE
-              AND is_active = TRUE
-              AND id IS DISTINCT FROM %s::uuid
-              AND LOWER(country) = LOWER(%s)
-              AND LOWER(COALESCE(pincode, '')) = LOWER(COALESCE(%s, ''))
-              AND assigned_partner_id IS NOT NULL
-              AND assigned_partner_id <> %s::uuid
-            LIMIT 1;
-            """,
-            (_safe_uuid(body.zone_id), body.country, body.pincode, _safe_uuid(body.assigned_partner_id)),
-        )
-        if conflict and not (body.override_reason or "").strip():
-            raise HTTPException(
-                status_code=409,
-                detail=f"Exclusive territory overlap detected with zone {conflict['zone_code']}. Supply an override_reason to force assignment.",
-            )
-
-    if body.zone_id and _safe_uuid(body.zone_id):
-        saved = await exec_one(
-            """
-            UPDATE public.partner_zones
-            SET zone_name = %s, zone_type = %s, country = %s, state = %s, district = %s, city = %s,
-                pincode = %s, coverage_radius_km = %s, is_exclusive = %s, is_active = %s,
-                availability_status = %s, zone_surcharge = %s, restrictions = %s,
-                assigned_partner_id = %s::uuid, override_reason = COALESCE(%s, override_reason),
-                updated_by = %s::uuid, updated_at = NOW()
-            WHERE id = %s::uuid
-            RETURNING id::text, zone_code, zone_name, availability_status;
-            """,
-            (
-                body.zone_name, body.zone_type, body.country, body.state, body.district, body.city,
-                body.pincode, body.coverage_radius_km, body.is_exclusive, body.is_active,
-                body.availability_status, body.zone_surcharge, body.restrictions,
-                _safe_uuid(body.assigned_partner_id), body.override_reason, str(actor["id"]), body.zone_id,
-            ),
-        )
-    else:
-        saved = await exec_one(
-            """
-            INSERT INTO public.partner_zones (
-                zone_code, zone_name, zone_type, country, state, district, city, pincode,
-                coverage_radius_km, is_exclusive, is_active, availability_status, zone_surcharge,
-                restrictions, assigned_partner_id, override_reason, created_by
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::uuid, %s, %s::uuid)
-            ON CONFLICT (zone_code) DO UPDATE SET
-                zone_name = EXCLUDED.zone_name, is_active = EXCLUDED.is_active, zone_surcharge = EXCLUDED.zone_surcharge, updated_at = NOW()
-            RETURNING id::text, zone_code, zone_name, availability_status;
-            """,
-            (
-                body.zone_code.strip().upper(), body.zone_name, body.zone_type, body.country, body.state, body.district, body.city,
-                body.pincode, body.coverage_radius_km, body.is_exclusive, body.is_active,
-                body.availability_status, body.zone_surcharge, body.restrictions,
-                _safe_uuid(body.assigned_partner_id), body.override_reason, str(actor["id"]),
-            ),
-        )
-    await record_platform_audit(actor, "PARTNER_ZONE_SAVED", "partner_zones", str((saved or {}).get("id")), reason=body.override_reason, request=request)
+    res = await call_sp(
+        "fn_partner_admin_upsert_zone",
+        "%s::JSONB, %s::UUID",
+        (
+            json.dumps({
+                "id": _safe_uuid(body.zone_id),
+                "zone_code": body.zone_code.strip().upper(),
+                "zone_name": body.zone_name,
+                "zone_type": body.zone_type,
+                "country": body.country,
+                "state": body.state,
+                "district": body.district,
+                "city": body.city,
+                "pincode": body.pincode,
+                "coverage_radius_km": body.coverage_radius_km,
+                "is_exclusive": body.is_exclusive,
+                "is_active": body.is_active,
+                "availability_status": body.availability_status,
+                "zone_surcharge": body.zone_surcharge,
+                "restrictions": body.restrictions,
+                "assigned_partner_id": _safe_uuid(body.assigned_partner_id),
+                "override_reason": body.override_reason or "",
+            }),
+            _safe_uuid(str(actor["id"])),
+        ),
+    ) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Failed to save zone")
+    saved = res.get("data") or {}
+    await record_platform_audit(actor, "PARTNER_ZONE_SAVED", "partner_zones", str(saved.get("id") or ""), reason=body.override_reason, request=request)
     return {"success": True, "data": saved}
 
 
@@ -3163,23 +2219,8 @@ async def admin_list_partner_plans(
     actor: dict = Depends(require_platform_permission("partner.plan.manage", "partner.application.view")),
 ):
     _require_hq_admin(actor)
-    plans = await exec_sql(
-        """
-        SELECT id::text, code, name, description, program_code, plan_tier,
-               COALESCE(NULLIF(one_time_fee, 0), annual_fee)::float8 AS one_time_fee,
-               monthly_fee::float8, annual_fee::float8, tax_rate_pct::float8,
-               default_revenue_share_pct::float8, max_institutes, max_students,
-               supports_dedicated_zone, exclusive_zone_eligible, support_level,
-               training_entitlement, product_access, benefits, limits_json,
-               version_number, is_recommended, is_active, updated_at
-        FROM public.partner_plans
-        ORDER BY sort_order ASC, created_at ASC;
-        """
-    )
-    versions = await exec_sql(
-        "SELECT id::text, plan_code, version_number, snapshot, change_summary, created_at FROM public.partner_plan_versions ORDER BY created_at DESC LIMIT 50;"
-    )
-    return {"success": True, "data": {"plans": plans, "versions": versions}}
+    data = await call_sp("fn_partner_admin_list_plans") or {"plans": [], "versions": []}
+    return {"success": True, "data": data}
 
 
 @router.post("/api/v1/admin/partners/plans")
@@ -3189,50 +2230,15 @@ async def admin_upsert_partner_plan(
     actor: dict = Depends(require_platform_permission("partner.plan.manage")),
 ):
     _require_hq_admin(actor)
-    existing = await exec_one("SELECT id::text, version_number FROM public.partner_plans WHERE code = %s;", (body.code,))
-    next_ver = int(existing["version_number"]) + 1 if existing else 1
-    plan = await exec_one(
-        """
-        INSERT INTO public.partner_plans (
-            code, name, description, program_code, plan_tier, one_time_fee, monthly_fee, annual_fee,
-            tax_rate_pct, default_revenue_share_pct, max_institutes, max_students,
-            supports_dedicated_zone, exclusive_zone_eligible, support_level, training_entitlement,
-            product_access, benefits, features, limits_json, version_number, is_recommended, is_active, updated_at
-        ) VALUES (
-            %s, %s, %s, 'edushamiit', %s, %s, %s, %s,
-            %s, %s, %s, %s, %s, %s, %s, %s,
-            %s::jsonb, %s::jsonb, %s::jsonb, %s::jsonb, %s, %s, %s, NOW()
-        )
-        ON CONFLICT (code) DO UPDATE SET
-            name = EXCLUDED.name, description = EXCLUDED.description, plan_tier = EXCLUDED.plan_tier,
-            one_time_fee = EXCLUDED.one_time_fee, monthly_fee = EXCLUDED.monthly_fee, annual_fee = EXCLUDED.annual_fee,
-            tax_rate_pct = EXCLUDED.tax_rate_pct, default_revenue_share_pct = EXCLUDED.default_revenue_share_pct,
-            max_institutes = EXCLUDED.max_institutes, max_students = EXCLUDED.max_students,
-            supports_dedicated_zone = EXCLUDED.supports_dedicated_zone, exclusive_zone_eligible = EXCLUDED.exclusive_zone_eligible,
-            support_level = EXCLUDED.support_level, training_entitlement = EXCLUDED.training_entitlement,
-            product_access = EXCLUDED.product_access, benefits = EXCLUDED.benefits, features = EXCLUDED.features,
-            limits_json = EXCLUDED.limits_json, version_number = %s, is_recommended = EXCLUDED.is_recommended,
-            is_active = EXCLUDED.is_active, updated_at = NOW()
-        RETURNING id::text, code, name, version_number, one_time_fee::float8;
-        """,
-        (
-            body.code.strip(), body.name.strip(), body.description, body.plan_tier,
-            body.one_time_fee, body.monthly_fee, body.annual_fee, body.tax_rate_pct,
-            body.default_revenue_share_pct, body.max_institutes, body.max_students,
-            body.supports_dedicated_zone, body.exclusive_zone_eligible, body.support_level, body.training_entitlement,
-            json.dumps(body.product_access), json.dumps(body.benefits), json.dumps(body.benefits), json.dumps(body.limits_json),
-            next_ver, body.is_recommended, body.is_active, next_ver,
-        ),
-    )
-    await exec_sql(
-        """
-        INSERT INTO public.partner_plan_versions (plan_id, plan_code, version_number, snapshot, change_summary, created_by)
-        VALUES (%s::uuid, %s, %s, %s::jsonb, %s, %s::uuid);
-        """,
-        (plan["id"], body.code.strip(), next_ver, json.dumps(body.model_dump()), body.change_summary, str(actor["id"])),
-        fetch=False,
-    )
-    await record_platform_audit(actor, "PARTNER_PLAN_VERSION_SAVED", "partner_plans", plan["id"], reason=body.change_summary, request=request)
+    res = await call_sp(
+        "fn_partner_admin_upsert_plan",
+        "%s::JSONB, %s::UUID",
+        (json.dumps(body.model_dump()), _safe_uuid(str(actor["id"]))),
+    ) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=400, detail=res.get("error") or "Failed to save partner plan")
+    plan = res.get("data") or {}
+    await record_platform_audit(actor, "PARTNER_PLAN_VERSION_SAVED", "partner_plans", str(plan.get("id") or ""), reason=body.change_summary, request=request)
     return {"success": True, "data": plan}
 
 
@@ -3242,27 +2248,8 @@ async def admin_list_partner_payments(
     actor: dict = Depends(require_platform_permission("partner.payment.view", "partner.application.view")),
 ):
     _require_hq_admin(actor)
-    clauses = ["1=1"]
-    params: List[Any] = []
-    if status and status.lower() != "all":
-        clauses.append("p.status = %s")
-        params.append(status.lower())
-    rows = await exec_sql(
-        f"""
-        SELECT p.id::text, p.transaction_ref, p.application_id::text, a.application_code,
-               COALESCE(NULLIF(a.legal_business_name, ''), NULLIF(a.full_name, ''), 'Applicant') AS applicant_name,
-               p.partner_id::text, p.plan_code, p.base_amount::float8, p.zone_surcharge::float8,
-               p.tax_amount::float8, p.discount_amount::float8, p.total_amount::float8,
-               p.payment_method, p.gateway_name, p.gateway_order_id, p.gateway_payment_id,
-               p.gateway_signature_verified, p.status, p.refund_amount::float8, p.paid_at, p.created_at
-        FROM public.partner_payments p
-        JOIN public.partner_applications a ON a.id = p.application_id
-        WHERE {' AND '.join(clauses)}
-        ORDER BY p.created_at DESC LIMIT 200;
-        """,
-        tuple(params),
-    )
-    return {"success": True, "data": rows}
+    rows = await call_sp("fn_partner_admin_list_payments", "%s", (status,))
+    return {"success": True, "data": rows if isinstance(rows, list) else []}
 
 
 @router.post("/api/v1/admin/partners/payments/{payment_id}/reconcile")
@@ -3273,46 +2260,31 @@ async def admin_reconcile_partner_payment(
     actor: dict = Depends(require_platform_permission("partner.payment.reconcile")),
 ):
     _require_hq_admin(actor)
-    pay = await exec_one(
-        """
-        SELECT id::text, application_id::text, partner_id::text, transaction_ref, plan_code,
-               base_amount::float8, zone_surcharge::float8, tax_amount::float8, total_amount::float8, status
-        FROM public.partner_payments WHERE id = %s::uuid;
-        """,
-        (payment_id,),
-    )
-    if not pay:
-        raise HTTPException(status_code=404, detail="Payment record not found")
-
     act = body.action.strip().lower()
+    res = await call_sp(
+        "fn_partner_admin_reconcile_payment",
+        "%s::UUID, %s, %s, %s::NUMERIC, %s, %s::UUID",
+        (_safe_uuid(payment_id), act, body.reference or "", body.refund_amount, body.reason or "", _safe_uuid(str(actor["id"]))),
+    ) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Invalid payment action")
+
     if act == "verify":
-        res = await _finalize_verified_payment(
-            pay_row=pay,
-            gateway_payment_id=body.reference or pay["transaction_ref"],
-            sig_verified=False,
-            actor_id=str(actor["id"]),
-            reconcile_reason=body.reason or "Manual admin payment reconciliation",
-        )
+        if not res.get("idempotent") and isinstance(res.get("activation"), dict):
+            partner_id = str(res["activation"]["partner_id"])
+            downstream = await _sync_activated_partner_downstream(partner_id, res.get("application") or {})
+            res = {"payment_status": "successful", "activation": res["activation"], **downstream}
+        else:
+            res = {"payment_status": "successful", "activation": res.get("activation"), "idempotent": True}
         await record_platform_audit(actor, "PARTNER_PAYMENT_RECONCILED", "partner_payments", payment_id, reason=body.reason, request=request)
         return {"success": True, "data": res}
+
     if act == "fail":
-        await exec_sql("UPDATE public.partner_payments SET status = 'failed', failure_reason = %s, updated_at = NOW() WHERE id = %s::uuid;", (body.reason or "Rejected by Finance", payment_id), fetch=False)
         await record_platform_audit(actor, "PARTNER_PAYMENT_FAILED", "partner_payments", payment_id, reason=body.reason, request=request)
         return {"success": True, "data": {"status": "failed"}}
-    if act in ("refund", "partial_refund"):
-        max_amt = float(pay["total_amount"])
-        ref_amt = max_amt if act == "refund" else float(body.refund_amount or 0)
-        if ref_amt <= 0 or ref_amt > max_amt:
-            raise HTTPException(status_code=400, detail="Valid refund_amount required")
-        new_st = "refunded" if ref_amt >= max_amt else "partially_refunded"
-        await exec_sql(
-            "UPDATE public.partner_payments SET status = %s, refund_amount = %s, refund_reason = %s, reconciled_by = %s::uuid, updated_at = NOW() WHERE id = %s::uuid;",
-            (new_st, ref_amt, body.reason or "Admin refund recorded", str(actor["id"]), payment_id),
-            fetch=False,
-        )
-        await record_platform_audit(actor, f"PARTNER_PAYMENT_{new_st.upper()}", "partner_payments", payment_id, reason=body.reason, request=request)
-        return {"success": True, "data": {"status": new_st, "refund_amount": ref_amt}}
-    raise HTTPException(status_code=400, detail="Invalid payment action")
+
+    await record_platform_audit(actor, f"PARTNER_PAYMENT_{str(res.get('status') or '').upper()}", "partner_payments", payment_id, reason=body.reason, request=request)
+    return {"success": True, "data": {"status": res.get("status"), "refund_amount": res.get("refund_amount")}}
 
 
 @router.post("/api/v1/admin/partners/activation/{app_id}")
@@ -3322,14 +2294,37 @@ async def admin_activate_partner(
     actor: dict = Depends(require_platform_permission("partner.activate")),
 ):
     _require_hq_admin(actor)
-    res = await call_sp("fn_activate_partner_from_application", "%s::UUID, %s::UUID", (app_id, str(actor["id"])))
+    res = await call_sp("fn_activate_partner_from_application", "%s::UUID, %s::UUID", (app_id, _safe_uuid(str(actor["id"]))))
     if not isinstance(res, dict) or not res.get("success"):
         raise HTTPException(status_code=400, detail=(res or {}).get("error") or "Activation prerequisites not satisfied")
     if not res.get("idempotent"):
-        app_full = await exec_one("SELECT *, id::text AS id_str FROM public.partner_applications WHERE id = %s::uuid;", (app_id,))
-        await _sync_activated_partner_downstream(str(res["partner_id"]), app_full or {})
+        bundle_res = await call_sp("fn_partner_app_get_bundle", "%s::UUID, %s::BOOLEAN", (_safe_uuid(app_id), True)) or {}
+        app_full = (bundle_res.get("data") or {}).get("application") or {}
+        await _sync_activated_partner_downstream(str(res["partner_id"]), app_full)
     await record_platform_audit(actor, "PARTNER_ACTIVATED_FROM_APP", "partner_applications", app_id, request=request, metadata=res)
     return {"success": True, "data": res}
+
+
+@router.get("/api/v1/admin/partners/provisioning-outbox")
+async def admin_list_partner_provisioning_outbox(
+    partner_id: Optional[str] = None,
+    status: Optional[str] = None,
+    actor: dict = Depends(require_platform_permission("partner.activate", "partner.application.view")),
+):
+    _require_hq_admin(actor)
+    rows = await call_sp("fn_partner_provisioning_list", "%s::UUID, %s", (_safe_uuid(partner_id), status))
+    return {"success": True, "data": rows if isinstance(rows, list) else []}
+
+
+@router.post("/api/v1/admin/partners/provisioning-outbox/retry")
+async def admin_retry_partner_provisioning_outbox(
+    request: Request,
+    actor: dict = Depends(require_platform_permission("partner.activate")),
+):
+    _require_hq_admin(actor)
+    processed = await process_partner_provisioning_outbox_batch(limit=50)
+    await record_platform_audit(actor, "PARTNER_PROVISIONING_RETRIED", "partner_provisioning_outbox", "batch", request=request)
+    return {"success": True, "data": {"processed": processed}}
 
 
 @router.get("/api/v1/admin/partners/settings")
@@ -3337,8 +2332,8 @@ async def admin_get_partner_onboarding_settings(
     actor: dict = Depends(require_platform_permission("partner.plan.manage", "partner.application.view")),
 ):
     _require_hq_admin(actor)
-    rows = await exec_sql("SELECT config_key, config_value, description, updated_at FROM public.partner_onboarding_configs ORDER BY config_key;")
-    return {"success": True, "data": rows}
+    rows = await call_sp("fn_partner_admin_get_settings")
+    return {"success": True, "data": rows if isinstance(rows, list) else []}
 
 
 @router.put("/api/v1/admin/partners/settings/{config_key}")
@@ -3349,17 +2344,10 @@ async def admin_update_partner_onboarding_settings(
     actor: dict = Depends(require_platform_permission("partner.plan.manage")),
 ):
     _require_hq_admin(actor)
-    await exec_sql(
-        """
-        INSERT INTO public.partner_onboarding_configs (config_key, config_value, updated_by, updated_at)
-        VALUES (%s, %s::jsonb, %s::uuid, NOW())
-        ON CONFLICT (config_key) DO UPDATE SET
-            config_value = EXCLUDED.config_value,
-            updated_by = EXCLUDED.updated_by,
-            updated_at = NOW();
-        """,
-        (config_key.strip(), json.dumps(payload), str(actor["id"])),
-        fetch=False,
+    await call_sp(
+        "fn_partner_admin_upsert_setting",
+        "%s, %s::JSONB, %s::UUID",
+        (config_key.strip(), json.dumps(payload), _safe_uuid(str(actor["id"]))),
     )
     await record_platform_audit(actor, "PARTNER_SETTINGS_UPDATED", "partner_onboarding_configs", config_key, request=request)
     return {"success": True, "data": {"config_key": config_key}}
@@ -3370,16 +2358,8 @@ async def admin_partner_audit_logs(
     actor: dict = Depends(require_platform_permission("partner.reports.view", "master.partners.read")),
 ):
     _require_hq_admin(actor)
-    status_hist = await exec_sql(
-        """
-        SELECT h.id::text, a.application_code, h.previous_status, h.new_status, h.actor_email,
-               h.actor_role, h.reason, h.is_public, h.created_at
-        FROM public.partner_status_history h
-        JOIN public.partner_applications a ON a.id = h.application_id
-        ORDER BY h.created_at DESC LIMIT 150;
-        """
-    )
-    return {"success": True, "data": status_hist}
+    rows = await call_sp("fn_partner_admin_audit_logs")
+    return {"success": True, "data": rows if isinstance(rows, list) else []}
 
 
 @router.get("/api/v1/admin/partners/reports/export")
@@ -3387,23 +2367,15 @@ async def admin_export_partner_onboarding_csv(
     actor: dict = Depends(require_platform_permission("partner.reports.view", "partner.application.view")),
 ):
     _require_hq_admin(actor)
-    rows = await exec_sql(
-        """
-        SELECT application_code, registration_type, COALESCE(NULLIF(legal_business_name, ''), full_name) AS applicant,
-               email, funding_type, plan_code, zone_summary, status, kyc_status, total_payable::float8, partner_code, created_at
-        FROM public.partner_applications
-        WHERE deleted_at IS NULL
-        ORDER BY created_at DESC;
-        """
-    )
+    rows = await call_sp("fn_partner_admin_export_applications") or []
     buf = io.StringIO()
     w = SafeCsvWriter(buf)
     w.writerow(["ApplicationID", "Type", "Applicant", "Email", "Funding", "Plan", "Zone", "Status", "KYC", "TotalPayableINR", "PartnerCode", "CreatedAt"])
     for r in rows:
         w.writerow([
-            r["application_code"], r["registration_type"], r["applicant"], _mask_email(r["email"] or ""),
+            r["application_code"], r["registration_type"], r["applicant"], _mask_email(r.get("email") or ""),
             r["funding_type"], r["plan_code"], r["zone_summary"], r["status"], r["kyc_status"],
-            r["total_payable"], r["partner_code"] or "", r["created_at"],
+            r["total_payable"], r.get("partner_code") or "", r["created_at"],
         ])
     buf.seek(0)
     return StreamingResponse(

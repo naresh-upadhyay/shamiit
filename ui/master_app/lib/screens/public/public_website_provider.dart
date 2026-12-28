@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -140,12 +141,75 @@ class PublicWebsiteData {
 }
 
 class PublicWebsiteNotifier extends StateNotifier<PublicWebsiteData> {
+  static const _kCacheKey = 'shamiit_public_website_cache_v1';
+
   PublicWebsiteNotifier() : super(const PublicWebsiteData()) {
+    _hydrateFromCache();
     load();
   }
 
+  Future<void> _hydrateFromCache() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_kCacheKey);
+      if (raw == null || raw.isEmpty || state.loaded) return;
+      final parsed = jsonDecode(raw);
+      if (parsed is Map<String, dynamic>) {
+        final boot = (parsed['boot'] as Map<String, dynamic>?) ?? {};
+        final ov = (parsed['ov'] as Map<String, dynamic>?) ?? {};
+        _applyPayload(boot, ov);
+      }
+    } catch (_) {}
+  }
+
+  void _applyPayload(Map<String, dynamic> boot, Map<String, dynamic> ov) {
+    final settings =
+        Map<String, dynamic>.from(boot['settings'] as Map? ?? {});
+
+    final pagesMap = <String, Map<String, dynamic>>{};
+    for (final raw in (boot['pages'] as List<dynamic>? ?? [])) {
+      if (raw is Map && raw['page_key'] != null) {
+        pagesMap['${raw['page_key']}'] = Map<String, dynamic>.from(raw);
+      }
+    }
+
+    List<Map<String, dynamic>> listOf(dynamic v) =>
+        (v as List<dynamic>? ?? [])
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+
+    state = PublicWebsiteData(
+      loaded: true,
+      globalSettings:
+          Map<String, dynamic>.from(settings['global'] as Map? ?? {}),
+      headerSettings:
+          Map<String, dynamic>.from(settings['header'] as Map? ?? {}),
+      footerSettings:
+          Map<String, dynamic>.from(settings['footer'] as Map? ?? {}),
+      bookingSettings:
+          Map<String, dynamic>.from(settings['booking'] as Map? ?? {}),
+      careersSettings:
+          Map<String, dynamic>.from(settings['careers'] as Map? ?? {}),
+      pagesByKey: pagesMap,
+      products: listOf(boot['products']),
+      services: listOf(boot['services']),
+      industries: listOf(boot['industries']),
+      portfolio: listOf(boot['portfolio']),
+      faqs: listOf(boot['faqs']),
+      blogs: listOf(boot['blogs']),
+      legalDocs: listOf(boot['legal_docs']),
+      testimonials: listOf(boot['testimonials']),
+      shopItems: listOf(boot['shop_items']),
+      stats: Map<String, dynamic>.from(ov['stats'] as Map? ?? {}),
+      plans: listOf(ov['plans']),
+    );
+  }
+
+  bool _networkLoaded = false;
+
   Future<void> load({bool force = false}) async {
-    if (state.loaded && !force) return;
+    if (_networkLoaded && !force) return;
     try {
       final results = await Future.wait([
         MasterApiService()
@@ -158,49 +222,25 @@ class PublicWebsiteNotifier extends StateNotifier<PublicWebsiteData> {
 
       final boot = (results[0]['data'] as Map<String, dynamic>?) ?? {};
       final ov = (results[1]['data'] as Map<String, dynamic>?) ?? {};
-      final settings =
-          Map<String, dynamic>.from(boot['settings'] as Map? ?? {});
-
-      final pagesMap = <String, Map<String, dynamic>>{};
-      for (final raw in (boot['pages'] as List<dynamic>? ?? [])) {
-        if (raw is Map && raw['page_key'] != null) {
-          pagesMap['${raw['page_key']}'] = Map<String, dynamic>.from(raw);
-        }
+      if (boot.isNotEmpty || ov.isNotEmpty) {
+        _networkLoaded = true;
+        _applyPayload(boot, ov);
+        unawaited(() async {
+          try {
+            final prefs = await SharedPreferences.getInstance();
+            await prefs.setString(
+              _kCacheKey,
+              jsonEncode({'boot': boot, 'ov': ov}),
+            );
+          } catch (_) {}
+        }());
+      } else if (!state.loaded) {
+        state = const PublicWebsiteData(loaded: true);
       }
-
-      List<Map<String, dynamic>> listOf(dynamic v) =>
-          (v as List<dynamic>? ?? [])
-              .whereType<Map>()
-              .map((e) => Map<String, dynamic>.from(e))
-              .toList();
-
-      state = PublicWebsiteData(
-        loaded: true,
-        globalSettings:
-            Map<String, dynamic>.from(settings['global'] as Map? ?? {}),
-        headerSettings:
-            Map<String, dynamic>.from(settings['header'] as Map? ?? {}),
-        footerSettings:
-            Map<String, dynamic>.from(settings['footer'] as Map? ?? {}),
-        bookingSettings:
-            Map<String, dynamic>.from(settings['booking'] as Map? ?? {}),
-        careersSettings:
-            Map<String, dynamic>.from(settings['careers'] as Map? ?? {}),
-        pagesByKey: pagesMap,
-        products: listOf(boot['products']),
-        services: listOf(boot['services']),
-        industries: listOf(boot['industries']),
-        portfolio: listOf(boot['portfolio']),
-        faqs: listOf(boot['faqs']),
-        blogs: listOf(boot['blogs']),
-        legalDocs: listOf(boot['legal_docs']),
-        testimonials: listOf(boot['testimonials']),
-        shopItems: listOf(boot['shop_items']),
-        stats: Map<String, dynamic>.from(ov['stats'] as Map? ?? {}),
-        plans: listOf(ov['plans']),
-      );
     } catch (_) {
-      state = const PublicWebsiteData(loaded: true);
+      if (!state.loaded) {
+        state = const PublicWebsiteData(loaded: true);
+      }
     }
   }
 

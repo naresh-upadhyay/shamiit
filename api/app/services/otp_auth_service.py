@@ -6,6 +6,8 @@ Uses `public.platform_auth_otps` to isolate OTP challenges from tenant `profiles
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import logging
 import os
 import re
@@ -18,45 +20,22 @@ from typing import Any, Dict, Optional, Tuple
 from fastapi import HTTPException
 
 from app.config import settings
-from app.services.db_pool import exec_one, exec_sql
+from app.services.db_pool import call_sp, exec_one, exec_sql
 from app.services.email_service import get_email_service
 from app.services.supabase_service import ensure_gotrue_user, gotrue_update_password
 
 logger = logging.getLogger(__name__)
 
-_TABLE_READY = False
+
+def hash_otp_secret(otp: str) -> str:
+    """Compute HMAC-SHA256 digest of a 6-digit OTP so plaintext codes are never persisted in DB."""
+    secret_key = (getattr(settings, "APP_SECRET_KEY", "") or getattr(settings, "JWT_SECRET", "") or "shamiit-otp").encode("utf-8")
+    return hmac.new(secret_key, str(otp or "").strip().encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 async def ensure_otp_table() -> None:
-    global _TABLE_READY
-    if _TABLE_READY:
-        return
-    exists = await exec_one(
-        "SELECT to_regclass('public.platform_auth_otps') IS NOT NULL AS ok;"
-    )
-    if exists and exists.get("ok"):
-        _TABLE_READY = True
-        return
-    await exec_sql(
-        """
-        CREATE TABLE IF NOT EXISTS public.platform_auth_otps (
-            id uuid DEFAULT gen_random_uuid() PRIMARY KEY,
-            scope text NOT NULL CHECK (scope = ANY (ARRAY['master'::text, 'platform'::text])),
-            purpose text NOT NULL CHECK (purpose = ANY (ARRAY['password_reset'::text, 'login'::text])),
-            user_id uuid NOT NULL,
-            email text NOT NULL,
-            otp_code text NOT NULL,
-            status text DEFAULT 'pending'::text NOT NULL CHECK (status = ANY (ARRAY['pending'::text, 'verified'::text, 'used'::text])),
-            expires_at timestamp with time zone NOT NULL,
-            created_at timestamp with time zone DEFAULT now() NOT NULL,
-            updated_at timestamp with time zone DEFAULT now() NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS idx_platform_auth_otps_lookup
-            ON public.platform_auth_otps (scope, purpose, lower(email), status, created_at DESC);
-        """,
-        fetch=False,
-    )
-    _TABLE_READY = True
+    """OTP schema & stored procedures are managed via database migrations (013/032/090)."""
+    return None
 
 
 def _is_uuid(val: str) -> bool:
@@ -178,45 +157,20 @@ async def issue_otp_challenge(
 
     email = str(user["email"]).strip().lower()
     max_per_hr = max(int(getattr(settings, "OTP_RATE_LIMIT_PER_HOUR", 5) or 5), 1)
-    rate_row = await exec_one(
-        """
-        SELECT COUNT(*)::int AS cnt
-        FROM public.platform_auth_otps
-        WHERE scope = %s
-          AND LOWER(email) = %s
-          AND created_at >= NOW() - INTERVAL '1 hour';
-        """,
-        (scope, email),
-    )
-    if (rate_row or {}).get("cnt", 0) >= max_per_hr:
-        raise HTTPException(
-            status_code=429,
-            detail=f"Rate limit exceeded. Maximum {max_per_hr} OTP requests per hour.",
-        )
-
-    await exec_sql(
-        """
-        UPDATE public.platform_auth_otps
-        SET status = 'used', updated_at = NOW()
-        WHERE scope = %s AND purpose = %s AND LOWER(email) = %s AND status = 'pending';
-        """,
-        (scope, purpose, email),
-        fetch=False,
-    )
-
     otp_len = max(int(getattr(settings, "OTP_LENGTH", 6) or 6), 6)
     exp_mins = max(int(getattr(settings, "OTP_EXPIRATION_MINUTES", 10) or 10), 1)
     otp = f"{secrets.randbelow(10 ** otp_len):0{otp_len}d}"
-    expires_at = datetime.now(timezone.utc) + timedelta(minutes=exp_mins)
 
-    row = await exec_one(
-        """
-        INSERT INTO public.platform_auth_otps (scope, purpose, user_id, email, otp_code, expires_at)
-        VALUES (%s, %s, %s::uuid, %s, %s, %s)
-        RETURNING id::text;
-        """,
-        (scope, purpose, user["id"], email, otp, expires_at),
-    )
+    res = await call_sp(
+        "fn_auth_otp_issue",
+        "%s, %s, %s::UUID, %s, %s, %s::INT, %s::INT",
+        (scope, purpose, user["id"], email, hash_otp_secret(otp), exp_mins, max_per_hr),
+    ) or {}
+    if not res.get("success"):
+        raise HTTPException(
+            status_code=int(res.get("status_code") or 429),
+            detail=res.get("error") or f"Rate limit exceeded. Maximum {max_per_hr} OTP requests per hour.",
+        )
 
     email_svc = get_email_service()
     sender_fn = (
@@ -231,12 +185,8 @@ async def issue_otp_challenge(
     finally:
         smtp_scope_ctx.reset(token)
     if not sent:
-        if row and row.get("id"):
-            await exec_sql(
-                "UPDATE public.platform_auth_otps SET status = 'used', updated_at = NOW() WHERE id = %s::uuid;",
-                (row["id"],),
-                fetch=False,
-            )
+        if res.get("id"):
+            await call_sp("fn_auth_otp_invalidate", "%s::UUID", (res["id"],))
         raise HTTPException(
             status_code=502,
             detail="Failed to deliver OTP email via SMTP provider. Check SMTP settings or try again.",
@@ -254,8 +204,7 @@ async def verify_otp_challenge(
     allow_verified: bool = False,
     consume: bool = False,
 ) -> Dict[str, Any]:
-    """Verify OTP against stored challenges with explicit expired vs invalid diagnostics."""
-    await ensure_otp_table()
+    """Verify OTP via PostgreSQL stored procedure with DB-atomic lockout & zero plaintext persistence."""
     user = await resolve_otp_user(scope, identifier)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
@@ -269,93 +218,19 @@ async def verify_otp_challenge(
         raise HTTPException(status_code=400, detail="OTP must be a 6-digit numeric code")
 
     email = str(user["email"]).strip().lower()
-    allowed_statuses = ("pending", "verified") if allow_verified else ("pending",)
-
-    matched = await exec_one(
-        """
-        SELECT id::text, expires_at
-        FROM public.platform_auth_otps
-        WHERE scope = %s
-          AND purpose = %s
-          AND LOWER(email) = %s
-          AND otp_code = %s
-          AND status = ANY(%s)
-          AND expires_at >= NOW()
-        ORDER BY created_at DESC
-        LIMIT 1;
-        """,
-        (scope, purpose, email, clean_otp, list(allowed_statuses)),
-    )
-    if not matched:
-        latest = await exec_one(
-            """
-            SELECT id::text, expires_at
-            FROM public.platform_auth_otps
-            WHERE scope = %s
-              AND purpose = %s
-              AND LOWER(email) = %s
-              AND status = ANY(%s)
-            ORDER BY created_at DESC
-            LIMIT 1;
-            """,
-            (scope, purpose, email, list(allowed_statuses)),
-        )
-        if latest:
-            fail_cnt = None
-            try:
-                from app.cache.redis_client import get_redis
-                rc = get_redis()
-                if rc:
-                    akey = f"otp_fail:{latest['id']}"
-                    fail_cnt = int(await rc.incr(akey))
-                    await rc.expire(akey, 900)
-            except Exception:
-                fail_cnt = None
-            if fail_cnt is None:
-                # Fail-closed in-process fallback when Redis is unavailable
-                now_ts = time.time()
-                mem_fails = globals().setdefault("_OTP_FAIL_FALLBACK", {})
-                rec = mem_fails.get(str(latest["id"]))
-                if not rec or now_ts > rec[1]:
-                    rec = (1, now_ts + 900)
-                else:
-                    rec = (rec[0] + 1, rec[1])
-                mem_fails[str(latest["id"])] = rec
-                fail_cnt = rec[0]
-                if len(mem_fails) > 5000:
-                    stale = [k for k, v in mem_fails.items() if now_ts > v[1]]
-                    for k in stale:
-                        mem_fails.pop(k, None)
-            if int(fail_cnt) >= 5:
-                await exec_sql(
-                    "UPDATE public.platform_auth_otps SET status = 'used', updated_at = NOW() WHERE id = %s::uuid;",
-                    (latest["id"],),
-                    fetch=False,
-                )
-                raise HTTPException(
-                    status_code=429,
-                    detail="Too many failed OTP attempts. Please request a fresh verification code.",
-                )
-            if latest.get("expires_at") is not None:
-                exp_dt = latest["expires_at"]
-                if exp_dt.tzinfo is None:
-                    exp_dt = exp_dt.replace(tzinfo=timezone.utc)
-                if datetime.now(timezone.utc) > exp_dt:
-                    raise HTTPException(
-                        status_code=400,
-                        detail="This verification code has expired. Please click 'Resend OTP' to receive a fresh code.",
-                    )
+    res = await call_sp(
+        "fn_auth_otp_verify",
+        "%s, %s, %s, %s, %s, %s::BOOLEAN, %s::BOOLEAN",
+        (scope, purpose, email, hash_otp_secret(clean_otp), clean_otp, bool(allow_verified), bool(consume)),
+    ) or {}
+    if not res.get("success"):
+        status_code = int(res.get("status_code") or 400)
+        if status_code == 404:
+            status_code = 400
         raise HTTPException(
-            status_code=400,
-            detail="The 6-digit OTP code entered is incorrect. Please check your email and try again.",
+            status_code=status_code,
+            detail=res.get("error") or "The 6-digit OTP code entered is incorrect. Please check your email and try again.",
         )
-
-    next_status = "used" if consume else "verified"
-    await exec_sql(
-        "UPDATE public.platform_auth_otps SET status = %s, updated_at = NOW() WHERE id = %s::uuid;",
-        (next_status, matched["id"]),
-        fetch=False,
-    )
     return user
 
 

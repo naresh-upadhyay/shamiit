@@ -66,11 +66,8 @@ def _zoho_pay_base(dc: str, is_sandbox: bool = False) -> str:
 
 
 def _vault_enc_key() -> str:
-    return (
-        getattr(settings, "SUPABASE_JWT_SECRET", "")
-        or getattr(settings, "JWT_SECRET", "")
-        or "edushamiit_platform_vault_key"
-    )[:64]
+    from app.services.vault_crypto import get_vault_encryption_key
+    return get_vault_encryption_key()
 
 
 def refresh_env_from_vault() -> Dict[str, str]:
@@ -605,6 +602,9 @@ async def verify_zoho_checkout_completion(
     payment_id: str,
     payments_session_id: str,
     signature: str = "",
+    expected_amount_inr: Optional[float] = None,
+    expected_currency: str = "INR",
+    expected_session_id: Optional[str] = None,
 ) -> bool:
     """Fail-closed server verification via Signing Key HMAC and/or Zoho REST payment status lookup."""
     creds = resolve_zoho_credentials(refresh_vault=True)
@@ -630,6 +630,20 @@ async def verify_zoho_checkout_completion(
         st = str(api_rec.get("status") or "").strip().lower()
         if st not in ("succeeded", "captured", "paid", "completed", "success"):
             raise HTTPException(status_code=400, detail=f"Zoho payment status is '{st}', not succeeded.")
+        if expected_amount_inr is not None and api_rec.get("amount") is not None:
+            try:
+                paid_amt = float(api_rec.get("amount") or 0.0)
+                # Zoho may return major INR or minor paise depending on endpoint version
+                if abs(paid_amt - float(expected_amount_inr)) > 1.0 and abs(paid_amt - float(expected_amount_inr) * 100.0) > 100.0:
+                    raise HTTPException(status_code=400, detail="Zoho payment amount mismatch.")
+            except (TypeError, ValueError):
+                raise HTTPException(status_code=400, detail="Invalid Zoho payment amount format.")
+        rec_curr = str(api_rec.get("currency") or expected_currency or "INR").strip().upper()
+        if expected_currency and rec_curr != expected_currency.strip().upper():
+            raise HTTPException(status_code=400, detail="Zoho payment currency mismatch.")
+        rec_sess = str(api_rec.get("payments_session_id") or "").strip()
+        if expected_session_id and rec_sess and rec_sess != expected_session_id.strip():
+            raise HTTPException(status_code=400, detail="Zoho payment session mismatch.")
         sig_verified = True
 
     return sig_verified

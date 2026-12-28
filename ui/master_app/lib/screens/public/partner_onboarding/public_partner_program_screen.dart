@@ -224,6 +224,23 @@ class _PublicPartnerProgramScreenState
                         OutlinedButton.icon(
                           onPressed: () => shamiitSmartNavigate(
                             context,
+                            '/features',
+                          ),
+                          icon: const Icon(Icons.grid_view_rounded, size: 18),
+                          label: const Text('Explore ERP Features'),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: Colors.white,
+                            side: BorderSide(
+                                color: Colors.white.withValues(alpha: 0.3)),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 20, vertical: 16),
+                            shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12)),
+                          ),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: () => shamiitSmartNavigate(
+                            context,
                             '/partner/application/track',
                           ),
                           icon: const Icon(Icons.track_changes_rounded,

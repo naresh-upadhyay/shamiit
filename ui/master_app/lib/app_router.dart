@@ -139,6 +139,8 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
         '/shamiit-leadership-team-founders-of-shami-innovation-and-technologies-llp',
         '/shamiit-story-how-shami-innovation-and-technologies-llp-built-a-self-funded-business-ecosystem-from-scratch',
         '/activate-partner',
+        '/edushamiit',
+        '/features',
         '/partner-program',
         '/partner/login',
         '/partner/activate',
@@ -204,6 +206,7 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
       }
       if (cleanPath.isEmpty ||
           publicAuthPaths.contains(cleanPath) ||
+          cleanPath.startsWith('/features/') ||
           cleanPath.startsWith('/product/') ||
           cleanPath.startsWith('/blog/') ||
           cleanPath.contains('open-source-stack-for-indian-msmes')) {
@@ -1070,6 +1073,37 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
             builder: (_) => d_login.CompanyLoginScreen(partnerPortal: true),
           ),
         ),
+      ),
+      GoRoute(
+        path: '/edushamiit',
+        redirect: (_, __) => '/features',
+      ),
+      GoRoute(
+        path: '/features',
+        pageBuilder: (_, state) => NoTransitionPage(
+          key: state.pageKey,
+          child: DeferredScreen(
+            key: const ValueKey('def_d_partner_features_all'),
+            chunkId: 'd_partner_onb',
+            loader: d_partner_onb.loadLibrary,
+            builder: (_) => d_partner_onb.PartnerFeaturesScreen(moduleSlug: 'all'),
+          ),
+        ),
+      ),
+      GoRoute(
+        path: '/features/:slug',
+        pageBuilder: (_, state) {
+          final slug = state.pathParameters['slug'] ?? 'all';
+          return NoTransitionPage(
+            key: state.pageKey,
+            child: DeferredScreen(
+              key: ValueKey('def_d_partner_features_$slug'),
+              chunkId: 'd_partner_onb',
+              loader: d_partner_onb.loadLibrary,
+              builder: (_) => d_partner_onb.PartnerFeaturesScreen(moduleSlug: slug),
+            ),
+          );
+        },
       ),
       GoRoute(
         path: '/partner-program',

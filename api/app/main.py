@@ -148,6 +148,12 @@ async def lifespan(app: FastAPI):
             print(f"[WebhookOutbox] Startup skipped: {e}", flush=True)
 
         try:
+            from app.services.partner_provisioning_worker import start_partner_provisioning_worker
+            await start_partner_provisioning_worker()
+        except Exception as e:
+            print(f"[PartnerProvisioningWorker] Startup skipped: {e}", flush=True)
+
+        try:
             from app.services.reminder_worker import start_reminder_worker
             await start_reminder_worker(60)
         except Exception as e:
@@ -413,6 +419,22 @@ def _with_cors_headers(request: Request, response: JSONResponse) -> JSONResponse
     return response
 
 
+_EXPLICIT_CORS_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
+_EXPLICIT_CORS_HEADERS = [
+    "Authorization",
+    "Content-Type",
+    "Accept",
+    "Origin",
+    "X-Requested-With",
+    "X-Onboarding-Token",
+    "X-Institute-Id",
+    "X-Org-ID",
+    "X-Partner-Key",
+    "X-Master-Sync-Secret",
+    "apikey",
+]
+
+
 class DynamicCustomDomainCorsMiddleware:
     def __init__(self, app):
         self.app = app
@@ -433,12 +455,12 @@ class DynamicCustomDomainCorsMiddleware:
             await self.app(scope, receive, send)
             return
         if scope.get("method") == "OPTIONS":
-            req_headers = headers_dict.get("access-control-request-headers") or "*"
+            allowed_hdrs = ", ".join(_EXPLICIT_CORS_HEADERS).encode("latin1")
             resp_headers = [
                 (b"access-control-allow-origin", origin.encode("latin1")),
                 (b"access-control-allow-credentials", b"true"),
                 (b"access-control-allow-methods", b"GET, POST, PUT, PATCH, DELETE, OPTIONS"),
-                (b"access-control-allow-headers", req_headers.encode("latin1")),
+                (b"access-control-allow-headers", allowed_hdrs),
                 (b"access-control-max-age", b"600"),
                 (b"vary", b"Origin"),
                 (b"content-length", b"0"),
@@ -511,8 +533,8 @@ app.add_middleware(
     allow_origins=_cors_origins,
     allow_origin_regex=_CORS_ORIGIN_REGEX.pattern,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=_EXPLICIT_CORS_METHODS,
+    allow_headers=_EXPLICIT_CORS_HEADERS,
     expose_headers=["Retry-After", "X-DDoS-Shield"],
 )
 app.add_middleware(DynamicCustomDomainCorsMiddleware)

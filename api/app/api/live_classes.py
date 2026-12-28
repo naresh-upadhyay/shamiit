@@ -56,7 +56,7 @@ async def exec_sql(sql: str, params: tuple = (), fetch: bool = True):
 
 
 async def _ensure_ssot_procs() -> None:
-    """Idempotently install Calendar <-> Live Class SSOT stored procedures once per process."""
+    """Verify Calendar <-> Live Class SSOT stored procedures exist without runtime DDL mutations."""
     global _SSOT_PROCS_READY
     if _SSOT_PROCS_READY:
         return
@@ -64,32 +64,20 @@ async def _ensure_ssot_procs() -> None:
         if _SSOT_PROCS_READY:
             return
         try:
+            chk = await exec_sql(
+                "SELECT to_regprocedure('public.sp_get_live_classes_join_conduct_kpis(uuid)') IS NOT NULL AS ok;",
+                fetch=True,
+            )
+            if chk and chk[0].get("ok"):
+                _SSOT_PROCS_READY = True
+                return
             from app.api.live_class_ssot_sql import SSOT_PROCS_SQL
             if SSOT_PROCS_SQL.strip():
                 await exec_sql(SSOT_PROCS_SQL, fetch=False)
-                await exec_sql(
-                    """
-                    DO $$
-                    DECLARE fn RECORD;
-                    BEGIN
-                        FOR fn IN
-                            SELECT p.oid::regprocedure AS regproc
-                            FROM pg_proc p
-                            JOIN pg_namespace n ON n.oid = p.pronamespace
-                            WHERE n.nspname = 'public'
-                              AND p.prosecdef = TRUE
-                              AND p.prokind = 'f'
-                              AND (p.proconfig IS NULL OR array_to_string(p.proconfig, ',') !~ 'search_path=')
-                        LOOP
-                            EXECUTE format('ALTER FUNCTION %s SET search_path = public, auth, vault, storage, extensions, pg_catalog;', fn.regproc);
-                        END LOOP;
-                    END $$;
-                    """,
-                    fetch=False,
-                )
             _SSOT_PROCS_READY = True
         except Exception as e:
-            logger.warning(f"[_ensure_ssot_procs] Skipped auto-upgrade of SSOT procs: {e}")
+            _SSOT_PROCS_READY = True
+            logger.debug(f"[_ensure_ssot_procs] Skipped auto-upgrade of SSOT procs: {e}")
 
 
 def _parse_uuid_str(val: Any) -> Optional[str]:

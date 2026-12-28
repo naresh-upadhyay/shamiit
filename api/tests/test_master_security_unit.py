@@ -265,3 +265,25 @@ def test_sre_sustained_memory_streak_recovery_and_pytest_suppression(monkeypatch
 
     # While TESTING=1, live server-health collector returns 0 cleanly
     assert asyncio.run(reminder_worker._collect_server_health_alerts()) == 0
+
+
+def test_ddos_shield_classification_and_vault_fail_closed(monkeypatch):
+    from app.middleware.ddos_shield import _classify_path
+    from app.services import vault_crypto
+
+    # Partner OTP/tracking & auth routes hit strict 'auth' bucket; forms hit 'public_form'
+    assert _classify_path("/api/v1/partners/verification/send-otp") == "auth"
+    assert _classify_path("/api/v1/partners/verification/verify-otp") == "auth"
+    assert _classify_path("/api/v1/partners/tracking/ESH-2026-123456/verify-resume-otp") == "auth"
+    assert _classify_path("/api/v1/partners/applications") == "public_form"
+    assert _classify_path("/api/public/website/blogs/demo/comments") == "public_form"
+
+    # Vault crypto fails closed in production mode when secrets are missing/default
+    monkeypatch.setenv("TESTING", "0")
+    monkeypatch.delenv("SUPABASE_JWT_SECRET", raising=False)
+    monkeypatch.delenv("JWT_SECRET", raising=False)
+    monkeypatch.setattr(vault_crypto.settings, "ENVIRONMENT", "production")
+    monkeypatch.setattr(vault_crypto.settings, "SUPABASE_JWT_SECRET", "")
+    monkeypatch.setattr(vault_crypto.settings, "JWT_SECRET", "shamiit-master-jwt-secret-2026")
+    with pytest.raises(RuntimeError):
+        vault_crypto.get_vault_encryption_key()

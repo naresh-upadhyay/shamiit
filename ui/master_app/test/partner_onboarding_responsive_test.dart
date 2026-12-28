@@ -351,4 +351,109 @@ void main() {
     expect(find.byType(AppSearchableDropdownFormField<String>), findsOneWidget);
     expect(find.byType(AppSearchableDropdownFormField<int>), findsOneWidget);
   });
+
+  testWidgets('EduSHAMIIT Feature Showcase & all 7 module dashboards render with zero overflow across Desktop, Tablet & Mobile',
+      (tester) async {
+    for (final vp in const [Size(1440, 900), Size(900, 760), Size(390, 844)]) {
+      await pumpAndVerifyNoOverflow(
+        tester,
+        vp,
+        const PartnerFeaturesScreen(moduleSlug: 'all'),
+      );
+      expect(
+        find.textContaining('Comprehensive Features for', findRichText: true),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('Explore EduSHAMIIT ERP', findRichText: true),
+        findsOneWidget,
+      );
+      expect(find.text('AI-Powered Education Management'), findsOneWidget);
+      expect(find.text('Academic Management'), findsAtLeastNWidgets(1));
+
+      for (final mod in EduFeatureCatalog.modules) {
+        await pumpAndVerifyNoOverflow(
+          tester,
+          vp,
+          PartnerFeaturesScreen(moduleSlug: mod.slug),
+        );
+        expect(find.text(mod.overviewQuestion), findsOneWidget);
+        expect(find.text('Key Features'), findsOneWidget);
+        expect(find.text('Benefits for Your Institution'), findsOneWidget);
+        expect(find.text(mod.bottomStripLabel), findsOneWidget);
+      }
+    }
+  });
+
+  testWidgets('EduSHAMIIT Features navigation & interactive Demo / Watch Overview / Directory modals work cleanly',
+      (tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final router = GoRouter(
+      initialLocation: '/features',
+      routes: [
+        GoRoute(
+          path: '/features',
+          builder: (_, __) => const PartnerFeaturesScreen(moduleSlug: 'all'),
+        ),
+        GoRoute(
+          path: '/features/:slug',
+          builder: (_, state) => PartnerFeaturesScreen(
+            moduleSlug: state.pathParameters['slug'] ?? 'all',
+          ),
+        ),
+      ],
+    );
+    addTearDown(router.dispose);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        child: MaterialApp.router(routerConfig: router),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Open Watch Overview modal
+    await tester.tap(find.text('Watch Overview (2 min)'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('2-Minute Interactive Tour'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.close_rounded));
+    await tester.pumpAndSettle();
+
+    // Open See All Features 25+ modules modal
+    await tester.ensureVisible(find.text('See All Features'));
+    await tester.tap(find.text('See All Features'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('25+ Modules'), findsOneWidget);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+
+    // Open Request a Demo modal
+    await tester.ensureVisible(find.text('Request a Demo').first);
+    await tester.tap(find.text('Request a Demo').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Request a Live Demo'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.close_rounded));
+    await tester.pumpAndSettle();
+
+    // Navigate to System & Integration via sidebar item
+    await tester.ensureVisible(find.text('System & Integration').first);
+    await tester.tap(find.text('System & Integration').first);
+    await tester.pumpAndSettle();
+    expect(find.text('What is System & Integration?'), findsOneWidget);
+    expect(find.text('Popular Integrations'), findsOneWidget);
+
+    // Top bar shows canonical SHAMIIT company brand & excludes removed Plans / Start Onboarding buttons
+    expect(find.text('SHAMIIT'), findsOneWidget);
+    expect(find.text('Shami Innovation and Technologies LLP'), findsOneWidget);
+    expect(find.byType(PartnerPortalHeaderBar), findsOneWidget);
+    final headerFinder = find.byType(PartnerPortalHeaderBar);
+    expect(find.descendant(of: headerFinder, matching: find.text('Plans')), findsNothing);
+    expect(find.descendant(of: headerFinder, matching: find.textContaining('Start Onboarding')), findsNothing);
+    expect(find.descendant(of: headerFinder, matching: find.text('Features')), findsOneWidget);
+    expect(find.descendant(of: headerFinder, matching: find.text('Partner Program')), findsOneWidget);
+    expect(find.descendant(of: headerFinder, matching: find.text('Login')), findsOneWidget);
+  });
 }

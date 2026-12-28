@@ -33,6 +33,25 @@ if [ "$BASE_DONE" = "1" ]; then
   done
 fi
 
+PENDING_MIGS=0
+for mf in /root/shamiit-master/database/migrations/*.sql; do
+  [ -f "$mf" ] || continue
+  bname=$(basename "$mf")
+  APPLIED=$(docker exec shamiit-master-db psql -U postgres -d postgres -tAc "SELECT 1 FROM public.schema_migrations WHERE version='$bname' LIMIT 1;" || true)
+  if [ "$APPLIED" != "1" ]; then
+    PENDING_MIGS=$((PENDING_MIGS + 1))
+  fi
+done
+
+if [ "$PENDING_MIGS" -gt 0 ]; then
+  echo ">>> $PENDING_MIGS pending migration(s) detected; capturing pre-migration pg_dump checkpoint..."
+  mkdir -p /root/shamiit-master/volumes/assets/backups
+  if [ -f /root/shamiit-master/volumes/assets/backups/pre_migration_latest.dump ]; then
+    mv -f /root/shamiit-master/volumes/assets/backups/pre_migration_latest.dump /root/shamiit-master/volumes/assets/backups/pre_migration_previous.dump || true
+  fi
+  docker exec -e PGPASSWORD="$PG_PW" shamiit-master-db pg_dump -h 127.0.0.1 -U postgres -d postgres -Fc --no-owner --no-acl > /root/shamiit-master/volumes/assets/backups/pre_migration_latest.dump || true
+fi
+
 for mf in /root/shamiit-master/database/migrations/*.sql; do
   [ -f "$mf" ] || continue
   bname=$(basename "$mf")
@@ -75,8 +94,10 @@ if [ "$READY" != "1" ]; then
 fi
 if docker ps --format '{{.Names}}' | grep -q '^shamiit-master-nginx$'; then
   docker exec shamiit-master-nginx nginx -t
+  docker exec shamiit-master-nginx nginx -s reload >/dev/null 2>&1 || true
+else
+  docker compose up -d --no-deps master-nginx >/dev/null 2>&1 || true
 fi
-docker compose up -d --force-recreate --no-deps master-nginx >/dev/null 2>&1 || true
 
 echo ">>> Running live Backend E2E smoke checks (/api/public/overview, website CMS & GoTrue auth)..."
 curl -fsS --max-time 5 http://127.0.0.1:9000/api/public/overview | grep -q "growth_partner"

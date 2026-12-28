@@ -70,7 +70,7 @@ jobs:
       - name: Build immutable master-api image & run offline unit pytest inside container
         run: |
           docker build -t shamiit-master-api:latest ./api
-          docker run --rm -e TESTING=1 -e PYTHONPATH=/app shamiit-master-api:latest sh -c "python -c 'import app.main; print(\"APP_IMPORT_OK\")' && python -m pytest tests/test_master_security_unit.py -v"
+          docker run --rm -e TESTING=1 -e PYTHONPATH=/app shamiit-master-api:latest sh -c "python -c 'import app.main; print(\"APP_IMPORT_OK\")' && python -m pytest tests/test_master_security_unit.py tests/test_cloudflare_saas_unit.py tests/test_vault_google_oauth.py -v"
           docker save shamiit-master-api:latest | gzip > master-api-image.tar.gz
           ls -lh master-api-image.tar.gz
 
@@ -134,12 +134,12 @@ jobs:
         run: |
           flutter pub get
           flutter analyze --no-pub --no-fatal-infos
-          flutter test --no-pub test/master_app_e2e_test.dart test/partner_onboarding_responsive_test.dart test/payment_gateway_priority_ui_test.dart
+          flutter test --no-pub
           flutter build web --release --base-href=/ --no-tree-shake-icons
           test -s build/web/index.html
           test -s build/web/main.dart.js
           test -s build/web/flutter_bootstrap.js
-          python3 -c 'import json, os; p="build/web/assets/FontManifest.json"; v=os.environ.get("GITHUB_SHA","v2")[:8]; data=json.load(open(p)); [f.__setitem__("asset", f["asset"].split("?")[0] + "?v=" + v) for fam in data for f in fam.get("fonts", []) if "asset" in f]; json.dump(data, open(p, "w"), separators=(",", ":"))'
+          python3 -c 'import json, os; v=os.environ.get("GITHUB_SHA","v2")[:10]; p="build/web/assets/FontManifest.json"; data=json.load(open(p)); [f.__setitem__("asset", f["asset"].split("?")[0] + "?v=" + v) for fam in data for f in fam.get("fonts", []) if "asset" in f]; json.dump(data, open(p, "w"), separators=(",", ":")); idx="build/web/index.html"; html=open(idx,"r",encoding="utf-8").read().replace("__SHAMIIT_BUILD_VERSION__", v); open(idx,"w",encoding="utf-8").write(html)'
           tar -czf ../../master-web-dist.tar.gz -C build/web .
           ls -lh ../../master-web-dist.tar.gz
 

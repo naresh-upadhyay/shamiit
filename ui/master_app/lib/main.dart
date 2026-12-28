@@ -102,12 +102,27 @@ void main() async {
   }
 
   final container = ProviderContainer();
-  await Future.wait([
-    container.read(userAppearanceProvider.notifier).initialize(),
-    container.read(masterAuthProvider.notifier).restore(),
-    container.read(platformAuthProvider.notifier).ensureRestored(),
-    container.read(authProvider.notifier).initialize(),
-  ]);
+  final initialPath = kIsWeb ? Uri.base.path.toLowerCase() : '';
+  final needsBlockingAuth = initialPath.startsWith('/platform') ||
+      initialPath.startsWith('/console') ||
+      initialPath.startsWith('/meet') ||
+      initialPath == '/oauth-callback' ||
+      Uri.base.scheme == 'shamiit-master';
+
+  if (needsBlockingAuth) {
+    await Future.wait([
+      container.read(userAppearanceProvider.notifier).initialize(),
+      container.read(masterAuthProvider.notifier).restore(),
+      container.read(platformAuthProvider.notifier).ensureRestored(),
+      container.read(authProvider.notifier).initialize(),
+    ]);
+  } else {
+    // Public pages boot immediately on frame 1; appearance & sessions restore in background.
+    unawaited(container.read(userAppearanceProvider.notifier).initialize());
+    unawaited(container.read(masterAuthProvider.notifier).restore());
+    unawaited(container.read(platformAuthProvider.notifier).ensureRestored());
+    unawaited(container.read(authProvider.notifier).initialize());
+  }
 
   runApp(
     UncontrolledProviderScope(

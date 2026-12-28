@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting, debugPrint;
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 import '../config/app_config.dart';
 import '../config/app_config_host.dart';
 
@@ -48,8 +50,16 @@ class TenantDomainService {
         normalizedUserInstitute == instituteId!.trim().toLowerCase();
   }
 
+  static const _kKnownPlatformHosts = {
+    'shamiit.com',
+    'www.shamiit.com',
+    'master.shamiit.com',
+  };
+
   /// Resolves tenant metadata from `/api/public/tenant-by-host`.
   /// Never throws — falls back gracefully so offline/dev launches still boot.
+  /// Known root platform domains resolve immediately in 0ms; custom domains use
+  /// cached tenant metadata with background refresh so pages boot instantaneously.
   Future<void> initialize({
     String? hostOverride,
     bool forceRefresh = false,
@@ -73,26 +83,66 @@ class TenantDomainService {
       return;
     }
 
+    if (!_testHostForced && !forceRefresh && _kKnownPlatformHosts.contains(activeHost)) {
+      isTenantDomain = false;
+      isPlatformHost = true;
+      instituteId = null;
+      instituteName = null;
+      logoUrl = null;
+      portalType = null;
+      branding = const {};
+      systemConfig = null;
+      _initialized = true;
+      return;
+    }
+
+    final cacheKey = 'tenant_domain_cache_v1:$activeHost';
+    if (!forceRefresh && !_testHostForced) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final cached = prefs.getString(cacheKey);
+        if (cached != null && cached.isNotEmpty) {
+          final decoded = jsonDecode(cached);
+          if (decoded is Map<String, dynamic>) {
+            applyResolution(decoded);
+            _initialized = true;
+            unawaited(_fetchAndCacheTenant(cacheKey));
+            return;
+          }
+        }
+      } catch (_) {}
+    }
+
+    await _fetchAndCacheTenant(cacheKey);
+  }
+
+  Future<void> _fetchAndCacheTenant(String cacheKey) async {
     try {
       final uri = Uri.parse('${AppConfig.apiBaseUrl}/public/tenant-by-host')
           .replace(queryParameters: {'host': activeHost});
       final response = await http
           .get(uri, headers: {'Accept': 'application/json'})
-          .timeout(const Duration(seconds: 3));
+          .timeout(const Duration(seconds: 2));
 
       if (response.statusCode == 200) {
         final decoded = jsonDecode(response.body);
         if (decoded is Map && decoded['success'] == true && decoded['data'] is Map) {
           final data = Map<String, dynamic>.from(decoded['data'] as Map);
           applyResolution(data);
+          try {
+            final prefs = await SharedPreferences.getInstance();
+            await prefs.setString(cacheKey, jsonEncode(data));
+          } catch (_) {}
         }
       }
     } catch (e) {
       debugPrint('[TenantDomainService] Domain lookup failed (fail-closed): $e');
-      // Fail closed on network/timeout errors for custom hosts until resolved successfully
-      isTenantDomain = true;
-      isPlatformHost = false;
-      instituteId = null;
+      if (!_initialized) {
+        // Fail closed on network/timeout errors for custom hosts until resolved successfully
+        isTenantDomain = true;
+        isPlatformHost = false;
+        instituteId = null;
+      }
     } finally {
       _initialized = true;
     }

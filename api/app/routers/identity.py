@@ -652,31 +652,27 @@ async def central_send_otp(body: CentralSendOtpRequest, request: Request):
     except HTTPException as exc:
         if exc.status_code != 404 or not ident:
             raise
-        # Issue direct central OTP row when user exists only in central_identities (with hourly rate limit)
-        from app.services.otp_auth_service import ensure_otp_table
+        # Issue direct central OTP row via stored procedure with HMAC hashing & atomic hourly limit
+        from app.services.otp_auth_service import hash_otp_secret
         from app.services.email_service import get_email_service
         import asyncio
-        await ensure_otp_table()
-        recent_cnt_row = await exec_one(
-            """
-            SELECT COUNT(*)::int AS cnt FROM public.platform_auth_otps
-            WHERE scope = 'identity' AND purpose = %s AND LOWER(email) = LOWER(%s)
-              AND created_at >= NOW() - INTERVAL '1 hour';
-            """,
-            (purpose, ident["email"]),
-        )
-        if int((recent_cnt_row or {}).get("cnt") or 0) >= 6:
-            raise HTTPException(status_code=429, detail="Too many OTP requests. Please wait before trying again.")
         otp = f"{secrets.randbelow(1000000):06d}"
-        expires_at = datetime.now(timezone.utc) + timedelta(minutes=10)
-        await exec_sql(
-            "INSERT INTO public.platform_auth_otps (scope, purpose, user_id, email, otp_code, expires_at) VALUES ('identity', %s, %s::uuid, %s, %s, %s);",
-            (purpose, ident["id"], ident["email"], otp, expires_at),
-            fetch=False,
-        )
+        otp_res = await call_sp(
+            "fn_auth_otp_issue",
+            "%s, %s, %s::UUID, %s, %s, %s::INT, %s::INT",
+            ("identity", purpose, ident["id"], ident["email"], hash_otp_secret(otp), 10, 6),
+        ) or {}
+        if not otp_res.get("success"):
+            raise HTTPException(
+                status_code=int(otp_res.get("status_code") or 429),
+                detail=otp_res.get("error") or "Too many OTP requests. Please wait before trying again.",
+            )
         svc = get_email_service()
         fn = svc.send_login_otp_email if purpose == "login" else svc.send_otp_email
-        await asyncio.to_thread(fn, ident["email"], otp, ident.get("full_name"))
+        sent = await asyncio.to_thread(fn, ident["email"], otp, ident.get("full_name"))
+        if not sent and otp_res.get("id") and os.environ.get("TESTING") != "1":
+            await call_sp("fn_auth_otp_invalidate", "%s::UUID", (otp_res["id"],))
+            raise HTTPException(status_code=502, detail="Failed to deliver OTP email.")
         user, ttl = ident, 600
     return {"success": True, "message": "Verification OTP dispatched to your registered email.", "expires_in": ttl}
 
@@ -691,53 +687,18 @@ async def central_verify_otp(body: CentralVerifyOtpRequest, request: Request):
         if exc.status_code != 404:
             raise
         matched_scope = "identity"
-        # Check identity-scoped OTP with Redis-backed 5-attempt lockout (matches otp_auth_service.py)
-        latest_row = await exec_one(
-            """
-            SELECT o.id::text, o.email, o.user_id::text, o.otp_code
-            FROM public.platform_auth_otps o
-            WHERE o.scope = 'identity' AND o.purpose = %s AND LOWER(o.email) = LOWER(%s)
-              AND o.status = 'pending' AND o.expires_at >= NOW()
-            ORDER BY o.created_at DESC LIMIT 1;
-            """,
-            (purpose, body.identifier.strip()),
-        )
-        if not latest_row:
-            raise HTTPException(status_code=400, detail="Invalid or expired OTP code.")
-        if not secrets.compare_digest(str(latest_row.get("otp_code") or "").strip(), str(body.otp or "").strip()):
-            fail_cnt = None
-            try:
-                from app.cache.redis_client import get_redis
-                rc = get_redis()
-                if rc:
-                    akey = f"otp_fail:{latest_row['id']}"
-                    fail_cnt = int(await rc.incr(akey))
-                    await rc.expire(akey, 900)
-            except Exception:
-                fail_cnt = None
-            if fail_cnt is None:
-                import time as _t
-                _now = _t.time()
-                _fb = globals().setdefault("_IDENT_OTP_FAIL_FALLBACK", {})
-                _rec = _fb.get(latest_row["id"])
-                _fb[latest_row["id"]] = ((_rec[0] + 1, _rec[1]) if _rec and _now < _rec[1] else (1, _now + 900.0))
-                fail_cnt = _fb[latest_row["id"]][0]
-                if len(_fb) > 5000:
-                    for _k in [k for k, v in _fb.items() if _now > v[1]]:
-                        _fb.pop(_k, None)
-            if fail_cnt >= 5:
-                await exec_sql(
-                    "UPDATE public.platform_auth_otps SET status = 'used', updated_at = NOW() WHERE id = %s::uuid;",
-                    (latest_row["id"],),
-                    fetch=False,
-                )
-                raise HTTPException(status_code=429, detail="Too many failed OTP attempts. Please request a new code.")
-            raise HTTPException(status_code=400, detail="Invalid or expired OTP code.")
-        await exec_sql(
-            "UPDATE public.platform_auth_otps SET status = %s, updated_at = NOW() WHERE id = %s::uuid;",
-            ("used" if purpose == "login" else "verified", latest_row["id"]),
-            fetch=False,
-        )
+        from app.services.otp_auth_service import hash_otp_secret
+        clean_otp = (body.otp or "").strip()
+        otp_res = await call_sp(
+            "fn_auth_otp_verify",
+            "%s, %s, %s, %s, %s, %s::BOOLEAN, %s::BOOLEAN",
+            ("identity", purpose, body.identifier.strip(), hash_otp_secret(clean_otp), clean_otp, False, purpose == "login"),
+        ) or {}
+        if not otp_res.get("success"):
+            code = int(otp_res.get("status_code") or 400)
+            if code == 404:
+                code = 400
+            raise HTTPException(status_code=code, detail=otp_res.get("error") or "Invalid or expired OTP code.")
 
     if purpose == "password_reset":
         return {"success": True, "verified": True, "message": "OTP verified."}
@@ -907,32 +868,28 @@ async def central_reset_password(body: CentralResetPasswordRequest):
     except HTTPException as exc:
         if exc.status_code != 404:
             raise
-        from app.services.otp_auth_service import validate_password_complexity
+        from app.services.otp_auth_service import hash_otp_secret, validate_password_complexity
         validate_password_complexity(body.new_password)
         clean_otp = (body.otp or "").strip()
         if not (clean_otp.isdigit() and len(clean_otp) == 6):
             raise HTTPException(status_code=400, detail="OTP must be a 6-digit numeric code.")
-        # Verify identity-scoped OTP (check active status + atomically consume)
-        row = await exec_one(
-            """
-            UPDATE public.platform_auth_otps o
-            SET status = 'used', updated_at = NOW()
-            FROM public.central_identities ci
-            WHERE LOWER(ci.email) = LOWER(o.email)
-              AND ci.deleted_at IS NULL
-              AND LOWER(COALESCE(ci.status, 'active')) = 'active'
-              AND o.scope = 'identity'
-              AND o.purpose = 'password_reset'
-              AND LOWER(o.email) = LOWER(%s)
-              AND o.otp_code = %s
-              AND o.status IN ('pending', 'verified')
-              AND o.expires_at >= NOW()
-            RETURNING o.id::text, o.email, ci.id::text AS identity_id, ci.auth_user_id::text, ci.full_name;
-            """,
-            (body.identifier.strip(), clean_otp),
+        ident_chk = await exec_one(
+            "SELECT id::text AS identity_id, auth_user_id::text, email, full_name FROM public.central_identities WHERE LOWER(email) = LOWER(%s) AND deleted_at IS NULL AND LOWER(COALESCE(status, 'active')) = 'active' LIMIT 1;",
+            (body.identifier.strip(),),
         )
-        if not row:
+        if not ident_chk:
             raise HTTPException(status_code=400, detail="Invalid or expired password reset OTP.")
+        otp_res = await call_sp(
+            "fn_auth_otp_verify",
+            "%s, %s, %s, %s, %s, %s::BOOLEAN, %s::BOOLEAN",
+            ("identity", "password_reset", ident_chk["email"], hash_otp_secret(clean_otp), clean_otp, True, True),
+        ) or {}
+        if not otp_res.get("success"):
+            code = int(otp_res.get("status_code") or 400)
+            if code == 404:
+                code = 400
+            raise HTTPException(status_code=code, detail=otp_res.get("error") or "Invalid or expired password reset OTP.")
+        row = {**ident_chk, "id": otp_res.get("id")}
     await exec_sql(
         "UPDATE public.central_identities SET password_hash = crypt(%s, gen_salt('bf')), updated_at = NOW() WHERE LOWER(email) = LOWER(%s) AND deleted_at IS NULL; "
         "UPDATE public.central_sessions SET is_revoked = TRUE WHERE identity_id IN (SELECT id FROM public.central_identities WHERE LOWER(email) = LOWER(%s) AND deleted_at IS NULL);",

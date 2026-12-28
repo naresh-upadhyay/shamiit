@@ -109,10 +109,13 @@ class Settings(BaseSettings):
             bad = []
             app_sk = (self.APP_SECRET_KEY or "").strip()
             jwt_sk = (self.JWT_SECRET or "").strip()
+            sup_jwt_sk = (self.SUPABASE_JWT_SECRET or "").strip()
             if app_sk in ("", "shamiit-master-secret-key-2026-change-in-prod-32c") or len(app_sk) < 16:
                 bad.append("APP_SECRET_KEY")
             if jwt_sk in ("", "shamiit-master-jwt-secret-2026") or len(jwt_sk) < 16:
                 bad.append("JWT_SECRET")
+            if sup_jwt_sk in ("", "shamiit-master-jwt-secret-2026") or len(sup_jwt_sk) < 16:
+                bad.append("SUPABASE_JWT_SECRET")
             if bad:
                 raise RuntimeError(
                     f"FATAL SECURITY CONFIG: Production cannot boot with missing or weak default secret(s): {', '.join(bad)}"
