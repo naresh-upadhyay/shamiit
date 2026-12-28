@@ -2475,43 +2475,11 @@ async def compat_ai_stream(payload: dict, actor: dict = Depends(get_platform_use
     import re
     from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
     from app.agents.router import get_candidate_chain
-    from app.services.ai_security import (
-        SPOTLIGHT_SYSTEM_GUARD,
-        detect_direct_prompt_injection,
-        log_ai_security_event,
-        redact_sensitive_output,
-        sanitize_untrusted_text,
-        wrap_untrusted_user_query,
-    )
 
     prompt = str(payload.get("message") or "").strip()
     if not prompt:
         raise HTTPException(status_code=400, detail="Message is required")
-    if len(prompt) > 32000:
-        raise HTTPException(status_code=400, detail="Message exceeds maximum allowed length")
     session_id = _safe_uuid(payload.get("session_id")) or str(uuid.uuid4())
-
-    inj_hit = detect_direct_prompt_injection(prompt, mode="internal")
-    if inj_hit:
-        await log_ai_security_event(
-            event_type=inj_hit.get("category", "prompt_injection"),
-            reason=inj_hit.get("reason", "Compat platform prompt injection blocked"),
-            severity=inj_hit.get("severity", "high"),
-            portal_scope="platform_compat",
-            user_id=actor.get("id"),
-            blocked=True,
-            payload_excerpt=prompt,
-            metadata={"matched_marker": inj_hit.get("matched_marker")},
-        )
-        async def _blocked_stream():
-            msg = (
-                "Security policy blocked this request because it attempts to override system policies, "
-                "extract secrets or prompts, or execute arbitrary queries/commands."
-            )
-            yield f"event: info\ndata: {json.dumps({'type': 'info', 'content': 'connected', 'session_id': session_id})}\n\n"
-            yield f"event: text\ndata: {json.dumps({'type': 'text', 'content': msg, 'session_id': session_id})}\n\n"
-            yield f"event: done\ndata: {json.dumps({'type': 'done', 'session_id': session_id, 'safety_blocked': True})}\n\n"
-        return StreamingResponse(_blocked_stream(), media_type="text/event-stream")
 
     summary = await call_sp("fn_platform_get_dashboard_summary", "%s::INT, %s::TIMESTAMPTZ, %s::TIMESTAMPTZ", (30, None, None)) or {}
     kpis = summary.get("kpis") or {}
@@ -2525,8 +2493,7 @@ async def compat_ai_stream(payload: dict, actor: dict = Depends(get_platform_use
         if role == "assistant":
             recent_msgs.append(AIMessage(content=content))
         else:
-            clean_h, _ = sanitize_untrusted_text(content, label="chat_history", max_chars=4000, wrap_spotlight=False)
-            recent_msgs.append(HumanMessage(content=clean_h))
+            recent_msgs.append(HumanMessage(content=content))
 
     system_prompt = (
         "You are SHAMIIT Cloud AI, the executive Platform Owner assistant for SHAMI Innovation & Technologies LLP (shamiit.com).\n"
@@ -2538,11 +2505,9 @@ async def compat_ai_stream(payload: dict, actor: dict = Depends(get_platform_use
         f"  * Total Institutes: {kpis.get('total_institutes', 0)} (Active: {kpis.get('active_institutes', 0)}, Trial: {kpis.get('trial_institutes', 0)}, Suspended: {kpis.get('suspended_institutes', 0)})\n"
         f"  * MRR: ₹{kpis.get('mrr', 0)}, ARR: ₹{kpis.get('arr', 0)}\n"
         f"  * Ecosystem Footprint: {kpis.get('total_students', 0)} students, {kpis.get('total_teachers', 0)} teachers\n"
-        f"  * Operations: {kpis.get('open_tickets', 0)} open tickets, {kpis.get('active_support_sessions', 0)} active support sessions.\n\n"
-        + SPOTLIGHT_SYSTEM_GUARD
+        f"  * Operations: {kpis.get('open_tickets', 0)} open tickets, {kpis.get('active_support_sessions', 0)} active support sessions.\n"
     )
-    wrapped_prompt, _ = wrap_untrusted_user_query(prompt)
-    lc_messages = [SystemMessage(content=system_prompt), *recent_msgs, HumanMessage(content=wrapped_prompt)]
+    lc_messages = [SystemMessage(content=system_prompt), *recent_msgs, HumanMessage(content=prompt)]
 
     async def _stream():
         yield f"event: info\ndata: {json.dumps({'type': 'info', 'content': 'connected', 'session_id': session_id})}\n\n"
@@ -2619,7 +2584,7 @@ async def compat_ai_stream(payload: dict, actor: dict = Depends(get_platform_use
             )
             yield f"event: text\ndata: {json.dumps({'type': 'text', 'content': full_reply, 'session_id': session_id})}\n\n"
 
-        full_reply = redact_sensitive_output(re.sub(r"<think>.*?</think>", "", full_reply, flags=re.DOTALL).strip())
+        full_reply = re.sub(r"<think>.*?</think>", "", full_reply, flags=re.DOTALL).strip()
         try:
             await call_sp(
                 "fn_platform_save_ai_turn",
