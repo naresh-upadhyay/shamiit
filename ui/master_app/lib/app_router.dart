@@ -40,7 +40,7 @@ import 'screens/public/company_home_screen.dart';
 import 'screens/public/solutions_industries_portfolio_screens.dart' deferred as d_pub_sol;
 import 'screens/public/products_about_screens.dart' deferred as d_pub_prod;
 import 'screens/public/contact_booking_screens.dart' deferred as d_pub_cnt;
-import 'screens/public/careers_project_screens.dart';
+import 'screens/public/careers_project_screens.dart' deferred as d_pub_car;
 import 'screens/public/shop_cart_screens.dart' deferred as d_pub_shop;
 import 'screens/public/partner_onboarding/partner_onboarding.dart' deferred as d_partner_onb;
 import 'screens/public/public_announcements_screen.dart' deferred as d_pub_ann;
@@ -600,12 +600,12 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/careers',
-        pageBuilder: (_, state) => NoTransitionPage(
-          key: state.pageKey,
-          child: CareersScreen(
-            initialJobSlug: state.uri.queryParameters['job'],
-          ),
-        ),
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
+          key: const ValueKey('def_d_pub_car_32'),
+          chunkId: 'd_pub_car',
+          loader: d_pub_car.loadLibrary,
+          builder: (_) => d_pub_car.CareersScreen(),
+        )),
       ),
       GoRoute(
         path: '/careers/jobs/:slug',
@@ -613,10 +613,12 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/start-a-project',
-        pageBuilder: (_, state) => NoTransitionPage(
-          key: state.pageKey,
-          child: const StartProjectScreen(),
-        ),
+        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
+          key: const ValueKey('def_d_pub_car_33'),
+          chunkId: 'd_pub_car',
+          loader: d_pub_car.loadLibrary,
+          builder: (_) => d_pub_car.StartProjectScreen(),
+        )),
       ),
       GoRoute(
         path: '/blog',
