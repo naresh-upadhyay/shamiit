@@ -78,23 +78,35 @@ def test_master_soft_delete_archive_restore_and_domain_isolation():
         hdrs = {"Authorization": f"Bearer {token}"}
 
         try:
-            # 1. edu.shamiit.com & academic.shamiit.com MUST NOT be reserved hosts even if set in legacy env vars
-            prev_ph = os.environ.get("PLATFORM_HOSTNAMES")
-            os.environ["PLATFORM_HOSTNAMES"] = "edu.shamiit.com,academic.shamiit.com,partners.shamiit.com"
-            try:
-                assert is_reserved_platform_host("edu.shamiit.com") is False
-                assert is_reserved_platform_host("academic.shamiit.com") is False
-                assert is_reserved_platform_host("partners.shamiit.com") is False
-                assert is_reserved_platform_host("shamiit.com") is True
-                assert is_reserved_platform_host("eduapi.shamiit.com") is True
+            # 1. Custom/partner subdomains & unregistered domains MUST NOT be reserved platform hosts,
+            #    while configured platform hosts (via PLATFORM_PUBLIC_DOMAIN / gateway prefixes) ARE allowed.
+            plat_apex = f"plat{tag}.example"
+            tenant_edu = f"edu.{plat_apex}"
+            tenant_acad = f"academic.{plat_apex}"
+            tenant_part = f"partners.{plat_apex}"
+            unreg_host = f"unreg-{tag}.example.org"
 
-                assert client.get("/api/public/tls-check?domain=edu.shamiit.com").status_code in (403, 404)
-                assert client.get("/api/public/tls-check?domain=shamiit.com").status_code == 200
+            prev_pd = os.environ.get("PLATFORM_PUBLIC_DOMAIN")
+            os.environ["PLATFORM_PUBLIC_DOMAIN"] = plat_apex
+            try:
+                assert is_reserved_platform_host(tenant_edu) is False
+                assert is_reserved_platform_host(tenant_acad) is False
+                assert is_reserved_platform_host(tenant_part) is False
+                assert is_reserved_platform_host(unreg_host) is False
+                assert is_reserved_platform_host(plat_apex) is True
+                assert is_reserved_platform_host(f"master.{plat_apex}") is True
+                assert is_reserved_platform_host(f"eduapi.{plat_apex}") is True
+
+                # Unregistered tenant/custom domains MUST fail closed on /tls-check
+                assert client.get(f"/api/public/tls-check?domain={tenant_edu}").status_code in (403, 404)
+                assert client.get(f"/api/public/tls-check?domain={unreg_host}").status_code in (403, 404)
+                # Dynamically configured platform host succeeds cleanly
+                assert client.get(f"/api/public/tls-check?domain={plat_apex}").status_code == 200
             finally:
-                if prev_ph is None:
-                    os.environ.pop("PLATFORM_HOSTNAMES", None)
+                if prev_pd is None:
+                    os.environ.pop("PLATFORM_PUBLIC_DOMAIN", None)
                 else:
-                    os.environ["PLATFORM_HOSTNAMES"] = prev_ph
+                    os.environ["PLATFORM_PUBLIC_DOMAIN"] = prev_pd
 
             # 2. Register Partner A with dom_shared
             r1 = client.post(
@@ -251,12 +263,22 @@ def test_master_soft_delete_archive_restore_and_domain_isolation():
                 assert st_res.status_code == 200, f"Status transition {st_action} failed: {st_res.text}"
                 assert st_res.json()["data"]["new_status"] == exp_st
 
-            # 8. portal_map.conf does NOT hardcode edu.shamiit.com or ~^(partners|platform)\. wildcard
+            # 8. portal_map.conf contains no ~^(partners|platform)\. wildcard and tracks live active/archived state
             invalidate_domain_cache()
             sync_nginx_portal_map_sync()
             map_txt = Path(_PORTAL_MAP_PATH).read_text(encoding="utf-8")
             assert "~^(partners|platform)\\." not in map_txt
-            assert "edu.shamiit.com" not in map_txt
+            assert dom_reclaimed in map_txt
+            assert dom_shared in map_txt
+            assert unreg_host not in map_txt
+
+            # Archiving Partner B immediately removes dom_shared from portal_map.conf
+            assert client.delete(f"/api/platform/partners/{p2_id}", headers=hdrs).status_code == 200
+            invalidate_domain_cache()
+            sync_nginx_portal_map_sync()
+            map_txt_after = Path(_PORTAL_MAP_PATH).read_text(encoding="utf-8")
+            assert dom_shared not in map_txt_after
+            assert dom_reclaimed in map_txt_after
 
         finally:
             if jti:
