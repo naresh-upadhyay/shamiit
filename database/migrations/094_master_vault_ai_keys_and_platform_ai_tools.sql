@@ -297,7 +297,7 @@ AS $fn$
     SELECT public.fn_platform_list_institutes(
         NULLIF(TRIM(p_search), ''),
         NULLIF(TRIM(p_status), ''),
-        NULL,
+        NULL::text,
         NULLIF(TRIM(p_plan_code), ''),
         NULL::timestamptz,
         NULL::timestamptz,
@@ -306,7 +306,7 @@ AS $fn$
         1,
         GREATEST(1, LEAST(COALESCE(p_limit, 15), 50)),
         p_actor_id,
-        NULL
+        NULL::text
     );
 $fn$;
 
@@ -338,7 +338,7 @@ BEGIN
         NULL::uuid,
         NULLIF(TRIM(p_status), ''),
         NULLIF(TRIM(p_priority), ''),
-        NULL,
+        NULL::text,
         NULLIF(TRIM(p_search), '')
     );
     RETURN jsonb_build_object(
@@ -392,11 +392,11 @@ RETURNS JSONB
 LANGUAGE sql
 STABLE
 AS $fn$
-    SELECT public.fn_platform_list_subscriptions(
+    SELECT public.fn_platform_list_subscriptions_v2(
         NULLIF(TRIM(p_search), ''),
         NULLIF(TRIM(p_status), ''),
-        NULL,
-        NULL,
+        NULL::text,
+        NULL::text,
         'created_at',
         'DESC'
     );
@@ -481,8 +481,8 @@ AS $fn$
     SELECT public.fn_platform_list_audit_logs(
         NULLIF(TRIM(p_search), ''),
         NULL::uuid,
-        NULL,
-        NULL,
+        NULL::text,
+        NULL::text,
         NULLIF(TRIM(p_status), ''),
         NULL::uuid,
         NULL::timestamptz,
@@ -508,7 +508,7 @@ AS $fn$
         NULLIF(TRIM(p_search), ''),
         NULLIF(TRIM(p_status), ''),
         NULLIF(TRIM(p_priority), ''),
-        NULL,
+        NULL::text,
         NULL::uuid,
         1,
         GREATEST(1, LEAST(COALESCE(p_limit, 15), 50)),
