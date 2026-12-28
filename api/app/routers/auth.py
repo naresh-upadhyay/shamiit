@@ -721,6 +721,29 @@ def _is_native_oauth_redirect(url: str) -> bool:
     return any(cand == base or cand.startswith(base + "?") for base in _ALLOWED_NATIVE_OAUTH_REDIRECTS)
 
 
+def _derive_dynamic_eduapi_origin(request: Request) -> str:
+    """Derive `https://eduapi.<base-domain>` dynamically from env or current request host."""
+    for env_key in ("EDUSHAMIIT_BACKEND_URL", "EDUSHAMIIT_EDGE_SYNC_URL"):
+        raw = (os.environ.get(env_key) or "").strip()
+        if raw:
+            ep = urlparse(raw if "://" in raw else f"https://{raw}")
+            if ep.scheme in ("http", "https") and ep.netloc:
+                return f"{ep.scheme}://{ep.netloc}".rstrip("/")
+
+    from app.middleware.auth import get_central_login_base_url
+    for candidate_url in (_resolve_request_origin(request), get_central_login_base_url()):
+        ch = (urlparse(candidate_url).hostname or "").strip().lower()
+        if not ch or ch in ("localhost", "127.0.0.1", "::1", "testserver") or "." not in ch:
+            continue
+        for pfx in ("www.", "master.", "api.", "eduapi.", "panel.", "partners.", "platform.", "edu.", "academic."):
+            if ch.startswith(pfx):
+                ch = ch[len(pfx):]
+                break
+        if "." in ch:
+            return f"https://eduapi.{ch}"
+    return ""
+
+
 async def _validate_oauth_redirect_to(raw_url: str, request: Request) -> str:
     req_origin = _resolve_request_origin(request)
     default_target = f"{req_origin}/login"
@@ -734,13 +757,15 @@ async def _validate_oauth_redirect_to(raw_url: str, request: Request) -> str:
         return default_target
     origin = f"{parsed.scheme}://{parsed.netloc}".lower()
     host_only = (parsed.hostname or "").lower()
+    dynamic_eduapi = _derive_dynamic_eduapi_origin(request).lower()
     allowed_exact = {
         req_origin.lower(),
         "https://shamiit.com",
         "https://www.shamiit.com",
         "https://master.shamiit.com",
-        "https://eduapi.shamiit.com",
     }
+    if dynamic_eduapi:
+        allowed_exact.add(dynamic_eduapi)
     if origin in allowed_exact or host_only in ("localhost", "127.0.0.1"):
         return cand
     # 1. Check Master DB partner/institute domains (zero hardcoding for tenants)
@@ -767,13 +792,7 @@ async def _validate_oauth_redirect_to(raw_url: str, request: Request) -> str:
     if os.environ.get("TESTING") != "1":
         try:
             import httpx as _httpx
-            edu_raw = (
-                os.environ.get("EDUSHAMIIT_BACKEND_URL")
-                or os.environ.get("EDUSHAMIIT_EDGE_SYNC_URL")
-                or "https://eduapi.shamiit.com"
-            ).strip()
-            ep = urlparse(edu_raw if "://" in edu_raw else f"https://{edu_raw}")
-            edu_base = f"{ep.scheme}://{ep.netloc}".rstrip("/")
+            edu_base = _derive_dynamic_eduapi_origin(request)
             if edu_base:
                 async with _httpx.AsyncClient(timeout=2.5) as _c:
                     rr = await _c.get(f"{edu_base}/api/public/tenant-by-host", params={"host": host_only})

@@ -99,7 +99,6 @@ def get_partner_portal_hosts() -> List[str]:
         "shamiit.com",
         "www.shamiit.com",
         "master.shamiit.com",
-        "eduapi.shamiit.com",
         "edu.shamiit.com",
         "academic.shamiit.com",
         "partners.shamiit.com",
@@ -109,7 +108,12 @@ def get_partner_portal_hosts() -> List[str]:
     for env_key in ("PARTNER_PORTAL_HOSTS", "PLATFORM_UI_HOSTS", "PLATFORM_HOSTNAMES"):
         for raw in (os.environ.get(env_key, "")).split(","):
             nh = normalize_hostname(raw)
-            if nh and not is_local_or_ip_host(nh) and nh not in gateway_hosts:
+            if (
+                nh
+                and not is_local_or_ip_host(nh)
+                and nh not in gateway_hosts
+                and not nh.startswith(("eduapi.", "api.", "panel.", "master."))
+            ):
                 hosts.add(nh)
     return sorted(hosts)
 
@@ -125,7 +129,6 @@ def is_reserved_platform_host(host: str) -> bool:
         "shamiit.com",
         "www.shamiit.com",
         "master.shamiit.com",
-        "eduapi.shamiit.com",
     }
     for env_key in ("PLATFORM_HOSTNAMES", "PLATFORM_UI_HOSTS", "PLATFORM_PUBLIC_DOMAIN"):
         for x in (os.environ.get(env_key, "")).split(","):

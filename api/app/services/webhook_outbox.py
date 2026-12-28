@@ -102,15 +102,29 @@ async def resolve_service_webhook_url(
 
 
 def _is_trusted_internal_target(url: str) -> bool:
+    p2 = urllib.parse.urlparse(url)
+    target_host = (p2.hostname or "").lower()
     for env_key in ("EDUSHAMIIT_BACKEND_URL", "EDUSHAMIIT_EDGE_SYNC_URL"):
         val = (os.environ.get(env_key) or "").strip()
         if val:
             p1 = urllib.parse.urlparse(val)
-            p2 = urllib.parse.urlparse(url)
             if p1.netloc and p1.netloc == p2.netloc:
                 return True
-    p = urllib.parse.urlparse(url)
-    return (p.hostname or "").lower() in ("edushamiit-api", "edushamiit_api", "eduapi.shamiit.com")
+    if target_host in ("edushamiit-api", "edushamiit_api"):
+        return True
+    # Dynamically allow eduapi.<configured-platform-domain>
+    for env_key in ("CENTRAL_LOGIN_URL", "MASTER_CONTROL_PLANE_URL", "PLATFORM_PUBLIC_DOMAIN", "SITE_URL", "PUBLIC_EDGE_HOST"):
+        raw = (os.environ.get(env_key) or "").strip().lower()
+        if not raw:
+            continue
+        ch = (urllib.parse.urlparse(raw if "://" in raw else f"https://{raw}").hostname or "").strip().lower()
+        for pfx in ("www.", "master.", "api.", "eduapi."):
+            if ch.startswith(pfx):
+                ch = ch[len(pfx):]
+                break
+        if ch and "." in ch and target_host == f"eduapi.{ch}":
+            return True
+    return False
 
 
 async def _attempt_delivery(outbox_row: Dict[str, Any]) -> bool:
