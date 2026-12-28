@@ -34,6 +34,17 @@ def _vault_enc_key() -> str:
     return get_vault_encryption_key()
 
 
+def _safe_uuid(val: Optional[str]) -> Optional[str]:
+    import uuid as _uuid
+    s = (val or "").strip()
+    if not s:
+        return None
+    try:
+        return str(_uuid.UUID(s))
+    except Exception:
+        return None
+
+
 def _normalize_vault_type(raw: Optional[str]) -> str:
     val = str(raw or "api_key").strip().lower()
     type_map = {
@@ -728,10 +739,12 @@ async def upsert_announcement_taxonomy(
     request: Request,
     actor: dict = Depends(require_platform_permission("platform.notifications.manage")),
 ):
+    if body.id and not _safe_uuid(body.id):
+        raise HTTPException(status_code=422, detail="Invalid taxonomy id format")
     res = await call_sp(
         "fn_platform_upsert_announcement_taxonomy",
         "%s, %s::UUID, %s, %s, %s, %s::INT, %s",
-        (body.key_code, body.id, body.value_code, body.value_name, body.description, body.sort_order, body.status),
+        (body.key_code, _safe_uuid(body.id), body.value_code, body.value_name, body.description, body.sort_order, body.status),
     )
     if not isinstance(res, dict) or not res.get("success"):
         raise HTTPException(status_code=400, detail=(res or {}).get("error", "Failed to save taxonomy"))
@@ -746,10 +759,13 @@ async def delete_announcement_taxonomy(
     request: Request = None,
     actor: dict = Depends(require_platform_permission("platform.notifications.manage")),
 ):
-    res = await call_sp("fn_platform_delete_announcement_taxonomy", "%s, %s::UUID", (key_code, item_id))
+    uid = _safe_uuid(item_id)
+    if not uid:
+        raise HTTPException(status_code=404, detail="Taxonomy item not found")
+    res = await call_sp("fn_platform_delete_announcement_taxonomy", "%s, %s::UUID", (key_code, uid))
     if not isinstance(res, dict) or not res.get("success"):
         raise HTTPException(status_code=404, detail="Taxonomy item not found")
-    await record_platform_audit(actor, "ANNOUNCEMENT_TAXONOMY_DELETED", "platform_lookup_values", item_id, request=request)
+    await record_platform_audit(actor, "ANNOUNCEMENT_TAXONOMY_DELETED", "platform_lookup_values", uid, request=request)
     return {"success": True}
 
 
@@ -759,10 +775,13 @@ async def verify_announcement_subscriber(
     request: Request,
     actor: dict = Depends(require_platform_permission("platform.notifications.manage")),
 ):
-    res = await call_sp("fn_platform_verify_subscriber", "%s::UUID", (sub_id,))
+    uid = _safe_uuid(sub_id)
+    if not uid:
+        raise HTTPException(status_code=404, detail="Subscriber not found")
+    res = await call_sp("fn_platform_verify_subscriber", "%s::UUID", (uid,))
     if not isinstance(res, dict) or not res.get("success"):
         raise HTTPException(status_code=404, detail="Subscriber not found")
-    await record_platform_audit(actor, "SUBSCRIBER_VERIFIED", "website_newsletter_subscribers", sub_id, request=request)
+    await record_platform_audit(actor, "SUBSCRIBER_VERIFIED", "website_newsletter_subscribers", uid, request=request)
     return {"success": True, "data": res.get("data")}
 
 

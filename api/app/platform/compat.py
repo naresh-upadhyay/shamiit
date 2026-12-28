@@ -735,8 +735,12 @@ async def compat_announcements_upsert_taxonomy(
     request: Request,
     actor: dict = Depends(require_platform_permission("platform.notifications.manage")),
 ):
+    from pydantic import ValidationError
     from app.platform.workspace import AnnouncementTaxonomyUpsertRequest, upsert_announcement_taxonomy
-    body = AnnouncementTaxonomyUpsertRequest(**payload)
+    try:
+        body = AnnouncementTaxonomyUpsertRequest(**(payload or {}))
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail=exc.errors())
     return await upsert_announcement_taxonomy(body, request, actor)
 
 
