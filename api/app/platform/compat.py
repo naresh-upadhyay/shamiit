@@ -721,6 +721,46 @@ async def compat_announcements_stats(_: dict = Depends(require_platform_permissi
     return {"success": True, "data": stats}
 
 
+@router.get("/admin-announcements/taxonomies")
+async def compat_announcements_taxonomies(
+    _: dict = Depends(require_platform_permission("platform.notifications.read")),
+):
+    data = await call_sp("fn_platform_list_announcement_taxonomies")
+    return {"success": True, "data": data or {"categories": [], "divisions": []}}
+
+
+@router.post("/admin-announcements/taxonomies")
+async def compat_announcements_upsert_taxonomy(
+    payload: dict,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.notifications.manage")),
+):
+    from app.platform.workspace import AnnouncementTaxonomyUpsertRequest, upsert_announcement_taxonomy
+    body = AnnouncementTaxonomyUpsertRequest(**payload)
+    return await upsert_announcement_taxonomy(body, request, actor)
+
+
+@router.delete("/admin-announcements/taxonomies/{item_id}")
+async def compat_announcements_delete_taxonomy(
+    item_id: str,
+    key_code: Optional[str] = Query(None),
+    request: Request = None,
+    actor: dict = Depends(require_platform_permission("platform.notifications.manage")),
+):
+    from app.platform.workspace import delete_announcement_taxonomy
+    return await delete_announcement_taxonomy(item_id, key_code=key_code, request=request, actor=actor)
+
+
+@router.post("/admin-announcements/subscribers/{sub_id}/verify")
+async def compat_announcements_verify_subscriber(
+    sub_id: str,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.notifications.manage")),
+):
+    from app.platform.workspace import verify_announcement_subscriber
+    return await verify_announcement_subscriber(sub_id, request, actor)
+
+
 @router.get("/admin-announcements/subscribers")
 async def compat_announcements_list_subscribers(
     search: Optional[str] = Query(None),
@@ -889,6 +929,7 @@ async def compat_announcements_list(
     priority: Optional[str] = Query(None),
     category: Optional[str] = Query(None),
     audience: Optional[str] = Query(None),
+    division: Optional[str] = Query(None),
     is_public: Optional[bool] = Query(None),
     search: Optional[str] = Query(None),
     page: int = Query(1, ge=1),
@@ -903,8 +944,8 @@ async def compat_announcements_list(
     sd = "ASC" if (sort_order or "desc").upper() == "ASC" else "DESC"
     data = await call_sp(
         "fn_platform_list_announcements",
-        "%s, %s, %s, %s, %s::INT, %s::INT, %s, %s, %s::BOOLEAN",
-        (search, category, priority, status, page, page_size, sort_by or "created_at", sd, eff_public),
+        "%s, %s, %s, %s, %s::INT, %s::INT, %s, %s, %s::BOOLEAN, %s",
+        (search, category, priority, status, page, page_size, sort_by or "created_at", sd, eff_public, division),
     ) or {}
     items = []
     for a in data.get("items") or []:
@@ -959,14 +1000,17 @@ async def compat_announcements_upsert(
         notify_subs = True
     meta = dict(payload.get("metadata") or {})
     meta["audience"] = aud_list
+    raw_divs = payload.get("division_tags") or ["corporate"]
+    divs_clean = [str(d).strip().lower() for d in (raw_divs if isinstance(raw_divs, list) else [raw_divs]) if str(d).strip()] or ["corporate"]
+    atts_clean = payload.get("attachments") if isinstance(payload.get("attachments"), list) else []
     res = await call_sp(
         "fn_platform_upsert_announcement_ext",
-        "%s::UUID, %s, %s, %s, %s, %s, %s, %s::UUID[], %s::TIMESTAMPTZ, %s::TIMESTAMPTZ, %s::UUID, %s::BOOLEAN, %s, %s, %s, %s, %s, %s::BOOLEAN, %s::BOOLEAN, %s::JSONB",
+        "%s::UUID, %s, %s, %s, %s, %s, %s, %s::UUID[], %s::TIMESTAMPTZ, %s::TIMESTAMPTZ, %s::UUID, %s::BOOLEAN, %s, %s, %s, %s, %s, %s::BOOLEAN, %s::BOOLEAN, %s::JSONB, %s::BOOLEAN, %s::JSONB, %s, %s::JSONB, %s, %s, %s",
         (
             _safe_uuid(ann_id),
             payload.get("title") or "Platform Notice",
             payload.get("description") or payload.get("body") or "",
-            payload.get("category") or "company_update",
+            payload.get("category") or "company_news",
             prio,
             status,
             scope,
@@ -983,6 +1027,13 @@ async def compat_announcements_upsert(
             bool(payload.get("is_pinned", False)),
             bool(notify_subs),
             _json.dumps(meta),
+            bool(payload.get("is_featured", False)),
+            _json.dumps(divs_clean),
+            payload.get("video_url"),
+            _json.dumps(atts_clean),
+            payload.get("seo_title"),
+            payload.get("seo_description"),
+            payload.get("seo_keywords"),
         ),
     )
     saved_id = str((res or {}).get("id") or "")

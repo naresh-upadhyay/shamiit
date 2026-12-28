@@ -21,15 +21,39 @@ from app.services.email_service import EmailService, smtp_scope_ctx
 logger = logging.getLogger(__name__)
 
 _CATEGORY_LABELS: Dict[str, str] = {
-    "product_launch": "Product & Launch",
-    "company_update": "Company Update",
-    "partnership": "Partnership",
-    "event": "Event",
-    "important_notice": "Important Notice",
+    "company_news": "Company News",
+    "product_launches": "Product Launches",
+    "product_launch": "Product Launches",
+    "product_updates": "Product Updates",
+    "company_update": "Company Updates",
+    "company_updates": "Company Updates",
+    "partnerships": "Partnerships & Collaborations",
+    "partnership": "Partnerships & Collaborations",
+    "events": "Events & Webinars",
+    "event": "Events & Webinars",
+    "awards": "Awards & Achievements",
+    "careers": "Careers & Recruitment",
+    "press_releases": "Press Releases",
+    "important_notices": "Important Notices",
+    "important_notice": "Important Notices",
+    "technology": "Technology & Innovation",
     "platform_update": "Platform Update",
     "maintenance": "Scheduled Maintenance",
     "security_advisory": "Security Advisory",
     "billing_notice": "Billing & Invoicing",
+}
+
+_DIVISION_LABELS: Dict[str, str] = {
+    "corporate": "SHAMIIT Corporate",
+    "edushamiit": "EduSHAMIIT Cloud ERP",
+    "apna_school": "Apna School",
+    "meri_gym": "Meri Gym",
+    "apni_coaching": "Apni Coaching",
+    "kisan_mitra": "Kisan Mitra AI",
+    "offcampuscareer": "Offcampuscareer",
+    "parth_ai": "Parth AI (R&D)",
+    "shamiit_games": "SHAMIIT Games",
+    "custom_ai": "Custom Software & AI",
 }
 
 
@@ -76,6 +100,25 @@ def _render_announcement_email_html(
     cover_url = str(ann.get("cover_image_url") or "").strip()
     if cover_url and not cover_url.startswith(("http://", "https://")):
         cover_url = f"{site_base}/{cover_url.lstrip('/')}"
+    raw_divs = ann.get("division_tags") or ["corporate"]
+    if isinstance(raw_divs, str):
+        raw_divs = [raw_divs]
+    div_badges = " ".join(
+        f"<span style='display:inline-block;margin:2px 4px 2px 0;padding:3px 9px;border-radius:99px;"
+        f"background:#e0f2fe;color:#0369a1;font-size:11px;font-weight:700;'>"
+        f"{htmllib.escape(_DIVISION_LABELS.get(str(d).lower(), str(d).replace('_', ' ').title()))}</span>"
+        for d in raw_divs
+        if str(d).strip()
+    )
+    video_block = ""
+    raw_vid = str(ann.get("video_url") or "").strip()
+    if raw_vid:
+        full_vid = raw_vid if raw_vid.startswith(("http://", "https://")) else f"{site_base}/{raw_vid.lstrip('/')}"
+        video_block = (
+            f"<div style='margin:14px 0;padding:12px 14px;border-radius:10px;background:#f1f5f9;border:1px solid #cbd5e1;'>"
+            f"<strong>Video Presentation:</strong> <a href='{htmllib.escape(full_vid, quote=True)}' style='color:#4f46e5;'>Watch Announcement Video &rarr;</a>"
+            f"</div>"
+        )
     greeting = f"Hello {htmllib.escape(subscriber_name)}," if subscriber_name.strip() else "Hello,"
     img_block = (
         f"<div style='margin:18px 0;border-radius:12px;overflow:hidden;'>"
@@ -111,8 +154,10 @@ def _render_announcement_email_html(
           <tr>
             <td style="padding:28px 30px;">
               <p style="margin:0 0 12px;font-size:15px;color:#0f172a;font-weight:600;">{greeting}</p>
+              {f"<div style='margin:0 0 12px;'>{div_badges}</div>" if div_badges else ""}
               {f"<p style='margin:0 0 16px;font-size:15px;color:#475569;font-weight:500;'>{summary}</p>" if summary else ""}
               {img_block}
+              {video_block}
               {body_html}
               <div style="margin:26px 0 10px;">
                 <a href="{htmllib.escape(article_url, quote=True)}" style="display:inline-block;padding:12px 24px;border-radius:10px;background:linear-gradient(90deg,#6d28d9,#0284c7);color:#ffffff;text-decoration:none;font-weight:700;font-size:14px;">View on SHAMIIT Newsroom &rarr;</a>
@@ -278,6 +323,62 @@ async def send_subscriber_welcome_email(
             svc.send_email,
             to_email,
             "Subscribed to SHAMIIT Public Announcements",
+            html_body,
+        )
+    except Exception:
+        return False
+    finally:
+        smtp_scope_ctx.reset(tok)
+
+
+async def send_subscriber_verification_email(
+    sub_data: Dict[str, Any],
+    *,
+    site_origin: Optional[str] = None,
+) -> bool:
+    """Send double opt-in email verification link to confirm corporate announcement alerts."""
+    to_email = str(sub_data.get("email") or "").strip()
+    ver_tok = str(sub_data.get("verification_token") or "").strip()
+    if not to_email or not ver_tok:
+        return False
+    site_base = resolve_public_website_base_url(site_origin)
+    verify_url = f"{site_base}/api/public/website/announcements/verify-subscription?token={ver_tok}"
+    unsub_tok = str(sub_data.get("unsubscribe_token") or "").strip()
+    unsub_url = f"{site_base}/api/public/website/announcements/unsubscribe?token={unsub_tok}"
+    name = htmllib.escape(str(sub_data.get("full_name") or "").strip())
+    greeting = f"Hello {name}," if name else "Hello,"
+    html_body = f"""
+<!DOCTYPE html>
+<html>
+<body style="margin:0;padding:0;background:#f4f3ff;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="padding:28px 14px;">
+    <tr><td align="center">
+      <table role="presentation" width="580" cellspacing="0" cellpadding="0" style="max-width:580px;width:100%;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e2e8f0;">
+        <tr><td style="background:linear-gradient(135deg,#07091b,#4f46e5);padding:24px 28px;color:#ffffff;">
+          <div style="font-size:11px;font-weight:700;letter-spacing:1.1px;color:#38bdf8;text-transform:uppercase;">SHAMIIT ANNOUNCEMENTS · VERIFY EMAIL</div>
+          <h2 style="margin:6px 0 0;font-size:20px;color:#ffffff;">Confirm Your SHAMIIT Announcement Subscription</h2>
+        </td></tr>
+        <tr><td style="padding:24px 28px;color:#334155;font-size:15px;line-height:1.6;">
+          <p style="margin:0 0 12px;color:#0f172a;font-weight:600;">{greeting}</p>
+          <p style="margin:0 0 18px;">Please verify your email address to start receiving official <strong>SHAMIIT</strong> corporate news, product launches (EduSHAMIIT, Apna School, Kisan Mitra AI &amp; more), partnerships, and event notifications.</p>
+          <a href="{htmllib.escape(verify_url, quote=True)}" style="display:inline-block;padding:12px 24px;border-radius:10px;background:linear-gradient(90deg,#6d28d9,#0284c7);color:#ffffff;text-decoration:none;font-weight:700;font-size:14px;">Verify &amp; Activate Subscription &rarr;</a>
+        </td></tr>
+        <tr><td style="padding:16px 28px;background:#f8fafc;border-top:1px solid #e2e8f0;font-size:12px;color:#64748b;">
+          If you did not request this, you can safely ignore or <a href="{htmllib.escape(unsub_url, quote=True)}" style="color:#4f46e5;">opt out here</a>.
+        </td></tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>
+""".strip()
+    svc = EmailService()
+    tok = smtp_scope_ctx.set(None)
+    try:
+        return await asyncio.to_thread(
+            svc.send_email,
+            to_email,
+            "Confirm Your SHAMIIT Announcements Subscription",
             html_body,
         )
     except Exception:

@@ -1,3 +1,4 @@
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -28,6 +29,10 @@ class _AdminFormControllers {
   final coverImageUrl = TextEditingController();
   final ctaLabel = TextEditingController();
   final ctaUrl = TextEditingController();
+  final videoUrl = TextEditingController();
+  final seoTitle = TextEditingController();
+  final seoDescription = TextEditingController();
+  final seoKeywords = TextEditingController();
 
   void clear() {
     title.clear();
@@ -39,6 +44,10 @@ class _AdminFormControllers {
     coverImageUrl.clear();
     ctaLabel.clear();
     ctaUrl.clear();
+    videoUrl.clear();
+    seoTitle.clear();
+    seoDescription.clear();
+    seoKeywords.clear();
   }
 
   void dispose() {
@@ -51,6 +60,10 @@ class _AdminFormControllers {
     coverImageUrl.dispose();
     ctaLabel.dispose();
     ctaUrl.dispose();
+    videoUrl.dispose();
+    seoTitle.dispose();
+    seoDescription.dispose();
+    seoKeywords.dispose();
   }
 }
 
@@ -99,28 +112,79 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
   DateTime? _formExpiresAt;
   bool _formIsPublic = false;
   bool _formIsPinned = false;
+  bool _formIsFeatured = false;
   bool _formNotifySubscribers = true;
-  String _formCategory = 'company_update';
+  bool _isUploadingMedia = false;
+  String _formCategory = 'company_news';
+  List<String> _formDivisions = ['corporate'];
+  List<Map<String, dynamic>> _formAttachments = [];
 
   // Bulk & Lookup state
   final Set<String> _selectedAnnIds = {};
-  List<String> _statusOptions = ["Draft", "Published", "Scheduled", "Expired"];
+  List<String> _statusOptions = [
+    "Draft",
+    "Published",
+    "Scheduled",
+    "Archived",
+    "Expired"
+  ];
   List<String> _priorityOptions = ["Low", "Medium", "High"];
   List<String> _audienceLookupOptions = [];
   List<String> _categoryOptions = [
-    'company_update',
-    'product_launch',
-    'partnership',
-    'event',
-    'important_notice',
+    'company_news',
+    'product_launches',
+    'product_updates',
+    'partnerships',
+    'events',
+    'awards',
+    'careers',
+    'press_releases',
+    'important_notices',
+    'technology',
     'platform_update',
   ];
+  Map<String, String> _categoryLabels = {
+    'company_news': 'Company News',
+    'product_launches': 'Product Launches',
+    'product_updates': 'Product Updates',
+    'partnerships': 'Partnerships & Collaborations',
+    'events': 'Events & Webinars',
+    'awards': 'Awards & Achievements',
+    'careers': 'Careers & Recruitment',
+    'press_releases': 'Press Releases',
+    'important_notices': 'Important Notices',
+    'technology': 'Technology & Innovation',
+  };
+  List<String> _divisionOptions = [
+    'corporate',
+    'edushamiit',
+    'apna_school',
+    'meri_gym',
+    'apni_coaching',
+    'kisan_mitra',
+    'offcampuscareer',
+    'parth_ai',
+    'shamiit_games',
+    'custom_ai',
+  ];
+  Map<String, String> _divisionLabels = {
+    'corporate': 'SHAMIIT Corporate (Organization-Wide)',
+    'edushamiit': 'EduSHAMIIT Cloud ERP',
+    'apna_school': 'Apna School',
+    'meri_gym': 'Meri Gym',
+    'apni_coaching': 'Apni Coaching',
+    'kisan_mitra': 'Kisan Mitra AI',
+    'offcampuscareer': 'Offcampuscareer',
+    'parth_ai': 'Parth AI (R&D)',
+    'shamiit_games': 'SHAMIIT Games',
+    'custom_ai': 'Custom Software & AI Services',
+  };
 
   @override
   void initState() {
     super.initState();
     _activePortalTab = ApiService.isPlatformMode
-        ? widget.initialTabIndex.clamp(0, 2)
+        ? widget.initialTabIndex.clamp(0, 3)
         : 0;
     final perm = ref.read(permissionProvider);
     final user = ref.read(authProvider).userData;
@@ -154,14 +218,19 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
       final auRes = await ApiService()
           .get('/platform/compat/lookups/code/ANNOUNCEMENT_AUDIENCE', useCache: true);
       final catRes = await ApiService()
-          .get('/platform/compat/lookups/code/ANNOUNCEMENT_CATEGORY', useCache: true);
+          .get('/platform/compat/lookups/code/ANNOUNCEMENT_CATEGORY', useCache: false);
+      final divRes = await ApiService()
+          .get('/platform/compat/lookups/code/SHAMIIT_BUSINESS_DIVISION', useCache: false);
       if (!mounted) return;
       setState(() {
         final st = (stRes['data'] as List? ?? [])
             .map((e) => (e['value_name'] ?? '').toString().trim())
             .where((s) => s.isNotEmpty)
             .toList();
-        if (st.isNotEmpty) _statusOptions = st;
+        if (st.isNotEmpty) {
+          if (!st.any((s) => s.toLowerCase() == 'archived')) st.add('Archived');
+          _statusOptions = st;
+        }
         final pr = (prRes['data'] as List? ?? [])
             .map((e) => (e['value_name'] ?? '').toString().trim())
             .where((s) => s.isNotEmpty)
@@ -172,14 +241,42 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
             .where((s) => s.isNotEmpty)
             .toList();
         if (au.isNotEmpty) _audienceLookupOptions = au;
-        final cats = (catRes['data'] as List? ?? [])
-            .map((e) => (e['value_code'] ?? e['value_name'] ?? '')
-                .toString()
-                .trim()
-                .toLowerCase())
-            .where((s) => s.isNotEmpty)
-            .toList();
-        if (cats.isNotEmpty) _categoryOptions = cats;
+        final catRows = (catRes['data'] as List? ?? []).whereType<Map>();
+        final cats = <String>[];
+        final catLbls = <String, String>{};
+        for (final row in catRows) {
+          final c = (row['value_code'] ?? row['value_name'] ?? '')
+              .toString()
+              .trim()
+              .toLowerCase();
+          final l = (row['value_name'] ?? c).toString().trim();
+          if (c.isNotEmpty) {
+            cats.add(c);
+            catLbls[c] = l;
+          }
+        }
+        if (cats.isNotEmpty) {
+          _categoryOptions = cats;
+          _categoryLabels.addAll(catLbls);
+        }
+        final divRows = (divRes['data'] as List? ?? []).whereType<Map>();
+        final divs = <String>[];
+        final divLbls = <String, String>{};
+        for (final row in divRows) {
+          final c = (row['value_code'] ?? row['value_name'] ?? '')
+              .toString()
+              .trim()
+              .toLowerCase();
+          final l = (row['value_name'] ?? c).toString().trim();
+          if (c.isNotEmpty) {
+            divs.add(c);
+            divLbls[c] = l;
+          }
+        }
+        if (divs.isNotEmpty) {
+          _divisionOptions = divs;
+          _divisionLabels.addAll(divLbls);
+        }
       });
     } catch (_) {}
   }
@@ -372,9 +469,12 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
       _formExpiresAt = null;
       _formIsPublic = ApiService.isPlatformMode;
       _formIsPinned = false;
+      _formIsFeatured = false;
       _formNotifySubscribers = true;
-      _formCategory = _categoryOptions.contains('company_update')
-          ? 'company_update'
+      _formDivisions = ['corporate'];
+      _formAttachments = [];
+      _formCategory = _categoryOptions.contains('company_news')
+          ? 'company_news'
           : _categoryOptions.first;
       _isCreatingOrEditing = true;
     });
@@ -403,6 +503,11 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
         '${announcement['cover_image_url'] ?? ''}';
     _formControllers.ctaLabel.text = '${announcement['cta_label'] ?? ''}';
     _formControllers.ctaUrl.text = '${announcement['cta_url'] ?? ''}';
+    _formControllers.videoUrl.text = '${announcement['video_url'] ?? ''}';
+    _formControllers.seoTitle.text = '${announcement['seo_title'] ?? ''}';
+    _formControllers.seoDescription.text =
+        '${announcement['seo_description'] ?? ''}';
+    _formControllers.seoKeywords.text = '${announcement['seo_keywords'] ?? ''}';
 
     DateTime? scheduled = announcement['scheduled_at'] != null
         ? DateFormatter.parseUtc(announcement['scheduled_at'])
@@ -435,11 +540,27 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
         _formAudiences.add('public');
       }
       _formIsPinned = announcement['is_pinned'] == true;
+      _formIsFeatured = announcement['is_featured'] == true;
       _formNotifySubscribers = announcement['notify_subscribers'] != false;
-      final cat = '${announcement['category'] ?? 'company_update'}'
+      final rawDivs = announcement['division_tags'];
+      _formDivisions = rawDivs is List
+          ? rawDivs
+              .map((d) => d.toString().trim().toLowerCase())
+              .where((d) => d.isNotEmpty)
+              .toList()
+          : ['corporate'];
+      if (_formDivisions.isEmpty) _formDivisions = ['corporate'];
+      final rawAtts = announcement['attachments'];
+      _formAttachments = rawAtts is List
+          ? rawAtts
+              .whereType<Map>()
+              .map((m) => Map<String, dynamic>.from(m))
+              .toList()
+          : [];
+      final cat = '${announcement['category'] ?? 'company_news'}'
           .trim()
           .toLowerCase();
-      _formCategory = cat.isNotEmpty ? cat : 'company_update';
+      _formCategory = cat.isNotEmpty ? cat : 'company_news';
       _formInstituteId = announcement['institute_id'];
       _formPriority = _matchLookupCase(
         '${announcement['priority'] ?? 'Medium'}',
@@ -494,18 +615,29 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
       if (ApiService.isPlatformMode) ...{
         "is_public": _formIsPublic,
         "is_pinned": _formIsPinned,
+        "is_featured": _formIsFeatured,
+        "division_tags": _formDivisions,
         "notify_subscribers": _formNotifySubscribers,
         "category": _formCategory,
+        "attachments": _formAttachments,
         if (_formControllers.slug.text.trim().isNotEmpty)
           "slug": _formControllers.slug.text.trim(),
         if (_formControllers.summary.text.trim().isNotEmpty)
           "summary": _formControllers.summary.text.trim(),
         if (_formControllers.coverImageUrl.text.trim().isNotEmpty)
           "cover_image_url": _formControllers.coverImageUrl.text.trim(),
+        if (_formControllers.videoUrl.text.trim().isNotEmpty)
+          "video_url": _formControllers.videoUrl.text.trim(),
         if (_formControllers.ctaLabel.text.trim().isNotEmpty)
           "cta_label": _formControllers.ctaLabel.text.trim(),
         if (_formControllers.ctaUrl.text.trim().isNotEmpty)
           "cta_url": _formControllers.ctaUrl.text.trim(),
+        if (_formControllers.seoTitle.text.trim().isNotEmpty)
+          "seo_title": _formControllers.seoTitle.text.trim(),
+        if (_formControllers.seoDescription.text.trim().isNotEmpty)
+          "seo_description": _formControllers.seoDescription.text.trim(),
+        if (_formControllers.seoKeywords.text.trim().isNotEmpty)
+          "seo_keywords": _formControllers.seoKeywords.text.trim(),
       },
     };
 
@@ -651,6 +783,10 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
                       onSubscribersChanged: _fetchStats,
                     )
                   else if (_activePortalTab == 2 && ApiService.isPlatformMode)
+                    PublicAnnouncementTaxonomiesTab(
+                      onTaxonomiesChanged: _fetchAnnouncementLookups,
+                    )
+                  else if (_activePortalTab == 3 && ApiService.isPlatformMode)
                     const PublicAnnouncementsCmsTab()
                   else ...[
                     _buildMetricsGrid(isDark),
@@ -704,7 +840,13 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
         Icons.mark_email_read_outlined,
         '${_stats['active_subscribers'] ?? 0}'
       ),
-      (2, 'Customize Public Page', Icons.web_outlined, 'CMS'),
+      (
+        2,
+        'Categories & Divisions',
+        Icons.category_outlined,
+        '${_categoryOptions.length}/${_divisionOptions.length}'
+      ),
+      (3, 'Customize Public Page', Icons.web_outlined, 'CMS'),
     ];
     final primary = theme.colorScheme.primary;
     return SingleChildScrollView(
@@ -2380,11 +2522,26 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
             style: const TextStyle(fontSize: 12),
           ),
           const SizedBox(height: 16),
+          Row(
+            children: [
+              const Text(
+                'Markdown / Rich Text Body',
+                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+              ),
+              const Spacer(),
+              _mdChip('B', '**bold text**'),
+              _mdChip('I', '*italic text*'),
+              _mdChip('H2', '\n## Section Heading\n'),
+              _mdChip('List', '\n- Bullet point\n'),
+              _mdChip('Link', '[Link Text](https://shamiit.com)'),
+            ],
+          ),
+          const SizedBox(height: 6),
           TextField(
             controller: _formControllers.description,
-            maxLines: 4,
+            maxLines: 5,
             decoration: _buildInputDecoration(
-                "Description / Body",
+                "Description / Body (Supports Markdown)",
                 "Compose announcement body...",
                 Icons.description_outlined,
                 theme,
@@ -2536,6 +2693,7 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
                             theme,
                             isDark,
                             displayMapper: (c) =>
+                                _categoryLabels[c] ??
                                 c.replaceAll('_', ' ').toUpperCase(),
                           ),
                         ),
@@ -2555,6 +2713,42 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
                       ],
                     ),
                     const SizedBox(height: 12),
+                    Text(
+                      'Products & Business Divisions',
+                      style: TextStyle(
+                        color:
+                            isDark ? Colors.white70 : const Color(0xFF64748B),
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                        fontFamily: 'Outfit',
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: _divisionOptions.map((divCode) {
+                        final selected = _formDivisions.contains(divCode);
+                        return FilterChip(
+                          label: Text(
+                            _divisionLabels[divCode] ?? divCode.toUpperCase(),
+                            style: const TextStyle(
+                                fontSize: 10.5, fontWeight: FontWeight.w600),
+                          ),
+                          selected: selected,
+                          onSelected: (v) {
+                            setState(() {
+                              if (v) {
+                                if (!selected) _formDivisions.add(divCode);
+                              } else if (_formDivisions.length > 1) {
+                                _formDivisions.remove(divCode);
+                              }
+                            });
+                          },
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 12),
                     TextField(
                       controller: _formControllers.summary,
                       maxLines: 2,
@@ -2567,15 +2761,120 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
                       style: const TextStyle(fontSize: 12),
                     ),
                     const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _formControllers.coverImageUrl,
+                            decoration: _buildInputDecoration(
+                                "Cover Image URL / Asset (optional)",
+                                "assets/images/ann_thumb_notice_3d.jpg or https://...",
+                                Icons.image_outlined,
+                                theme,
+                                isDark),
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        OutlinedButton.icon(
+                          onPressed: _isUploadingMedia
+                              ? null
+                              : () => _pickAndUploadMedia(purpose: 'image'),
+                          icon: const Icon(Icons.upload_rounded, size: 15),
+                          label: Text(_isUploadingMedia ? 'Uploading...' : 'Upload',
+                              style: const TextStyle(fontSize: 11.5)),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
                     TextField(
-                      controller: _formControllers.coverImageUrl,
+                      controller: _formControllers.videoUrl,
                       decoration: _buildInputDecoration(
-                          "Cover Image URL / Asset (optional)",
-                          "assets/images/ann_thumb_notice_3d.jpg or https://...",
-                          Icons.image_outlined,
+                          "Video Briefing URL (YouTube / MP4 link, optional)",
+                          "https://www.youtube.com/watch?v=...",
+                          Icons.play_circle_outline_rounded,
                           theme,
                           isDark),
                       style: const TextStyle(fontSize: 12),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        const Text(
+                          'Downloadable Attachments / Press Kit',
+                          style: TextStyle(
+                              fontSize: 11.5, fontWeight: FontWeight.w700),
+                        ),
+                        const Spacer(),
+                        TextButton.icon(
+                          onPressed: _isUploadingMedia
+                              ? null
+                              : () =>
+                                  _pickAndUploadMedia(purpose: 'attachment'),
+                          icon: const Icon(Icons.attach_file_rounded, size: 15),
+                          label: const Text('+ Upload File',
+                              style: TextStyle(fontSize: 11.5)),
+                        ),
+                      ],
+                    ),
+                    if (_formAttachments.isNotEmpty)
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children:
+                            _formAttachments.asMap().entries.map((entry) {
+                          return InputChip(
+                            label: Text('${entry.value['name'] ?? 'File'}',
+                                style: const TextStyle(fontSize: 11)),
+                            onDeleted: () => setState(
+                                () => _formAttachments.removeAt(entry.key)),
+                          );
+                        }).toList(),
+                      ),
+                    const SizedBox(height: 12),
+                    ExpansionTile(
+                      tilePadding: EdgeInsets.zero,
+                      title: const Text(
+                        'SEO Metadata (Title, Description & Keywords)',
+                        style: TextStyle(
+                            fontSize: 12, fontWeight: FontWeight.w700),
+                      ),
+                      children: [
+                        TextField(
+                          controller: _formControllers.seoTitle,
+                          decoration: _buildInputDecoration(
+                              "SEO Meta Title (optional)",
+                              "Custom browser/search title...",
+                              Icons.manage_search_rounded,
+                              theme,
+                              isDark),
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: _formControllers.seoDescription,
+                          maxLines: 2,
+                          decoration: _buildInputDecoration(
+                              "SEO Meta Description (optional)",
+                              "140-160 character summary for Google & social previews...",
+                              Icons.description_outlined,
+                              theme,
+                              isDark),
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: _formControllers.seoKeywords,
+                          decoration: _buildInputDecoration(
+                              "SEO Keywords (comma-separated, optional)",
+                              "shamiit, edushamiit, announcement",
+                              Icons.tag_rounded,
+                              theme,
+                              isDark),
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                        const SizedBox(height: 8),
+                      ],
                     ),
                     const SizedBox(height: 12),
                     Row(
@@ -2608,6 +2907,16 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
                       ],
                     ),
                     const SizedBox(height: 8),
+                    AppGradientSwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text(
+                        'Feature in "Featured Announcements" Hero Carousel',
+                        style: TextStyle(
+                            fontSize: 12.5, fontWeight: FontWeight.w600),
+                      ),
+                      value: _formIsFeatured,
+                      onChanged: (v) => setState(() => _formIsFeatured = v),
+                    ),
                     AppGradientSwitchListTile(
                       contentPadding: EdgeInsets.zero,
                       title: const Text(
@@ -2757,6 +3066,90 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
         ],
       ),
     );
+  }
+
+  Widget _mdChip(String label, String snippet) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 4),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(6),
+        onTap: () {
+          final t = _formControllers.description.text;
+          final sep = t.isEmpty || t.endsWith(' ') || t.endsWith('\n') ? '' : ' ';
+          _formControllers.description.text = '$t$sep$snippet';
+        },
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+          decoration: BoxDecoration(
+            color: const Color(0xFFEDE9FE),
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Text(
+            label,
+            style: const TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w800,
+              color: Color(0xFF5B21B6),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _pickAndUploadMedia({required String purpose}) async {
+    try {
+      final res = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: purpose == 'image'
+            ? const ['jpg', 'jpeg', 'png', 'webp', 'gif']
+            : const ['pdf', 'doc', 'docx', 'txt', 'jpg', 'jpeg', 'png', 'webp'],
+        withData: true,
+      );
+      if (res == null || res.files.isEmpty) return;
+      final file = res.files.first;
+      final bytes = file.bytes;
+      if (bytes == null || bytes.isEmpty) return;
+      setState(() => _isUploadingMedia = true);
+      final up = await ApiService().multipartPostBytes(
+        '/platform/website/media/upload?purpose=$purpose',
+        bytes,
+        file.name,
+        'file',
+      );
+      final data = Map<String, dynamic>.from(up['data'] as Map? ?? {});
+      final url = '${data['url'] ?? ''}'.trim();
+      if (!mounted) return;
+      if (url.isNotEmpty) {
+        setState(() {
+          if (purpose == 'image') {
+            _formControllers.coverImageUrl.text = url;
+          } else {
+            _formAttachments.add({
+              'name': file.name,
+              'url': url,
+              'size': file.size,
+            });
+          }
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Uploaded ${file.name}'),
+            backgroundColor: const Color(0xFF10B981),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+              content: Text('Upload failed: $e'),
+              backgroundColor: Colors.redAccent),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isUploadingMedia = false);
+    }
   }
 
   Widget _buildFormDropdown(

@@ -649,6 +649,25 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
             loader: d_pub_ann.loadLibrary,
             builder: (_) => d_pub_ann.PublicAnnouncementsScreen(
               initialCategory: state.uri.queryParameters['category'],
+              initialDivision: state.uri.queryParameters['division'],
+              verifyToken: state.uri.queryParameters['verify'],
+              unsubscribeToken: state.uri.queryParameters['unsubscribe'],
+            ),
+          ),
+        ),
+      ),
+      GoRoute(
+        path: '/announcements/category/:category',
+        pageBuilder: (_, state) => NoTransitionPage(
+          key: state.pageKey,
+          child: DeferredScreen(
+            key: ValueKey('def_d_pub_ann_cat_${state.pathParameters['category'] ?? ''}'),
+            chunkId: 'd_pub_ann',
+            loader: d_pub_ann.loadLibrary,
+            builder: (_) => d_pub_ann.PublicAnnouncementsScreen(
+              initialCategory: state.pathParameters['category'],
+              initialDivision: state.uri.queryParameters['division'],
+              verifyToken: state.uri.queryParameters['verify'],
               unsubscribeToken: state.uri.queryParameters['unsubscribe'],
             ),
           ),

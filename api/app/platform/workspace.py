@@ -140,9 +140,26 @@ class AnnouncementUpsertRequest(BaseModel):
     cta_label: Optional[str] = "Read More"
     cta_url: Optional[str] = None
     is_pinned: bool = False
+    is_featured: bool = False
+    division_tags: Optional[List[str]] = None
+    video_url: Optional[str] = None
+    attachments: Optional[List[Dict[str, Any]]] = None
+    seo_title: Optional[str] = None
+    seo_description: Optional[str] = None
+    seo_keywords: Optional[str] = None
     notify_subscribers: bool = True
     audience: Optional[List[str]] = None
     metadata: Optional[Dict[str, Any]] = None
+
+
+class AnnouncementTaxonomyUpsertRequest(BaseModel):
+    id: Optional[str] = None
+    key_code: str = "ANNOUNCEMENT_CATEGORY"
+    value_code: Optional[str] = None
+    value_name: str
+    description: Optional[str] = None
+    sort_order: int = 50
+    status: str = "ACTIVE"
 
 
 class SubscriberUpsertRequest(BaseModel):
@@ -672,6 +689,7 @@ async def list_platform_announcements(
     priority: Optional[str] = Query(None),
     status: Optional[str] = Query(None),
     is_public: Optional[bool] = Query(None),
+    division: Optional[str] = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=200),
     sort_by: str = Query("created_at"),
@@ -682,10 +700,62 @@ async def list_platform_announcements(
     sd = "ASC" if (sort_dir or sort_order or "DESC").upper() == "ASC" else "DESC"
     data = await call_sp(
         "fn_platform_list_announcements",
-        "%s, %s, %s, %s, %s::INT, %s::INT, %s, %s, %s::BOOLEAN",
-        (search, category, priority, status, page, page_size, sort_by or "created_at", sd, is_public),
+        "%s, %s, %s, %s, %s::INT, %s::INT, %s, %s, %s::BOOLEAN, %s",
+        (search, category, priority, status, page, page_size, sort_by or "created_at", sd, is_public, division),
     )
     return {"success": True, "data": data or {"items": [], "total": 0, "page": page, "page_size": page_size}}
+
+
+@router.get("/announcements/taxonomies")
+async def list_announcement_taxonomies(
+    _: dict = Depends(require_platform_permission("platform.notifications.read")),
+):
+    data = await call_sp("fn_platform_list_announcement_taxonomies")
+    return {"success": True, "data": data or {"categories": [], "divisions": []}}
+
+
+@router.post("/announcements/taxonomies")
+async def upsert_announcement_taxonomy(
+    body: AnnouncementTaxonomyUpsertRequest,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.notifications.manage")),
+):
+    res = await call_sp(
+        "fn_platform_upsert_announcement_taxonomy",
+        "%s, %s::UUID, %s, %s, %s, %s::INT, %s",
+        (body.key_code, body.id, body.value_code, body.value_name, body.description, body.sort_order, body.status),
+    )
+    if not isinstance(res, dict) or not res.get("success"):
+        raise HTTPException(status_code=400, detail=(res or {}).get("error", "Failed to save taxonomy"))
+    await record_platform_audit(actor, "ANNOUNCEMENT_TAXONOMY_SAVED", "platform_lookup_values", str((res.get("data") or {}).get("id") or ""), request=request)
+    return {"success": True, "data": res.get("data")}
+
+
+@router.delete("/announcements/taxonomies/{item_id}")
+async def delete_announcement_taxonomy(
+    item_id: str,
+    key_code: Optional[str] = Query(None),
+    request: Request = None,
+    actor: dict = Depends(require_platform_permission("platform.notifications.manage")),
+):
+    res = await call_sp("fn_platform_delete_announcement_taxonomy", "%s, %s::UUID", (key_code, item_id))
+    if not isinstance(res, dict) or not res.get("success"):
+        raise HTTPException(status_code=404, detail="Taxonomy item not found")
+    await record_platform_audit(actor, "ANNOUNCEMENT_TAXONOMY_DELETED", "platform_lookup_values", item_id, request=request)
+    return {"success": True}
+
+
+@router.post("/announcements/subscribers/{sub_id}/verify")
+async def verify_announcement_subscriber(
+    sub_id: str,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.notifications.manage")),
+):
+    res = await call_sp("fn_platform_verify_subscriber", "%s::UUID", (sub_id,))
+    if not isinstance(res, dict) or not res.get("success"):
+        raise HTTPException(status_code=404, detail="Subscriber not found")
+    await record_platform_audit(actor, "SUBSCRIBER_VERIFIED", "website_newsletter_subscribers", sub_id, request=request)
+    return {"success": True, "data": res.get("data")}
 
 
 @router.get("/announcements/subscribers")
@@ -925,9 +995,11 @@ async def create_platform_announcement(
     meta = dict(body.metadata or {})
     if body.audience is not None:
         meta["audience"] = body.audience
+    divs = [str(d).strip().lower() for d in (body.division_tags or ["corporate"]) if str(d).strip()] or ["corporate"]
+    atts = body.attachments or []
     res = await call_sp(
         "fn_platform_upsert_announcement_ext",
-        "%s::UUID, %s, %s, %s, %s, %s, %s, %s::UUID[], %s::TIMESTAMPTZ, %s::TIMESTAMPTZ, %s::UUID, %s::BOOLEAN, %s, %s, %s, %s, %s, %s::BOOLEAN, %s::BOOLEAN, %s::JSONB",
+        "%s::UUID, %s, %s, %s, %s, %s, %s, %s::UUID[], %s::TIMESTAMPTZ, %s::TIMESTAMPTZ, %s::UUID, %s::BOOLEAN, %s, %s, %s, %s, %s, %s::BOOLEAN, %s::BOOLEAN, %s::JSONB, %s::BOOLEAN, %s::JSONB, %s, %s::JSONB, %s, %s, %s",
         (
             None,
             body.title,
@@ -949,6 +1021,13 @@ async def create_platform_announcement(
             body.is_pinned,
             body.notify_subscribers,
             json.dumps(meta),
+            body.is_featured,
+            json.dumps(divs),
+            body.video_url,
+            json.dumps(atts),
+            body.seo_title,
+            body.seo_description,
+            body.seo_keywords,
         ),
     )
     if not isinstance(res, dict) or not res.get("success"):
@@ -996,9 +1075,11 @@ async def update_platform_announcement(
     meta = dict(body.metadata or {})
     if body.audience is not None:
         meta["audience"] = body.audience
+    divs = [str(d).strip().lower() for d in (body.division_tags or ["corporate"]) if str(d).strip()] or ["corporate"]
+    atts = body.attachments or []
     res = await call_sp(
         "fn_platform_upsert_announcement_ext",
-        "%s::UUID, %s, %s, %s, %s, %s, %s, %s::UUID[], %s::TIMESTAMPTZ, %s::TIMESTAMPTZ, %s::UUID, %s::BOOLEAN, %s, %s, %s, %s, %s, %s::BOOLEAN, %s::BOOLEAN, %s::JSONB",
+        "%s::UUID, %s, %s, %s, %s, %s, %s, %s::UUID[], %s::TIMESTAMPTZ, %s::TIMESTAMPTZ, %s::UUID, %s::BOOLEAN, %s, %s, %s, %s, %s, %s::BOOLEAN, %s::BOOLEAN, %s::JSONB, %s::BOOLEAN, %s::JSONB, %s, %s::JSONB, %s, %s, %s",
         (
             ann_id,
             body.title,
@@ -1020,6 +1101,13 @@ async def update_platform_announcement(
             body.is_pinned,
             body.notify_subscribers,
             json.dumps(meta),
+            body.is_featured,
+            json.dumps(divs),
+            body.video_url,
+            json.dumps(atts),
+            body.seo_title,
+            body.seo_description,
+            body.seo_keywords,
         ),
     )
     if not isinstance(res, dict) or not res.get("success"):

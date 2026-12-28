@@ -34,7 +34,12 @@ class _PublicSubscribersAdminTabState extends State<PublicSubscribersAdminTab> {
   String _scopeFilter = 'all';
   final Set<String> _selectedIds = {};
 
-  List<String> _statusOptions = ['subscribed', 'unsubscribed', 'bounced'];
+  List<String> _statusOptions = [
+    'subscribed',
+    'pending_verification',
+    'unsubscribed',
+    'bounced'
+  ];
   List<String> _scopeOptions = ['announcements', 'all', 'newsletter'];
 
   @override
@@ -548,6 +553,12 @@ class _PublicSubscribersAdminTabState extends State<PublicSubscribersAdminTab> {
                   const Color(0xFF10B981),
                   isDark),
               _statCard(
+                  'Pending Verify',
+                  '${_stats['pending_verification'] ?? 0}',
+                  Icons.hourglass_top_rounded,
+                  const Color(0xFF0EA5E9),
+                  isDark),
+              _statCard(
                   'Unsubscribed',
                   '${_stats['unsubscribed'] ?? 0}',
                   Icons.unsubscribe_outlined,
@@ -823,11 +834,15 @@ class _PublicSubscribersAdminTabState extends State<PublicSubscribersAdminTab> {
                               final sid = '${sub['id'] ?? ''}';
                               final st =
                                   '${sub['status'] ?? 'subscribed'}'.toLowerCase();
+                              final isVerified = sub['is_verified'] == true;
+                              final consentGiven = sub['consent_given'] != false;
                               final stColor = st == 'subscribed'
                                   ? const Color(0xFF10B981)
                                   : (st == 'bounced'
                                       ? const Color(0xFFEF4444)
-                                      : const Color(0xFFF59E0B));
+                                      : (st == 'pending_verification'
+                                          ? const Color(0xFF0EA5E9)
+                                          : const Color(0xFFF59E0B)));
                               return TableRow(
                                 decoration: BoxDecoration(
                                   border: Border(
@@ -878,25 +893,66 @@ class _PublicSubscribersAdminTabState extends State<PublicSubscribersAdminTab> {
                                   Padding(
                                     padding: const EdgeInsets.symmetric(
                                         vertical: 10),
-                                    child: Align(
-                                      alignment: Alignment.centerLeft,
-                                      child: Container(
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 8, vertical: 3),
-                                        decoration: BoxDecoration(
-                                          color:
-                                              stColor.withValues(alpha: 0.12),
-                                          borderRadius:
-                                              BorderRadius.circular(6),
+                                    child: Wrap(
+                                      spacing: 4,
+                                      runSpacing: 4,
+                                      children: [
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 8, vertical: 3),
+                                          decoration: BoxDecoration(
+                                            color:
+                                                stColor.withValues(alpha: 0.12),
+                                            borderRadius:
+                                                BorderRadius.circular(6),
+                                          ),
+                                          child: Text(
+                                            st
+                                                .replaceAll('_', ' ')
+                                                .toUpperCase(),
+                                            style: TextStyle(
+                                                fontSize: 10,
+                                                fontWeight: FontWeight.bold,
+                                                color: stColor),
+                                          ),
                                         ),
-                                        child: Text(
-                                          st.toUpperCase(),
-                                          style: TextStyle(
-                                              fontSize: 10,
-                                              fontWeight: FontWeight.bold,
-                                              color: stColor),
-                                        ),
-                                      ),
+                                        if (isVerified)
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 6, vertical: 2),
+                                            decoration: BoxDecoration(
+                                              color: const Color(0xFF10B981)
+                                                  .withValues(alpha: 0.1),
+                                              borderRadius:
+                                                  BorderRadius.circular(5),
+                                            ),
+                                            child: const Text(
+                                              'VERIFIED',
+                                              style: TextStyle(
+                                                  fontSize: 9,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: Color(0xFF059669)),
+                                            ),
+                                          ),
+                                        if (consentGiven)
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 6, vertical: 2),
+                                            decoration: BoxDecoration(
+                                              color: const Color(0xFF6366F1)
+                                                  .withValues(alpha: 0.1),
+                                              borderRadius:
+                                                  BorderRadius.circular(5),
+                                            ),
+                                            child: const Text(
+                                              'CONSENT',
+                                              style: TextStyle(
+                                                  fontSize: 9,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: Color(0xFF4F46E5)),
+                                            ),
+                                          ),
+                                      ],
                                     ),
                                   ),
                                   Padding(
@@ -945,6 +1001,41 @@ class _PublicSubscribersAdminTabState extends State<PublicSubscribersAdminTab> {
                                         const EdgeInsets.symmetric(vertical: 4),
                                     child: Row(
                                       children: [
+                                        if (!isVerified ||
+                                            st == 'pending_verification')
+                                          IconButton(
+                                            icon: const Icon(
+                                              Icons.verified_user_outlined,
+                                              size: 16,
+                                              color: Color(0xFF0EA5E9),
+                                            ),
+                                            tooltip: 'Verify Subscriber Email',
+                                            onPressed: _busy
+                                                ? null
+                                                : () async {
+                                                    setState(() => _busy = true);
+                                                    try {
+                                                      await ApiService().post(
+                                                        '/admin/announcements/subscribers/$sid/verify',
+                                                        {},
+                                                      );
+                                                      _snack(
+                                                          'Subscriber verified & activated');
+                                                      widget.onSubscribersChanged
+                                                          ?.call();
+                                                      await _loadSubscribers();
+                                                    } catch (e) {
+                                                      _snack(
+                                                          'Verify failed: $e',
+                                                          isError: true);
+                                                    } finally {
+                                                      if (mounted) {
+                                                        setState(
+                                                            () => _busy = false);
+                                                      }
+                                                    }
+                                                  },
+                                          ),
                                         IconButton(
                                           icon: Icon(
                                             st == 'subscribed'
@@ -1105,11 +1196,17 @@ class _PublicAnnouncementsCmsTabState extends State<PublicAnnouncementsCmsTab> {
 
   bool _showSearch = true;
   bool _showCatFilters = true;
+  bool _showFeaturedSection = true;
+  bool _showDivisionFilter = true;
   bool _showHighlights = true;
   bool _showSubscribe = true;
   bool _showArchives = true;
   bool _showBanner = true;
+  bool _requireConsent = true;
+  bool _requireDoubleOptIn = true;
 
+  final _featuredTitleCtrl = TextEditingController();
+  final _consentLabelCtrl = TextEditingController();
   final _hlTitleCtrl = TextEditingController();
   final _subTitleCtrl = TextEditingController();
   final _subSubCtrl = TextEditingController();
@@ -1149,6 +1246,8 @@ class _PublicAnnouncementsCmsTabState extends State<PublicAnnouncementsCmsTab> {
     _readMoreCtrl.dispose();
     _emptyTitleCtrl.dispose();
     _emptySubCtrl.dispose();
+    _featuredTitleCtrl.dispose();
+    _consentLabelCtrl.dispose();
     _hlTitleCtrl.dispose();
     _subTitleCtrl.dispose();
     _subSubCtrl.dispose();
@@ -1201,11 +1300,19 @@ class _PublicAnnouncementsCmsTabState extends State<PublicAnnouncementsCmsTab> {
 
         _showSearch = sec['show_search'] != false;
         _showCatFilters = sec['show_category_filters'] != false;
+        _showFeaturedSection = sec['show_featured_section'] != false;
+        _showDivisionFilter = sec['show_division_filter'] != false;
         _showHighlights = sec['show_highlights_card'] != false;
         _showSubscribe = sec['show_subscribe_card'] != false;
         _showArchives = sec['show_archives_card'] != false;
         _showBanner = ban['show'] != false;
+        _requireConsent = sec['require_subscription_consent'] != false;
+        _requireDoubleOptIn = sec['require_double_opt_in'] != false;
 
+        _featuredTitleCtrl.text =
+            '${sec['featured_section_title'] ?? 'Featured Announcements'}';
+        _consentLabelCtrl.text =
+            '${sec['consent_label'] ?? 'I agree to receive official SHAMIIT announcement emails and accept the Privacy Policy.'}';
         _hlTitleCtrl.text =
             '${sec['highlights_title'] ?? 'Announcement Highlights'}';
         _subTitleCtrl.text =
@@ -1288,9 +1395,15 @@ class _PublicAnnouncementsCmsTabState extends State<PublicAnnouncementsCmsTab> {
           'empty_state_subtitle': _emptySubCtrl.text.trim(),
           'show_search': _showSearch,
           'show_category_filters': _showCatFilters,
+          'show_featured_section': _showFeaturedSection,
+          'featured_section_title': _featuredTitleCtrl.text.trim(),
+          'show_division_filter': _showDivisionFilter,
           'show_highlights_card': _showHighlights,
           'show_subscribe_card': _showSubscribe,
           'show_archives_card': _showArchives,
+          'require_subscription_consent': _requireConsent,
+          'require_double_opt_in': _requireDoubleOptIn,
+          'consent_label': _consentLabelCtrl.text.trim(),
           'highlights_title': _hlTitleCtrl.text.trim(),
           'highlights': _highlights,
           'subscribe_title': _subTitleCtrl.text.trim(),
@@ -1728,6 +1841,38 @@ class _PublicAnnouncementsCmsTabState extends State<PublicAnnouncementsCmsTab> {
             Row(
               children: [
                 Expanded(
+                  child: AppGradientSwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Show Featured Announcements',
+                        style: TextStyle(fontSize: 12.5)),
+                    value: _showFeaturedSection,
+                    onChanged: (v) => setState(() => _showFeaturedSection = v),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: AppGradientSwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Show SHAMIIT Product/Division Filter',
+                        style: TextStyle(fontSize: 12.5)),
+                    value: _showDivisionFilter,
+                    onChanged: (v) => setState(() => _showDivisionFilter = v),
+                  ),
+                ),
+              ],
+            ),
+            if (_showFeaturedSection) ...[
+              const SizedBox(height: 8),
+              TextField(
+                controller: _featuredTitleCtrl,
+                decoration: const InputDecoration(
+                    labelText: 'Featured Section Heading'),
+              ),
+            ],
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
                   child: TextField(
                     controller: _latestTitleCtrl,
                     decoration: const InputDecoration(
@@ -1865,6 +2010,28 @@ class _PublicAnnouncementsCmsTabState extends State<PublicAnnouncementsCmsTab> {
               onChanged: (v) => setState(() => _showSubscribe = v),
             ),
             if (_showSubscribe) ...[
+              AppGradientSwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Require Double Opt-In Email Verification',
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                value: _requireDoubleOptIn,
+                onChanged: (v) => setState(() => _requireDoubleOptIn = v),
+              ),
+              AppGradientSwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Require Explicit Consent Checkbox',
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                value: _requireConsent,
+                onChanged: (v) => setState(() => _requireConsent = v),
+              ),
+              if (_requireConsent) ...[
+                TextField(
+                  controller: _consentLabelCtrl,
+                  decoration: const InputDecoration(
+                      labelText: 'Subscription Consent Checkbox Text'),
+                ),
+                const SizedBox(height: 10),
+              ],
               Row(
                 children: [
                   Expanded(
@@ -2004,6 +2171,384 @@ class _PublicAnnouncementsCmsTabState extends State<PublicAnnouncementsCmsTab> {
               ),
             ],
           ],
+        ),
+      ],
+    );
+  }
+}
+
+/// Portal tab to dynamically manage configurable Announcement Categories
+/// (`ANNOUNCEMENT_CATEGORY`) and SHAMIIT Products / Business Divisions
+/// (`SHAMIIT_BUSINESS_DIVISION`) persisted in `platform_lookup_values`.
+class PublicAnnouncementTaxonomiesTab extends StatefulWidget {
+  final VoidCallback? onTaxonomiesChanged;
+  const PublicAnnouncementTaxonomiesTab({super.key, this.onTaxonomiesChanged});
+
+  @override
+  State<PublicAnnouncementTaxonomiesTab> createState() =>
+      _PublicAnnouncementTaxonomiesTabState();
+}
+
+class _PublicAnnouncementTaxonomiesTabState
+    extends State<PublicAnnouncementTaxonomiesTab> {
+  bool _loading = true;
+  bool _busy = false;
+  List<Map<String, dynamic>> _categories = [];
+  List<Map<String, dynamic>> _divisions = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    try {
+      final res = await ApiService()
+          .get('/admin/announcements/taxonomies', useCache: false);
+      final data = Map<String, dynamic>.from(res['data'] as Map? ?? {});
+      if (!mounted) return;
+      setState(() {
+        _categories = (data['categories'] as List? ?? [])
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+        _divisions = (data['divisions'] as List? ?? [])
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _loading = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+            content: Text('Failed to load taxonomies: $e'),
+            backgroundColor: Colors.redAccent),
+      );
+    }
+  }
+
+  Future<void> _openUpsert(String keyCode,
+      [Map<String, dynamic>? existing]) async {
+    final nameCtrl =
+        TextEditingController(text: '${existing?['value_name'] ?? ''}');
+    final codeCtrl =
+        TextEditingController(text: '${existing?['value_code'] ?? ''}');
+    final descCtrl =
+        TextEditingController(text: '${existing?['description'] ?? ''}');
+    final sortCtrl =
+        TextEditingController(text: '${existing?['sort_order'] ?? 50}');
+    String status = '${existing?['status'] ?? 'ACTIVE'}'.toUpperCase();
+    final isCat = keyCode == 'ANNOUNCEMENT_CATEGORY';
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          title: Text(existing == null
+              ? (isCat ? 'Add Announcement Category' : 'Add Product / Division')
+              : (isCat ? 'Edit Category' : 'Edit Product / Division')),
+          content: SizedBox(
+            width: 420,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                    controller: nameCtrl,
+                    decoration:
+                        const InputDecoration(labelText: 'Display Name *')),
+                const SizedBox(height: 10),
+                TextField(
+                    controller: codeCtrl,
+                    decoration: const InputDecoration(
+                        labelText: 'Slug / Code (e.g. product_launches)')),
+                const SizedBox(height: 10),
+                TextField(
+                    controller: descCtrl,
+                    maxLines: 2,
+                    decoration:
+                        const InputDecoration(labelText: 'Description')),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: sortCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration:
+                            const InputDecoration(labelText: 'Sort Order'),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: AppSearchableDropdown<String>.fromMenuItems(
+                        value: status == 'INACTIVE' ? 'INACTIVE' : 'ACTIVE',
+                        isExpanded: true,
+                        items: const [
+                          DropdownMenuItem(
+                              value: 'ACTIVE', child: Text('ACTIVE')),
+                          DropdownMenuItem(
+                              value: 'INACTIVE', child: Text('INACTIVE')),
+                        ],
+                        onChanged: (v) {
+                          if (v != null) setD(() => status = v);
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel')),
+            ElevatedButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Save')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || nameCtrl.text.trim().isEmpty) return;
+
+    setState(() => _busy = true);
+    try {
+      await ApiService().post('/admin/announcements/taxonomies', {
+        if (existing?['id'] != null) 'id': '${existing!['id']}',
+        'key_code': keyCode,
+        if (codeCtrl.text.trim().isNotEmpty)
+          'value_code': codeCtrl.text.trim(),
+        'value_name': nameCtrl.text.trim(),
+        'description': descCtrl.text.trim(),
+        'sort_order': int.tryParse(sortCtrl.text.trim()) ?? 50,
+        'status': status,
+      });
+      widget.onTaxonomiesChanged?.call();
+      await _load();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Saved successfully!'),
+            backgroundColor: Color(0xFF10B981),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+              content: Text('Save failed: $e'),
+              backgroundColor: Colors.redAccent),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _deleteItem(Map<String, dynamic> row) async {
+    final id = '${row['id'] ?? ''}';
+    if (id.isEmpty) return;
+    setState(() => _busy = true);
+    try {
+      await ApiService().delete('/admin/announcements/taxonomies/$id');
+      widget.onTaxonomiesChanged?.call();
+      await _load();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+              content: Text('Delete failed: $e'),
+              backgroundColor: Colors.redAccent),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 64),
+        child: Center(child: CircularProgressIndicator()),
+      );
+    }
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final primary = Theme.of(context).colorScheme.primary;
+
+    Widget buildSection({
+      required String title,
+      required String subtitle,
+      required String keyCode,
+      required List<Map<String, dynamic>> rows,
+    }) {
+      return Container(
+        margin: const EdgeInsets.only(bottom: 16),
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(
+          color: isDark ? const Color(0xFF1E293B) : Colors.white,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+              color: isDark ? Colors.white10 : const Color(0xFFE2E8F0)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              spacing: 12,
+              runSpacing: 8,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title,
+                        style: const TextStyle(
+                            fontFamily: 'Outfit',
+                            fontSize: 15,
+                            fontWeight: FontWeight.bold)),
+                    Text(subtitle,
+                        style: const TextStyle(
+                            fontSize: 11.5, color: Color(0xFF64748B))),
+                  ],
+                ),
+                ElevatedButton.icon(
+                  onPressed: _busy ? null : () => _openUpsert(keyCode),
+                  icon: const Icon(Icons.add_rounded,
+                      size: 16, color: Colors.white),
+                  label: Text(
+                    keyCode == 'ANNOUNCEMENT_CATEGORY'
+                        ? 'Add Category'
+                        : 'Add Division',
+                    style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white),
+                  ),
+                  style: ElevatedButton.styleFrom(backgroundColor: primary),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            ...rows.map((r) {
+              final active = '${r['status'] ?? 'ACTIVE'}'.toUpperCase() == 'ACTIVE';
+              return Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                decoration: BoxDecoration(
+                  color: isDark
+                      ? Colors.white.withValues(alpha: 0.03)
+                      : const Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                      color: isDark ? Colors.white10 : const Color(0xFFE2E8F0)),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Text(
+                                '${r['value_name'] ?? ''}',
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w700, fontSize: 13),
+                              ),
+                              const SizedBox(width: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: primary.withValues(alpha: 0.1),
+                                  borderRadius: BorderRadius.circular(5),
+                                ),
+                                child: Text(
+                                  '${r['value_code'] ?? ''}',
+                                  style: TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.bold,
+                                      color: primary),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: (active
+                                          ? const Color(0xFF10B981)
+                                          : const Color(0xFF64748B))
+                                      .withValues(alpha: 0.12),
+                                  borderRadius: BorderRadius.circular(5),
+                                ),
+                                child: Text(
+                                  active ? 'ACTIVE' : 'INACTIVE',
+                                  style: TextStyle(
+                                      fontSize: 9.5,
+                                      fontWeight: FontWeight.bold,
+                                      color: active
+                                          ? const Color(0xFF059669)
+                                          : const Color(0xFF64748B)),
+                                ),
+                              ),
+                            ],
+                          ),
+                          if ('${r['description'] ?? ''}'.trim().isNotEmpty)
+                            Text(
+                              '${r['description']}',
+                              style: const TextStyle(
+                                  fontSize: 11, color: Color(0xFF64748B)),
+                            ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Edit',
+                      icon: Icon(Icons.edit_rounded, size: 16, color: primary),
+                      onPressed: _busy ? null : () => _openUpsert(keyCode, r),
+                    ),
+                    IconButton(
+                      tooltip: 'Delete',
+                      icon: const Icon(Icons.delete_outline_rounded,
+                          size: 16, color: Color(0xFFEF4444)),
+                      onPressed: _busy ? null : () => _deleteItem(r),
+                    ),
+                  ],
+                ),
+              );
+            }),
+          ],
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        buildSection(
+          title: 'Configurable Corporate Announcement Categories',
+          subtitle:
+              'Powers category dropdowns, public filter pills, and /announcements/category/:slug routes.',
+          keyCode: 'ANNOUNCEMENT_CATEGORY',
+          rows: _categories,
+        ),
+        buildSection(
+          title: 'SHAMIIT Products & Business Divisions',
+          subtitle:
+              'Associate corporate updates with SHAMIIT Corporate, EduSHAMIIT ERP, Apna School, Kisan Mitra, AI services, and more.',
+          keyCode: 'SHAMIIT_BUSINESS_DIVISION',
+          rows: _divisions,
         ),
       ],
     );

@@ -71,12 +71,60 @@ void main() {
         await tester.pump(const Duration(milliseconds: 250));
 
         final subBtn = find.text('Subscribe');
-        await tester.ensureVisible(subBtn);
+        await Scrollable.ensureVisible(
+          tester.element(subBtn),
+          alignment: 0.5,
+        );
+        await tester.pump();
         await tester.tap(subBtn);
         await tester.pump(const Duration(milliseconds: 100));
 
         expect(
             find.text('Please enter a valid email address.'), findsOneWidget);
+
+        // Now enter valid email without consent checked -> shows consent reminder
+        final emailField =
+            find.widgetWithText(TextField, 'Enter your email address');
+        await Scrollable.ensureVisible(
+          tester.element(emailField),
+          alignment: 0.5,
+        );
+        await tester.pump();
+        await tester.enterText(emailField, 'visitor@example.org');
+        await Scrollable.ensureVisible(
+          tester.element(subBtn),
+          alignment: 0.5,
+        );
+        await tester.pump();
+        await tester.tap(subBtn);
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(
+            find.text('Please accept the email updates consent checkbox first.'),
+            findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'PublicAnnouncementsScreen supports category route normalization (product-launches)',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+
+        await tester.pumpWidget(
+          const ProviderScope(
+            child: MaterialApp(
+              home: PublicAnnouncementsScreen(
+                initialCategory: 'product-launches',
+                initialDivision: 'edushamiit',
+              ),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(find.textContaining('Category: Product & Launches'),
+            findsOneWidget);
+        expect(find.textContaining('Division: EduSHAMIIT ERP'), findsOneWidget);
       },
     );
 
@@ -102,7 +150,7 @@ void main() {
     );
 
     testWidgets(
-      'Portal AnnouncementsScreen exposes 3 Portal tabs and Public Website form fields',
+      'Portal AnnouncementsScreen exposes 4 Portal tabs, Categories & Divisions, and Public Website form fields',
       (tester) async {
         tester.view.physicalSize = const Size(1440, 900);
         tester.view.devicePixelRatio = 1.0;
@@ -123,13 +171,19 @@ void main() {
 
         expect(find.text('Announcements Feed'), findsOneWidget);
         expect(find.text('Public Subscribers'), findsOneWidget);
+        expect(find.text('Categories & Divisions'), findsOneWidget);
         expect(find.text('Customize Public Page'), findsOneWidget);
 
-        // Open Create form and verify Public Website publish switch & options
+        // Open Create form and verify Public Website publish switch, divisions, markdown & featured toggle
         await tester.tap(find.text('Create Announcement'));
         await tester.pump(const Duration(milliseconds: 200));
 
         expect(find.text('Publish on Public Website (/announcements)'),
+            findsOneWidget);
+        expect(find.text('Markdown / Rich Text Body'), findsOneWidget);
+        expect(find.text('Products & Business Divisions'), findsOneWidget);
+        expect(
+            find.text('Feature in "Featured Announcements" Hero Carousel'),
             findsOneWidget);
         expect(
             find.text(
@@ -142,6 +196,11 @@ void main() {
         expect(find.byType(PublicSubscribersAdminTab), findsOneWidget);
         expect(find.text('Bulk Import'), findsOneWidget);
         expect(find.text('Export CSV'), findsOneWidget);
+
+        // Switch to Categories & Divisions tab
+        await tester.tap(find.text('Categories & Divisions'));
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(find.byType(PublicAnnouncementTaxonomiesTab), findsOneWidget);
 
         // Switch to Customize Public Page tab
         await tester.tap(find.text('Customize Public Page'));

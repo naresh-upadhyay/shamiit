@@ -73,15 +73,23 @@ def test_public_announcements_subscribers_cms_and_broadcast_e2e(monkeypatch):
             assert client.get("/api/platform/announcements/subscribers").status_code in (401, 403)
             assert client.put("/api/platform/announcements/page-config", json={"hero_title": "X"}).status_code in (401, 403)
 
-            # 2. Public feed initially accessible and includes portal-customizable page_config
+            # 2. Public feed initially accessible and includes portal-customizable page_config + 10 categories + divisions
             pub_init = client.get("/api/public/website/announcements")
             assert pub_init.status_code == 200, pub_init.text
             init_data = pub_init.json()["data"]
             assert init_data["page_config"]["page_key"] == "announcements"
             assert "subscribe_title" in init_data["page_config"]["sections_json"]
+            cat_codes = {c["code"] for c in init_data.get("available_categories", [])}
+            div_codes = {d["code"] for d in init_data.get("available_divisions", [])}
+            assert "product_launches" in cat_codes and "important_notices" in cat_codes
+            assert "corporate" in div_codes and "edushamiit" in div_codes
 
-            # 3. Public visitor subscribes (normal + duplicate idempotent + honeypot + invalid)
+            # 3. Public visitor subscribes (normal + duplicate + consent rejection + double opt-in + honeypot + invalid)
             assert client.post("/api/public/website/announcements/subscribe", json={"email": "bad-email"}).status_code == 422
+            assert client.post(
+                "/api/public/website/announcements/subscribe",
+                json={"email": f"noconsent-{tag}@example.org", "consent_given": False},
+            ).status_code in (400, 422)
             hp = client.post(
                 "/api/public/website/announcements/subscribe",
                 json={"email": f"bot-{tag}@example.org", "website_url": "https://spam.bot"},
@@ -89,9 +97,41 @@ def test_public_announcements_subscribers_cms_and_broadcast_e2e(monkeypatch):
             assert hp.status_code == 200
             assert not exec_sql_sync("SELECT id FROM public.website_newsletter_subscribers WHERE email = %s;", (f"bot-{tag}@example.org",))
 
+            # Explicit double opt-in verification flow
+            ver_email = f"ver-{tag}@example.org"
+            s_ver = client.post(
+                "/api/public/website/announcements/subscribe",
+                json={
+                    "email": ver_email,
+                    "full_name": f"Verify Visitor {tag}",
+                    "source_page": "announcements",
+                    "consent_given": True,
+                    "require_verification": True,
+                },
+            )
+            assert s_ver.status_code == 200, s_ver.text
+            ver_data = s_ver.json()["data"]
+            assert ver_data["status"] == "pending_verification"
+            assert ver_data["status"] == "pending_verification"
+            assert ver_data["is_verified"] is False
+            created_sub_ids.append(ver_data["id"])
+            ver_row = exec_sql_sync(
+                "SELECT verification_token FROM public.website_newsletter_subscribers WHERE id = %s::uuid;",
+                (ver_data["id"],),
+            )[0]
+            assert ver_row["verification_token"]
+            assert client.get("/api/public/website/announcements/verify-subscription?token=invalidver123", headers={"Accept": "application/json"}).status_code == 404
+            ver_res = client.get(
+                f"/api/public/website/announcements/verify-subscription?token={ver_row['verification_token']}",
+                headers={"Accept": "application/json"},
+            )
+            assert ver_res.status_code == 200
+            assert ver_res.json()["data"]["status"] == "subscribed"
+            assert ver_res.json()["data"]["is_verified"] is True
+
             s1 = client.post(
                 "/api/public/website/announcements/subscribe",
-                json={"email": sub1_email, "full_name": f"Subscriber One {tag}", "source_page": "announcements"},
+                json={"email": sub1_email, "full_name": f"Subscriber One {tag}", "source_page": "announcements", "require_verification": False},
             )
             assert s1.status_code == 200, s1.text
             s1_data = s1.json()["data"]
@@ -103,7 +143,7 @@ def test_public_announcements_subscribers_cms_and_broadcast_e2e(monkeypatch):
             # Duplicate subscribe stays idempotent and keeps unsubscribe_token
             s1_dup = client.post(
                 "/api/public/website/announcements/subscribe",
-                json={"email": sub1_email.upper(), "source_page": "announcements"},
+                json={"email": sub1_email.upper(), "source_page": "announcements", "require_verification": False},
             )
             assert s1_dup.status_code == 200
             assert s1_dup.json()["data"]["already_subscribed"] is True
@@ -111,7 +151,7 @@ def test_public_announcements_subscribers_cms_and_broadcast_e2e(monkeypatch):
             # Subscribe a second user who later unsubscribes before broadcast
             s2 = client.post(
                 "/api/public/website/newsletter",
-                json={"email": sub2_email, "full_name": f"Subscriber Two {tag}", "source_page": "announcements"},
+                json={"email": sub2_email, "full_name": f"Subscriber Two {tag}", "source_page": "announcements", "require_verification": False},
             )
             assert s2.status_code == 200
             s2_data = s2.json()["data"]
@@ -150,14 +190,23 @@ def test_public_announcements_subscribers_cms_and_broadcast_e2e(monkeypatch):
                 headers=hdrs,
                 json={
                     "title": f"EduSHAMIIT Public Launch {tag}",
-                    "description": f"Major public launch notes for {tag}.",
+                    "description": f"## Launch Highlights\n\nMajor public launch notes for {tag}.",
                     "summary": f"Public summary {tag}",
-                    "category": "product_launch",
+                    "category": "product_launches",
                     "priority": "high",
                     "status": "published",
                     "audience": ["public", "All Partners"],
                     "is_public": True,
                     "is_pinned": True,
+                    "is_featured": True,
+                    "division_tags": ["edushamiit", "corporate"],
+                    "video_url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+                    "attachments": [
+                        {"name": "Release Notes.pdf", "url": "https://shamiit.com/api/public/website/media/release-notes.pdf", "size": 2048}
+                    ],
+                    "seo_title": f"SEO Title {tag}",
+                    "seo_description": f"SEO Description {tag}",
+                    "seo_keywords": "edushamiit,launch,erp",
                     "notify_subscribers": True,
                     "cta_label": "Explore Feature",
                     "cta_url": "/features",
@@ -169,6 +218,8 @@ def test_public_announcements_subscribers_cms_and_broadcast_e2e(monkeypatch):
             ann_slug = pub_data["slug"]
             created_ann_ids.append(ann_id)
             assert pub_data["is_public"] is True
+            assert pub_data["is_featured"] is True
+            assert "edushamiit" in (pub_data.get("division_tags") or [])
             assert ann_slug
 
             # Public feed MUST list the public announcement and exclude internal one
@@ -178,28 +229,40 @@ def test_public_announcements_subscribers_cms_and_broadcast_e2e(monkeypatch):
             titles = [x["title"] for x in feed_data["items"]]
             assert f"EduSHAMIIT Public Launch {tag}" in titles
             assert f"Internal Only Ops Notice {tag}" not in titles
-            assert feed_data["category_counts"].get("product_launch", 0) >= 1
+            assert feed_data["category_counts"].get("product_launches", 0) >= 1
+            assert feed_data["division_counts"].get("edushamiit", 0) >= 1
             assert len(feed_data["archives"]) >= 1
 
-            # Category filter & slug detail lookup
-            cat_feed = client.get(f"/api/public/website/announcements?category=product_launch&search={tag}")
+            # Category filter, division filter, featured filter & slug detail lookup
+            cat_feed = client.get(f"/api/public/website/announcements?category=product-launches&division=edushamiit&search={tag}")
             assert cat_feed.status_code == 200
             assert len(cat_feed.json()["data"]["items"]) == 1
+            feat_feed = client.get(f"/api/public/website/announcements?featured_only=true&search={tag}")
+            assert feat_feed.status_code == 200
+            assert len(feat_feed.json()["data"]["items"]) == 1
 
             detail = client.get(f"/api/public/website/announcements/{ann_slug}")
             assert detail.status_code == 200, detail.text
-            assert detail.json()["data"]["item"]["title"] == f"EduSHAMIIT Public Launch {tag}"
-            assert detail.json()["data"]["item"]["cta_label"] == "Explore Feature"
+            det_item = detail.json()["data"]["item"]
+            assert det_item["title"] == f"EduSHAMIIT Public Launch {tag}"
+            assert det_item["cta_label"] == "Explore Feature"
+            assert det_item["video_url"] == "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+            assert len(det_item["attachments"]) == 1
+            assert det_item["seo_title"] == f"SEO Title {tag}"
 
-            # Verify SEO sitemap & SSR render include /announcements and slug
+            # Verify SEO sitemap & SSR render include /announcements/category/product-launches/ and slug
             sitemap = client.get("/api/public/website/sitemap.xml")
             assert sitemap.status_code == 200
             assert "/announcements/" in sitemap.text
+            assert "/announcements/category/product-launches/" in sitemap.text
             assert f"/announcements/{ann_slug}/" in sitemap.text
 
             ssr = client.get(f"/api/public/website/seo-render?path=/announcements/{ann_slug}/")
             assert ssr.status_code == 200
-            assert f"EduSHAMIIT Public Launch {tag}" in ssr.text
+            assert f"SEO Title {tag}" in ssr.text
+            ssr_cat = client.get("/api/public/website/seo-render?path=/announcements/category/product-launches")
+            assert ssr_cat.status_code == 200
+            assert "Product Launches" in ssr_cat.text
 
             # 6. Verify Email Broadcast delivered to sub1 ONLY (not unsubscribed sub2) and logged cleanly
             deliv = client.get(f"/api/platform/announcements/{ann_id}/deliveries", headers=hdrs)
@@ -252,10 +315,47 @@ def test_public_announcements_subscribers_cms_and_broadcast_e2e(monkeypatch):
             assert csv_res.status_code == 200
             assert sub1_email in csv_res.text
 
-            # Trigger notify again -> only new subscribed users (s3 & bulk) receive email!
+            # Trigger notify again -> only new subscribed users (s3 & bulk) receive email (ver_email & sub1 already sent)!
             reb2 = client.post(f"/api/platform/announcements/{ann_id}/notify-subscribers", headers=hdrs, json={"force_resend": False})
             assert reb2.status_code == 200
             assert reb2.json()["data"]["sent"] >= 2
+
+            # 7b. Portal Taxonomy CRUD (Categories & Divisions) + Verify Subscriber endpoint
+            tax_list = client.get("/api/platform/compat/admin-announcements/taxonomies", headers=hdrs)
+            assert tax_list.status_code == 200
+            assert len(tax_list.json()["data"]["categories"]) >= 10
+            assert len(tax_list.json()["data"]["divisions"]) >= 10
+
+            new_tax = client.post(
+                "/api/platform/announcements/taxonomies",
+                headers=hdrs,
+                json={
+                    "key_code": "SHAMIIT_BUSINESS_DIVISION",
+                    "value_code": f"div_{tag}",
+                    "value_name": f"Custom Division {tag}",
+                    "description": "Custom test division",
+                    "sort_order": 99,
+                    "status": "ACTIVE",
+                },
+            )
+            assert new_tax.status_code == 200, new_tax.text
+            tax_id = new_tax.json()["data"]["id"]
+            del_tax = client.delete(f"/api/platform/announcements/taxonomies/{tax_id}", headers=hdrs)
+            assert del_tax.status_code == 200
+
+            # Portal manual verify subscriber endpoint
+            v_manual = client.post(f"/api/platform/compat/admin-announcements/subscribers/{s3_id}/verify", headers=hdrs)
+            assert v_manual.status_code == 200
+            assert v_manual.json()["data"]["is_verified"] is True
+
+            # Portal attachment media upload (purpose=attachment)
+            up_att = client.post(
+                "/api/platform/website/media/upload?purpose=attachment",
+                headers=hdrs,
+                files={"file": (f"brief-{tag}.pdf", b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n", "application/pdf")},
+            )
+            assert up_att.status_code == 200, up_att.text
+            assert up_att.json()["data"]["url"].startswith(("/uploads/website/", "/api/public/website/media/"))
 
             # 8. Portal Page CMS Customization -> immediately visible on /api/public/website/announcements
             custom_title = f"Newsroom Custom {tag}"

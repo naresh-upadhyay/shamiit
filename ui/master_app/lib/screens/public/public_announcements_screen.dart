@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shamiit_core/services/master_api_service.dart';
@@ -13,30 +14,85 @@ import 'widgets/shamiit_design_tokens.dart';
 import 'widgets/shamiit_public_scaffold.dart';
 
 const Map<String, ({String label, IconData icon, Color accent})> _kCatMeta = {
-  'product_launch': (
-    label: 'Product & Launch',
+  'company_news': (
+    label: 'Company News',
+    icon: Icons.newspaper_outlined,
+    accent: Color(0xFF4F46E5),
+  ),
+  'product_launches': (
+    label: 'Product & Launches',
     icon: Icons.rocket_launch_outlined,
     accent: Color(0xFF6D28D9),
   ),
-  'company_update': (
-    label: 'Company Update',
+  'product_launch': (
+    label: 'Product & Launches',
+    icon: Icons.rocket_launch_outlined,
+    accent: Color(0xFF6D28D9),
+  ),
+  'product_updates': (
+    label: 'Product Updates',
+    icon: Icons.auto_awesome_outlined,
+    accent: Color(0xFF7C3AED),
+  ),
+  'company_updates': (
+    label: 'Company Updates',
     icon: Icons.campaign_outlined,
     accent: Color(0xFF4F46E5),
   ),
-  'partnership': (
-    label: 'Partnership',
+  'company_update': (
+    label: 'Company Updates',
+    icon: Icons.campaign_outlined,
+    accent: Color(0xFF4F46E5),
+  ),
+  'partnerships': (
+    label: 'Partnerships & Collaborations',
     icon: Icons.handshake_outlined,
     accent: Color(0xFF0284C7),
   ),
-  'event': (
-    label: 'Event',
+  'partnership': (
+    label: 'Partnerships',
+    icon: Icons.handshake_outlined,
+    accent: Color(0xFF0284C7),
+  ),
+  'events': (
+    label: 'Events & Webinars',
     icon: Icons.event_note_outlined,
     accent: Color(0xFF7C3AED),
   ),
-  'important_notice': (
-    label: 'Important Notice',
+  'event': (
+    label: 'Events',
+    icon: Icons.event_note_outlined,
+    accent: Color(0xFF7C3AED),
+  ),
+  'awards': (
+    label: 'Awards & Achievements',
+    icon: Icons.emoji_events_outlined,
+    accent: Color(0xFFD97706),
+  ),
+  'careers': (
+    label: 'Careers & Recruitment',
+    icon: Icons.work_outline_rounded,
+    accent: Color(0xFF059669),
+  ),
+  'press_releases': (
+    label: 'Press Releases',
+    icon: Icons.feed_outlined,
+    accent: Color(0xFF2563EB),
+  ),
+  'important_notices': (
+    label: 'Important Notices',
     icon: Icons.info_outline_rounded,
     accent: Color(0xFFD97706),
+  ),
+  'important_notice': (
+    label: 'Important Notices',
+    icon: Icons.info_outline_rounded,
+    accent: Color(0xFFD97706),
+  ),
+  'technology': (
+    label: 'Technology & Innovation',
+    icon: Icons.memory_rounded,
+    accent: Color(0xFF0EA5E9),
   ),
   'platform_update': (
     label: 'Platform Update',
@@ -44,6 +100,44 @@ const Map<String, ({String label, IconData icon, Color accent})> _kCatMeta = {
     accent: Color(0xFF6D28D9),
   ),
 };
+
+const Map<String, String> _kDefaultDivisionLabels = {
+  'corporate': 'SHAMIIT Corporate',
+  'edushamiit': 'EduSHAMIIT ERP',
+  'apna_school': 'Apna School',
+  'meri_gym': 'Meri Gym',
+  'apni_coaching': 'Apni Coaching',
+  'kisan_mitra': 'Kisan Mitra AI',
+  'offcampuscareer': 'Offcampuscareer',
+  'parth_ai': 'Parth AI',
+  'shamiit_games': 'SHAMIIT Games',
+  'custom_ai': 'Custom AI & Software',
+};
+
+String _normalizeCategoryParam(String? raw) {
+  final c = (raw ?? '').trim().toLowerCase().replaceAll('-', '_').replaceAll(' ', '_');
+  if (c.isEmpty || c == 'all') return 'all';
+  switch (c) {
+    case 'product_launch':
+      return 'product_launches';
+    case 'company_update':
+      return 'company_updates';
+    case 'partnership':
+      return 'partnerships';
+    case 'event':
+      return 'events';
+    case 'important_notice':
+      return 'important_notices';
+    default:
+      return c;
+  }
+}
+
+String _categoryRouteSlug(String code) {
+  final n = _normalizeCategoryParam(code);
+  if (n == 'all') return '';
+  return n.replaceAll('_', '-');
+}
 
 IconData _iconFromName(String? raw) {
   switch ((raw ?? '').trim().toLowerCase()) {
@@ -94,10 +188,14 @@ String _formatShortDate(dynamic raw) {
 
 class PublicAnnouncementsScreen extends ConsumerStatefulWidget {
   final String? initialCategory;
+  final String? initialDivision;
+  final String? verifyToken;
   final String? unsubscribeToken;
   const PublicAnnouncementsScreen({
     super.key,
     this.initialCategory,
+    this.initialDivision,
+    this.verifyToken,
     this.unsubscribeToken,
   });
 
@@ -118,11 +216,14 @@ class _PublicAnnouncementsScreenState
   bool _subscribing = false;
   bool _archivesExpanded = false;
   bool _showNameField = false;
+  bool _consentChecked = false;
   String? _subFeedback;
   bool _subSuccess = false;
   String? _unsubNotice;
+  String? _verifyNotice;
 
   String _activeCategory = 'all';
+  String _activeDivision = 'all';
   String _sortBy = 'most_recent';
   String? _activeMonth;
   int _page = 1;
@@ -130,19 +231,44 @@ class _PublicAnnouncementsScreenState
   int _total = 0;
 
   List<Map<String, dynamic>> _items = [];
+  List<Map<String, dynamic>> _featuredItems = [];
   List<Map<String, dynamic>> _archives = [];
+  List<Map<String, dynamic>> _availableDivisions = [];
+  List<Map<String, dynamic>> _availableCategories = [];
   Map<String, int> _categoryCounts = {};
+  Map<String, int> _divisionCounts = {};
   Map<String, dynamic>? _livePageConfig;
 
   @override
   void initState() {
     super.initState();
-    if ((widget.initialCategory ?? '').trim().isNotEmpty) {
-      _activeCategory = widget.initialCategory!.trim().toLowerCase();
+    _activeCategory = _normalizeCategoryParam(widget.initialCategory);
+    if ((widget.initialDivision ?? '').trim().isNotEmpty) {
+      _activeDivision = widget.initialDivision!.trim().toLowerCase();
     }
     _fetchFeed();
+    if ((widget.verifyToken ?? '').trim().isNotEmpty) {
+      _processVerifySubscription(widget.verifyToken!.trim());
+    }
     if ((widget.unsubscribeToken ?? '').trim().isNotEmpty) {
       _processUnsubscribe(widget.unsubscribeToken!.trim());
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant PublicAnnouncementsScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final nextCat = _normalizeCategoryParam(widget.initialCategory);
+    final nextDiv = (widget.initialDivision ?? '').trim().isNotEmpty
+        ? widget.initialDivision!.trim().toLowerCase()
+        : 'all';
+    if (nextCat != _activeCategory || nextDiv != _activeDivision) {
+      setState(() {
+        _activeCategory = nextCat;
+        _activeDivision = nextDiv;
+        _page = 1;
+      });
+      _fetchFeed();
     }
   }
 
@@ -153,6 +279,28 @@ class _PublicAnnouncementsScreenState
     _subEmailCtrl.dispose();
     _subNameCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _processVerifySubscription(String token) async {
+    try {
+      final res = await MasterApiService().post(
+        '/api/public/website/announcements/verify-subscription',
+        {'token': token},
+      );
+      if (!mounted) return;
+      final em = '${(res['data'] as Map?)?['email'] ?? ''}';
+      setState(() {
+        _verifyNotice = em.isNotEmpty
+            ? 'Email verified! $em is now actively subscribed to SHAMIIT public announcements.'
+            : 'Email verified! You are now actively subscribed to SHAMIIT public announcements.';
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _verifyNotice =
+            'Verification link could not be validated or has already been used.';
+      });
+    }
   }
 
   Future<void> _processUnsubscribe(String token) async {
@@ -180,6 +328,7 @@ class _PublicAnnouncementsScreenState
         'page_size': '$_pageSize',
       };
       if (_activeCategory != 'all') q['category'] = _activeCategory;
+      if (_activeDivision != 'all') q['division'] = _activeDivision;
       if (_searchCtrl.text.trim().isNotEmpty) {
         q['search'] = _searchCtrl.text.trim();
       }
@@ -189,16 +338,36 @@ class _PublicAnnouncementsScreenState
         queryParameters: q,
       );
       final res = await MasterApiService().get(uri.toString());
-      final data = Map<String, dynamic>.from(res['data'] as Map? ?? {});
+      final rawData = res['data'];
+      final data = rawData is Map
+          ? Map<String, dynamic>.from(rawData)
+          : <String, dynamic>{};
       if (!mounted) return;
-      final rawCounts = Map<String, dynamic>.from(
-          data['category_counts'] as Map? ?? const {});
+      final rawCatsMap = data['category_counts'];
+      final rawCounts = rawCatsMap is Map
+          ? Map<String, dynamic>.from(rawCatsMap)
+          : const <String, dynamic>{};
       final counts = <String, int>{};
       rawCounts.forEach((k, v) {
-        counts[k.toLowerCase()] = (v as num?)?.toInt() ?? 0;
+        final norm = _normalizeCategoryParam(k);
+        final cnt = v is num ? v.toInt() : int.tryParse('$v') ?? 0;
+        counts[norm] = (counts[norm] ?? 0) + cnt;
+        counts[k.toLowerCase()] = cnt;
+      });
+      final rawDivsMap = data['division_counts'];
+      final rawDivCounts = rawDivsMap is Map
+          ? Map<String, dynamic>.from(rawDivsMap)
+          : const <String, dynamic>{};
+      final divCounts = <String, int>{};
+      rawDivCounts.forEach((k, v) {
+        divCounts[k.toLowerCase()] = (v as num?)?.toInt() ?? 0;
       });
       setState(() {
         _items = (data['items'] as List? ?? [])
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+        _featuredItems = (data['featured_items'] as List? ?? [])
             .whereType<Map>()
             .map((e) => Map<String, dynamic>.from(e))
             .toList();
@@ -206,8 +375,17 @@ class _PublicAnnouncementsScreenState
             .whereType<Map>()
             .map((e) => Map<String, dynamic>.from(e))
             .toList();
+        _availableDivisions = (data['available_divisions'] as List? ?? [])
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+        _availableCategories = (data['available_categories'] as List? ?? [])
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
         _total = (data['total'] as num?)?.toInt() ?? _items.length;
         _categoryCounts = counts;
+        _divisionCounts = divCounts;
         if (data['page_config'] is Map) {
           _livePageConfig = Map<String, dynamic>.from(data['page_config']);
         }
@@ -218,12 +396,44 @@ class _PublicAnnouncementsScreenState
     }
   }
 
+  void _selectCategory(String rawCode) {
+    final code = _normalizeCategoryParam(rawCode);
+    setState(() {
+      _activeCategory = code;
+      _page = 1;
+    });
+    final slug = _categoryRouteSlug(code);
+    final divQ = _activeDivision != 'all' ? '?division=$_activeDivision' : '';
+    final targetPath =
+        slug.isEmpty ? '/announcements$divQ' : '/announcements/category/$slug$divQ';
+    if (mounted && GoRouter.maybeOf(context) != null) {
+      context.go(targetPath);
+    }
+    _fetchFeed();
+  }
+
   Future<void> _subscribe() async {
+    final site = ref.read(publicWebsiteProvider);
+    final page = (_livePageConfig != null && _livePageConfig!.isNotEmpty)
+        ? _livePageConfig!
+        : site.page('announcements');
+    final sec = page['sections_json'] is Map
+        ? Map<String, dynamic>.from(page['sections_json'] as Map)
+        : const <String, dynamic>{};
+    final requireConsent = sec['require_subscription_consent'] != false;
+
     final email = _subEmailCtrl.text.trim();
     if (!email.contains('@') || !email.split('@').last.contains('.')) {
       setState(() {
         _subSuccess = false;
         _subFeedback = 'Please enter a valid email address.';
+      });
+      return;
+    }
+    if (requireConsent && !_consentChecked) {
+      setState(() {
+        _subSuccess = false;
+        _subFeedback = 'Please accept the email updates consent checkbox first.';
       });
       return;
     }
@@ -240,12 +450,17 @@ class _PublicAnnouncementsScreenState
             'full_name': _subNameCtrl.text.trim(),
           'source_page': 'announcements',
           'subscription_scope': 'announcements',
+          'consent_given': _consentChecked || !requireConsent,
         },
       );
       if (!mounted) return;
+      final resData = res['data'] is Map
+          ? Map<String, dynamic>.from(res['data'] as Map)
+          : const <String, dynamic>{};
+      final isPendingVer = '${resData['status'] ?? ''}' == 'pending_verification';
       setState(() {
         _subSuccess = true;
-        _subFeedback = '${res['message'] ?? 'Subscribed to SHAMIIT updates!'}';
+        _subFeedback = '${res['message'] ?? (isPendingVer ? 'Verification email sent! Check your inbox to confirm.' : 'Subscribed to SHAMIIT updates!')}';
         _subEmailCtrl.clear();
         _subNameCtrl.clear();
       });
@@ -284,34 +499,56 @@ class _PublicAnnouncementsScreenState
     final showArchives = sec['show_archives_card'] != false;
     final readMoreLabel = '${sec['read_more_label'] ?? 'Read More'}';
 
-    final rawTabs = (sec['category_tabs'] as List?)
+    final baseTabs = (sec['category_tabs'] as List?)
             ?.whereType<Map>()
             .map((e) => Map<String, dynamic>.from(e))
             .toList() ??
         const [
           {'code': 'all', 'label': 'All Announcements', 'icon': 'apps'},
           {
-            'code': 'product_launch',
+            'code': 'product_launches',
             'label': 'Product & Launches',
             'icon': 'rocket_launch'
           },
           {
-            'code': 'company_update',
+            'code': 'company_updates',
             'label': 'Company Updates',
             'icon': 'campaign'
           },
           {
-            'code': 'partnership',
+            'code': 'partnerships',
             'label': 'Partnerships',
             'icon': 'handshake'
           },
-          {'code': 'event', 'label': 'Events', 'icon': 'event'},
+          {'code': 'events', 'label': 'Events', 'icon': 'event'},
           {
-            'code': 'important_notice',
+            'code': 'important_notices',
             'label': 'Important Notices',
             'icon': 'info'
           },
         ];
+    final seenCodes = baseTabs
+        .map((t) => _normalizeCategoryParam('${t['code'] ?? ''}'))
+        .toSet();
+    final rawTabs = <Map<String, dynamic>>[
+      ...baseTabs,
+      for (final dbCat in _availableCategories)
+        if (!seenCodes.contains(_normalizeCategoryParam('${dbCat['code'] ?? ''}')) &&
+            ((_categoryCounts[_normalizeCategoryParam('${dbCat['code'] ?? ''}')] ?? 0) > 0 ||
+                const {
+                  'awards',
+                  'careers',
+                  'press_releases',
+                  'technology',
+                  'product_updates',
+                  'company_news',
+                }.contains('${dbCat['code'] ?? ''}'.toLowerCase())))
+          {
+            'code': '${dbCat['code'] ?? ''}',
+            'label': '${dbCat['label'] ?? dbCat['code'] ?? ''}',
+            'icon': 'campaign',
+          },
+    ];
 
     final rawHighlights = (sec['highlights'] as List?)
             ?.whereType<Map>()
@@ -546,8 +783,7 @@ class _PublicAnnouncementsScreenState
                                 runSpacing: 8,
                                 alignment: WrapAlignment.spaceBetween,
                                 children: rawTabs.map((t) {
-                                  final code =
-                                      '${t['code'] ?? 'all'}'.trim().toLowerCase();
+                                  final code = _normalizeCategoryParam('${t['code'] ?? 'all'}');
                                   final lbl = '${t['label'] ?? code}';
                                   final ic = _iconFromName('${t['icon']}');
                                   final selected = _activeCategory == code;
@@ -557,13 +793,7 @@ class _PublicAnnouncementsScreenState
                                       : (_categoryCounts[code] ?? 0);
                                   return InkWell(
                                     borderRadius: BorderRadius.circular(11),
-                                    onTap: () {
-                                      setState(() {
-                                        _activeCategory = code;
-                                        _page = 1;
-                                      });
-                                      _fetchFeed();
-                                    },
+                                    onTap: () => _selectCategory(code),
                                     child: AnimatedContainer(
                                       duration:
                                           const Duration(milliseconds: 160),
@@ -649,42 +879,113 @@ class _PublicAnnouncementsScreenState
             child: Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 1320),
-                child: LayoutBuilder(
-                  builder: (_, cons) {
-                    final desktop = cons.maxWidth >= 960;
-                    final mainList = _buildAnnouncementsMainCard(
-                      latestTitle: latestTitle,
-                      showSearch: showSearch,
-                      readMoreLabel: readMoreLabel,
-                      sec: sec,
-                      isNarrow: cons.maxWidth < 680,
-                    );
-                    final sideCol = _buildSidebarColumn(
-                      showHighlights: showHighlights,
-                      showSubscribe: showSubscribe,
-                      showArchives: showArchives,
-                      highlights: rawHighlights,
-                      sec: sec,
-                    );
-                    if (desktop) {
-                      return Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(child: mainList),
-                          const SizedBox(width: 24),
-                          SizedBox(width: 340, child: sideCol),
-                        ],
-                      );
-                    }
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        mainList,
-                        const SizedBox(height: 20),
-                        sideCol,
-                      ],
-                    );
-                  },
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (_verifyNotice != null) ...[
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 16),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 16, vertical: 12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFECFDF5),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0xFF6EE7B7)),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.verified_outlined,
+                                color: Color(0xFF059669), size: 20),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                _verifyNotice!,
+                                style: ShamiitPalette.sans(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    color: const Color(0xFF065F46)),
+                              ),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.close_rounded, size: 16),
+                              onPressed: () =>
+                                  setState(() => _verifyNotice = null),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                    if (_unsubNotice != null) ...[
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 16),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 16, vertical: 12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFFFBEB),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0xFFFCD34D)),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.unsubscribe_outlined,
+                                color: Color(0xFFB45309), size: 20),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                _unsubNotice!,
+                                style: ShamiitPalette.sans(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    color: const Color(0xFF78350F)),
+                              ),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.close_rounded, size: 16),
+                              onPressed: () =>
+                                  setState(() => _unsubNotice = null),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                    LayoutBuilder(
+                      builder: (_, cons) {
+                        final desktop = cons.maxWidth >= 960;
+                        final mainList = _buildAnnouncementsMainCard(
+                          latestTitle: latestTitle,
+                          showSearch: showSearch,
+                          readMoreLabel: readMoreLabel,
+                          sec: sec,
+                          isNarrow: cons.maxWidth < 680,
+                        );
+                        final sideCol = _buildSidebarColumn(
+                          showHighlights: showHighlights,
+                          showSubscribe: showSubscribe,
+                          showArchives: showArchives,
+                          highlights: rawHighlights,
+                          sec: sec,
+                        );
+                        if (desktop) {
+                          return Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(child: mainList),
+                              const SizedBox(width: 24),
+                              SizedBox(width: 340, child: sideCol),
+                            ],
+                          );
+                        }
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            mainList,
+                            const SizedBox(height: 20),
+                            sideCol,
+                          ],
+                        );
+                      },
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -868,6 +1169,7 @@ class _PublicAnnouncementsScreenState
           ),
           if (_activeMonth != null ||
               _activeCategory != 'all' ||
+              _activeDivision != 'all' ||
               _searchCtrl.text.trim().isNotEmpty) ...[
             const SizedBox(height: 12),
             Wrap(
@@ -901,15 +1203,161 @@ class _PublicAnnouncementsScreenState
                             color: const Color(0xFF5B21B6))),
                     backgroundColor: const Color(0xFFEDE9FE),
                     deleteIcon: const Icon(Icons.close_rounded, size: 15),
+                    onDeleted: () => _selectCategory('all'),
+                  ),
+                if (_activeDivision != 'all')
+                  Chip(
+                    label: Text(
+                        'Division: ${_kDefaultDivisionLabels[_activeDivision] ?? _activeDivision}',
+                        style: ShamiitPalette.sans(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: const Color(0xFF0369A1))),
+                    backgroundColor: const Color(0xFFE0F2FE),
+                    deleteIcon: const Icon(Icons.close_rounded, size: 15),
                     onDeleted: () {
                       setState(() {
-                        _activeCategory = 'all';
+                        _activeDivision = 'all';
                         _page = 1;
                       });
                       _fetchFeed();
                     },
                   ),
               ],
+            ),
+          ],
+          if ((sec['show_division_filter'] != false) &&
+              _availableDivisions.isNotEmpty) ...[
+            const SizedBox(height: 14),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ChoiceChip(
+                      label: const Text('All SHAMIIT Products',
+                          style: TextStyle(fontSize: 11.5)),
+                      selected: _activeDivision == 'all',
+                      onSelected: (_) {
+                        setState(() {
+                          _activeDivision = 'all';
+                          _page = 1;
+                        });
+                        _fetchFeed();
+                      },
+                    ),
+                  ),
+                  ..._availableDivisions.map((d) {
+                    final code = '${d['code'] ?? ''}'.toLowerCase();
+                    final label = '${d['label'] ?? code}';
+                    final cnt = _divisionCounts[code] ?? 0;
+                    return Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: ChoiceChip(
+                        label: Text(
+                          cnt > 0 ? '$label ($cnt)' : label,
+                          style: const TextStyle(fontSize: 11.5),
+                        ),
+                        selected: _activeDivision == code,
+                        onSelected: (_) {
+                          setState(() {
+                            _activeDivision =
+                                _activeDivision == code ? 'all' : code;
+                            _page = 1;
+                          });
+                          _fetchFeed();
+                        },
+                      ),
+                    );
+                  }),
+                ],
+              ),
+            ),
+          ],
+          if ((sec['show_featured_section'] != false) &&
+              _featuredItems.isNotEmpty &&
+              _activeCategory == 'all' &&
+              _activeDivision == 'all' &&
+              _searchCtrl.text.trim().isEmpty) ...[
+            const SizedBox(height: 16),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  colors: [Color(0xFFF5F3FF), Color(0xFFEFF6FF)],
+                ),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                    color: const Color(0xFF7C3AED).withValues(alpha: 0.22)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.auto_awesome_rounded,
+                          size: 16, color: Color(0xFF6D28D9)),
+                      const SizedBox(width: 6),
+                      Text(
+                        '${sec['featured_section_title'] ?? 'Featured Announcements'}',
+                        style: ShamiitPalette.sans(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w800,
+                          color: const Color(0xFF4C1D95),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: _featuredItems.take(3).map((f) {
+                      final slug = '${f['slug'] ?? f['id'] ?? ''}';
+                      return InkWell(
+                        borderRadius: BorderRadius.circular(11),
+                        onTap: () => context.go('/announcements/$slug'),
+                        child: Container(
+                          width: isNarrow ? double.infinity : 260,
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(11),
+                            border:
+                                Border.all(color: const Color(0xFFDDD6FE)),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${f['title'] ?? ''}',
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: ShamiitPalette.sans(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                  color: ShamiitPalette.ink,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                _formatShortDate(
+                                    f['published_at'] ?? f['created_at']),
+                                style: ShamiitPalette.sans(
+                                  fontSize: 11,
+                                  color: const Color(0xFF6D28D9),
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ],
+              ),
             ),
           ],
           const SizedBox(height: 20),
@@ -1101,13 +1549,7 @@ class _PublicAnnouncementsScreenState
                             borderRadius: BorderRadius.circular(10),
                             onTap: cat.isEmpty
                                 ? null
-                                : () {
-                                    setState(() {
-                                      _activeCategory = cat;
-                                      _page = 1;
-                                    });
-                                    _fetchFeed();
-                                  },
+                                : () => _selectCategory(cat),
                             child: Padding(
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 4, vertical: 6),
@@ -1279,6 +1721,42 @@ class _PublicAnnouncementsScreenState
                   ),
                 ),
                 const SizedBox(height: 10),
+                if (sec['require_subscription_consent'] != false) ...[
+                  InkWell(
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: () =>
+                        setState(() => _consentChecked = !_consentChecked),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: Checkbox(
+                            value: _consentChecked,
+                            onChanged: (v) =>
+                                setState(() => _consentChecked = v ?? false),
+                            side: const BorderSide(color: Colors.white70),
+                            activeColor: const Color(0xFF22D3EE),
+                            checkColor: const Color(0xFF1E1B4B),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            '${sec['consent_label'] ?? 'I agree to receive official SHAMIIT announcement emails and accept the Privacy Policy.'}',
+                            style: ShamiitPalette.sans(
+                              fontSize: 11.2,
+                              color: Colors.white.withValues(alpha: 0.9),
+                              height: 1.35,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                ],
                 InkWell(
                   borderRadius: BorderRadius.circular(11),
                   onTap: _subscribing ? null : _subscribe,
@@ -1610,6 +2088,23 @@ class _AnnouncementListCardState extends State<_AnnouncementListCard> {
                   ),
                 ],
               ),
+            if (item['is_featured'] == true)
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEDE9FE),
+                  borderRadius: BorderRadius.circular(99),
+                ),
+                child: Text(
+                  'FEATURED',
+                  style: ShamiitPalette.sans(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w800,
+                    color: const Color(0xFF6D28D9),
+                  ),
+                ),
+              ),
             if (isPinned)
               Container(
                 padding:
@@ -1627,6 +2122,25 @@ class _AnnouncementListCardState extends State<_AnnouncementListCard> {
                   ),
                 ),
               ),
+            ...(item['division_tags'] as List? ?? const [])
+                .take(2)
+                .map((dv) => Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 7, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFE0F2FE),
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                      child: Text(
+                        _kDefaultDivisionLabels['$dv'.toLowerCase()] ??
+                            '$dv'.toUpperCase(),
+                        style: ShamiitPalette.sans(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          color: const Color(0xFF0369A1),
+                        ),
+                      ),
+                    )),
           ],
         ),
         const SizedBox(height: 8),
@@ -2342,15 +2856,216 @@ class _PublicAnnouncementDetailScreenState
                                   width: double.infinity,
                                   height: isWide ? 280 : 190,
                                 ),
-                                const SizedBox(height: 24),
-                                SelectableText(
-                                  '${item['body'] ?? ''}',
-                                  style: ShamiitPalette.sans(
-                                    fontSize: 15.5,
-                                    color: const Color(0xFF1E293B),
-                                    height: 1.75,
+                                if ((item['division_tags'] as List? ?? [])
+                                    .isNotEmpty) ...[
+                                  const SizedBox(height: 16),
+                                  Wrap(
+                                    spacing: 8,
+                                    runSpacing: 8,
+                                    children: (item['division_tags'] as List)
+                                        .map((dv) => Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                      horizontal: 10,
+                                                      vertical: 4),
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFFE0F2FE),
+                                                borderRadius:
+                                                    BorderRadius.circular(99),
+                                              ),
+                                              child: Text(
+                                                _kDefaultDivisionLabels[
+                                                        '$dv'.toLowerCase()] ??
+                                                    '$dv'.toUpperCase(),
+                                                style: ShamiitPalette.sans(
+                                                  fontSize: 11.5,
+                                                  fontWeight: FontWeight.w700,
+                                                  color:
+                                                      const Color(0xFF0369A1),
+                                                ),
+                                              ),
+                                            ))
+                                        .toList(),
                                   ),
+                                ],
+                                const SizedBox(height: 22),
+                                MarkdownBody(
+                                  data: '${item['body'] ?? ''}',
+                                  selectable: true,
+                                  styleSheet: MarkdownStyleSheet(
+                                    p: ShamiitPalette.sans(
+                                      fontSize: 15.5,
+                                      color: const Color(0xFF1E293B),
+                                      height: 1.75,
+                                    ),
+                                    h1: ShamiitPalette.serif(
+                                        fontSize: 26,
+                                        color: const Color(0xFF0F172A)),
+                                    h2: ShamiitPalette.serif(
+                                        fontSize: 22,
+                                        color: const Color(0xFF0F172A)),
+                                    h3: ShamiitPalette.sans(
+                                        fontSize: 18,
+                                        fontWeight: FontWeight.w700,
+                                        color: const Color(0xFF0F172A)),
+                                  ),
+                                  onTapLink: (_, href, __) async {
+                                    if (href == null || href.isEmpty) return;
+                                    final uri = Uri.tryParse(href);
+                                    if (uri != null) {
+                                      await launchUrl(uri,
+                                          mode: LaunchMode.externalApplication);
+                                    }
+                                  },
                                 ),
+                                if ('${item['video_url'] ?? ''}'
+                                    .trim()
+                                    .isNotEmpty) ...[
+                                  const SizedBox(height: 22),
+                                  Container(
+                                    padding: const EdgeInsets.all(16),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFF5F3FF),
+                                      borderRadius: BorderRadius.circular(14),
+                                      border: Border.all(
+                                          color: const Color(0xFFDDD6FE)),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        const Icon(
+                                            Icons.play_circle_fill_rounded,
+                                            size: 36,
+                                            color: Color(0xFF6D28D9)),
+                                        const SizedBox(width: 12),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                'Watch Briefing / Video',
+                                                style: ShamiitPalette.sans(
+                                                  fontSize: 14,
+                                                  fontWeight: FontWeight.w700,
+                                                  color:
+                                                      const Color(0xFF4C1D95),
+                                                ),
+                                              ),
+                                              Text(
+                                                '${item['video_url']}',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: ShamiitPalette.sans(
+                                                    fontSize: 12,
+                                                    color: ShamiitPalette
+                                                        .inkMuted),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        ElevatedButton.icon(
+                                          onPressed: () async {
+                                            final uri = Uri.tryParse(
+                                                '${item['video_url']}'.trim());
+                                            if (uri != null) {
+                                              await launchUrl(uri,
+                                                  mode: LaunchMode
+                                                      .externalApplication);
+                                            }
+                                          },
+                                          icon: const Icon(
+                                              Icons.open_in_new_rounded,
+                                              size: 16),
+                                          label: const Text('Watch'),
+                                          style: ElevatedButton.styleFrom(
+                                            backgroundColor:
+                                                const Color(0xFF6D28D9),
+                                            foregroundColor: Colors.white,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                                if ((item['attachments'] as List? ?? [])
+                                    .isNotEmpty) ...[
+                                  const SizedBox(height: 20),
+                                  Container(
+                                    padding: const EdgeInsets.all(16),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFF8FAFC),
+                                      borderRadius: BorderRadius.circular(14),
+                                      border: Border.all(
+                                          color: const Color(0xFFE2E8F0)),
+                                    ),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          'Attachments & Press Resources',
+                                          style: ShamiitPalette.sans(
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.w800,
+                                            color: const Color(0xFF0F172A),
+                                          ),
+                                        ),
+                                        const SizedBox(height: 10),
+                                        ...(item['attachments'] as List)
+                                            .whereType<Map>()
+                                            .map((att) {
+                                          final aName =
+                                              '${att['name'] ?? 'Download Document'}';
+                                          final aUrl = '${att['url'] ?? ''}'.trim();
+                                          return Padding(
+                                            padding: const EdgeInsets.only(
+                                                bottom: 6),
+                                            child: InkWell(
+                                              onTap: aUrl.isEmpty
+                                                  ? null
+                                                  : () async {
+                                                      final uri = aUrl
+                                                              .startsWith('http')
+                                                          ? Uri.tryParse(aUrl)
+                                                          : Uri.base.resolve(aUrl);
+                                                      if (uri != null) {
+                                                        await launchUrl(uri,
+                                                            mode: LaunchMode
+                                                                .externalApplication);
+                                                      }
+                                                    },
+                                              child: Row(
+                                                children: [
+                                                  const Icon(
+                                                      Icons.attach_file_rounded,
+                                                      size: 17,
+                                                      color: Color(0xFF6D28D9)),
+                                                  const SizedBox(width: 8),
+                                                  Expanded(
+                                                    child: Text(
+                                                      aName,
+                                                      style: ShamiitPalette.sans(
+                                                        fontSize: 13.2,
+                                                        fontWeight:
+                                                            FontWeight.w600,
+                                                        color: const Color(
+                                                            0xFF5B21B6),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  const Icon(
+                                                      Icons.download_rounded,
+                                                      size: 17,
+                                                      color: Color(0xFF5B21B6)),
+                                                ],
+                                              ),
+                                            ),
+                                          );
+                                        }),
+                                      ],
+                                    ),
+                                  ),
+                                ],
                                 if ('${item['cta_url'] ?? ''}'.trim().isNotEmpty) ...[
                                   const SizedBox(height: 24),
                                   ShamiitGradientButton(

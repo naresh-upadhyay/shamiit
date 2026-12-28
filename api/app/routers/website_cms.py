@@ -197,6 +197,8 @@ class NewsletterSubscribeRequest(BaseModel):
     source_page: Optional[str] = Field("announcements", max_length=80)
     subscription_scope: Optional[str] = Field("announcements", max_length=40)
     preferred_categories: Optional[List[str]] = None
+    consent_given: bool = True
+    require_verification: Optional[bool] = None
     website_url: Optional[str] = None  # Honeypot
 
     @field_validator("email")
@@ -908,12 +910,31 @@ async def track_careers_application(
 @router.post("/api/public/website/newsletter", tags=["Public Website CMS"])
 @router.post("/api/public/website/announcements/subscribe", tags=["Public Website CMS"])
 async def subscribe_public_newsletter(body: NewsletterSubscribeRequest, request: Request):
-    """Persist public announcement / product / talent email subscription."""
+    """Persist corporate announcement / product / talent email subscription with consent & verification."""
     if body.website_url and body.website_url.strip():
         return {"success": True, "message": "Subscribed.", "data": {"status": "subscribed"}}
+    if not body.consent_given:
+        raise HTTPException(status_code=400, detail="Consent is required to subscribe to SHAMIIT announcement updates.")
     clean_email = body.email.strip().lower()
     cats = body.preferred_categories or ["all"]
     cats_clean = [str(c).strip().lower() for c in cats if str(c).strip()] or ["all"]
+    src_page = (body.source_page or "announcements").strip()
+    require_ver = body.require_verification
+    if require_ver is None:
+        if src_page.lower() in ("announcements", "announcement_detail"):
+            cfg_row = await exec_one(
+                "SELECT sections_json FROM public.website_pages WHERE page_key = 'announcements' LIMIT 1;"
+            )
+            sec_cfg = (cfg_row or {}).get("sections_json") or {}
+            if isinstance(sec_cfg, str):
+                try:
+                    sec_cfg = json.loads(sec_cfg)
+                except Exception:
+                    sec_cfg = {}
+            require_ver = bool(sec_cfg.get("require_double_opt_in", True))
+        else:
+            require_ver = False
+
     src_domain = (
         request.headers.get("x-forwarded-host")
         or request.headers.get("host")
@@ -921,32 +942,95 @@ async def subscribe_public_newsletter(body: NewsletterSubscribeRequest, request:
     ).split(",")[0].strip().lower()
     row = await call_sp(
         "fn_public_subscribe_announcements",
-        "%s, %s, %s, %s, %s::JSONB, %s",
+        "%s, %s, %s, %s, %s::JSONB, %s, %s::BOOLEAN, %s::BOOLEAN",
         (
             clean_email,
             (body.full_name or "").strip() or None,
-            (body.source_page or "announcements").strip(),
+            src_page,
             (body.subscription_scope or "announcements").strip().lower(),
             json.dumps(cats_clean),
             src_domain or None,
+            bool(body.consent_given),
+            bool(require_ver),
         ),
     )
     if not isinstance(row, dict) or not row.get("success"):
-        raise HTTPException(status_code=400, detail="Unable to process subscription")
+        raise HTTPException(status_code=400, detail=(row or {}).get("error") or "Unable to process subscription")
     if os.environ.get("TESTING") != "1" and not row.get("already_subscribed"):
+        try:
+            if row.get("status") == "pending_verification":
+                from app.services.announcement_broadcast_service import send_subscriber_verification_email
+                asyncio.create_task(
+                    send_subscriber_verification_email(row, site_origin=_site_origin(request))
+                )
+            else:
+                from app.services.announcement_broadcast_service import send_subscriber_welcome_email
+                asyncio.create_task(
+                    send_subscriber_welcome_email(row, site_origin=_site_origin(request))
+                )
+        except Exception:
+            pass
+    if row.get("already_subscribed"):
+        msg = "You are already verified and subscribed to SHAMIIT public announcements."
+    elif row.get("status") == "pending_verification":
+        msg = "Verification email sent! Please click the confirmation link in your inbox to activate alerts."
+    else:
+        msg = "Subscribed to SHAMIIT corporate announcement updates."
+    return {"success": True, "message": msg, "data": row}
+
+
+@router.get("/api/public/website/announcements/verify-subscription", tags=["Public Website CMS"])
+async def verify_public_announcement_subscription_get(token: str = Query(..., min_length=8), request: Request = None):
+    """Double opt-in email verification confirmation handler."""
+    import html as htmllib
+    res = await call_sp("fn_public_verify_announcement_subscription", "%s", (token.strip(),))
+    ok = isinstance(res, dict) and bool(res.get("success"))
+    accept = (request.headers.get("accept") or "").lower() if request else ""
+    if "application/json" in accept and "text/html" not in accept:
+        if not ok:
+            raise HTTPException(status_code=404, detail="Invalid or expired verification token")
+        return {"success": True, "data": res}
+    if not ok:
+        return HTMLResponse(
+            "<!DOCTYPE html><html><body style='font-family:sans-serif;padding:48px;text-align:center;background:#f8fafc;'>"
+            "<h2>Invalid or Expired Verification Link</h2><p>This verification link is no longer valid.</p>"
+            "<p><a href='/announcements'>Return to Public Announcements</a></p></body></html>",
+            status_code=404,
+        )
+    if os.environ.get("TESTING") != "1":
         try:
             from app.services.announcement_broadcast_service import send_subscriber_welcome_email
             asyncio.create_task(
-                send_subscriber_welcome_email(row, site_origin=_site_origin(request))
+                send_subscriber_welcome_email(res, site_origin=_site_origin(request))
             )
         except Exception:
             pass
-    msg = (
-        "You are already subscribed to SHAMIIT public announcements."
-        if row.get("already_subscribed")
-        else "Subscribed to SHAMIIT public announcement updates."
+    email_esc = htmllib.escape(str(res.get("email") or ""))
+    return HTMLResponse(
+        f"<!DOCTYPE html><html><body style='font-family:sans-serif;padding:48px;text-align:center;background:#f4f3ff;'>"
+        f"<div style='max-width:520px;margin:0 auto;background:#fff;padding:32px;border-radius:16px;border:1px solid #e2e8f0;'>"
+        f"<h2>Subscription Verified!</h2>"
+        f"<p><strong>{email_esc}</strong> is now confirmed for official SHAMIIT corporate, product, partnership &amp; event announcements.</p>"
+        f"<p style='margin-top:20px;'><a href='/announcements' style='color:#4f46e5;font-weight:700;'>Browse SHAMIIT Announcements &rarr;</a></p>"
+        f"</div></body></html>",
+        status_code=200,
     )
-    return {"success": True, "message": msg, "data": row}
+
+
+@router.post("/api/public/website/announcements/verify-subscription", tags=["Public Website CMS"])
+async def verify_public_announcement_subscription_post(body: AnnouncementUnsubscribeRequest, request: Request):
+    res = await call_sp("fn_public_verify_announcement_subscription", "%s", (body.token.strip(),))
+    if not isinstance(res, dict) or not res.get("success"):
+        raise HTTPException(status_code=404, detail="Invalid or expired verification token")
+    if os.environ.get("TESTING") != "1":
+        try:
+            from app.services.announcement_broadcast_service import send_subscriber_welcome_email
+            asyncio.create_task(
+                send_subscriber_welcome_email(res, site_origin=_site_origin(request))
+            )
+        except Exception:
+            pass
+    return {"success": True, "data": res}
 
 
 @router.get("/api/public/website/announcements/unsubscribe", tags=["Public Website CMS"])
@@ -990,18 +1074,20 @@ async def unsubscribe_public_announcements_post(body: AnnouncementUnsubscribeReq
 @router.get("/api/public/website/announcements", tags=["Public Website CMS"])
 async def list_public_announcements(
     category: Optional[str] = Query(None),
+    division: Optional[str] = Query(None),
+    featured_only: Optional[bool] = Query(None),
     search: Optional[str] = Query(None),
     month: Optional[str] = Query(None, description="YYYY-MM archive month filter"),
     sort: str = Query("most_recent"),
     page: int = Query(1, ge=1),
     page_size: int = Query(10, ge=1, le=50),
 ):
-    """Public announcements newsroom feed with live CMS configuration, archives & category counts."""
+    """Centralized SHAMIIT corporate announcements feed with divisions, featured items, categories & CMS config."""
     data, page_row = await asyncio.gather(
         call_sp(
             "fn_public_list_announcements",
-            "%s, %s, %s, %s, %s::INT, %s::INT",
-            (category, search, month, sort, page, page_size),
+            "%s, %s, %s, %s, %s::INT, %s::INT, %s, %s::BOOLEAN",
+            (category, search, month, sort, page, page_size, division, featured_only),
         ),
         exec_one(
             "SELECT page_key, slug, nav_label, eyebrow, hero_title, hero_highlight, hero_subtitle, "
@@ -1010,7 +1096,7 @@ async def list_public_announcements(
             "FROM public.website_pages WHERE page_key = 'announcements' AND is_published = TRUE LIMIT 1;"
         ),
     )
-    payload = data if isinstance(data, dict) else {"items": [], "total": 0, "archives": [], "category_counts": {}}
+    payload = data if isinstance(data, dict) else {"items": [], "featured_items": [], "total": 0, "archives": [], "category_counts": {}, "division_counts": {}}
     payload["page_config"] = _serialize_row(page_row) if page_row else None
     return {"success": True, "data": payload}
 
@@ -2349,13 +2435,23 @@ async def admin_ping_blog_index(
 async def admin_upload_website_media(
     request: Request,
     file: UploadFile = File(...),
-    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+    purpose: str = Query("image", description="image or attachment"),
+    actor: dict = Depends(require_platform_permission("platform.notifications.manage")),
 ):
     orig_name = Path(file.filename or "cover.jpg").name
     ext = Path(orig_name).suffix.lower()
-    if ext not in {".png", ".jpg", ".jpeg", ".webp"}:
-        raise HTTPException(status_code=400, detail="Only .png, .jpg, .jpeg, and .webp cover images are allowed.")
+    allowed_exts = (
+        {".png", ".jpg", ".jpeg", ".webp", ".pdf", ".docx", ".doc", ".txt"}
+        if purpose == "attachment"
+        else {".png", ".jpg", ".jpeg", ".webp"}
+    )
+    if ext not in allowed_exts:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported file type {ext}. Allowed: {', '.join(sorted(allowed_exts))}",
+        )
 
+    max_bytes = (15 if purpose == "attachment" else 5) * 1024 * 1024
     chunks: List[bytes] = []
     total = 0
     while True:
@@ -2363,16 +2459,17 @@ async def admin_upload_website_media(
         if not chunk:
             break
         total += len(chunk)
-        if total > 5 * 1024 * 1024:
-            raise HTTPException(status_code=413, detail="Image exceeds 5 MB limit.")
+        if total > max_bytes:
+            raise HTTPException(status_code=413, detail=f"File exceeds {max_bytes // (1024 * 1024)} MB limit.")
         chunks.append(chunk)
     data = b"".join(chunks)
     if not _verify_upload_magic(ext, data):
-        raise HTTPException(status_code=400, detail="Invalid image file content.")
+        raise HTTPException(status_code=400, detail="Invalid file signature or content.")
 
     media_dir = Path(os.environ.get("WEBSITE_MEDIA_DIR", "/app/volumes/uploads/website"))
     media_dir.mkdir(parents=True, exist_ok=True)
-    safe_name = f"blog_{secrets.token_hex(10)}{ext}"
+    prefix = "att" if purpose == "attachment" else "blog"
+    safe_name = f"{prefix}_{secrets.token_hex(10)}{ext}"
     (media_dir / safe_name).write_bytes(data)
     await record_platform_audit(actor, "WEBSITE_MEDIA_UPLOADED", "website_media", safe_name, request=request)
     return {
@@ -2381,6 +2478,7 @@ async def admin_upload_website_media(
             "url": f"/uploads/website/{safe_name}",
             "filename": safe_name,
             "original_name": orig_name,
+            "size_bytes": total,
         },
     }
 
@@ -3004,6 +3102,14 @@ async def public_sitemap_xml(request: Request):
 
     _add_url("/shop/", "2026-12-20", "0.9")
     _add_url("/announcements/", "2026-12-28", "0.9")
+    for cat_slug in (
+        "product-launches",
+        "company-updates",
+        "partnerships",
+        "events",
+        "important-notices",
+    ):
+        _add_url(f"/announcements/category/{cat_slug}/", "2026-12-28", "0.8")
 
     for pa in (pub_anns or []):
         lm = pa["updated_at"].date().isoformat() if pa.get("updated_at") else "2026-12-28"
@@ -3305,13 +3411,19 @@ async def seo_crawler_render(request: Request, path: str = Query("/")):
         "service", "blog", "announcements", "faq", "testimonial", "shop", "store",
     }
     matched_announcement = None
-    if bare.startswith("announcements/"):
+    matched_ann_category = None
+    if bare.startswith("announcements/category/"):
+        c_slug = unquote(bare[len("announcements/category/"):]).lower().strip("/")
+        if c_slug:
+            matched_ann_category = c_slug
+    elif bare.startswith("announcements/"):
         a_slug = unquote(bare[len("announcements/"):]).lower().strip("/")
         if a_slug:
             matched_announcement = await exec_one(
                 """
                 SELECT id::text, COALESCE(NULLIF(slug, ''), id::text) AS slug, title, summary, body,
-                       category, priority, cover_image_url, published_at, updated_at
+                       category, priority, cover_image_url, video_url, attachments, division_tags,
+                       seo_title, seo_description, seo_keywords, published_at, updated_at
                 FROM public.platform_announcements
                 WHERE is_public = TRUE AND LOWER(status) = 'published'
                   AND (expires_at IS NULL OR expires_at > NOW())
@@ -3368,23 +3480,54 @@ async def seo_crawler_render(request: Request, path: str = Query("/")):
     robots_directive = "index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1"
     og_image_url = seo_company.get("logo_url") or f"{_base}/icons/Icon-512.png"
 
-    if matched_announcement:
+    if matched_ann_category:
+        cat_label = matched_ann_category.replace("-", " ").title()
+        canon = f"{_base}/announcements/category/{matched_ann_category}/" if _base else f"/announcements/category/{matched_ann_category}/"
+        title = f"{cat_label} — SHAMIIT Public Announcements"
+        desc = f"Official SHAMIIT corporate and product updates filtered under {cat_label}."
+        h1 = f"{cat_label} Announcements"
+        sub = desc
+        cat_feed = await call_sp(
+            "fn_public_list_announcements",
+            "%s, %s, %s, %s, %s::INT, %s::INT, %s, %s::BOOLEAN",
+            (matched_ann_category, None, None, "most_recent", 1, 25, None, None),
+        ) or {}
+        cat_items = cat_feed.get("items") or []
+        ann_html = "".join(
+            f'<li><a href="/announcements/{e(a["slug"])}/"><strong>{e(a["title"])}</strong></a>: {e(a.get("summary") or "")}</li>'
+            for a in cat_items
+        )
+        main_sections_html = (
+            f'<section><h2>{e(cat_label)}</h2><ul>{ann_html or "<li>No notices in this category yet.</li>"}</ul></section>'
+            f'<p><a href="/announcements/">View all Public Announcements</a></p>'
+        )
+        graph.append({"@type": "CollectionPage", "name": h1, "description": desc, "url": canon, "publisher": {"@id": f"{_base}/#organization"}})
+        graph.append(_breadcrumb([("Home", f"{_base}/"), ("Announcements", f"{_base}/announcements/"), (cat_label, canon)]))
+
+    elif matched_announcement:
         og_type = "article"
         a_slug = matched_announcement["slug"]
         canon = f"{_base}/announcements/{a_slug}/" if _base else f"/announcements/{a_slug}/"
-        title = f"{matched_announcement['title']} — {org_name} Announcements"
-        desc = matched_announcement.get("summary") or (matched_announcement.get("body") or "")[:180] or company_desc
+        title = matched_announcement.get("seo_title") or f"{matched_announcement['title']} — {org_name} Announcements"
+        desc = matched_announcement.get("seo_description") or matched_announcement.get("summary") or (matched_announcement.get("body") or "")[:180] or company_desc
         h1 = matched_announcement["title"]
         sub = matched_announcement.get("summary") or ""
+        if matched_announcement.get("cover_image_url"):
+            cov = str(matched_announcement["cover_image_url"])
+            og_image_url = cov if cov.startswith("http") else (f"{_base}{cov if cov.startswith('/') else '/' + cov}" if _base else (cov if cov.startswith('/') else '/' + cov))
+        divs = matched_announcement.get("division_tags") or []
+        div_line = f"<p>Divisions: {', '.join(e(str(d)) for d in divs)}</p>" if divs else ""
+        vid_line = f'<p>Video: <a href="{e(str(matched_announcement.get("video_url")))}">Watch Video</a></p>' if matched_announcement.get("video_url") else ""
         main_sections_html = (
-            f'<article><header><p>Category: {e(matched_announcement.get("category") or "Company Update")}</p></header>'
-            f'<section>{_md_to_semantic_html(matched_announcement.get("body") or "")}</section></article>'
+            f'<article><header><p>Category: {e(matched_announcement.get("category") or "Company Update")}</p>{div_line}</header>'
+            f'{vid_line}<section>{_md_to_semantic_html(matched_announcement.get("body") or "")}</section></article>'
             f'<p><a href="/announcements/">View all Public Announcements</a></p>'
         )
         graph.append({
             "@type": "NewsArticle",
             "headline": h1[:110],
             "description": desc,
+            "image": og_image_url,
             "publisher": {"@id": f"{_base}/#organization"},
             "mainEntityOfPage": {"@type": "WebPage", "@id": canon},
         })
