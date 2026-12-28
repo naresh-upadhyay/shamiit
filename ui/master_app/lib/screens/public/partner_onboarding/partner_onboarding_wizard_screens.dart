@@ -723,6 +723,9 @@ class _PartnerPersonalDetailsScreenState
 
   String _regType = 'individual';
   String? _gender;
+  String _selectedCountry = 'India';
+  String _selectedCountryCode = 'IN';
+  String _intlIdType = 'Passport';
   String? _selectedState;
   bool _saving = false;
   bool _uploadingDoc = false;
@@ -757,10 +760,43 @@ class _PartnerPersonalDetailsScreenState
   final _emailOtpCtrl = TextEditingController();
   final _mobileOtpCtrl = TextEditingController();
   final _address = TextEditingController();
+  final _stateText = TextEditingController();
   final _city = TextEditingController();
   final _pincode = TextEditingController();
   final _pan = TextEditingController();
   final _aadhaar = TextEditingController();
+
+  bool get _isIndia => _selectedCountry.trim().toLowerCase() == 'india';
+
+  String _countryDialHint() {
+    for (final opt in _sess.lookupOptions('PARTNER_COUNTRY')) {
+      if (opt.label.toLowerCase() == _selectedCountry.trim().toLowerCase()) {
+        final d = opt.description.trim();
+        if (d.startsWith('+')) {
+          return d.split('|').first.trim();
+        }
+      }
+    }
+    return _isIndia ? '+91' : '+';
+  }
+
+  String _resolveCountryIso(String countryLabel) {
+    for (final opt in _sess.lookupOptions('PARTNER_COUNTRY')) {
+      if (opt.label.toLowerCase() == countryLabel.trim().toLowerCase()) {
+        final d = opt.description;
+        if (d.contains('|')) {
+          final parts = d.split('|');
+          if (parts.length >= 2 && parts[1].trim().length == 2) {
+            return parts[1].trim().toUpperCase();
+          }
+        }
+      }
+    }
+    if (countryLabel.trim().toLowerCase() == 'india') return 'IN';
+    return countryLabel.trim().length >= 2
+        ? countryLabel.trim().substring(0, 2).toUpperCase()
+        : 'IN';
+  }
 
   @override
   void initState() {
@@ -774,6 +810,8 @@ class _PartnerPersonalDetailsScreenState
       _sess.ensureLookupOptions('GENDER'),
       _sess.ensureLookupOptions('PARTNER_BUSINESS_TYPE'),
       _sess.ensureLookupOptions('INDIA_STATE'),
+      _sess.ensureLookupOptions('PARTNER_COUNTRY'),
+      _sess.ensureLookupOptions('INTERNATIONAL_ID_TYPE'),
     ]);
     if (widget.preselectedPlanCode != null &&
         widget.preselectedPlanCode!.isNotEmpty) {
@@ -801,8 +839,17 @@ class _PartnerPersonalDetailsScreenState
     _email.text = '${a['email'] ?? ''}';
     _phone.text = '${a['phone'] ?? ''}';
     _address.text = '${a['address'] ?? ''}';
+    final ctry = '${a['country'] ?? 'India'}'.trim();
+    _selectedCountry = ctry.isNotEmpty ? ctry : 'India';
+    final cCode = '${a['country_code'] ?? ''}'.trim().toUpperCase();
+    _selectedCountryCode = cCode.isNotEmpty ? cCode : _resolveCountryIso(_selectedCountry);
+    final ipt = '${a['id_proof_type'] ?? ''}'.trim();
+    if (ipt.isNotEmpty) {
+      _intlIdType = ipt;
+    }
     final st = '${a['state'] ?? ''}'.trim();
     _selectedState = st.isNotEmpty ? st : null;
+    _stateText.text = st;
     _city.text = '${a['city'] ?? a['district'] ?? ''}';
     _pincode.text = '${a['pincode'] ?? ''}';
     _emailVerified = a['email_verified'] == true;
@@ -850,7 +897,9 @@ class _PartnerPersonalDetailsScreenState
         context,
         channel == 'email'
             ? 'Enter email address first'
-            : 'Enter 10-digit mobile number first',
+            : (_isIndia
+                ? 'Enter 10-digit mobile number first'
+                : 'Enter your international phone number first'),
         isError: true,
       );
       return;
@@ -1012,12 +1061,14 @@ class _PartnerPersonalDetailsScreenState
         return;
       }
     } else {
+      final minPhoneDigits = _isIndia ? 10 : 7;
+      final phoneDigits = _phone.text.replaceAll(RegExp(r'\D'), '');
       final hasContact =
-          _email.text.trim().contains('@') || _phone.text.trim().length >= 10;
+          _email.text.trim().contains('@') || phoneDigits.length >= minPhoneDigits;
       if (!hasContact) {
         showMasterToast(
           context,
-          'Enter at least your email address or 10-digit phone number to save your draft.',
+          'Enter at least your email address or valid phone number to save your draft.',
           isError: true,
         );
         return;
@@ -1026,7 +1077,7 @@ class _PartnerPersonalDetailsScreenState
     setState(() => _saving = true);
     try {
       final hasPrevPan =
-          '${_sess.kyc['pan_masked'] ?? _sess.application['pan_masked'] ?? ''}'
+          '${_sess.kyc['tax_id_masked'] ?? _sess.kyc['pan_masked'] ?? _sess.application['tax_id_masked'] ?? _sess.application['pan_masked'] ?? ''}'
               .trim()
               .isNotEmpty;
       final hasPrevAadhaar =
@@ -1034,15 +1085,30 @@ class _PartnerPersonalDetailsScreenState
               .trim()
               .isNotEmpty;
       final panClean = _pan.text.trim().toUpperCase();
-      final aadhaarClean = _aadhaar.text.trim();
+      final aadhaarClean = _aadhaar.text.trim().toUpperCase();
+      final resolvedState =
+          _isIndia ? (_selectedState ?? '').trim() : _stateText.text.trim();
       if (advance) {
-        if (!hasPrevPan && panClean.isEmpty) {
-          throw Exception('Valid 10-character PAN number is required.');
-        }
-        if (_regType == 'individual' &&
-            !hasPrevAadhaar &&
-            aadhaarClean.length != 12) {
-          throw Exception('Valid 12-digit Aadhaar number is required for KYC.');
+        if (_isIndia) {
+          if (!hasPrevPan && panClean.isEmpty) {
+            throw Exception('Valid 10-character PAN number is required.');
+          }
+          if (_regType == 'individual' &&
+              !hasPrevAadhaar &&
+              aadhaarClean.replaceAll(RegExp(r'\D'), '').length != 12) {
+            throw Exception('Valid 12-digit Aadhaar number is required for KYC.');
+          }
+        } else {
+          if (_regType == 'individual' && !hasPrevAadhaar && aadhaarClean.length < 4) {
+            throw Exception('Valid $_intlIdType number (min 4 characters) is required for international KYC.');
+          }
+          if (_regType == 'business' &&
+              !hasPrevPan &&
+              panClean.isEmpty &&
+              _bizReg.text.trim().isEmpty &&
+              _gstin.text.trim().isEmpty) {
+            throw Exception('Enter Company Registration No., VAT ID, or National Tax ID for business KYC.');
+          }
         }
       }
 
@@ -1060,13 +1126,20 @@ class _PartnerPersonalDetailsScreenState
         'email': _email.text.trim(),
         'phone': _phone.text.trim(),
         'address': _address.text.trim(),
-        'country': 'India',
-        'state': _selectedState ?? '',
+        'country': _selectedCountry,
+        'country_code': _selectedCountryCode,
+        'id_proof_type': _isIndia ? 'Aadhaar' : _intlIdType,
+        'state': resolvedState,
         'district': _city.text.trim(),
         'city': _city.text.trim(),
         'pincode': _pincode.text.trim(),
-        if (panClean.isNotEmpty) 'pan_number': panClean,
-        if (aadhaarClean.isNotEmpty) 'aadhaar_number': aadhaarClean,
+        if (_isIndia) ...{
+          if (panClean.isNotEmpty) 'pan_number': panClean,
+          if (aadhaarClean.isNotEmpty) 'aadhaar_number': aadhaarClean,
+        } else ...{
+          if (panClean.isNotEmpty) 'tax_id_number': panClean,
+          if (aadhaarClean.isNotEmpty) 'national_id_number': aadhaarClean,
+        },
         'declarations_accepted': _termsAccepted,
         'terms_accepted': _termsAccepted,
       }, draftSave: !advance);
@@ -1102,6 +1175,7 @@ class _PartnerPersonalDetailsScreenState
       _emailOtpCtrl,
       _mobileOtpCtrl,
       _address,
+      _stateText,
       _city,
       _pincode,
       _pan,
@@ -1114,8 +1188,21 @@ class _PartnerPersonalDetailsScreenState
 
   @override
   Widget build(BuildContext context) {
-    final maskedPan = '${_sess.kyc['pan_masked'] ?? ''}';
-    final last4Aadhaar = '${_sess.kyc['aadhaar_last4'] ?? ''}';
+    final savedCountry =
+        '${_sess.kyc['country'] ?? _sess.application['country'] ?? 'India'}'
+            .trim()
+            .toLowerCase();
+    final savedCountryMatches =
+        (savedCountry == 'india') == _isIndia;
+    final savedProofLabel =
+        '${_sess.kyc['id_proof_type'] ?? _sess.application['id_proof_type'] ?? ''}'
+            .trim();
+    final maskedPan = savedCountryMatches
+        ? '${_sess.kyc['tax_id_masked'] ?? _sess.kyc['pan_masked'] ?? _sess.application['tax_id_masked'] ?? _sess.application['pan_masked'] ?? ''}'
+        : '';
+    final last4Aadhaar = savedCountryMatches
+        ? '${_sess.kyc['aadhaar_last4'] ?? _sess.application['aadhaar_last4'] ?? ''}'
+        : '';
     final genderOptions = {
       ..._sess.lookupOptions('GENDER').map((o) => o.label),
       if (_gender != null && _gender!.isNotEmpty) _gender!,
@@ -1124,9 +1211,18 @@ class _PartnerPersonalDetailsScreenState
       ..._sess.lookupOptions('PARTNER_BUSINESS_TYPE').map((o) => o.label),
       if (_bizType.isNotEmpty) _bizType,
     }.toList();
+    final countryOptions = {
+      'India',
+      ..._sess.lookupOptions('PARTNER_COUNTRY').map((o) => o.label),
+      if (_selectedCountry.isNotEmpty) _selectedCountry,
+    }.toList();
     final stateOptions = {
       ..._sess.lookupOptions('INDIA_STATE').map((o) => o.label),
       if (_selectedState != null && _selectedState!.isNotEmpty) _selectedState!,
+    }.toList();
+    final intlIdOptions = {
+      ..._sess.lookupOptions('INTERNATIONAL_ID_TYPE').map((o) => o.code),
+      if (_intlIdType.isNotEmpty) _intlIdType,
     }.toList();
 
     return PartnerOnboardingShell(
@@ -1312,9 +1408,11 @@ class _PartnerPersonalDetailsScreenState
                         onVerifyOtp: () => _verifyOtp('email'),
                       ),
                       _RefOtpInput(
-                        label: 'Phone Number',
+                        label: 'Phone Number (${_countryDialHint()})',
                         optionalBadge: 'Verification Optional',
-                        hint: 'Enter 10-digit mobile number',
+                        hint: _isIndia
+                            ? 'Enter 10-digit mobile number'
+                            : 'Enter international phone (${_countryDialHint()} ...)',
                         prefixIcon: Icons.call_outlined,
                         controller: _phone,
                         otpController: _mobileOtpCtrl,
@@ -1345,62 +1443,114 @@ class _PartnerPersonalDetailsScreenState
                         )
                       else
                         _labeledField(
-                          label: 'GSTIN / CIN Number',
+                          label: _isIndia
+                              ? 'GSTIN / CIN Number'
+                              : 'VAT / Company Reg. / EIN',
                           requiredMark: false,
                           field: TextFormField(
                             controller: _gstin,
                             decoration: _refInputDeco(
-                              '15-char GSTIN or CIN (where applicable)',
+                              _isIndia
+                                  ? '15-char GSTIN or CIN (where applicable)'
+                                  : 'VAT, EIN or Incorporation ID (if applicable)',
                               prefixIcon: Icons.receipt_long_outlined,
                             ),
                           ),
                         ),
                       _labeledField(
-                        label: 'Address',
-                        field: TextFormField(
-                          controller: _address,
+                        label: 'Country',
+                        field: AppSearchableDropdownFormField<String>(
+                          isExpanded: true,
+                          value: countryOptions.contains(_selectedCountry)
+                              ? _selectedCountry
+                              : 'India',
+                          initialValue: countryOptions.contains(_selectedCountry)
+                              ? _selectedCountry
+                              : 'India',
                           decoration: _refInputDeco(
-                            'Enter your complete address',
-                            prefixIcon: Icons.location_on_outlined,
+                            'Select country',
+                            prefixIcon: Icons.public_outlined,
                           ),
+                          items: countryOptions,
+                          itemLabel: (c) => c,
+                          onChanged: (v) {
+                            if (v == null) return;
+                            setState(() {
+                              final wasIndia = _isIndia;
+                              _selectedCountry = v;
+                              _selectedCountryCode = _resolveCountryIso(v);
+                              if (wasIndia != _isIndia) {
+                                _selectedState = null;
+                                _stateText.clear();
+                              }
+                            });
+                          },
                           validator: (v) =>
-                              (v == null || v.trim().length < 5)
-                                  ? 'Required'
-                                  : null,
+                              (v == null || v.isEmpty) ? 'Required' : null,
                         ),
                       ),
                     ]),
                     const SizedBox(height: 9),
 
-                    // Row 4: State | City | Pincode
+                    // Row 4: Full Street Address
+                    _labeledField(
+                      label: _isIndia
+                          ? 'Complete Address'
+                          : 'Street Address / Building',
+                      field: TextFormField(
+                        controller: _address,
+                        decoration: _refInputDeco(
+                          _isIndia
+                              ? 'Enter your complete address'
+                              : 'Street address, suite or unit number',
+                          prefixIcon: Icons.location_on_outlined,
+                        ),
+                        validator: (v) => (v == null || v.trim().length < 5)
+                            ? 'Required'
+                            : null,
+                      ),
+                    ),
+                    const SizedBox(height: 9),
+
+                    // Row 5: State/Province | City | Pincode/Postal Code
                     _responsiveRow([
                       _labeledField(
-                        label: 'State',
-                        field: AppSearchableDropdownFormField<String>(
-                          isExpanded: true,
-                          value: stateOptions.contains(_selectedState)
-                              ? _selectedState
-                              : null,
-                          initialValue: stateOptions.contains(_selectedState)
-                              ? _selectedState
-                              : null,
-                          decoration: _refInputDeco(
-                            'Select state',
-                            prefixIcon: Icons.location_on_outlined,
-                          ),
-                          items: stateOptions,
-                          itemLabel: (s) => s,
-                          onChanged: (v) => setState(() => _selectedState = v),
-                          validator: (v) =>
-                              (v == null || v.isEmpty) ? 'Required' : null,
-                        ),
+                        label: _isIndia ? 'State' : 'State / Province / Region',
+                        field: _isIndia
+                            ? AppSearchableDropdownFormField<String>(
+                                isExpanded: true,
+                                value: stateOptions.contains(_selectedState)
+                                    ? _selectedState
+                                    : null,
+                                initialValue: stateOptions.contains(_selectedState)
+                                    ? _selectedState
+                                    : null,
+                                decoration: _refInputDeco(
+                                  'Select state',
+                                  prefixIcon: Icons.location_on_outlined,
+                                ),
+                                items: stateOptions,
+                                itemLabel: (s) => s,
+                                onChanged: (v) =>
+                                    setState(() => _selectedState = v),
+                                validator: (v) => (v == null || v.isEmpty)
+                                    ? 'Required'
+                                    : null,
+                              )
+                            : TextFormField(
+                                controller: _stateText,
+                                decoration: _refInputDeco(
+                                  'Enter state, province or region',
+                                  prefixIcon: Icons.map_outlined,
+                                ),
+                              ),
                       ),
                       _labeledField(
-                        label: 'City',
+                        label: _isIndia ? 'City' : 'City / Town',
                         field: TextFormField(
                           controller: _city,
                           decoration: _refInputDeco(
-                            'Enter city',
+                            _isIndia ? 'Enter city' : 'Enter city or town',
                             prefixIcon: Icons.location_city_outlined,
                           ),
                           validator: (v) =>
@@ -1410,15 +1560,17 @@ class _PartnerPersonalDetailsScreenState
                         ),
                       ),
                       _labeledField(
-                        label: 'Pincode',
+                        label: _isIndia ? 'Pincode' : 'Postal / ZIP Code',
                         field: TextFormField(
                           controller: _pincode,
                           decoration: _refInputDeco(
-                            'Enter pincode',
+                            _isIndia
+                                ? 'Enter pincode'
+                                : 'Enter postal or ZIP code',
                             prefixIcon: Icons.markunread_mailbox_outlined,
                           ),
                           validator: (v) =>
-                              (v == null || v.trim().length < 4)
+                              (v == null || v.trim().length < 3)
                                   ? 'Required'
                                   : null,
                         ),
@@ -1478,9 +1630,10 @@ class _PartnerPersonalDetailsScreenState
                             Expanded(
                               child: Text(
                                 'Tokenized KYC Saved (${[
-                                  if (maskedPan.isNotEmpty) 'PAN: $maskedPan',
+                                  if (maskedPan.isNotEmpty)
+                                    '${_isIndia ? 'PAN' : 'Tax ID'}: $maskedPan',
                                   if (last4Aadhaar.isNotEmpty)
-                                    'Aadhaar: XXXX-$last4Aadhaar',
+                                    '${savedProofLabel.isNotEmpty ? savedProofLabel : (_isIndia ? 'Aadhaar' : _intlIdType)}: XXXX-$last4Aadhaar',
                                 ].join(' • ')}). Leave fields blank to keep existing details.',
                                 style: ShamiitPalette.sans(
                                   fontSize: 11.5,
@@ -1493,32 +1646,69 @@ class _PartnerPersonalDetailsScreenState
                         ),
                       ),
                     ],
+                    if (!_isIndia && _regType == 'individual') ...[
+                      _labeledField(
+                        label: 'Government ID Type',
+                        field: AppSearchableDropdownFormField<String>(
+                          isExpanded: true,
+                          value: intlIdOptions.contains(_intlIdType)
+                              ? _intlIdType
+                              : intlIdOptions.first,
+                          initialValue: intlIdOptions.contains(_intlIdType)
+                              ? _intlIdType
+                              : intlIdOptions.first,
+                          decoration: _refInputDeco(
+                            'Select ID document type',
+                            prefixIcon: Icons.badge_outlined,
+                          ),
+                          items: intlIdOptions,
+                          itemLabel: (v) => v,
+                          onChanged: (v) {
+                            if (v != null) setState(() => _intlIdType = v);
+                          },
+                        ),
+                      ),
+                      const SizedBox(height: 9),
+                    ],
                     _responsiveRow([
                       _labeledField(
-                        label: _regType == 'individual'
-                            ? 'Aadhaar Card Number'
-                            : 'Authorized Rep Aadhaar (Optional)',
+                        label: _isIndia
+                            ? (_regType == 'individual'
+                                ? 'Aadhaar Card Number'
+                                : 'Authorized Rep Aadhaar (Optional)')
+                            : (_regType == 'individual'
+                                ? '$_intlIdType Number'
+                                : 'Authorized Rep ID (Optional)'),
                         requiredMark: _regType == 'individual',
                         field: TextFormField(
                           controller: _aadhaar,
-                          obscureText: true,
-                          maxLength: 12,
+                          obscureText: _isIndia,
+                          maxLength: _isIndia ? 12 : 32,
                           decoration: _refInputDeco(
                             last4Aadhaar.isNotEmpty
                                 ? 'Verified (XXXX-$last4Aadhaar)'
-                                : 'Enter 12-digit Aadhaar number',
-                            prefixIcon: Icons.fingerprint_rounded,
+                                : (_isIndia
+                                    ? 'Enter 12-digit Aadhaar number'
+                                    : 'Enter $_intlIdType number'),
+                            prefixIcon: _isIndia
+                                ? Icons.fingerprint_rounded
+                                : Icons.badge_outlined,
                           ).copyWith(counterText: ''),
                         ),
                       ),
                       _labeledField(
-                        label: 'PAN Card Number',
+                        label: _isIndia
+                            ? 'PAN Card Number'
+                            : 'National Tax ID / TIN / EIN (Optional)',
+                        requiredMark: _isIndia,
                         field: TextFormField(
                           controller: _pan,
                           decoration: _refInputDeco(
                             maskedPan.isNotEmpty
                                 ? 'Verified ($maskedPan)'
-                                : 'Enter PAN (e.g. ABCDE1234F)',
+                                : (_isIndia
+                                    ? 'Enter PAN (e.g. ABCDE1234F)'
+                                    : 'Enter TIN, SSN, UTR or Business Tax ID'),
                             prefixIcon: Icons.credit_card_outlined,
                           ),
                         ),
@@ -3335,21 +3525,25 @@ class _PartnerPaymentActivationScreenState
     extends State<PartnerPaymentActivationScreen> {
   final _sess = PartnerOnboardingSession.instance;
   String _method = 'upi';
-  String _selectedGateway = 'AUTO';
-  Map<String, dynamic> _gatewayMeta = {};
   bool _initiating = false;
   bool _verifying = false;
+  bool _checkingStatus = false;
   bool _submittingLoan = false;
   String? _localFundingOverride;
   Map<String, dynamic>? _paymentOrder;
   Map<String, dynamic>? _zohoSession;
   Map<String, dynamic>? _virtualAccount;
+  Map<String, dynamic>? _dynamicQr;
   String? _upiVpa;
   String? _razorpayKeyId;
   int _amountPaise = 0;
   Map<String, dynamic> _prefill = {};
+  String? _selectedBankCode;
+  String _cardNetworkHint = 'Visa / Mastercard';
+  final _cardHolderCtrl = TextEditingController();
   final _utrCtrl = TextEditingController();
   final _loanNotesCtrl = TextEditingController();
+  Timer? _statusPollTimer;
 
   @override
   void initState() {
@@ -3390,14 +3584,80 @@ class _PartnerPaymentActivationScreenState
 
   Future<void> _initPaymentOrder() async {
     await _sess.ensureLoaded(refreshApp: true);
-    final gw = await _sess.loadPaymentGatewayOptions();
+    await _sess.ensureLookupOptions('NETBANKING_BANK');
     if (!mounted) return;
-    setState(() {
-      if (gw.isNotEmpty) _gatewayMeta = gw;
+    final a = _sess.application;
+    if (_cardHolderCtrl.text.trim().isEmpty) {
+      _cardHolderCtrl.text =
+          '${a['authorized_representative'] ?? a['full_name'] ?? a['legal_business_name'] ?? ''}'
+              .trim();
+    }
+    final banks = _sess.lookupOptions('NETBANKING_BANK');
+    if ((_selectedBankCode ?? '').isEmpty && banks.isNotEmpty) {
+      _selectedBankCode = banks.first.code;
+    }
+    setState(() {});
+    // Pre-mint an exact-amount Dynamic UPI QR immediately if prior steps are complete & self-funded
+    final isLoan =
+        (_localFundingOverride ?? '${a['funding_type'] ?? 'self_funded'}') ==
+            'loan';
+    if (!isLoan &&
+        _method == 'upi' &&
+        _paymentOrder == null &&
+        _sess.isStep1Complete &&
+        _sess.isStep2Complete &&
+        _sess.isStep3Complete) {
+      await _initiatePayment(launchModal: false);
+    }
+  }
+
+  void _startPaymentStatusPolling() {
+    _statusPollTimer?.cancel();
+    final payId = '${_paymentOrder?['id'] ?? ''}'.trim();
+    if (payId.isEmpty) return;
+    _statusPollTimer = Timer.periodic(const Duration(seconds: 6), (_) async {
+      if (!mounted || _verifying || _checkingStatus) return;
+      await _pollPaymentStatus(silent: true);
     });
   }
 
-  Future<void> _initiatePayment({bool launchRazorpay = true}) async {
+  Future<void> _pollPaymentStatus({bool silent = false}) async {
+    final payId = '${_paymentOrder?['id'] ?? ''}'.trim();
+    if (payId.isEmpty) return;
+    if (!silent && mounted) setState(() => _checkingStatus = true);
+    try {
+      final res = await _sess.checkPaymentStatus(payId);
+      if (!mounted) return;
+      if (res['payment_status'] == 'successful') {
+        _statusPollTimer?.cancel();
+        showMasterToast(
+            context, 'Payment confirmed! Partner account is now active.');
+        context.go('/partner/onboarding/success');
+      } else if (!silent) {
+        showMasterToast(
+          context,
+          'Awaiting payment confirmation. Complete scan or enter UTR reference.',
+        );
+      }
+    } catch (e) {
+      if (!silent && mounted) {
+        showMasterToast(context, e.toString(), isError: true);
+      }
+    } finally {
+      if (!silent && mounted) setState(() => _checkingStatus = false);
+    }
+  }
+
+  String _selectedBankName() {
+    final code = (_selectedBankCode ?? '').trim();
+    if (code.isEmpty) return '';
+    for (final opt in _sess.lookupOptions('NETBANKING_BANK')) {
+      if (opt.code == code) return opt.label;
+    }
+    return code;
+  }
+
+  Future<void> _initiatePayment({bool launchModal = true}) async {
     if (!_sess.isStep1Complete || !_sess.isStep2Complete || !_sess.isStep3Complete) {
       showMasterToast(
         context,
@@ -3406,21 +3666,44 @@ class _PartnerPaymentActivationScreenState
       );
       return;
     }
+    if (_method == 'netbanking' && (_selectedBankCode ?? '').trim().isEmpty) {
+      showMasterToast(
+        context,
+        'Please select your Net Banking bank before proceeding.',
+        isError: true,
+      );
+      return;
+    }
+    if (_method == 'card' && _cardHolderCtrl.text.trim().length < 2) {
+      showMasterToast(
+        context,
+        'Please enter the Cardholder Name to continue.',
+        isError: true,
+      );
+      return;
+    }
     setState(() => _initiating = true);
     try {
+      final bankName = _selectedBankName();
       final res = await _sess.initiatePayment(
         _method,
-        gatewayProvider: _method == 'smart_collect' ? 'RAZORPAY' : _selectedGateway,
+        bankCode: _method == 'netbanking' ? _selectedBankCode : null,
+        bankName: _method == 'netbanking' ? bankName : null,
+        cardHolderName:
+            _method == 'card' ? _cardHolderCtrl.text.trim() : null,
+        cardNetworkHint: _method == 'card' ? _cardNetworkHint : null,
       );
       if (!mounted) return;
       final pay = (res['payment'] as Map?)?.cast<String, dynamic>();
       final keyId = res['razorpay_key_id']?.toString();
       final zohoSess = (res['zoho_session'] as Map?)?.cast<String, dynamic>();
+      final dynQr = (res['dynamic_qr'] as Map?)?.cast<String, dynamic>();
       final paise = (res['amount_paise'] as num?)?.toInt() ?? 0;
       final prefill = (res['prefill'] as Map?)?.cast<String, dynamic>() ?? {};
       setState(() {
         _paymentOrder = pay;
         _zohoSession = zohoSess;
+        _dynamicQr = dynQr;
         _virtualAccount =
             (res['virtual_account'] as Map?)?.cast<String, dynamic>();
         _upiVpa = res['upi_vpa']?.toString();
@@ -3428,12 +3711,13 @@ class _PartnerPaymentActivationScreenState
         _amountPaise = paise;
         _prefill = prefill;
       });
+      _startPaymentStatusPolling();
       if (res['gateway_error'] != null) {
         showMasterToast(context, '${res['gateway_error']}', isError: true);
       }
       final gwName = '${pay?['gateway_name'] ?? ''}';
       final gwOrderId = '${pay?['gateway_order_id'] ?? ''}';
-      if (launchRazorpay &&
+      if (launchModal &&
           _method != 'smart_collect' &&
           gwName == 'zoho_payments' &&
           zohoSess != null &&
@@ -3443,7 +3727,7 @@ class _PartnerPaymentActivationScreenState
           zohoSession: zohoSess,
           prefill: prefill,
         );
-      } else if (launchRazorpay &&
+      } else if (launchModal &&
           _method != 'smart_collect' &&
           gwName == 'razorpay' &&
           keyId != null &&
@@ -3488,6 +3772,7 @@ class _PartnerPaymentActivationScreenState
         prefillName: prefill['name']?.toString(),
         prefillEmail: prefill['email']?.toString(),
         prefillContact: prefill['contact']?.toString(),
+        preferredMethod: _method == 'smart_collect' ? null : _method,
       );
       if (!mounted) return;
       if (result['status'] == 'success') {
@@ -3539,6 +3824,9 @@ class _PartnerPaymentActivationScreenState
         prefillName: prefill['name']?.toString(),
         prefillEmail: prefill['email']?.toString(),
         prefillContact: prefill['contact']?.toString(),
+        preferredMethod: _method == 'smart_collect' ? null : _method,
+        netbankingBank:
+            _method == 'netbanking' ? _selectedBankCode : null,
       );
       if (!mounted) return;
       if (result['status'] == 'success') {
@@ -3628,6 +3916,8 @@ class _PartnerPaymentActivationScreenState
 
   @override
   void dispose() {
+    _statusPollTimer?.cancel();
+    _cardHolderCtrl.dispose();
     _utrCtrl.dispose();
     _loanNotesCtrl.dispose();
     super.dispose();
@@ -3812,43 +4102,6 @@ class _PartnerPaymentActivationScreenState
                                   fontWeight: FontWeight.w800,
                                   color: _kRefInk),
                             ),
-                            if (_method != 'smart_collect' &&
-                                _gatewayMeta.isNotEmpty &&
-                                (_gatewayMeta['allow_customer_gateway_choice'] == true)) ...[
-                              const SizedBox(height: 8),
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 6,
-                                children: [
-                                  ChoiceChip(
-                                    label: Text(
-                                      'Auto (${_gatewayMeta['active_primary'] ?? 'Priority #1'})',
-                                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
-                                    ),
-                                    selected: _selectedGateway == 'AUTO',
-                                    onSelected: (_) => setState(() {
-                                      _selectedGateway = 'AUTO';
-                                      _paymentOrder = null;
-                                      _zohoSession = null;
-                                    }),
-                                  ),
-                                  for (final gw in (((_gatewayMeta['ordered_gateways'] ?? _gatewayMeta['gateways']) as List?) ?? []).whereType<Map>())
-                                    if (gw['enabled'] == true)
-                                      ChoiceChip(
-                                        label: Text(
-                                          '${gw['label'] ?? gw['provider']}',
-                                          style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
-                                        ),
-                                        selected: _selectedGateway == '${gw['provider']}',
-                                        onSelected: (_) => setState(() {
-                                          _selectedGateway = '${gw['provider']}';
-                                          _paymentOrder = null;
-                                          _zohoSession = null;
-                                        }),
-                                      ),
-                                ],
-                              ),
-                            ],
                             const SizedBox(height: 8),
                             _responsiveRow([
                               _PayMethodTile(
@@ -3856,98 +4109,196 @@ class _PartnerPaymentActivationScreenState
                                 sub: 'GPay, PhonePe, etc.',
                                 icon: Icons.qr_code_2_rounded,
                                 selected: _method == 'upi',
-                                onTap: () => setState(() {
-                                  _method = 'upi';
-                                  _paymentOrder = null;
-                                }),
+                                onTap: () {
+                                  _statusPollTimer?.cancel();
+                                  setState(() {
+                                    _method = 'upi';
+                                    _paymentOrder = null;
+                                    _dynamicQr = null;
+                                  });
+                                  _initiatePayment(launchModal: false);
+                                },
                               ),
                               _PayMethodTile(
                                 label: 'Credit / Debit Card',
                                 sub: 'Visa, Mastercard, RuPay',
                                 icon: Icons.credit_card_rounded,
                                 selected: _method == 'card',
-                                onTap: () => setState(() {
-                                  _method = 'card';
-                                  _paymentOrder = null;
-                                }),
+                                onTap: () {
+                                  _statusPollTimer?.cancel();
+                                  setState(() {
+                                    _method = 'card';
+                                    _paymentOrder = null;
+                                    _dynamicQr = null;
+                                  });
+                                },
                               ),
                               _PayMethodTile(
                                 label: 'Net Banking',
                                 sub: 'All major banks',
                                 icon: Icons.account_balance_rounded,
                                 selected: _method == 'netbanking',
-                                onTap: () => setState(() {
-                                  _method = 'netbanking';
-                                  _paymentOrder = null;
-                                }),
+                                onTap: () {
+                                  _statusPollTimer?.cancel();
+                                  setState(() {
+                                    _method = 'netbanking';
+                                    _paymentOrder = null;
+                                    _dynamicQr = null;
+                                  });
+                                },
                               ),
                             ], gap: 8, breakpoint: 360),
                             const SizedBox(height: 8),
                             _PayMethodTile(
                               label: 'RTGS / NEFT / IMPS Bank Transfer',
-                              sub: 'Razorpay Smart Collect Virtual Account (Lowest Bank Fee)',
+                              sub: 'Smart Collect Virtual Account (Lowest Bank Fee)',
                               icon: Icons.savings_outlined,
                               selected: _method == 'smart_collect',
-                              onTap: () => setState(() {
-                                _method = 'smart_collect';
-                                _paymentOrder = null;
-                              }),
+                              onTap: () {
+                                _statusPollTimer?.cancel();
+                                setState(() {
+                                  _method = 'smart_collect';
+                                  _paymentOrder = null;
+                                  _dynamicQr = null;
+                                });
+                              },
                             ),
                             const SizedBox(height: 14),
 
                             if (_method == 'upi') ...[
                               LayoutBuilder(
                                 builder: (_, c2) {
-                                  final qrBox = Container(
-                                    width: 126,
-                                    height: 126,
-                                    padding: const EdgeInsets.all(8),
-                                    decoration: BoxDecoration(
-                                      color: Colors.white,
-                                      borderRadius: BorderRadius.circular(10),
-                                      border: Border.all(
-                                          color: _kRefSectionBorder),
-                                    ),
-                                    child: Stack(
-                                      alignment: Alignment.center,
-                                      children: [
-                                        QrImageView(
-                                          data:
-                                              '${_paymentOrder?['upi_qr_data'] ?? 'upi://pay?pa=$vpaDisplay&pn=EduSHAMIIT&am=${total.toStringAsFixed(2)}&cu=INR'}',
-                                          errorCorrectionLevel:
-                                              QrErrorCorrectLevel.H,
-                                          size: 110,
+                                  final exactStr =
+                                      PartnerOnboardingSession.formatInr(total);
+                                  final dynQrUrl =
+                                      '${_dynamicQr?['image_url'] ?? _paymentOrder?['gateway_qr_image_url'] ?? ''}'
+                                          .trim();
+                                  final upiPayload =
+                                      '${_dynamicQr?['upi_qr_data'] ?? _paymentOrder?['upi_qr_data'] ?? 'upi://pay?pa=$vpaDisplay&pn=EduSHAMIIT&am=${total.toStringAsFixed(2)}&cu=INR&tn=${Uri.encodeComponent(_sess.applicationCode ?? 'PARTNER')}'}';
+                                  final qrBox = Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Container(
+                                        width: 136,
+                                        height: 136,
+                                        padding: const EdgeInsets.all(8),
+                                        decoration: BoxDecoration(
+                                          color: Colors.white,
+                                          borderRadius:
+                                              BorderRadius.circular(10),
+                                          border: Border.all(
+                                              color: _kRefViolet
+                                                  .withValues(alpha: 0.35)),
                                         ),
-                                        Container(
-                                          width: 24,
-                                          height: 24,
-                                          decoration: BoxDecoration(
-                                            color: Colors.white,
-                                            borderRadius:
-                                                BorderRadius.circular(6),
-                                            border: Border.all(
-                                                color: _kRefSectionBorder),
+                                        child: Stack(
+                                          alignment: Alignment.center,
+                                          children: [
+                                            if (dynQrUrl.isNotEmpty)
+                                              ClipRRect(
+                                                borderRadius:
+                                                    BorderRadius.circular(6),
+                                                child: Image.network(
+                                                  dynQrUrl,
+                                                  width: 118,
+                                                  height: 118,
+                                                  fit: BoxFit.contain,
+                                                  errorBuilder: (_, __, ___) =>
+                                                      QrImageView(
+                                                    data: upiPayload,
+                                                    errorCorrectionLevel:
+                                                        QrErrorCorrectLevel.H,
+                                                    size: 116,
+                                                  ),
+                                                ),
+                                              )
+                                            else
+                                              QrImageView(
+                                                data: upiPayload,
+                                                errorCorrectionLevel:
+                                                    QrErrorCorrectLevel.H,
+                                                size: 116,
+                                              ),
+                                            if (dynQrUrl.isEmpty)
+                                              Container(
+                                                width: 24,
+                                                height: 24,
+                                                decoration: BoxDecoration(
+                                                  color: Colors.white,
+                                                  borderRadius:
+                                                      BorderRadius.circular(6),
+                                                  border: Border.all(
+                                                      color: _kRefSectionBorder),
+                                                ),
+                                                child: const _UpiEmblemIcon(),
+                                              ),
+                                          ],
+                                        ),
+                                      ),
+                                      const SizedBox(height: 6),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 8, vertical: 3),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFFECFDF5),
+                                          borderRadius:
+                                              BorderRadius.circular(999),
+                                          border: Border.all(
+                                              color: const Color(0xFF10B981)),
+                                        ),
+                                        child: Text(
+                                          'Exact: $exactStr',
+                                          style: ShamiitPalette.sans(
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.w800,
+                                            color: const Color(0xFF065F46),
                                           ),
-                                          child: const _UpiEmblemIcon(),
                                         ),
-                                      ],
-                                    ),
+                                      ),
+                                    ],
                                   );
                                   final upiInfo = Column(
                                     crossAxisAlignment:
                                         CrossAxisAlignment.start,
                                     children: [
                                       Text(
-                                        'Scan & Pay with UPI',
+                                        'Scan & Pay Exact $exactStr (Dynamic UPI QR)',
                                         style: ShamiitPalette.sans(
                                             fontSize: 12.8,
                                             fontWeight: FontWeight.w800,
                                             color: _kRefInk),
                                       ),
+                                      const SizedBox(height: 2),
                                       Text(
-                                        'Scan the QR code using any UPI app to make the payment.',
+                                        'Amount is dynamically locked to $exactStr in GPay, PhonePe & Paytm. Auto-detects payment confirmation.',
                                         style: ShamiitPalette.sans(
                                             fontSize: 11, color: _kRefMuted),
+                                      ),
+                                      const SizedBox(height: 8),
+                                      Wrap(
+                                        spacing: 8,
+                                        runSpacing: 6,
+                                        children: [
+                                          if (_paymentOrder == null)
+                                            _refOutlineButton(
+                                              label: _initiating
+                                                  ? 'Generating QR...'
+                                                  : 'Generate Dynamic QR',
+                                              onPressed: _initiating
+                                                  ? null
+                                                  : () => _initiatePayment(
+                                                      launchModal: false),
+                                            )
+                                          else
+                                            _refOutlineButton(
+                                              label: _checkingStatus
+                                                  ? 'Checking...'
+                                                  : 'Check Payment Status',
+                                              onPressed: _checkingStatus
+                                                  ? null
+                                                  : () => _pollPaymentStatus(
+                                                      silent: false),
+                                            ),
+                                        ],
                                       ),
                                       const SizedBox(height: 8),
                                       Row(
@@ -4054,6 +4405,226 @@ class _PartnerPaymentActivationScreenState
                                     ],
                                   );
                                 },
+                              ),
+                            ] else if (_method == 'card') ...[
+                              Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.all(14),
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                      color: _kRefViolet.withValues(alpha: 0.3)),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        const Icon(Icons.credit_card_rounded,
+                                            size: 18, color: _kRefViolet),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Text(
+                                            'Credit / Debit Card Checkout',
+                                            style: ShamiitPalette.sans(
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w800,
+                                              color: _kRefInk,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      'Enter your Cardholder Name and select Card Network. Clicking Pay opens the encrypted PCI-DSS Card Form directly to enter card number, expiry, CVV, and complete 3DS verification.',
+                                      style: ShamiitPalette.sans(
+                                          fontSize: 11.2, color: _kRefMuted),
+                                    ),
+                                    const SizedBox(height: 10),
+                                    _labeledField(
+                                      label: 'Name on Card',
+                                      field: TextField(
+                                        controller: _cardHolderCtrl,
+                                        decoration: _refInputDeco(
+                                          'Enter cardholder name as on card',
+                                          prefixIcon: Icons.person_outline_rounded,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 10),
+                                    Wrap(
+                                      spacing: 8,
+                                      runSpacing: 6,
+                                      children: [
+                                        for (final net in const [
+                                          'Visa / Mastercard',
+                                          'RuPay',
+                                          'Amex / International',
+                                        ])
+                                          ChoiceChip(
+                                            label: Text(
+                                              net,
+                                              style: const TextStyle(
+                                                fontSize: 11.5,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                            selected: _cardNetworkHint == net,
+                                            onSelected: (_) => setState(
+                                                () => _cardNetworkHint = net),
+                                          ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 12),
+                                    _refPrimaryCta(
+                                      leadingIcon: Icons.lock_outline_rounded,
+                                      label:
+                                          'Enter Card Details & Pay ${PartnerOnboardingSession.formatInr(total)} →',
+                                      loading: _initiating || _verifying,
+                                      onPressed: () =>
+                                          _initiatePayment(launchModal: true),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ] else if (_method == 'netbanking') ...[
+                              Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.all(14),
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                      color: _kRefViolet.withValues(alpha: 0.3)),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        const Icon(Icons.account_balance_rounded,
+                                            size: 18, color: _kRefViolet),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Text(
+                                            'Select Your Net Banking Bank',
+                                            style: ShamiitPalette.sans(
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w800,
+                                              color: _kRefInk,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 8),
+                                    AppSearchableDropdownFormField<String>(
+                                      isExpanded: true,
+                                      value: _sess
+                                              .lookupOptions('NETBANKING_BANK')
+                                              .any((b) =>
+                                                  b.code == _selectedBankCode)
+                                          ? _selectedBankCode
+                                          : null,
+                                      initialValue: _sess
+                                              .lookupOptions('NETBANKING_BANK')
+                                              .any((b) =>
+                                                  b.code == _selectedBankCode)
+                                          ? _selectedBankCode
+                                          : null,
+                                      decoration: _refInputDeco(
+                                        'Search & select your bank',
+                                        prefixIcon:
+                                            Icons.account_balance_outlined,
+                                      ),
+                                      items: _sess
+                                          .lookupOptions('NETBANKING_BANK')
+                                          .map((b) => b.code)
+                                          .toList(),
+                                      itemLabel: (code) {
+                                        for (final b in _sess
+                                            .lookupOptions('NETBANKING_BANK')) {
+                                          if (b.code == code) return b.label;
+                                        }
+                                        return code;
+                                      },
+                                      onChanged: (v) =>
+                                          setState(() => _selectedBankCode = v),
+                                    ),
+                                    const SizedBox(height: 10),
+                                    Wrap(
+                                      spacing: 8,
+                                      runSpacing: 6,
+                                      children: [
+                                        for (final b in _sess
+                                            .lookupOptions('NETBANKING_BANK')
+                                            .take(6))
+                                          ChoiceChip(
+                                            label: Text(
+                                              b.label,
+                                              style: const TextStyle(
+                                                fontSize: 11.2,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                            selected:
+                                                _selectedBankCode == b.code,
+                                            onSelected: (_) => setState(() =>
+                                                _selectedBankCode = b.code),
+                                          ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 12),
+                                    _refPrimaryCta(
+                                      leadingIcon: Icons.account_balance_rounded,
+                                      label:
+                                          'Proceed to ${_selectedBankName().isNotEmpty ? _selectedBankName() : 'Bank'} (${PartnerOnboardingSession.formatInr(total)}) →',
+                                      loading: _initiating || _verifying,
+                                      onPressed: () =>
+                                          _initiatePayment(launchModal: true),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ] else if (_method == 'smart_collect' &&
+                                _virtualAccount == null) ...[
+                              Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.all(14),
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                      color: _kRefViolet.withValues(alpha: 0.3)),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Dedicated Virtual Account (RTGS / NEFT / IMPS)',
+                                      style: ShamiitPalette.sans(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w800,
+                                          color: _kRefInk),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      'Generate an exclusive Smart Collect Virtual Account locked for ${PartnerOnboardingSession.formatInr(total)} with automatic reconciliation and zero percentage TDR.',
+                                      style: ShamiitPalette.sans(
+                                          fontSize: 11.2, color: _kRefMuted),
+                                    ),
+                                    const SizedBox(height: 10),
+                                    _refPrimaryCta(
+                                      leadingIcon: Icons.savings_outlined,
+                                      label: 'Generate Virtual Account Details →',
+                                      loading: _initiating,
+                                      onPressed: () =>
+                                          _initiatePayment(launchModal: false),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ],
 
@@ -4298,7 +4869,7 @@ class _PartnerPaymentActivationScreenState
                       label:
                           'Pay ${PartnerOnboardingSession.formatInr(total)} & Activate Partnership →',
                       loading: _initiating || _verifying,
-                      onPressed: _initiatePayment,
+                      onPressed: () => _initiatePayment(launchModal: true),
                     ),
                 ],
               ),
@@ -4381,7 +4952,7 @@ class _PayMethodTile extends StatelessWidget {
                           fontWeight: FontWeight.w800,
                           color: _kRefInk)),
                   Text(sub,
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: ShamiitPalette.sans(
                           fontSize: 9.8, color: _kRefMuted)),

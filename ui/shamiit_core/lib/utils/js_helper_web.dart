@@ -1974,6 +1974,8 @@ Future<Map<String, dynamic>> openRazorpayCheckout({
   String? prefillName,
   String? prefillEmail,
   String? prefillContact,
+  String? preferredMethod,
+  String? netbankingBank,
 }) {
   final completer = Completer<Map<String, dynamic>>();
   late StreamSubscription<html.Event> sub;
@@ -2002,6 +2004,19 @@ Future<Map<String, dynamic>> openRazorpayCheckout({
   });
 
   try {
+    final prefillMap = <String, dynamic>{
+      'name': prefillName ?? '',
+      'email': prefillEmail ?? '',
+      'contact': prefillContact ?? '',
+    };
+    final pm = (preferredMethod ?? '').trim().toLowerCase();
+    if (pm == 'upi' || pm == 'card' || pm == 'netbanking') {
+      prefillMap['method'] = pm;
+    }
+    final bank = (netbankingBank ?? '').trim().toUpperCase();
+    if (pm == 'netbanking' && bank.isNotEmpty) {
+      prefillMap['bank'] = bank;
+    }
     final optsJson = jsonEncode({
       'key': keyId,
       'amount': amountPaise,
@@ -2009,11 +2024,7 @@ Future<Map<String, dynamic>> openRazorpayCheckout({
       'name': companyName,
       'description': description,
       'order_id': orderId,
-      'prefill': {
-        'name': prefillName ?? '',
-        'email': prefillEmail ?? '',
-        'contact': prefillContact ?? '',
-      },
+      'prefill': prefillMap,
       'theme': {'color': '#10B981'},
     });
     final script = '''
@@ -2071,6 +2082,7 @@ Future<Map<String, dynamic>> openZohoPaymentsCheckout({
   String? prefillName,
   String? prefillEmail,
   String? prefillContact,
+  String? preferredMethod,
 }) {
   final completer = Completer<Map<String, dynamic>>();
   late StreamSubscription<html.Event> sub;
@@ -2107,12 +2119,15 @@ Future<Map<String, dynamic>> openZohoPaymentsCheckout({
         'is_test_mode': isSandbox,
       },
     });
+    final zPm = (preferredMethod ?? '').trim().toLowerCase();
     final reqOptsJson = jsonEncode({
       'amount': amount,
       'currency_code': currency.toUpperCase(),
       'payments_session_id': paymentsSessionId,
       'business': businessName,
       'description': description,
+      if (zPm == 'card' || zPm == 'netbanking' || zPm == 'upi')
+        'payment_method': zPm,
       'address': {
         'name': prefillName ?? '',
         'email': prefillEmail ?? '',

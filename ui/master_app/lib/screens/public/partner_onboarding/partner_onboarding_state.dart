@@ -497,7 +497,10 @@ class PartnerOnboardingSession extends ChangeNotifier {
 
   Future<Map<String, dynamic>> initiatePayment(
     String paymentMethod, {
-    String? gatewayProvider,
+    String? bankCode,
+    String? bankName,
+    String? cardHolderName,
+    String? cardNetworkHint,
   }) async {
     await ensureDraftCreated();
     final res = await MasterApiService().post(
@@ -505,12 +508,31 @@ class PartnerOnboardingSession extends ChangeNotifier {
       {
         'application_id': applicationId,
         'payment_method': paymentMethod,
-        if (gatewayProvider != null && gatewayProvider.isNotEmpty)
-          'gateway_provider': gatewayProvider,
+        if (bankCode != null && bankCode.isNotEmpty) 'bank_code': bankCode,
+        if (bankName != null && bankName.isNotEmpty) 'bank_name': bankName,
+        if (cardHolderName != null && cardHolderName.isNotEmpty)
+          'card_holder_name': cardHolderName,
+        if (cardNetworkHint != null && cardNetworkHint.isNotEmpty)
+          'card_network_hint': cardNetworkHint,
       },
       extraHeaders: _headers,
     );
     return (res['data'] as Map?)?.cast<String, dynamic>() ?? {};
+  }
+
+  Future<Map<String, dynamic>> checkPaymentStatus(String paymentId) async {
+    await ensureDraftCreated();
+    final pid = Uri.encodeComponent(paymentId.trim());
+    final aid = Uri.encodeComponent(applicationId ?? '');
+    final res = await MasterApiService().get(
+      '/api/v1/partners/payments/$pid/status?application_id=$aid',
+      extraHeaders: _headers,
+    );
+    final data = (res['data'] as Map?)?.cast<String, dynamic>() ?? {};
+    if (data['payment_status'] == 'successful') {
+      await reloadDraft();
+    }
+    return data;
   }
 
   Future<Map<String, dynamic>> verifyPayment({

@@ -237,7 +237,7 @@ async def load_payment_gateway_settings() -> Dict[str, Any]:
         "primary_provider": order[0],
         "priority_order": order,
         "failover_enabled": raw.get("failover_enabled", True) is not False,
-        "allow_customer_gateway_choice": raw.get("allow_customer_gateway_choice", True) is not False,
+        "allow_customer_gateway_choice": raw.get("allow_customer_gateway_choice", False) is True,
         "mode": str(raw.get("mode") or "test").lower(),
         "currency": str(raw.get("currency") or "INR").upper(),
         "tax_percent": float(raw.get("tax_percent") or 18.0),
@@ -688,6 +688,147 @@ async def create_razorpay_order_session(
         "amount_paise": rzp.get("amount") or amount_paise,
         "currency": rzp.get("currency") or (currency or "INR").upper(),
     }
+
+
+async def create_razorpay_dynamic_qr(
+    *,
+    amount_inr: float,
+    name: str,
+    description: str,
+    notes: Optional[Dict[str, str]] = None,
+    ttl_seconds: int = 900,
+) -> Dict[str, Any]:
+    """Create a Razorpay single-use fixed-amount UPI QR (`/v1/payments/qr_codes`)."""
+    creds = resolve_razorpay_credentials(refresh_vault=True)
+    if not creds["key_id"] or not creds["key_secret"]:
+        raise HTTPException(
+            status_code=503,
+            detail="Razorpay API credentials are not configured in Platform Vault.",
+        )
+    amount_paise = max(100, int(round(float(amount_inr) * 100)))
+    close_by = int(time.time()) + max(300, min(int(ttl_seconds), 86400))
+    payload = {
+        "type": "upi_qr",
+        "name": (name or "EduSHAMIIT Partner")[:80],
+        "usage": "single_use",
+        "fixed_amount": True,
+        "payment_amount": amount_paise,
+        "description": (description or "EduSHAMIIT Partner Activation")[:255],
+        "close_by": close_by,
+        "notes": notes or {},
+    }
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        resp = await client.post(
+            "https://api.razorpay.com/v1/payments/qr_codes",
+            auth=(creds["key_id"], creds["key_secret"]),
+            json=payload,
+        )
+    if resp.status_code not in (200, 201):
+        raise HTTPException(
+            status_code=502,
+            detail=f"Razorpay QR creation returned HTTP {resp.status_code}: {resp.text[:180]}",
+        )
+    qr = resp.json() or {}
+    return {
+        "qr_id": str(qr.get("id") or ""),
+        "image_url": str(qr.get("image_url") or ""),
+        "image_content": str(qr.get("image_content") or ""),
+        "status": str(qr.get("status") or "active"),
+        "close_by": qr.get("close_by"),
+        "payment_amount": qr.get("payment_amount") or amount_paise,
+    }
+
+
+async def fetch_razorpay_captured_payment(
+    *,
+    order_id: Optional[str] = None,
+    qr_id: Optional[str] = None,
+    expected_amount_paise: int = 0,
+) -> Optional[Dict[str, Any]]:
+    """Poll Razorpay Orders/QR payments to detect real-time UPI/Card/NetBanking completion."""
+    creds = resolve_razorpay_credentials(refresh_vault=True)
+    if not creds["key_id"] or not creds["key_secret"]:
+        return None
+    urls: List[str] = []
+    if qr_id and qr_id.startswith("qr_"):
+        urls.append(f"https://api.razorpay.com/v1/payments/qr_codes/{qr_id}/payments")
+    if order_id and order_id.startswith("order_"):
+        urls.append(f"https://api.razorpay.com/v1/orders/{order_id}/payments")
+    if not urls:
+        return None
+
+    async with httpx.AsyncClient(timeout=12.0) as client:
+        for url in urls:
+            try:
+                resp = await client.get(url, auth=(creds["key_id"], creds["key_secret"]))
+                if resp.status_code != 200:
+                    continue
+                items = (resp.json() or {}).get("items") or []
+                for p in items:
+                    st = str(p.get("status") or "").lower()
+                    amt = int(p.get("amount") or 0)
+                    if st in ("captured", "authorized") and (
+                        expected_amount_paise <= 0 or amt >= max(100, expected_amount_paise - 100)
+                    ):
+                        return {
+                            "gateway_payment_id": str(p.get("id") or ""),
+                            "status": st,
+                            "method": str(p.get("method") or ""),
+                            "amount": amt,
+                        }
+            except Exception as exc:
+                logger.warning("[razorpay_poll] Failed querying %s: %s", url, exc)
+    return None
+
+
+async def fetch_zoho_session_captured_payment(
+    *,
+    payments_session_id: Optional[str] = None,
+    expected_amount_inr: float = 0.0,
+) -> Optional[Dict[str, Any]]:
+    """Poll Zoho Payments `/paymentsessions/{id}` when checking QR / async completion."""
+    if not payments_session_id:
+        return None
+    creds = resolve_zoho_credentials(refresh_vault=True)
+    if creds["configured"] != "true":
+        return None
+    try:
+        cfg = await load_payment_gateway_settings()
+        is_sandbox = cfg["gateways"]["ZOHO_PAYMENTS"].get("mode", "test") in ("sandbox", "test")
+        token = await get_zoho_access_token(creds)
+        pay_base = _zoho_pay_base(creds["domain"], is_sandbox=bool(is_sandbox))
+        async with httpx.AsyncClient(timeout=12.0) as client:
+            resp = await client.get(
+                f"{pay_base}/api/v1/paymentsessions/{payments_session_id.strip()}",
+                params={"account_id": creds["account_id"]},
+                headers={"Authorization": f"Zoho-oauthtoken {token}"},
+            )
+        if resp.status_code != 200:
+            return None
+        data = resp.json() or {}
+        sess = data.get("payments_session") or data.get("data") or data
+        payments = sess.get("payments") or []
+        if isinstance(payments, dict):
+            payments = [payments]
+        for p in payments:
+            st = str(p.get("status") or "").lower()
+            amt = float(p.get("amount") or 0.0)
+            if st in ("succeeded", "captured", "paid", "completed", "success") and (
+                expected_amount_inr <= 0 or abs(amt - expected_amount_inr) <= 1.0
+            ):
+                return {
+                    "gateway_payment_id": str(p.get("payment_id") or p.get("id") or ""),
+                    "status": st,
+                }
+        sess_st = str(sess.get("status") or "").lower()
+        if sess_st in ("succeeded", "paid", "completed") and sess.get("payment_id"):
+            return {
+                "gateway_payment_id": str(sess.get("payment_id")),
+                "status": sess_st,
+            }
+    except Exception as exc:
+        logger.warning("[zoho_poll] Failed polling session %s: %s", payments_session_id, exc)
+    return None
 
 
 async def create_prioritized_checkout_session(

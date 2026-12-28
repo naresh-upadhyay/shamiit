@@ -2110,8 +2110,8 @@ class _PlatformConfigScreenState extends ConsumerState<PlatformConfigScreen>
           contentPadding: EdgeInsets.zero,
           title: const Text('Allow Customer Gateway Selection at Checkout'),
           subtitle: const Text(
-              'Show Razorpay / Zoho Payments choice pills on Partner Onboarding & Store Checkout when both are active'),
-          value: pay['allow_customer_gateway_choice'] != false,
+              'Public Partner Onboarding always uses Portal Priority #1; toggle applies only to optional Storefront selector'),
+          value: pay['allow_customer_gateway_choice'] == true,
           onChanged: (v) =>
               setState(() => pay['allow_customer_gateway_choice'] = v),
         ),

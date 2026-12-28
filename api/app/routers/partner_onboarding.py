@@ -47,6 +47,8 @@ router = APIRouter(tags=["Partner Onboarding & Admin Lifecycle"])
 _PAN_RE = re.compile(r"^[A-Z]{5}\d{4}[A-Z]$")
 _AADHAAR_RE = re.compile(r"^\d{12}$")
 _GSTIN_RE = re.compile(r"^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$")
+_INTL_ID_RE = re.compile(r"^[A-Z0-9][A-Z0-9\-\s]{3,30}$")
+_INTL_TAX_RE = re.compile(r"^[A-Z0-9][A-Z0-9\-\/\s]{3,30}$")
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _ALLOWED_DOC_EXTS = {".pdf", ".png", ".jpg", ".jpeg", ".webp"}
 _MAX_DOC_BYTES = 10 * 1024 * 1024
@@ -68,7 +70,9 @@ def _mask_pan(raw: str) -> str:
     clean = re.sub(r"\s+", "", (raw or "").upper())
     if len(clean) == 10:
         return f"{clean[:5]}****{clean[-1]}"
-    return clean[:2] + "****" if len(clean) > 4 else clean
+    if len(clean) > 4:
+        return f"{clean[:2]}****{clean[-2:]}"
+    return clean
 
 
 def _mask_email(raw: str) -> str:
@@ -325,16 +329,27 @@ def _compute_application_progress(
             and (app_row.get("authorized_representative") or "").strip()
         )
     )
+    is_india = str(app_row.get("country") or "India").strip().lower() == "india"
     address_ok = bool(
         (app_row.get("address") or "").strip()
-        and (app_row.get("state") or "").strip()
+        and ((app_row.get("state") or "").strip() or (not is_india and (app_row.get("city") or "").strip()))
         and (app_row.get("pincode") or "").strip()
     )
-    pan_masked = (app_row.get("pan_masked") or (kyc_row or {}).get("pan_masked") or "").strip()
+    pan_masked = (
+        app_row.get("pan_masked")
+        or app_row.get("tax_id_masked")
+        or (kyc_row or {}).get("pan_masked")
+        or (kyc_row or {}).get("tax_id_masked")
+        or ""
+    ).strip()
     aadhaar_last4 = (app_row.get("aadhaar_last4") or (kyc_row or {}).get("aadhaar_last4") or "").strip()
-    pan_ok = bool(pan_masked)
-    aadhaar_ok = True if reg_type == "business" else bool(aadhaar_last4)
-    has_kyc = pan_ok and aadhaar_ok
+    if is_india:
+        pan_ok = bool(pan_masked)
+        aadhaar_ok = True if reg_type == "business" else bool(aadhaar_last4)
+        has_kyc = pan_ok and aadhaar_ok
+    else:
+        has_intl_tax = bool(pan_masked or (app_row.get("business_registration_number") or "").strip() or (app_row.get("gstin") or "").strip())
+        has_kyc = has_intl_tax if reg_type == "business" else bool(aadhaar_last4)
     consent_ok = bool(app_row.get("declarations_accepted")) and bool(app_row.get("terms_accepted"))
 
     step1_details_done = identity_ok and address_ok and has_kyc and consent_ok
@@ -514,12 +529,16 @@ class PersonalDetailsRequest(BaseModel):
     phone: str = ""
     address: Optional[str] = ""
     country: str = "India"
+    country_code: Optional[str] = ""
+    id_proof_type: Optional[str] = ""
     state: Optional[str] = ""
     district: Optional[str] = ""
     city: Optional[str] = ""
     pincode: Optional[str] = ""
     pan_number: Optional[str] = ""
     aadhaar_number: Optional[str] = ""
+    tax_id_number: Optional[str] = ""
+    national_id_number: Optional[str] = ""
     declarations_accepted: bool = False
     terms_accepted: bool = False
 
@@ -574,7 +593,11 @@ class PlanSelectRequest(BaseModel):
 class PaymentInitiateRequest(BaseModel):
     application_id: str
     payment_method: str = "upi"  # upi | card | netbanking | razorpay | zoho_payments | smart_collect
-    gateway_provider: Optional[str] = None  # AUTO | RAZORPAY | ZOHO_PAYMENTS
+    gateway_provider: Optional[str] = None  # Ignored when Portal locks gateway choice
+    bank_code: Optional[str] = None
+    bank_name: Optional[str] = None
+    card_holder_name: Optional[str] = None
+    card_network_hint: Optional[str] = None
 
 
 class PaymentVerifyRequest(BaseModel):
@@ -687,6 +710,8 @@ async def get_public_partner_program():
         "PARTNER_BUSINESS_TYPE",
         "INDIA_STATE",
         "PARTNER_COUNTRY",
+        "INTERNATIONAL_ID_TYPE",
+        "NETBANKING_BANK",
         "PARTNER_SALARY_RANGE",
         "PARTNER_TURNOVER_RANGE",
         "PARTNER_INVESTMENT_BUDGET",
@@ -722,7 +747,7 @@ async def get_public_partner_program():
                     "active_primary": gw_overview["active_primary"],
                     "priority_order": gw_overview["priority_order"],
                     "failover_enabled": gw_overview["failover_enabled"],
-                    "allow_customer_gateway_choice": gw_overview["allow_customer_gateway_choice"],
+                    "allow_customer_gateway_choice": False,
                     "ordered_gateways": [
                         {
                             "provider": g["provider"],
@@ -819,12 +844,21 @@ async def save_partner_personal_and_kyc_details(
     email = (body.email or "").strip().lower()
     phone_raw = (body.phone or "").strip()
     phone_digits = re.sub(r"\D+", "", phone_raw)
+    country = (body.country or "").strip() or "India"
+    is_india = country.lower() == "india"
+    country_code = (body.country_code or "").strip().upper() or ("IN" if is_india else country[:2].upper())
+    id_proof_type = (body.id_proof_type or "").strip() or ("Aadhaar" if is_india else "Passport")
+    min_phone_digits = 10 if is_india else 7
+
     if not body.draft_save or email:
         if not _EMAIL_RE.match(email):
             raise HTTPException(status_code=400, detail="Valid email address is required")
     if not body.draft_save or phone_digits:
-        if len(phone_digits) < 10:
-            raise HTTPException(status_code=400, detail="Valid 10+ digit phone number is required")
+        if len(phone_digits) < min_phone_digits:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Valid {'10+ digit' if is_india else '7+ digit international'} phone number is required",
+            )
 
     if not body.draft_save:
         if reg_type == "individual":
@@ -833,33 +867,63 @@ async def save_partner_personal_and_kyc_details(
         else:
             if not (body.legal_business_name or "").strip() or not (body.authorized_representative or "").strip():
                 raise HTTPException(status_code=400, detail="Legal business name and authorized representative are required for Business partners")
-        if not (body.address or "").strip() or not (body.state or "").strip() or not (body.pincode or "").strip():
-            raise HTTPException(status_code=400, detail="Complete address, state, and pincode are required")
+        if is_india:
+            if not (body.address or "").strip() or not (body.state or "").strip() or not (body.pincode or "").strip():
+                raise HTTPException(status_code=400, detail="Complete address, state, and pincode are required")
+        else:
+            if not (body.address or "").strip() or not ((body.state or "").strip() or (body.city or "").strip()) or not (body.pincode or "").strip():
+                raise HTTPException(status_code=400, detail="Complete street address, state/province or city, and postal code are required")
 
-    pan = re.sub(r"\s+", "", (body.pan_number or "").upper())
-    existing_pan_masked = (curr.get("pan_masked") or "").strip()
+    raw_pan_or_tax = re.sub(r"\s+", "", ((body.tax_id_number or body.pan_number or "").strip().upper()))
+    existing_pan_masked = (curr.get("pan_masked") or curr.get("tax_id_masked") or "").strip()
     pan_masked = existing_pan_masked
+    tax_id_masked = (curr.get("tax_id_masked") or existing_pan_masked).strip()
     pan_hash = ""
-    if pan:
-        if not _PAN_RE.match(pan):
-            raise HTTPException(status_code=400, detail="Invalid PAN format (expected e.g. ABCDE1234F)")
-        pan_masked = _mask_pan(pan)
-        pan_hash = _hash_secret(pan)
-    elif not body.draft_save and not existing_pan_masked:
+    if raw_pan_or_tax:
+        if is_india:
+            if not _PAN_RE.match(raw_pan_or_tax):
+                raise HTTPException(status_code=400, detail="Invalid PAN format (expected e.g. ABCDE1234F)")
+        else:
+            if not _INTL_TAX_RE.match(raw_pan_or_tax):
+                raise HTTPException(status_code=400, detail="Invalid Tax ID / TIN / EIN format (min 4 alphanumeric chars)")
+        pan_masked = _mask_pan(raw_pan_or_tax)
+        tax_id_masked = pan_masked
+        pan_hash = _hash_secret(raw_pan_or_tax)
+    elif not body.draft_save and is_india and not existing_pan_masked:
         raise HTTPException(status_code=400, detail="Invalid PAN format (expected e.g. ABCDE1234F)")
 
-    aadhaar_clean = re.sub(r"\D+", "", body.aadhaar_number or "")
+    raw_nat_id = (body.national_id_number or body.aadhaar_number or "").strip().upper()
     aadhaar_last4 = (curr.get("aadhaar_last4") or "").strip()
-    if aadhaar_clean:
-        if not _AADHAAR_RE.match(aadhaar_clean):
-            raise HTTPException(status_code=400, detail="Valid 12-digit Aadhaar number is required for KYC verification")
-        aadhaar_last4 = aadhaar_clean[-4:]
+    id_hash = ""
+    if raw_nat_id:
+        if is_india:
+            aadhaar_clean = re.sub(r"\D+", "", raw_nat_id)
+            if not _AADHAAR_RE.match(aadhaar_clean):
+                raise HTTPException(status_code=400, detail="Valid 12-digit Aadhaar number is required for KYC verification")
+            aadhaar_last4 = aadhaar_clean[-4:]
+            id_hash = _hash_secret(aadhaar_clean)
+        else:
+            clean_intl_id = re.sub(r"[^A-Z0-9\-]", "", raw_nat_id)
+            if not _INTL_ID_RE.match(clean_intl_id):
+                raise HTTPException(status_code=400, detail=f"Valid {id_proof_type} number (min 4 chars) is required for KYC")
+            aadhaar_last4 = clean_intl_id[-4:]
+            id_hash = _hash_secret(clean_intl_id)
     elif not body.draft_save and reg_type == "individual" and not aadhaar_last4:
-        raise HTTPException(status_code=400, detail="Valid 12-digit Aadhaar number is required for KYC verification")
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Valid 12-digit Aadhaar number is required for KYC verification"
+                if is_india
+                else f"Valid {id_proof_type} number is required for international KYC verification"
+            ),
+        )
 
     gstin = re.sub(r"\s+", "", (body.gstin or "").upper())
-    if gstin and not _GSTIN_RE.match(gstin):
-        raise HTTPException(status_code=400, detail="Invalid 15-character GSTIN format")
+    if gstin:
+        if is_india and not _GSTIN_RE.match(gstin):
+            raise HTTPException(status_code=400, detail="Invalid 15-character GSTIN format")
+        if not is_india and len(gstin) < 4:
+            raise HTTPException(status_code=400, detail="Invalid VAT / Tax Registration number")
 
     if not body.draft_save and not (body.declarations_accepted and body.terms_accepted):
         raise HTTPException(status_code=400, detail="You must accept the declarations and Partner Terms & Conditions")
@@ -869,10 +933,18 @@ async def save_partner_personal_and_kyc_details(
     email_verified = False if email_changed else bool(curr.get("email_verified"))
     phone_verified = False if phone_changed else bool(curr.get("phone_verified"))
 
-    aadhaar_token_ref = f"KYC-ADH-{uuid.uuid4().hex[:12].upper()}"
+    aadhaar_token_ref = f"KYC-{'ADH' if is_india else 'ID'}-{uuid.uuid4().hex[:12].upper()}"
     name_ok = bool((body.full_name or "").strip()) if reg_type == "individual" else bool((body.legal_business_name or "").strip() and (body.authorized_representative or "").strip())
-    addr_ok = bool((body.address or "").strip() and (body.state or "").strip() and (body.pincode or "").strip())
-    kyc_ok = bool(pan_masked) and (True if reg_type == "business" else bool(aadhaar_last4))
+    addr_ok = bool(
+        (body.address or "").strip()
+        and ((body.state or "").strip() or (not is_india and (body.city or "").strip()))
+        and (body.pincode or "").strip()
+    )
+    if is_india:
+        kyc_ok = bool(pan_masked) and (True if reg_type == "business" else bool(aadhaar_last4))
+    else:
+        intl_biz_tax_ok = bool(tax_id_masked or (body.business_registration_number or "").strip() or gstin)
+        kyc_ok = intl_biz_tax_ok if reg_type == "business" else bool(aadhaar_last4)
     consent_ok = bool(body.declarations_accepted and body.terms_accepted)
     step1_ready_for_step2 = name_ok and addr_ok and kyc_ok and consent_ok and email_verified
     target_step = 2 if step1_ready_for_step2 else 1
@@ -901,15 +973,18 @@ async def save_partner_personal_and_kyc_details(
         "email_verified": email_verified,
         "phone_verified": phone_verified,
         "address": (body.address or "").strip(),
-        "country": (body.country or "").strip() or "India",
+        "country": country,
+        "country_code": country_code,
+        "id_proof_type": id_proof_type,
         "state": (body.state or "").strip(),
         "district": (body.district or "").strip(),
         "city": (body.city or "").strip(),
         "pincode": (body.pincode or "").strip(),
         "pan_masked": pan_masked,
+        "tax_id_masked": tax_id_masked,
         "pan_hash": pan_hash,
         "aadhaar_last4": aadhaar_last4,
-        "aadhaar_hash": _hash_secret(aadhaar_clean) if aadhaar_clean else "",
+        "aadhaar_hash": id_hash,
         "aadhaar_token_ref": aadhaar_token_ref,
         "declarations_accepted": bool(body.declarations_accepted),
         "terms_accepted": bool(body.terms_accepted),
@@ -1332,6 +1407,13 @@ async def initiate_partner_payment(
     virtual_account: Optional[Dict[str, Any]] = None
     gateway_va_id: Optional[str] = None
     zoho_session: Optional[Dict[str, Any]] = None
+    qr_info: Optional[Dict[str, Any]] = None
+    gateway_qr_id = ""
+    gateway_qr_image_url = ""
+    bank_code = re.sub(r"[^A-Z0-9_]", "", (body.bank_code or "").strip().upper())[:16]
+    bank_name = (body.bank_name or "").strip()[:80]
+    card_holder = (body.card_holder_name or "").strip()[:80]
+    card_net = (body.card_network_hint or "").strip()[:30]
     amount_paise = max(100, int(round(pricing["total_payable"] * 100)))
     applicant_name = (
         curr.get("legal_business_name")
@@ -1366,13 +1448,15 @@ async def initiate_partner_payment(
             gateway_error = "Razorpay Smart Collect temporarily unavailable; use direct UTR transfer."
             logger.warning("[partner_payment] Smart Collect error: %s", exc)
     else:
-        preferred = body.gateway_provider
-        if not preferred and method == "zoho_payments":
-            preferred = "ZOHO_PAYMENTS"
-        elif not preferred and method == "razorpay":
-            preferred = "RAZORPAY"
+        # Strict Portal-controlled gateway routing: public users never override default provider.
+        from app.services.payment_gateway_orchestrator import (
+            create_prioritized_checkout_session,
+            create_razorpay_dynamic_qr,
+            load_payment_gateway_settings,
+        )
+        gw_cfg = await load_payment_gateway_settings()
+        preferred = body.gateway_provider if gw_cfg.get("allow_customer_gateway_choice") else None
         try:
-            from app.services.payment_gateway_orchestrator import create_prioritized_checkout_session
             checkout = await create_prioritized_checkout_session(
                 amount_inr=pricing["total_payable"],
                 currency="INR",
@@ -1382,6 +1466,8 @@ async def initiate_partner_payment(
                     "application_id": body.application_id,
                     "application_code": curr["application_code"],
                     "transaction_ref": tx_ref,
+                    "payment_method": method,
+                    **({"bank_code": bank_code} if bank_code else {}),
                 },
                 preferred_provider=preferred,
             )
@@ -1394,6 +1480,23 @@ async def initiate_partner_payment(
             else:
                 gateway_name = "razorpay"
                 gateway_order_id = str(checkout.get("order_id") or gateway_order_id)
+                if method == "upi":
+                    try:
+                        qr_info = await create_razorpay_dynamic_qr(
+                            amount_inr=pricing["total_payable"],
+                            name=str(applicant_name),
+                            description=f"EduSHAMIIT Partner {curr['application_code']} ({tx_ref})",
+                            notes={
+                                "application_id": body.application_id,
+                                "application_code": curr["application_code"],
+                                "transaction_ref": tx_ref,
+                                "order_id": gateway_order_id,
+                            },
+                        )
+                        gateway_qr_id = str(qr_info.get("qr_id") or "")
+                        gateway_qr_image_url = str(qr_info.get("image_url") or "")
+                    except Exception as qr_exc:
+                        logger.info("[partner_payment] Dynamic UPI QR API optional notice: %s", qr_exc)
         except HTTPException as exc:
             gateway_error = str(exc.detail)
             logger.warning("[partner_payment] Gateway fallback to UPI/UTR notice: %s", exc.detail)
@@ -1407,6 +1510,14 @@ async def initiate_partner_payment(
         amount=pricing["total_payable"],
         transaction_id=tx_ref,
     )
+
+    method_details = {
+        "method": method,
+        **({"bank_code": bank_code} if bank_code else {}),
+        **({"bank_name": bank_name} if bank_name else {}),
+        **({"card_holder_name": card_holder} if card_holder else {}),
+        **({"card_network_hint": card_net} if card_net else {}),
+    }
 
     sp_res = await call_sp(
         "fn_partner_payment_initiate",
@@ -1429,6 +1540,10 @@ async def initiate_partner_payment(
                 "gateway_virtual_account_id": gateway_va_id or "",
                 "virtual_account_json": virtual_account or {},
                 "upi_qr_data": upi_qr,
+                "gateway_qr_id": gateway_qr_id,
+                "gateway_qr_image_url": gateway_qr_image_url,
+                "bank_code": bank_code,
+                "method_details": method_details,
                 "idempotency_key": idem_key,
             }),
         ),
@@ -1450,10 +1565,24 @@ async def initiate_partner_payment(
             "smart_collect_active": bool(gateway_va_id),
             "razorpay_key_id": gw["razorpay_key_id"] if gateway_name == "razorpay" else None,
             "zoho_session": zoho_session,
+            "dynamic_qr": {
+                "qr_id": gateway_qr_id,
+                "image_url": gateway_qr_image_url,
+                "upi_qr_data": upi_qr,
+                "exact_amount": pricing["total_payable"],
+                "currency": "INR",
+                "fixed_amount": True,
+            },
+            "checkout_options": {
+                "method": method if method in ("upi", "card", "netbanking") else "",
+                "bank_code": bank_code,
+                "bank_name": bank_name,
+                "card_holder_name": card_holder,
+            },
             "amount_paise": amount_paise,
             "currency": "INR",
             "prefill": {
-                "name": str(applicant_name),
+                "name": card_holder or str(applicant_name),
                 "email": str(curr.get("email") or ""),
                 "contact": str(curr.get("phone") or ""),
             },
@@ -1501,6 +1630,67 @@ async def _finalize_verified_payment(
         institute_id=partner_id,
     )
     return {"payment_status": "successful", "activation": act, **downstream}
+
+
+@router.get("/api/v1/partners/payments/{payment_id}/status")
+async def get_partner_payment_live_status(
+    payment_id: str,
+    application_id: str = Query(...),
+    x_onboarding_token: Optional[str] = Header(None, alias="X-Onboarding-Token"),
+):
+    await _authorize_applicant_access(application_id, x_onboarding_token)
+    pay = await call_sp(
+        "fn_partner_payment_find_for_verify",
+        "%s::UUID, %s::UUID",
+        (_safe_uuid(payment_id), _safe_uuid(application_id)),
+    )
+    if not isinstance(pay, dict) or not pay.get("id"):
+        raise HTTPException(status_code=404, detail="Payment transaction not found")
+
+    if str(pay.get("status") or "").lower() == "successful":
+        final = await _finalize_verified_payment(
+            pay_row=pay,
+            gateway_payment_id=str(pay.get("gateway_payment_id") or pay["transaction_ref"]),
+            sig_verified=True,
+        )
+        return {"success": True, "data": {**final, "payment": pay}}
+
+    # Poll upstream gateway in real time (Dynamic QR scan, Order completion, or Zoho session)
+    from app.services.payment_gateway_orchestrator import (
+        fetch_razorpay_captured_payment,
+        fetch_zoho_session_captured_payment,
+    )
+    captured = None
+    expected_amt = float(pay.get("total_amount") or 0.0)
+    gw_name = str(pay.get("gateway_name") or "").lower()
+    if gw_name == "zoho_payments" or (pay.get("gateway_session_id") or "").strip():
+        captured = await fetch_zoho_session_captured_payment(
+            payments_session_id=pay.get("gateway_session_id") or pay.get("gateway_order_id"),
+            expected_amount_inr=expected_amt,
+        )
+    elif gw_name == "razorpay" or (pay.get("gateway_qr_id") or "").strip():
+        captured = await fetch_razorpay_captured_payment(
+            order_id=pay.get("gateway_order_id"),
+            qr_id=pay.get("gateway_qr_id"),
+            expected_amount_paise=max(100, int(round(expected_amt * 100))),
+        )
+
+    if captured and captured.get("gateway_payment_id"):
+        final = await _finalize_verified_payment(
+            pay_row=pay,
+            gateway_payment_id=str(captured["gateway_payment_id"]),
+            sig_verified=True,
+            reconcile_reason=f"Real-time gateway {gw_name} capture confirmed",
+        )
+        return {"success": True, "data": {**final, "payment": {**pay, "status": "successful"}}}
+
+    return {
+        "success": True,
+        "data": {
+            "payment_status": str(pay.get("status") or "pending"),
+            "payment": pay,
+        },
+    }
 
 
 @router.post("/api/v1/partners/payments/verify")
@@ -1610,22 +1800,25 @@ async def partner_payment_signed_webhook(
     event_type = str(payload.get("event") or payload.get("event_type") or "payment.captured")
 
     va_entity = (((payload.get("payload") or {}).get("virtual_account") or {}).get("entity") or {})
+    qr_entity = (((payload.get("payload") or {}).get("qr_code") or {}).get("entity") or {})
     pay_entity = (((payload.get("payload") or {}).get("payment") or {}).get("entity") or {})
     va_id = str(payload.get("virtual_account_id") or va_entity.get("id") or "")
+    qr_id = str(payload.get("qr_code_id") or qr_entity.get("id") or "")
     order_id = str(payload.get("order_id") or pay_entity.get("order_id") or "")
     gw_pay_id = str(
         payload.get("payment_id")
         or pay_entity.get("id")
         or ((pay_entity.get("acquirer_data") or {}).get("utr"))
         or va_id
+        or qr_id
         or ""
     )
     tx_ref = str(payload.get("transaction_ref") or "")
 
     pay = await call_sp(
         "fn_partner_payment_find_for_webhook",
-        "%s, %s, %s, %s",
-        (va_id, order_id, "", tx_ref),
+        "%s, %s, %s, %s, %s",
+        (va_id, order_id, "", tx_ref, qr_id),
     )
     if not isinstance(pay, dict) or not pay.get("id"):
         raise HTTPException(status_code=404, detail="Referenced partner payment order not found")
@@ -1683,8 +1876,8 @@ async def partner_payment_zoho_webhook(
 
     pay = await call_sp(
         "fn_partner_payment_find_for_webhook",
-        "%s, %s, %s, %s",
-        ("", "", session_id, tx_ref),
+        "%s, %s, %s, %s, %s",
+        ("", "", session_id, tx_ref, ""),
     )
     if not isinstance(pay, dict) or not pay.get("id"):
         raise HTTPException(status_code=404, detail="Referenced Zoho partner payment not found")

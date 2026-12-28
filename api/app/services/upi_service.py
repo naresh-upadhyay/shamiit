@@ -13,7 +13,7 @@ def generate_upi_link(
     params = {
         "pa": merchant_id,
         "pn": merchant_name,
-        "am": str(amount),
+        "am": f"{float(amount):.2f}",
         "tn": description,
         "tr": transaction_id,
         "cu": "INR",

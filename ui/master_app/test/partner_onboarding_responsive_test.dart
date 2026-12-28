@@ -484,4 +484,80 @@ void main() {
     expect(find.descendant(of: headerFinder, matching: find.text('Partner Program')), findsOneWidget);
     expect(find.descendant(of: headerFinder, matching: find.text('Login')), findsOneWidget);
   });
+
+  testWidgets('Step 1 international country toggle & Step 4 locked-provider Card / NetBanking / Dynamic QR panels work cleanly',
+      (tester) async {
+    final prevLookups = PartnerOnboardingSession.instance.lookups;
+    final prevApp = Map<String, dynamic>.from(PartnerOnboardingSession.instance.application);
+    PartnerOnboardingSession.instance.lookups = {
+      'GENDER': const [SystemLookupOption(code: 'Male', label: 'Male')],
+      'INDIA_STATE': const [SystemLookupOption(code: 'Delhi', label: 'Delhi')],
+      'PARTNER_COUNTRY': const [
+        SystemLookupOption(code: 'India', label: 'India', description: '+91 | IN'),
+        SystemLookupOption(code: 'United States', label: 'United States', description: '+1 | US'),
+      ],
+      'INTERNATIONAL_ID_TYPE': const [
+        SystemLookupOption(code: 'Passport', label: 'Passport Number'),
+        SystemLookupOption(code: 'National ID', label: 'National ID'),
+      ],
+      'NETBANKING_BANK': const [
+        SystemLookupOption(code: 'HDFC', label: 'HDFC Bank'),
+        SystemLookupOption(code: 'ICIC', label: 'ICICI Bank'),
+      ],
+    };
+    PartnerOnboardingSession.instance.application = {
+      'registration_type': 'individual',
+      'funding_type': 'self_funded',
+      'plan_code': 'edushamiit_premium',
+      'base_amount': 199000,
+      'tax_amount': 35820,
+      'total_payable': 234820,
+    };
+    addTearDown(() {
+      PartnerOnboardingSession.instance.lookups = prevLookups;
+      PartnerOnboardingSession.instance.application = prevApp;
+    });
+
+    // 1. Step 1 Country selection dynamically switches fields for International applicants
+    await pumpAndVerifyNoOverflow(
+      tester,
+      const Size(1440, 960),
+      const PartnerPersonalDetailsScreen(),
+    );
+    expect(find.textContaining('Aadhaar Card Number', findRichText: true), findsOneWidget);
+    expect(find.textContaining('Country', findRichText: true), findsAtLeastNWidgets(1));
+
+    await tester.ensureVisible(find.text('India').first);
+    await tester.tap(find.text('India').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('United States').last);
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Government ID Type', findRichText: true), findsOneWidget);
+    expect(find.textContaining('Passport Number', findRichText: true), findsOneWidget);
+    expect(find.textContaining('Postal / ZIP Code', findRichText: true), findsOneWidget);
+    expect(find.textContaining('State / Province / Region', findRichText: true), findsOneWidget);
+
+    // 2. Step 4 never renders gateway override ChoiceChips and supports Card, NetBanking & Exact QR
+    await pumpAndVerifyNoOverflow(
+      tester,
+      const Size(1440, 960),
+      const PartnerPaymentActivationScreen(),
+    );
+    expect(find.textContaining('Auto ('), findsNothing);
+    expect(find.text('Exact: ₹2,34,820'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('Credit / Debit Card'));
+    await tester.tap(find.text('Credit / Debit Card'));
+    await tester.pumpAndSettle();
+    expect(find.text('Credit / Debit Card Checkout'), findsOneWidget);
+    expect(find.textContaining('Name on Card', findRichText: true), findsOneWidget);
+    expect(find.text('Visa / Mastercard'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('Net Banking'));
+    await tester.tap(find.text('Net Banking'));
+    await tester.pumpAndSettle();
+    expect(find.text('Select Your Net Banking Bank'), findsOneWidget);
+    expect(find.text('HDFC Bank'), findsAtLeastNWidgets(1));
+  });
 }

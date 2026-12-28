@@ -159,6 +159,8 @@ Future<Map<String, dynamic>> openRazorpayCheckout({
   String? prefillName,
   String? prefillEmail,
   String? prefillContact,
+  String? preferredMethod,
+  String? netbankingBank,
 }) async {
   return {
     'status': 'error',
@@ -179,6 +181,7 @@ Future<Map<String, dynamic>> openZohoPaymentsCheckout({
   String? prefillName,
   String? prefillEmail,
   String? prefillContact,
+  String? preferredMethod,
 }) async {
   return {
     'status': 'error',
