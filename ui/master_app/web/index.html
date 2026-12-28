@@ -23,8 +23,8 @@
   <meta name="shamiit-build" content="__SHAMIIT_BUILD_VERSION__">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="preload" href="flutter_bootstrap.js" as="script">
-  <link rel="preload" href="main.dart.js" as="script">
+  <link rel="preload" href="flutter_bootstrap.js?v=__SHAMIIT_BUILD_VERSION__" as="script">
+  <link rel="preload" href="main.dart.js?v=__SHAMIIT_BUILD_VERSION__" as="script">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
   <meta name="apple-mobile-web-app-title" content="SHAMIIT">
@@ -203,7 +203,7 @@
       // hit browser + Cloudflare cache cleanly instead of busting on every page load.
       var buildMeta = document.querySelector('meta[name="shamiit-build"]');
       var buildTag = (buildMeta && buildMeta.content) ? buildMeta.content.trim() : '';
-      if (!buildTag || buildTag === '__SHAMIIT_BUILD_VERSION__') buildTag = 'v1';
+      if (!buildTag || buildTag.indexOf('__SHAMIIT_BUILD') !== -1) buildTag = 'v1';
 
       window.dartDeferredLibraryLoader = function(uri, successCallback, errorCallback, loadId, priority) {
         var sep = uri.indexOf('?') === -1 ? '?' : '&';
@@ -226,6 +226,6 @@
       }, true);
     })();
   </script>
-  <script src="flutter_bootstrap.js" async></script>
+  <script src="flutter_bootstrap.js?v=__SHAMIIT_BUILD_VERSION__" async></script>
 </body>
 </html>
