@@ -97,12 +97,9 @@ for attempt in 1 2 3 4; do
     if [ -d web ]; then mv web web_previous; fi
     mv web_next web
     cd /root/shamiit-master
-    if docker ps --format "{{.Names}}" | grep -q "^shamiit-master-nginx$"; then
-      docker exec shamiit-master-nginx nginx -t
-      docker exec shamiit-master-nginx nginx -s reload
-    else
-      docker compose up -d --no-deps master-nginx
-    fi
+    # Force-recreate master-nginx so Docker rebinds /usr/share/nginx/html to the new web/ directory inode
+    docker compose up -d --force-recreate --no-deps master-nginx
+    docker exec shamiit-master-nginx nginx -t
   ' >ui_swap.log 2>&1; then
     cat ui_swap.log
     SWAP_OK=1
@@ -127,7 +124,8 @@ for v_attempt in 1 2 3; do
     ANON=$(grep "^ANON_KEY=" .env | head -n1 | cut -d= -f2- | tr -d "\r\n")
     READY=0
     for i in $(seq 1 15); do
-      if curl -fsS --max-time 5 http://127.0.0.1:9080/ | grep -q "SHAMIIT" \
+      if curl -fsS --max-time 5 http://127.0.0.1:9080/ | grep -q "shamiit-boot-loader" \
+        && curl -fsSI --max-time 5 http://127.0.0.1:9080/assets/assets/images/feature_showcase_3d.jpg | grep -q "200" \
         && curl -fsSI --max-time 5 http://127.0.0.1:9080/main.dart.js | grep -q "200" \
         && curl -fsSI --max-time 5 http://127.0.0.1:9080/flutter_bootstrap.js | grep -q "200" \
         && curl -fsS --max-time 5 http://127.0.0.1:9080/health | grep -q "healthy" \
