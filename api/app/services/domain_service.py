@@ -1365,3 +1365,162 @@ async def validate_domain_available_globally(
         return {"available": False, "domain": clean_dom, "error": msg, "conflict_kind": edu_chk.get("owner_kind") or "institute"}
 
     return {"available": True, "domain": clean_dom}
+
+
+def get_partner_default_base_domain() -> str:
+    """Return configurable parent domain for auto-provisioned partner subdomains (e.g. saas.shamiit.com)."""
+    for env_key in ("PARTNER_DEFAULT_BASE_DOMAIN", "PARTNER_SUBDOMAIN_BASE", "EDUSHAMIIT_PARTNER_BASE_DOMAIN"):
+        val = normalize_hostname(os.environ.get(env_key))
+        if val and "." in val and not is_local_or_ip_host(val):
+            return val
+    return "saas.shamiit.com"
+
+
+def slugify_partner_subdomain(company_name: Optional[str], partner_code: Optional[str] = None) -> str:
+    """Produce a DNS-safe lowercase label for a partner's dedicated subdomain."""
+    raw = (company_name or "").strip().lower()
+    slug = re.sub(r"[^a-z0-9]+", "-", raw).strip("-")
+    slug = re.sub(r"-{2,}", "-", slug)
+    if len(slug) < 3:
+        code_slug = re.sub(r"[^a-z0-9]+", "-", (partner_code or "").strip().lower()).strip("-")
+        slug = code_slug or f"partner-{int(time.time()) % 100000}"
+    if slug in ("www", "api", "admin", "master", "platform", "eduapi", "panel", "mail", "cdn", "static"):
+        code_sfx = re.sub(r"[^a-z0-9]+", "", (partner_code or "").lower())[-4:] or "hq"
+        slug = f"{slug}-{code_sfx}"
+    return slug[:48].strip("-") or "partner"
+
+
+async def ensure_partner_portal_domain(
+    *,
+    partner_id: str,
+    company_name: Optional[str] = None,
+    partner_code: Optional[str] = None,
+    explicit_domain: Optional[str] = None,
+) -> str:
+    """
+    Guarantee an active Partner has a dedicated portal domain/subdomain so Partner users
+    never log in through shamiit.com/login. Reuses any existing active domain or creates a
+    unique `<slug>.saas.shamiit.com` subdomain and persists it across partner/domain tables.
+    """
+    import secrets as _secrets
+    from app.services.db_pool import exec_one, exec_sql
+
+    clean_explicit = normalize_hostname(explicit_domain)
+    if clean_explicit and not _DOMAIN_RE.match(clean_explicit):
+        clean_explicit = ""
+    if clean_explicit and (is_local_or_ip_host(clean_explicit) or is_reserved_platform_host(clean_explicit)):
+        clean_explicit = ""
+
+    existing_pd = await exec_one(
+        """
+        SELECT domain
+        FROM public.partner_domains
+        WHERE partner_id = %s::uuid AND is_active = TRUE
+        ORDER BY is_primary DESC, verified_at DESC NULLS LAST, created_at ASC
+        LIMIT 1;
+        """,
+        (partner_id,),
+    )
+    existing_mp = await exec_one(
+        """
+        SELECT company_name, partner_code, COALESCE(NULLIF(primary_domain, ''), '') AS primary_domain
+        FROM public.master_partners
+        WHERE id = %s::uuid AND deleted_at IS NULL
+        LIMIT 1;
+        """,
+        (partner_id,),
+    )
+
+    resolved = clean_explicit or normalize_hostname((existing_pd or {}).get("domain")) or normalize_hostname((existing_mp or {}).get("primary_domain"))
+    if resolved and (is_local_or_ip_host(resolved) or is_reserved_platform_host(resolved)):
+        resolved = ""
+
+    if not resolved:
+        base_dom = get_partner_default_base_domain()
+        label = slugify_partner_subdomain(
+            company_name or (existing_mp or {}).get("company_name"),
+            partner_code or (existing_mp or {}).get("partner_code"),
+        )
+        code_sfx = re.sub(r"[^a-z0-9]+", "", str(partner_code or (existing_mp or {}).get("partner_code") or partner_id).lower())[-5:] or _secrets.token_hex(2)
+        candidates = [f"{label}.{base_dom}", f"{label}-{code_sfx}.{base_dom}", f"p-{partner_id.replace('-', '')[:8]}.{base_dom}"]
+        for cand in candidates:
+            chk = await validate_domain_available_globally(cand, exclude_org_id=partner_id, raise_http=False)
+            if chk.get("available"):
+                resolved = cand
+                break
+        if not resolved:
+            resolved = f"p-{partner_id.replace('-', '')[:10]}.{base_dom}"
+
+    vtok = f"shamiit-master-verify={_secrets.token_hex(8)}"
+    try:
+        await exec_sql(
+            """
+            UPDATE public.master_partners
+            SET primary_domain = %s, updated_at = NOW()
+            WHERE id = %s::uuid AND COALESCE(NULLIF(LOWER(TRIM(primary_domain)), ''), '') <> LOWER(%s);
+            UPDATE public.institutes
+            SET custom_domain = %s, updated_at = NOW()
+            WHERE id = %s::uuid AND COALESCE(NULLIF(LOWER(TRIM(custom_domain)), ''), '') <> LOWER(%s);
+            UPDATE public.partner_domains
+            SET is_primary = FALSE
+            WHERE partner_id = %s::uuid AND LOWER(domain) <> LOWER(%s) AND is_primary = TRUE;
+            INSERT INTO public.partner_domains (partner_id, domain, is_primary, is_active, enforce_https, dns_status, tls_status, verified_at, verification_token)
+            VALUES (%s::uuid, %s, TRUE, TRUE, TRUE, 'verified', 'active', NOW(), %s)
+            ON CONFLICT (domain) DO UPDATE SET
+                partner_id = EXCLUDED.partner_id,
+                is_primary = TRUE,
+                is_active = TRUE;
+            """,
+            (resolved, partner_id, resolved, resolved, partner_id, resolved, partner_id, resolved, partner_id, resolved, vtok),
+            fetch=False,
+        )
+    except Exception:
+        pass
+
+    try:
+        await exec_sql(
+            """
+            UPDATE public.institute_domains
+            SET is_primary = FALSE
+            WHERE institute_id = %s::uuid AND LOWER(domain) <> LOWER(%s) AND is_primary = TRUE;
+            INSERT INTO public.institute_domains (institute_id, domain, portal_type, is_primary, is_active, enforce_https, dns_status, tls_status, verified_at, verification_token)
+            SELECT id, %s, 'partner', TRUE, TRUE, TRUE, 'verified', 'active', NOW(), %s
+            FROM public.institutes
+            WHERE id = %s::uuid
+            ON CONFLICT DO NOTHING;
+            """,
+            (partner_id, resolved, resolved, vtok, partner_id),
+            fetch=False,
+        )
+    except Exception:
+        pass
+
+    try:
+        from app.services.central_identity_service import ensure_central_domain, ensure_central_org
+        await ensure_central_org(
+            org_id=partner_id,
+            name=(company_name or (existing_mp or {}).get("company_name") or "EduSHAMIIT Partner"),
+            code=(partner_code or (existing_mp or {}).get("partner_code") or partner_id[:8]),
+            org_type="PARTNER",
+            app_code="edushamiit_partners",
+            primary_domain=resolved,
+        )
+        await ensure_central_domain(
+            org_id=partner_id,
+            domain=resolved,
+            portal_type="partner",
+            app_code="edushamiit_partners",
+            is_primary=True,
+            is_active=True,
+        )
+    except Exception:
+        pass
+
+    try:
+        invalidate_domain_cache()
+        await sync_nginx_portal_map()
+    except Exception:
+        pass
+
+    return resolved
+

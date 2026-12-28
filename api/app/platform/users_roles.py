@@ -119,7 +119,7 @@ async def _sync_platform_user_to_master_and_central(
         )
         role_id = role_row["id"] if role_row else None
         existing_mu = await exec_one(
-            "SELECT id::text FROM public.master_users WHERE LOWER(email) = %s LIMIT 1;",
+            "SELECT id::text FROM public.master_users WHERE LOWER(TRIM(email)) = %s LIMIT 1;",
             (clean_email,),
         )
         if existing_mu:
@@ -378,8 +378,9 @@ async def create_platform_user(
             institute_ids=body.institute_ids,
             raw_password=body.password if (body.password and len(body.password) >= 8) else None,
         )
-    except Exception:
-        pass
+    except Exception as sync_exc:
+        import logging as _logging
+        _logging.getLogger(__name__).warning("platform->master sync failed for %s: %s", email, sync_exc)
 
     await record_platform_audit(
         actor,

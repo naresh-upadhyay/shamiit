@@ -598,8 +598,15 @@ async def register_institute_and_invite(
             pass
 
     from app.middleware.auth import get_central_login_url
-    portal_login_url = get_central_login_url("/login")
-    portal_reset_url = get_central_login_url("/forgot-password")
+    from app.services.domain_service import ensure_partner_portal_domain
+    resolved_partner_domain = await ensure_partner_portal_domain(
+        partner_id=institute_id,
+        company_name=body.name,
+        partner_code=str(res.get("institute_code") or ""),
+        explicit_domain=body.custom_domain,
+    )
+    portal_login_url = f"https://{resolved_partner_domain}/login"
+    portal_reset_url = f"https://{resolved_partner_domain}/forgot-password"
     activate_url = get_central_login_url(f"/activate-partner?token={raw_token}")
 
     # Dispatch activation / onboarding email cleanly (never block if SMTP disabled locally)
@@ -912,6 +919,12 @@ async def issue_or_resend_institute_admin_invite(
         pass
 
     from app.middleware.auth import get_central_login_url
+    from app.services.domain_service import ensure_partner_portal_domain
+    resolved_partner_domain = await ensure_partner_portal_domain(
+        partner_id=institute_id,
+        company_name=str(res.get("institute_name") or ""),
+    )
+    portal_login_url = f"https://{resolved_partner_domain}/login"
     activate_url = get_central_login_url(f"/activate-partner?token={raw_token}")
     email_sent = False
     try:
@@ -925,6 +938,7 @@ async def issue_or_resend_institute_admin_invite(
                     f"<p>Hello {body.full_name},</p>"
                     f"<p>You have been invited as an administrator for <strong>{res.get('institute_name')}</strong>.</p>"
                     f"<p>Activate online: <a href='{activate_url}'>{activate_url}</a></p>"
+                    f"<p>Dedicated Portal URL: <a href='{portal_login_url}'>{portal_login_url}</a></p>"
                     f"<p>Use activation token <code>{raw_token}</code> within 72 hours.</p>"
                 ),
             )

@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../config/app_config.dart';
 import '../utils/js_helper.dart';
+import 'supabase_service.dart';
 
 // ============================================================================
 // CALL STATE ENUMS
@@ -92,6 +93,8 @@ class CallService {
   RealtimeChannel? _globalIncomingChannel;
   int _globalReconnectAttempts = 0;
   Timer? _globalReconnectTimer;
+  Timer? _deferredGlobalListenerTimer;
+  bool _globalEverSubscribed = false;
 
   // ICE config returned from backend
   Map<String, dynamic> _iceConfig = {
@@ -142,11 +145,20 @@ class CallService {
     }
     _fastApiBaseUrl = fastApiBaseUrl.isNotEmpty ? fastApiBaseUrl : AppConfig.baseUrl;
     _currentUserId = currentUserId;
-    await _setupGlobalIncomingListener(currentUserId);
+    if (SupabaseService.canUseRealtime) {
+      _deferredGlobalListenerTimer?.cancel();
+      _deferredGlobalListenerTimer = Timer(const Duration(milliseconds: 1000), () {
+        if (_currentUserId == currentUserId && SupabaseService.canUseRealtime) {
+          _setupGlobalIncomingListener(currentUserId);
+        }
+      });
+    }
     debugPrint('[CallService] Initialized for user $currentUserId at $_fastApiBaseUrl');
   }
 
   void dispose() {
+    _deferredGlobalListenerTimer?.cancel();
+    _deferredGlobalListenerTimer = null;
     _globalReconnectTimer?.cancel();
     _globalReconnectTimer = null;
     _teardownSignaling();
@@ -517,6 +529,7 @@ class CallService {
   // ─────────────────────────────────────────────────────────────────────────
   Future<void> _setupGlobalIncomingListener(String userId) async {
     _globalReconnectTimer?.cancel();
+    if (!SupabaseService.canUseRealtime) return;
     if (_globalIncomingChannel != null) {
       debugPrint('[CallService] Global listener channel already set up. Skipping re-creation.');
       return;
@@ -548,8 +561,24 @@ class CallService {
       debugPrint('[CallService] Global listener status: $status, error: $error');
 
       if (status == RealtimeSubscribeStatus.subscribed) {
+        _globalEverSubscribed = true;
         _globalReconnectAttempts = 0;
-      } else if (status == RealtimeSubscribeStatus.channelError) {
+      } else if (status == RealtimeSubscribeStatus.channelError ||
+          status == RealtimeSubscribeStatus.timedOut) {
+        if (!_globalEverSubscribed) {
+          SupabaseService.realtimeUnavailable = true;
+          final ch = _globalIncomingChannel;
+          _globalIncomingChannel = null;
+          if (ch != null) {
+            try {
+              sb.removeChannel(ch);
+            } catch (_) {}
+          }
+          try {
+            sb.realtime.disconnect();
+          } catch (_) {}
+          return;
+        }
         debugPrint('[CallService] Global listener error. Attempting reconnect...');
         final errorStr = error?.toString() ?? '';
         if (errorStr.contains('InvalidJWTToken') || errorStr.contains('expired')) {

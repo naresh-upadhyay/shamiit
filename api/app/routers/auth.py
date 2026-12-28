@@ -231,24 +231,119 @@ async def _issue_session_response(user_row: dict, request: Request, supabase_ses
     }
 
 
+_MASTER_USER_SELECT_SQL = """
+    SELECT u.id::text, u.employee_code, u.email, u.password_hash, u.full_name, u.phone,
+           u.avatar_url, u.department, u.designation, u.role_id::text, u.is_company_owner,
+           u.status, u.mfa_enabled, u.mfa_secret, u.mfa_backup_codes, u.auth_user_id::text,
+           u.bio, u.timezone, u.language, u.preferred_theme, u.preferred_primary_color,
+           COALESCE(u.preferred_zoom_scale, 1.00)::float8 AS preferred_zoom_scale,
+           COALESCE(u.preferred_hide_horizontal_scrollbar, FALSE) AS preferred_hide_horizontal_scrollbar,
+           r.name AS role_name, r.code AS role_code
+    FROM public.master_users u
+    LEFT JOIN public.master_roles r ON r.id = u.role_id
+    WHERE LOWER(TRIM(u.email)) = %s AND u.deleted_at IS NULL;
+"""
+
+
+async def _fetch_hq_platform_user(email: str) -> Optional[dict]:
+    from app.services.domain_service import _is_partner_scoped_marker
+    clean_email = (email or "").strip().lower()
+    if not clean_email:
+        return None
+    pu = await exec_one(
+        """
+        SELECT id::text, email, full_name, phone, department, designation, status,
+               is_platform_owner, all_institutes_scope
+        FROM public.platform_users
+        WHERE LOWER(TRIM(email)) = %s AND deleted_at IS NULL
+        LIMIT 1;
+        """,
+        (clean_email,),
+    )
+    if not pu or str(pu.get("status") or "").lower() != "active":
+        return None
+    if not (pu.get("is_platform_owner") or pu.get("all_institutes_scope")):
+        return None
+    if _is_partner_scoped_marker(pu.get("department"), pu.get("designation")):
+        return None
+    return pu
+
+
+async def _fetch_hq_central_user(email: str) -> Optional[dict]:
+    clean_email = (email or "").strip().lower()
+    if not clean_email:
+        return None
+    return await exec_one(
+        """
+        SELECT i.auth_user_id::text AS id, i.email, i.full_name, i.phone,
+               'Executive'::text AS department,
+               COALESCE(NULLIF(m.role_code, ''), 'Company Staff') AS designation,
+               i.status,
+               (UPPER(COALESCE(m.role_code, '')) IN ('COMPANY_OWNER', 'PLATFORM_OWNER', 'SUPER_ADMIN')) AS is_platform_owner,
+               TRUE AS all_institutes_scope,
+               m.role_code AS central_role_code
+        FROM public.central_identity_memberships m
+        JOIN public.central_identities i ON i.id = m.identity_id AND i.deleted_at IS NULL
+        JOIN public.central_organizations o ON o.id = m.org_id AND o.deleted_at IS NULL
+        WHERE LOWER(TRIM(i.email)) = %s
+          AND LOWER(COALESCE(i.status, 'active')) = 'active'
+          AND LOWER(COALESCE(m.status, 'active')) = 'active'
+          AND o.org_type = 'COMPANY_HQ'
+        ORDER BY m.is_primary DESC, m.created_at ASC
+        LIMIT 1;
+        """,
+        (clean_email,),
+    )
+
+
+async def _sync_hq_platform_user_to_master(pu: dict, raw_password: Optional[str] = None) -> Optional[dict]:
+    from app.platform.users_roles import _sync_platform_user_to_master_and_central
+    role_rows = await exec_sql(
+        """
+        SELECT r.code
+        FROM public.platform_user_roles ur
+        JOIN public.platform_roles r ON r.id = ur.role_id
+        WHERE ur.platform_user_id = %s::uuid AND COALESCE(ur.is_active, TRUE) = TRUE;
+        """,
+        (pu["id"],),
+    ) or []
+    r_codes = [str(r["code"]) for r in role_rows if r.get("code")]
+    if pu.get("central_role_code"):
+        r_codes.append(str(pu["central_role_code"]))
+    if pu.get("is_platform_owner") and "PLATFORM_OWNER" not in r_codes:
+        r_codes.append("PLATFORM_OWNER")
+    email = str(pu["email"]).strip().lower()
+    await _sync_platform_user_to_master_and_central(
+        user_id=str(pu["id"]),
+        email=email,
+        full_name=str(pu.get("full_name") or ""),
+        phone=pu.get("phone"),
+        department=pu.get("department"),
+        designation=pu.get("designation"),
+        status=pu.get("status"),
+        role_codes=r_codes,
+        all_institutes_scope=True,
+        raw_password=raw_password,
+    )
+    return await exec_one(_MASTER_USER_SELECT_SQL, (email,))
+
+
 @router.post("/login")
 async def login(body: LoginRequest, request: Request):
     email = body.email.strip().lower()
-    row = await exec_one(
-        """
-        SELECT u.id::text, u.employee_code, u.email, u.password_hash, u.full_name, u.phone,
-               u.avatar_url, u.department, u.designation, u.role_id::text, u.is_company_owner,
-               u.status, u.mfa_enabled, u.mfa_secret, u.mfa_backup_codes,
-               u.bio, u.timezone, u.language, u.preferred_theme, u.preferred_primary_color,
-               COALESCE(u.preferred_zoom_scale, 1.00)::float8 AS preferred_zoom_scale,
-               COALESCE(u.preferred_hide_horizontal_scrollbar, FALSE) AS preferred_hide_horizontal_scrollbar,
-               r.name AS role_name, r.code AS role_code
-        FROM public.master_users u
-        LEFT JOIN public.master_roles r ON r.id = u.role_id
-        WHERE LOWER(u.email) = %s AND u.deleted_at IS NULL;
-        """,
-        (email,),
-    )
+    row = await exec_one(_MASTER_USER_SELECT_SQL, (email,))
+    if not row:
+        # Unified HQ fallback: allow active HQ platform_users created in Platform Console to sign in at /login
+        pu = await _fetch_hq_platform_user(email)
+        if pu:
+            from app.services.domain_service import assert_master_hq_portal_access
+            await assert_master_hq_portal_access(request, email=email, platform_identity=pu)
+            supabase_session_chk = await gotrue_sign_in(email, body.password)
+            if supabase_session_chk:
+                try:
+                    row = await _sync_hq_platform_user_to_master(pu, raw_password=body.password)
+                except Exception:
+                    row = None
     if not row:
         await exec_sql(
             "INSERT INTO public.master_login_history (email, success, ip_address, user_agent, failure_reason) VALUES (%s, FALSE, %s, %s, %s);",
@@ -565,7 +660,7 @@ async def verify_password_reset_otp(body: MasterVerifyOtpRequest):
         "password_reset",
         body.identifier,
         body.otp,
-        allow_verified=False,
+        allow_verified=True,
         consume=False,
     )
     return {"success": True, "message": "OTP verified successfully"}
@@ -608,6 +703,8 @@ async def verify_master_login_otp(body: MasterVerifyLoginOtpRequest, request: Re
         allow_verified=False,
         consume=True,
     )
+    if row.get("_source_table") == "platform_users":
+        row = await _sync_hq_platform_user_to_master(row) or row
     await assert_master_hq_portal_access(request, email=row["email"], master_row=row)
     from app.services.mfa_sync_service import resolve_effective_mfa_state
     mfa_state = await resolve_effective_mfa_state(row["email"])
@@ -970,29 +1067,30 @@ async def google_oauth_exchange(body: GoogleOAuthExchangeRequest, request: Reque
         oauth_ticket=body.oauth_ticket,
         code_verifier=body.code_verifier,
     )
-    email = verified["email"]
-    row = await exec_one(
-        """
-        SELECT u.id::text, u.employee_code, u.email, u.password_hash, u.full_name, u.phone,
-               u.avatar_url, u.department, u.designation, u.role_id::text, u.is_company_owner,
-               u.status, u.mfa_enabled, u.mfa_secret, u.mfa_backup_codes, u.auth_user_id::text,
-               u.bio, u.timezone, u.language, u.preferred_theme, u.preferred_primary_color,
-               COALESCE(u.preferred_zoom_scale, 1.00)::float8 AS preferred_zoom_scale,
-               COALESCE(u.preferred_hide_horizontal_scrollbar, FALSE) AS preferred_hide_horizontal_scrollbar,
-               r.name AS role_name, r.code AS role_code
-        FROM public.master_users u
-        LEFT JOIN public.master_roles r ON r.id = u.role_id
-        WHERE LOWER(u.email) = %s AND u.deleted_at IS NULL
-        LIMIT 1;
-        """,
-        (email,),
-    )
+    email = str(verified["email"] or "").strip().lower()
+    row = await exec_one(_MASTER_USER_SELECT_SQL, (email,))
+    if not row:
+        # Unified HQ fallback: allow active HQ platform_users or COMPANY_HQ central_identities
+        # created in Platform Console to sign in via Google on /login.
+        from app.services.domain_service import assert_master_hq_portal_access
+        hq_candidate = await _fetch_hq_platform_user(email) or await _fetch_hq_central_user(email)
+        if hq_candidate:
+            await assert_master_hq_portal_access(
+                request,
+                email=email,
+                platform_identity=hq_candidate if "department" in hq_candidate else None,
+            )
+            try:
+                row = await _sync_hq_platform_user_to_master(hq_candidate)
+            except Exception as sync_exc:
+                logger.warning("[google_oauth_exchange] HQ sync fallback failed for %s: %s", email, sync_exc)
+                row = None
     if not row:
         raise HTTPException(
             status_code=403,
             detail=f"No active company account is registered for '{email}'. Contact your administrator.",
         )
-    if row["status"] != "active":
+    if str(row.get("status") or "").lower() != "active":
         raise HTTPException(status_code=403, detail="Account is suspended or inactive")
 
     from app.services.domain_service import assert_master_hq_portal_access
@@ -1148,7 +1246,13 @@ async def resend_partner_invite(body: PartnerResendInviteRequest):
     email_sent = False
     try:
         from app.middleware.auth import get_central_login_url
+        from app.services.domain_service import ensure_partner_portal_domain
         from app.services.email_service import get_email_service
+        partner_domain = await ensure_partner_portal_domain(
+            partner_id=pid,
+            company_name=comp_name,
+        )
+        portal_login = f"https://{partner_domain}/login"
         activate_url = get_central_login_url(f"/activate-partner?token={raw_token}")
         email_sent = bool(
             await asyncio.to_thread(
@@ -1157,8 +1261,9 @@ async def resend_partner_invite(body: PartnerResendInviteRequest):
                 subject=f"Your Fresh SHAMIIT Partner Activation Token — {comp_name}",
                 html_content=(
                     f"<p>Hello {_html_mod.escape(inv_name)},</p>"
-                    f"<p>Here is your new 72-hour activation token for <strong>{_html_mod.escape(comp_name)}</strong>:</p>"
+                    f"<p>Here is your new 72-hour activation link for <strong>{_html_mod.escape(comp_name)}</strong>:</p>"
                     f"<p><strong>Activation Link:</strong> <a href='{activate_url}'>{activate_url}</a></p>"
+                    f"<p><strong>Your Dedicated Partner Portal:</strong> <a href='{portal_login}'>{portal_login}</a></p>"
                     f"<p><strong>Activation Token:</strong> <code>{raw_token}</code></p>"
                 ),
             )
@@ -1278,6 +1383,14 @@ async def accept_partner_invite(body: PartnerAcceptInviteRequest):
     inv_name = (body.owner_name or row.get("full_name") or (partner_row or {}).get("owner_name") or "Partner Admin").strip()
     inv_phone = (body.owner_phone or row.get("phone") or (partner_row or {}).get("owner_phone") or "").strip()
     comp_name = str((partner_row or {}).get("company_name") or row.get("company_name") or inv_name).strip()
+
+    from app.services.domain_service import ensure_partner_portal_domain
+    dom_to_bind = await ensure_partner_portal_domain(
+        partner_id=partner_id,
+        company_name=comp_name,
+        partner_code=str((partner_row or {}).get("partner_code") or row.get("partner_code") or ""),
+        explicit_domain=dom_to_bind,
+    )
 
     auth_uid = None
     if inv_email and len(pw) >= 8:
@@ -1418,8 +1531,7 @@ async def accept_partner_invite(body: PartnerAcceptInviteRequest):
     except Exception:
         pass
 
-    from app.middleware.auth import get_central_login_url
-    portal_url = get_central_login_url("/login")
+    portal_url = f"https://{dom_to_bind}/login" if dom_to_bind else get_central_login_url("/login")
     return {
         "success": True,
         "message": "Partner account activated successfully",

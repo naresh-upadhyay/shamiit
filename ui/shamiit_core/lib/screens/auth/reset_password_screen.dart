@@ -53,6 +53,8 @@ class _SharedResetPasswordScreenState
   final List<FocusNode> _otpFocusNodes = List.generate(6, (_) => FocusNode());
 
   // Password Controllers
+  late final TextEditingController _emailController =
+      TextEditingController(text: widget.email.trim());
   final _passwordController = TextEditingController();
   final _confirmPasswordController = TextEditingController();
 
@@ -60,6 +62,9 @@ class _SharedResetPasswordScreenState
   bool _obscureConfirmPassword = true;
   bool _isLoading = false;
   bool _isOtpVerified = false;
+  String? _statusError;
+
+  String get _effectiveEmail => _emailController.text.trim();
 
   // Resend Timer State
   int _remainingSeconds = 60;
@@ -71,13 +76,14 @@ class _SharedResetPasswordScreenState
     super.initState();
     _startTimer();
     // Fill initial OTP if provided (e.g., from welcome password-setup email link)
-    if (widget.otp != null && widget.otp!.length == 6) {
+    final cleanOtp = (widget.otp ?? '').trim();
+    if (cleanOtp.length == 6) {
       for (int i = 0; i < 6; i++) {
-        _otpControllers[i].text = widget.otp![i];
+        _otpControllers[i].text = cleanOtp[i];
       }
-      if (widget.email.trim().isNotEmpty) {
+      if (_effectiveEmail.isNotEmpty) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _verifyOtpAndProceed();
+          if (mounted) _verifyOtpAndProceed(fromDeepLink: true);
         });
       }
     }
@@ -146,6 +152,7 @@ class _SharedResetPasswordScreenState
   @override
   void dispose() {
     _timer?.cancel();
+    _emailController.dispose();
     _passwordController.dispose();
     _confirmPasswordController.dispose();
     for (var c in _otpControllers) {
@@ -158,8 +165,13 @@ class _SharedResetPasswordScreenState
   }
 
   Future<void> _resendOtp() async {
+    if (_effectiveEmail.isEmpty) {
+      _showSnackBar('Please enter your email address first', Colors.orange);
+      return;
+    }
     setState(() {
       _isLoading = true;
+      _statusError = null;
     });
 
     try {
@@ -173,7 +185,7 @@ class _SharedResetPasswordScreenState
           ...TenantDomainService.instance.tenantHeaders,
         },
         body: jsonEncode({
-          'identifier': widget.email,
+          'identifier': _effectiveEmail,
         }),
       );
 
@@ -185,7 +197,9 @@ class _SharedResetPasswordScreenState
         _showSnackBar('OTP resent successfully', Colors.green);
         _startTimer();
       } else {
-        _showSnackBar(data['detail'] ?? 'Failed to resend OTP', Colors.red);
+        final msg = (data['detail'] ?? 'Failed to resend OTP').toString();
+        setState(() => _statusError = msg);
+        _showSnackBar(msg, Colors.red);
       }
     } catch (e) {
       _showSnackBar('Network error. Please try again.', Colors.red);
@@ -198,7 +212,11 @@ class _SharedResetPasswordScreenState
     }
   }
 
-  Future<void> _verifyOtpAndProceed() async {
+  Future<void> _verifyOtpAndProceed({bool fromDeepLink = false}) async {
+    if (_effectiveEmail.isEmpty) {
+      _showSnackBar('Please enter your account email address', Colors.orange);
+      return;
+    }
     if (_enteredOtp.length != 6) {
       _showSnackBar('Please enter a valid 6-digit OTP code', Colors.orange);
       return;
@@ -206,6 +224,7 @@ class _SharedResetPasswordScreenState
 
     setState(() {
       _isLoading = true;
+      _statusError = null;
     });
 
     try {
@@ -219,7 +238,7 @@ class _SharedResetPasswordScreenState
           ...TenantDomainService.instance.tenantHeaders,
         },
         body: jsonEncode({
-          'identifier': widget.email,
+          'identifier': _effectiveEmail,
           'otp': _enteredOtp,
         }),
       );
@@ -231,14 +250,31 @@ class _SharedResetPasswordScreenState
       if (data['success'] == true) {
         setState(() {
           _isOtpVerified = true;
+          _statusError = null;
         });
         _showSnackBar(
             'OTP verified. Please set your new password.', Colors.green);
       } else {
-        _showSnackBar(data['detail'] ?? 'Invalid or expired OTP', Colors.red);
+        final msg = (data['detail'] ?? 'Invalid or expired OTP').toString();
+        setState(() {
+          _statusError = msg;
+          if (fromDeepLink) {
+            _canResend = true;
+            _timer?.cancel();
+          }
+        });
+        _showSnackBar(msg, Colors.red);
       }
     } catch (e) {
-      _showSnackBar('Network error. Please try again.', Colors.red);
+      const msg = 'Network error. Please try again.';
+      setState(() {
+        _statusError = msg;
+        if (fromDeepLink) {
+          _canResend = true;
+          _timer?.cancel();
+        }
+      });
+      _showSnackBar(msg, Colors.red);
     } finally {
       if (mounted) {
         setState(() {
@@ -253,6 +289,7 @@ class _SharedResetPasswordScreenState
 
     setState(() {
       _isLoading = true;
+      _statusError = null;
     });
 
     try {
@@ -266,7 +303,7 @@ class _SharedResetPasswordScreenState
           ...TenantDomainService.instance.tenantHeaders,
         },
         body: jsonEncode({
-          'identifier': widget.email,
+          'identifier': _effectiveEmail,
           'otp': _enteredOtp,
           'new_password': _passwordController.text,
         }),
@@ -279,7 +316,9 @@ class _SharedResetPasswordScreenState
       if (data['success'] == true) {
         context.pushReplacement(widget.resetSuccessRoute);
       } else {
-        _showSnackBar(data['detail'] ?? 'Failed to reset password', Colors.red);
+        final msg = (data['detail'] ?? 'Failed to reset password').toString();
+        setState(() => _statusError = msg);
+        _showSnackBar(msg, Colors.red);
       }
     } catch (e) {
       _showSnackBar('Network error. Please try again.', Colors.red);
@@ -772,6 +811,27 @@ class _SharedResetPasswordScreenState
                     children: [
                       // Stepper Header
                       _buildStepperHeader(),
+                      if (_statusError != null) ...[
+                        const SizedBox(height: 14),
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFEF4444).withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: const Color(0xFFEF4444).withValues(alpha: 0.4),
+                            ),
+                          ),
+                          child: Text(
+                            _statusError!,
+                            style: GoogleFonts.dmSans(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: isDark ? const Color(0xFFFCA5A5) : const Color(0xFFB91C1C),
+                            ),
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 24),
 
                       if (!_isOtpVerified) ...[
@@ -785,33 +845,52 @@ class _SharedResetPasswordScreenState
                           ),
                         ),
                         const SizedBox(height: 6),
-                        RichText(
-                          text: TextSpan(
+                        if (widget.email.trim().isEmpty) ...[
+                          TextFormField(
+                            controller: _emailController,
+                            keyboardType: TextInputType.emailAddress,
                             style: GoogleFonts.dmSans(
-                              fontSize: 12,
-                              color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                              fontSize: 14,
+                              color: isDark ? Colors.white : const Color(0xFF0F172A),
                             ),
-                            children: [
-                              const TextSpan(
-                                  text: 'We have sent a 6-digit OTP to '),
-                              TextSpan(
-                                text: widget.email,
-                                style: const TextStyle(
-                                  color: Color(0xFF4F46E5),
-                                  fontWeight: FontWeight.bold,
-                                ),
+                            decoration: InputDecoration(
+                              hintText: 'Enter your registered email address',
+                              prefixIcon: const Icon(Icons.email_outlined, size: 18),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
                               ),
-                            ],
+                            ),
                           ),
-                        ),
+                          const SizedBox(height: 12),
+                        ] else
+                          RichText(
+                            text: TextSpan(
+                              style: GoogleFonts.dmSans(
+                                fontSize: 12,
+                                color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                              ),
+                              children: [
+                                const TextSpan(
+                                    text: 'We have sent a 6-digit OTP to '),
+                                TextSpan(
+                                  text: _effectiveEmail,
+                                  style: const TextStyle(
+                                    color: Color(0xFF4F46E5),
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         const SizedBox(height: 18),
                         // OTP input grid
                         _buildOtpGrid(),
                         const SizedBox(height: 16),
                         // Resend OTP Section
                         Center(
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
+                          child: Wrap(
+                            alignment: WrapAlignment.center,
+                            crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
                               Text(
                                 "Didn't receive OTP? ",

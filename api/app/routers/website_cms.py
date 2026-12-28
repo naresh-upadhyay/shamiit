@@ -26,6 +26,10 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Upl
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field, field_validator
 
+from app.cache.public_response_cache import (
+    get_cached_public_json_response,
+    invalidate_public_cache_prefix,
+)
 from app.cache.redis_client import get_redis
 from app.core.platform_security import record_platform_audit, require_platform_permission
 from app.middleware.auth import get_public_base_url
@@ -514,11 +518,39 @@ class ShopOrderCreateRequest(BaseModel):
 # ============================================================================
 # 1. PUBLIC READ ENDPOINTS (/api/public/website/*)
 # ============================================================================
+def _strip_heavy_markdown_fields(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Return a shallow-copied bootstrap payload omitting bulky full-article markdown."""
+    if not payload:
+        return {}
+    lite = dict(payload)
+    blogs = payload.get("blogs")
+    if isinstance(blogs, list):
+        lite["blogs"] = [
+            {k: v for k, v in b.items() if k != "content_md"} if isinstance(b, dict) else b
+            for b in blogs
+        ]
+    legal_docs = payload.get("legal_docs")
+    if isinstance(legal_docs, list):
+        lite["legal_docs"] = [
+            {k: v for k, v in d.items() if k != "content_md"} if isinstance(d, dict) else d
+            for d in legal_docs
+        ]
+    return lite
+
+
 @router.get("/api/public/website/bootstrap", tags=["Public Website CMS"])
-async def get_public_website_bootstrap():
-    """Returns full dynamic website snapshot powering all 10 screens + SSG sync."""
-    payload = await call_sp("fn_cms_public_bootstrap")
-    return {"success": True, "data": payload or {}}
+async def get_public_website_bootstrap(
+    request: Request,
+    lite: bool = Query(False, description="Omit bulky blog/legal markdown bodies for instant initial home load"),
+):
+    """Returns dynamic website snapshot powering public screens (RAM + Redis + ETag cached)."""
+    async def _fetch():
+        payload = await call_sp("fn_cms_public_bootstrap") or {}
+        data = _strip_heavy_markdown_fields(payload) if lite else payload
+        return {"success": True, "data": data}
+
+    cache_key = "pub_cms:bootstrap:lite" if lite else "pub_cms:bootstrap:full"
+    return await get_cached_public_json_response(cache_key, request, _fetch)
 
 
 @router.get("/api/public/website/page/{page_key}", tags=["Public Website CMS"])
@@ -536,39 +568,59 @@ async def get_public_website_page(page_key: str):
 
 
 @router.get("/api/public/website/products", tags=["Public Website CMS"])
-async def get_public_products():
-    rows = await exec_sql("SELECT * FROM public.website_products WHERE is_active = TRUE ORDER BY sort_order ASC;")
-    return {"success": True, "data": _serialize_rows(rows)}
+async def get_public_products(request: Request):
+    async def _fetch():
+        rows = await exec_sql("SELECT * FROM public.website_products WHERE is_active = TRUE ORDER BY sort_order ASC;")
+        return {"success": True, "data": _serialize_rows(rows)}
+
+    return await get_cached_public_json_response("pub_cms:products", request, _fetch)
 
 
 @router.get("/api/public/website/services", tags=["Public Website CMS"])
-async def get_public_services():
-    rows = await exec_sql("SELECT * FROM public.website_services WHERE is_active = TRUE ORDER BY sort_order ASC;")
-    return {"success": True, "data": _serialize_rows(rows)}
+async def get_public_services(request: Request):
+    async def _fetch():
+        rows = await exec_sql("SELECT * FROM public.website_services WHERE is_active = TRUE ORDER BY sort_order ASC;")
+        return {"success": True, "data": _serialize_rows(rows)}
+
+    return await get_cached_public_json_response("pub_cms:services", request, _fetch)
 
 
 @router.get("/api/public/website/industries", tags=["Public Website CMS"])
-async def get_public_industries():
-    rows = await exec_sql("SELECT * FROM public.website_industries WHERE is_active = TRUE ORDER BY sort_order ASC;")
-    return {"success": True, "data": _serialize_rows(rows)}
+async def get_public_industries(request: Request):
+    async def _fetch():
+        rows = await exec_sql("SELECT * FROM public.website_industries WHERE is_active = TRUE ORDER BY sort_order ASC;")
+        return {"success": True, "data": _serialize_rows(rows)}
+
+    return await get_cached_public_json_response("pub_cms:industries", request, _fetch)
 
 
 @router.get("/api/public/website/portfolio", tags=["Public Website CMS"])
-async def get_public_portfolio(category: Optional[str] = Query(None)):
-    if category and category.lower() not in ("all", "all projects"):
-        rows = await exec_sql(
-            "SELECT * FROM public.website_portfolio WHERE is_active = TRUE AND LOWER(category) = LOWER(%s) ORDER BY sort_order ASC;",
-            (category.strip(),),
-        )
-    else:
+async def get_public_portfolio(request: Request, category: Optional[str] = Query(None)):
+    clean_cat = (category or "").strip()
+    if clean_cat and clean_cat.lower() not in ("all", "all projects"):
+        async def _fetch_cat():
+            rows = await exec_sql(
+                "SELECT * FROM public.website_portfolio WHERE is_active = TRUE AND LOWER(category) = LOWER(%s) ORDER BY sort_order ASC;",
+                (clean_cat,),
+            )
+            return {"success": True, "data": _serialize_rows(rows)}
+
+        return await get_cached_public_json_response(f"pub_cms:portfolio:{clean_cat.lower()}", request, _fetch_cat)
+
+    async def _fetch_all():
         rows = await exec_sql("SELECT * FROM public.website_portfolio WHERE is_active = TRUE ORDER BY sort_order ASC;")
-    return {"success": True, "data": _serialize_rows(rows)}
+        return {"success": True, "data": _serialize_rows(rows)}
+
+    return await get_cached_public_json_response("pub_cms:portfolio:all", request, _fetch_all)
 
 
 @router.get("/api/public/website/faqs", tags=["Public Website CMS"])
-async def get_public_faqs():
-    rows = await exec_sql("SELECT * FROM public.website_faqs WHERE is_active = TRUE ORDER BY sort_order ASC;")
-    return {"success": True, "data": _serialize_rows(rows)}
+async def get_public_faqs(request: Request):
+    async def _fetch():
+        rows = await exec_sql("SELECT * FROM public.website_faqs WHERE is_active = TRUE ORDER BY sort_order ASC;")
+        return {"success": True, "data": _serialize_rows(rows)}
+
+    return await get_cached_public_json_response("pub_cms:faqs", request, _fetch)
 
 
 @router.get("/api/public/website/blogs", tags=["Public Website CMS"])
@@ -757,19 +809,25 @@ async def get_public_legal_doc(doc_key: str):
 
 
 @router.get("/api/public/website/testimonials", tags=["Public Website CMS"])
-async def get_public_testimonials():
-    rows = await exec_sql(
-        "SELECT * FROM public.website_testimonials WHERE is_active = TRUE ORDER BY sort_order ASC;"
-    )
-    return {"success": True, "data": _serialize_rows(rows)}
+async def get_public_testimonials(request: Request):
+    async def _fetch():
+        rows = await exec_sql(
+            "SELECT * FROM public.website_testimonials WHERE is_active = TRUE ORDER BY sort_order ASC;"
+        )
+        return {"success": True, "data": _serialize_rows(rows)}
+
+    return await get_cached_public_json_response("pub_cms:testimonials", request, _fetch)
 
 
 @router.get("/api/public/website/shop", tags=["Public Website CMS"])
-async def get_public_shop_items():
-    rows = await exec_sql(
-        "SELECT * FROM public.website_shop_items WHERE is_active = TRUE ORDER BY sort_order ASC;"
-    )
-    return {"success": True, "data": _serialize_rows(rows)}
+async def get_public_shop_items(request: Request):
+    async def _fetch():
+        rows = await exec_sql(
+            "SELECT * FROM public.website_shop_items WHERE is_active = TRUE ORDER BY sort_order ASC;"
+        )
+        return {"success": True, "data": _serialize_rows(rows)}
+
+    return await get_cached_public_json_response("pub_cms:shop", request, _fetch)
 
 
 @router.post("/api/public/website/shop-order", tags=["Public Website CMS"])
@@ -1484,6 +1542,7 @@ async def cleanup_orphaned_project_uploads(max_age_hours: int = 24) -> int:
 
 
 async def _invalidate_seo_ssr_cache() -> None:
+    await invalidate_public_cache_prefix("pub_cms:")
     try:
         rc = get_redis()
         if rc is None:

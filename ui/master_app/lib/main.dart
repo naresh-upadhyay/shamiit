@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 // ignore: depend_on_referenced_packages
 import 'package:flutter_web_plugins/url_strategy.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shamiit_core/config/app_config.dart';
 import 'package:shamiit_core/config/master_config.dart';
 import 'package:shamiit_core/providers/auth_provider.dart';
@@ -83,6 +84,11 @@ void main() async {
   };
 
   ApiService.isPlatformMode = true;
+  // This deployment uses FastAPI WebSockets + inbox polling rather than Supabase Realtime.
+  SupabaseService.enableRealtime = const bool.fromEnvironment(
+    'ENABLE_SUPABASE_REALTIME',
+    defaultValue: false,
+  );
 
   final container = ProviderContainer();
   final initialPath = kIsWeb ? Uri.base.path.toLowerCase() : '';
@@ -97,7 +103,6 @@ void main() async {
     MasterConfig.initialize(),
     TenantDomainService.instance.initialize(),
     CacheService().init(),
-    if (needsBlockingAuth) SupabaseService.initialize(),
   ]);
 
   if (!kIsWeb) {
@@ -112,20 +117,30 @@ void main() async {
   if (needsBlockingAuth) {
     await Future.wait([
       container.read(userAppearanceProvider.notifier).initialize(),
-      container.read(masterAuthProvider.notifier).restore(),
       container.read(platformAuthProvider.notifier).ensureRestored(),
-      container.read(authProvider.notifier).initialize(),
     ]);
-  } else {
-    // Public pages boot immediately on frame 1; Supabase/appearance/sessions restore in background.
-    unawaited(
-      SupabaseService.initialize()
-          .then((_) => container.read(authProvider.notifier).initialize())
-          .catchError((_) {}),
-    );
-    unawaited(container.read(userAppearanceProvider.notifier).initialize());
     unawaited(container.read(masterAuthProvider.notifier).restore());
-    unawaited(container.read(platformAuthProvider.notifier).ensureRestored());
+    unawaited(container.read(authProvider.notifier).initialize());
+  } else {
+    // Public pages boot immediately on frame 1; only restore auth if a session token exists.
+    container.read(userAppearanceProvider);
+    unawaited(() async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final hasMaster = (prefs.getString(MasterConfig.tokenKey) ?? '').isNotEmpty;
+        final hasPlatform = (prefs.getString('platform_auth_token') ?? '').isNotEmpty;
+        final hasCoreAuth = (prefs.getString('auth_token') ?? '').isNotEmpty;
+        if (hasMaster) {
+          unawaited(container.read(masterAuthProvider.notifier).restore());
+        }
+        if (hasPlatform || hasMaster) {
+          unawaited(container.read(platformAuthProvider.notifier).ensureRestored());
+        }
+        if (hasCoreAuth || hasPlatform || hasMaster) {
+          await container.read(authProvider.notifier).initialize();
+        }
+      } catch (_) {}
+    }());
   }
 
   runApp(
@@ -152,6 +167,11 @@ class ShamiitMasterApp extends ConsumerWidget {
         isAuthenticated && userAppearance.hideHorizontalScrollbar;
 
     ApiService.isPlatformMode = true;
+  // This deployment uses FastAPI WebSockets + inbox polling rather than Supabase Realtime.
+  SupabaseService.enableRealtime = const bool.fromEnvironment(
+    'ENABLE_SUPABASE_REALTIME',
+    defaultValue: false,
+  );
     ApiService().onUnauthorized ??= () {
       Future.microtask(() {
         final pState = ref.read(platformAuthProvider);
@@ -177,14 +197,18 @@ class ShamiitMasterApp extends ConsumerWidget {
       debugShowCheckedModeBanner: false,
       themeMode: themeMode,
       scrollBehavior: const EduShamiitScrollBehavior(),
-      theme: getStudentTheme(
-        brightness: Brightness.light,
-        primaryColor: customPrimary,
-      ),
-      darkTheme: getStudentTheme(
-        brightness: Brightness.dark,
-        primaryColor: customPrimary,
-      ),
+      theme: themeMode == ThemeMode.dark
+          ? null
+          : getStudentTheme(
+              brightness: Brightness.light,
+              primaryColor: customPrimary,
+            ),
+      darkTheme: themeMode == ThemeMode.light
+          ? null
+          : getStudentTheme(
+              brightness: Brightness.dark,
+              primaryColor: customPrimary,
+            ),
       routerConfig: router,
       builder: (context, child) {
         final mq = MediaQuery.of(context);

@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shamiit_core/services/master_api_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'public_preload_helper.dart';
 
 class PublicWebsiteData {
   final bool loaded;
@@ -142,23 +143,76 @@ class PublicWebsiteData {
 
 class PublicWebsiteNotifier extends StateNotifier<PublicWebsiteData> {
   static const _kCacheKey = 'shamiit_public_website_cache_v1';
+  static const _kCacheTsKey = 'shamiit_public_website_cache_ts_v1';
+  static const _kCacheFreshWindowMs = 60 * 1000;
 
   PublicWebsiteNotifier() : super(const PublicWebsiteData()) {
-    _hydrateFromCache();
-    load();
+    _initAndLoad();
   }
 
-  Future<void> _hydrateFromCache() async {
+  bool _hasFullContent = false;
+  bool _networkLoaded = false;
+  Future<void>? _fullLoadInFlight;
+
+  Future<void> _initAndLoad() async {
+    final isFreshCache = await _hydrateFromCache();
+    if (isFreshCache) {
+      // Cache was populated within the freshness window; still consume any preload silently if available.
+      unawaited(_consumePreloadIfAvailable());
+      return;
+    }
+    await load();
+  }
+
+  Future<void> _consumePreloadIfAvailable() async {
+    try {
+      final preBoot = await takePreloadedJson('bootstrapLite');
+      final preOv = await takePreloadedJson('overview');
+      if (preBoot != null || preOv != null) {
+        final boot = (preBoot?['data'] as Map<String, dynamic>?) ?? {};
+        final ov = (preOv?['data'] as Map<String, dynamic>?) ?? {};
+        if (boot.isNotEmpty || ov.isNotEmpty) {
+          _networkLoaded = true;
+          _applyPayload(boot, ov);
+          await _persistCache(boot, ov);
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<bool> _hydrateFromCache() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final raw = prefs.getString(_kCacheKey);
-      if (raw == null || raw.isEmpty || state.loaded) return;
+      if (raw == null || raw.isEmpty || state.loaded) return false;
       final parsed = jsonDecode(raw);
       if (parsed is Map<String, dynamic>) {
         final boot = (parsed['boot'] as Map<String, dynamic>?) ?? {};
         final ov = (parsed['ov'] as Map<String, dynamic>?) ?? {};
+        _hasFullContent = parsed['full'] == true;
         _applyPayload(boot, ov);
+        final ts = prefs.getInt(_kCacheTsKey) ?? 0;
+        final ageMs = DateTime.now().millisecondsSinceEpoch - ts;
+        return ts > 0 && ageMs >= 0 && ageMs < _kCacheFreshWindowMs;
       }
+    } catch (_) {}
+    return false;
+  }
+
+  Future<void> _persistCache(
+    Map<String, dynamic> boot,
+    Map<String, dynamic> ov, {
+    bool isFull = false,
+  }) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await Future.wait([
+        prefs.setString(
+          _kCacheKey,
+          jsonEncode({'boot': boot, 'ov': ov, 'full': isFull}),
+        ),
+        prefs.setInt(_kCacheTsKey, DateTime.now().millisecondsSinceEpoch),
+      ]);
     } catch (_) {}
   }
 
@@ -206,34 +260,45 @@ class PublicWebsiteNotifier extends StateNotifier<PublicWebsiteData> {
     );
   }
 
-  bool _networkLoaded = false;
+  Future<void> load({bool force = false}) => _loadInternal(force: force);
 
-  Future<void> load({bool force = false}) async {
-    if (_networkLoaded && !force) return;
+  Future<void> _loadInternal({bool force = false, bool full = false}) async {
+    if (_networkLoaded && !force && (!full || _hasFullContent)) return;
     try {
+      Map<String, dynamic>? preBoot;
+      Map<String, dynamic>? preOv;
+      if (!force && !full) {
+        final pre = await Future.wait([
+          takePreloadedJson('bootstrapLite'),
+          takePreloadedJson('overview'),
+        ]);
+        preBoot = pre[0];
+        preOv = pre[1];
+      }
+
+      final bootPath = full
+          ? '/api/public/website/bootstrap'
+          : '/api/public/website/bootstrap?lite=1';
       final results = await Future.wait([
-        MasterApiService()
-            .get('/api/public/website/bootstrap')
-            .catchError((_) => <String, dynamic>{}),
-        MasterApiService()
-            .get('/api/public/overview')
-            .catchError((_) => <String, dynamic>{}),
+        preBoot != null
+            ? Future.value(preBoot)
+            : MasterApiService()
+                .get(bootPath, includeAuth: false)
+                .catchError((_) => <String, dynamic>{}),
+        preOv != null
+            ? Future.value(preOv)
+            : MasterApiService()
+                .get('/api/public/overview', includeAuth: false)
+                .catchError((_) => <String, dynamic>{}),
       ]);
 
       final boot = (results[0]['data'] as Map<String, dynamic>?) ?? {};
       final ov = (results[1]['data'] as Map<String, dynamic>?) ?? {};
       if (boot.isNotEmpty || ov.isNotEmpty) {
         _networkLoaded = true;
+        if (full) _hasFullContent = true;
         _applyPayload(boot, ov);
-        unawaited(() async {
-          try {
-            final prefs = await SharedPreferences.getInstance();
-            await prefs.setString(
-              _kCacheKey,
-              jsonEncode({'boot': boot, 'ov': ov}),
-            );
-          } catch (_) {}
-        }());
+        unawaited(_persistCache(boot, ov, isFull: full || _hasFullContent));
       } else if (!state.loaded) {
         state = const PublicWebsiteData(loaded: true);
       }
@@ -244,7 +309,17 @@ class PublicWebsiteNotifier extends StateNotifier<PublicWebsiteData> {
     }
   }
 
-  Future<void> refresh() => load(force: true);
+  /// Lazily ensures full markdown bodies (`blogs[*].content_md`, `legal_docs[*].content_md`)
+  /// are fetched when opening a blog detail or legal policy route.
+  Future<void> ensureFullLoaded() {
+    if (_hasFullContent) return Future.value();
+    _fullLoadInFlight ??= _loadInternal(force: true, full: true).whenComplete(() {
+      _fullLoadInFlight = null;
+    });
+    return _fullLoadInFlight!;
+  }
+
+  Future<void> refresh() => _loadInternal(force: true, full: _hasFullContent);
 }
 
 final publicWebsiteProvider =

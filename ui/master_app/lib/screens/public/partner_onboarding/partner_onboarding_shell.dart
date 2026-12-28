@@ -531,7 +531,7 @@ class PartnerPortalHeaderBar extends StatelessWidget {
                   const SizedBox(width: 10),
                   OutlinedButton(
                     onPressed: () =>
-                        shamiitSmartNavigate(context, '/partner/login'),
+                        shamiitSmartNavigate(context, '/login'),
                     style: OutlinedButton.styleFrom(
                       foregroundColor: Colors.white,
                       backgroundColor: Colors.white.withValues(alpha: 0.04),

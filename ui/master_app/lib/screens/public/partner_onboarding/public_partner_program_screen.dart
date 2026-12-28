@@ -258,9 +258,9 @@ class _PublicPartnerProgramScreenState
                         ),
                         TextButton.icon(
                           onPressed: () =>
-                              shamiitSmartNavigate(context, '/partner/login'),
-                          icon: const Icon(Icons.login_rounded, size: 18),
-                          label: const Text('Partner Login'),
+                              shamiitSmartNavigate(context, '/activate-partner'),
+                          icon: const Icon(Icons.verified_user_outlined, size: 18),
+                          label: const Text('Activate Partner'),
                           style: TextButton.styleFrom(
                             foregroundColor: ShamiitPalette.cyan,
                             padding: const EdgeInsets.symmetric(

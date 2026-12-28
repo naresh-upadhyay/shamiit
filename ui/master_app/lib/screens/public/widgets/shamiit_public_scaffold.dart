@@ -1212,9 +1212,10 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
         .whereType<Map>()
         .map((e) {
           final m = Map<String, dynamic>.from(e);
-          if ('${m['label'] ?? ''}'.trim().toLowerCase() == 'partner login' &&
-              '${m['route'] ?? ''}'.trim() == '/login') {
-            m['route'] = '/partner/login';
+          final route = '${m['route'] ?? ''}'.trim();
+          if (route == '/partner/login' || route == '/platform/login') {
+            m['label'] = 'Partner Activation';
+            m['route'] = '/activate-partner';
           }
           return m;
         })
@@ -1230,7 +1231,7 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
             {'label': 'Blogs', 'route': '/blog'},
             {'label': 'FAQ', 'route': '/faq'},
             {'label': 'Cart', 'route': '/cart'},
-            {'label': 'Partner Login', 'route': '/partner/login'},
+            {'label': 'Partner Activation', 'route': '/activate-partner'},
           ];
 
     final socials = (footerCfg['socials'] as List<dynamic>? ?? [])

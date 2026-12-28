@@ -8,11 +8,9 @@ import 'package:master_shamiit_com/platform/platform_providers.dart';
 import 'package:master_shamiit_com/widgets/deferred_screen.dart';
 import 'package:master_shamiit_com/platform/deferred_core_screens.dart' deferred as d_core;
 import 'package:master_shamiit_com/platform/deferred_platform_screens.dart' deferred as d_plat;
-import 'package:master_shamiit_com/platform/platform_shell_screen.dart' deferred as d_shell;
-import 'screens/public/company_home_screen.dart' deferred as d_pub_home;
+import 'screens/public/company_home_screen.dart';
 import 'screens/public/deferred_public_site.dart' deferred as d_pub_site;
 import 'screens/public/partner_onboarding/partner_onboarding.dart' deferred as d_partner_onb;
-import 'screens/public/public_announcements_screen.dart' deferred as d_pub_ann;
 import 'screens/auth/deferred_auth_screens.dart' deferred as d_login;
 
 final masterRootNavigatorKey = GlobalKey<NavigatorState>(debugLabel: 'masterRoot');
@@ -112,7 +110,6 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
         '/edushamiit',
         '/features',
         '/partner-program',
-        '/partner/login',
         '/partner/activate',
         '/partner/onboarding/personal-details',
         '/partner/onboarding/financial-details',
@@ -125,6 +122,7 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
         '/otp-verification',
         '/reset-password',
         '/password-reset-success',
+        '/platform/login',
         '/platform/forgot-password',
         '/platform/otp-verification',
         '/platform/reset-password',
@@ -172,7 +170,19 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           cleanPath != openSourceCanonical) {
         return openSourceCanonical;
       }
-      if (cleanPath == '/login' || cleanPath == '/platform/login' || cleanPath == '/partner/login') {
+      if (cleanPath == '/platform/login') {
+        final q = state.uri.hasQuery ? '?${state.uri.query}' : '';
+        return isAuth ? '/platform/dashboard' : '/login$q';
+      }
+      if (cleanPath == '/platform/forgot-password' ||
+          cleanPath == '/platform/otp-verification' ||
+          cleanPath == '/platform/reset-password' ||
+          cleanPath == '/platform/password-reset-success') {
+        final canonical = cleanPath.replaceFirst('/platform', '');
+        final q = state.uri.hasQuery ? '?${state.uri.query}' : '';
+        return '$canonical$q';
+      }
+      if (cleanPath == '/login') {
         return isAuth ? '/platform/dashboard' : null;
       }
       if (cleanPath.isEmpty ||
@@ -267,12 +277,7 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
         path: '/',
         pageBuilder: (_, state) => NoTransitionPage(
           key: state.pageKey,
-          child: DeferredScreen(
-            key: const ValueKey('def_d_pub_home_1'),
-            chunkId: 'd_pub_home',
-            loader: d_pub_home.loadLibrary,
-            builder: (_) => d_pub_home.CompanyHomeScreen(),
-          ),
+          child: const CompanyHomeScreen(),
         ),
       ),
       GoRoute(
@@ -626,9 +631,9 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           key: state.pageKey,
           child: DeferredScreen(
             key: const ValueKey('def_d_pub_ann_list'),
-            chunkId: 'd_pub_ann',
-            loader: d_pub_ann.loadLibrary,
-            builder: (_) => d_pub_ann.PublicAnnouncementsScreen(
+            chunkId: 'd_pub_site',
+            loader: d_pub_site.loadLibrary,
+            builder: (_) => d_pub_site.PublicAnnouncementsScreen(
               initialCategory: state.uri.queryParameters['category'],
               initialDivision: state.uri.queryParameters['division'],
               verifyToken: state.uri.queryParameters['verify'],
@@ -643,9 +648,9 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           key: state.pageKey,
           child: DeferredScreen(
             key: ValueKey('def_d_pub_ann_cat_${state.pathParameters['category'] ?? ''}'),
-            chunkId: 'd_pub_ann',
-            loader: d_pub_ann.loadLibrary,
-            builder: (_) => d_pub_ann.PublicAnnouncementsScreen(
+            chunkId: 'd_pub_site',
+            loader: d_pub_site.loadLibrary,
+            builder: (_) => d_pub_site.PublicAnnouncementsScreen(
               initialCategory: state.pathParameters['category'],
               initialDivision: state.uri.queryParameters['division'],
               verifyToken: state.uri.queryParameters['verify'],
@@ -660,9 +665,9 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           key: state.pageKey,
           child: DeferredScreen(
             key: const ValueKey('def_d_pub_ann_detail'),
-            chunkId: 'd_pub_ann',
-            loader: d_pub_ann.loadLibrary,
-            builder: (_) => d_pub_ann.PublicAnnouncementDetailScreen(
+            chunkId: 'd_pub_site',
+            loader: d_pub_site.loadLibrary,
+            builder: (_) => d_pub_site.PublicAnnouncementDetailScreen(
               slug: state.pathParameters['slug'] ?? '',
             ),
           ),
@@ -854,12 +859,10 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/platform/login',
-        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
-          key: const ValueKey('def_d_plat_login_54'),
-          chunkId: 'd_plat',
-          loader: d_plat.loadLibrary,
-          builder: (_) => d_plat.PlatformLoginScreen(),
-        )),
+        redirect: (_, state) {
+          final q = state.uri.hasQuery ? '?${state.uri.query}' : '';
+          return '/login$q';
+        },
       ),
       GoRoute(
         path: '/meet/:meetingRef',
@@ -981,97 +984,31 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/platform/forgot-password',
-        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
-          key: const ValueKey('def_d_core_60'),
-          chunkId: 'd_core',
-          loader: d_core.loadLibrary,
-          builder: (_) => d_core.SharedForgotPasswordScreen(
-            isAdmin: true,
-            systemName: 'SHAMIIT Cloud',
-            systemTagline: 'Platform Operations Control Plane',
-            authApiPrefix: '/platform/auth',
-            loginRoute: '/platform/login',
-            resetPasswordRoute: '/platform/reset-password',
-          ),
-        )),
+        redirect: (_, state) {
+          final q = state.uri.hasQuery ? '?${state.uri.query}' : '';
+          return '/forgot-password$q';
+        },
       ),
       GoRoute(
         path: '/platform/otp-verification',
-        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: (() {
-          final args = state.extra as Map<String, dynamic>?;
-          final email = args?['email'] as String? ?? '';
-          final isLogin = args?['isLogin'] as bool? ?? false;
-          return DeferredScreen(
-            key: const ValueKey('def_d_core_61'),
-            chunkId: 'd_core',
-            loader: d_core.loadLibrary,
-            builder: (_) => Consumer(
-              builder: (context, ref, _) => d_core.SharedOtpVerificationScreen(
-                email: email,
-                isLogin: isLogin,
-                isAdmin: true,
-                systemName: 'SHAMIIT Cloud',
-                systemTagline: 'Platform Operations Control Plane',
-                authApiPrefix: '/platform/auth',
-                loginRoute: '/platform/login',
-                resetPasswordRoute: '/platform/reset-password',
-                onVerifyLoginOtp: (mail, otp) async {
-                  final ok = await ref
-                      .read(platformAuthProvider.notifier)
-                      .loginWithOtp(mail, otp);
-                  final pState = ref.read(platformAuthProvider);
-                  if (ok) {
-                    return d_core.OtpLoginResult(
-                      success: true,
-                      redirectRoute: '/platform/dashboard',
-                    );
-                  }
-                  return d_core.OtpLoginResult(
-                    success: false,
-                    mfaRequired: pState.mfaRequired,
-                    error: pState.error,
-                  );
-                },
-              ),
-            ),
-          );
-        })()),
+        redirect: (_, state) {
+          final q = state.uri.hasQuery ? '?${state.uri.query}' : '';
+          return '/otp-verification$q';
+        },
       ),
       GoRoute(
         path: '/platform/reset-password',
-        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: (() {
-          final args = state.extra as Map<String, dynamic>?;
-          final email = (args?['email'] as String?) ?? state.uri.queryParameters['email'] ?? '';
-          final otp = (args?['otp'] as String?) ?? state.uri.queryParameters['otp'];
-          return DeferredScreen(
-            key: const ValueKey('def_d_core_62'),
-            chunkId: 'd_core',
-            loader: d_core.loadLibrary,
-            builder: (_) => d_core.SharedResetPasswordScreen(
-              email: email,
-              otp: otp,
-              isAdmin: true,
-              systemName: 'SHAMIIT Cloud',
-              systemTagline: 'Platform Operations Control Plane',
-              authApiPrefix: '/platform/auth',
-              loginRoute: '/platform/login',
-              resetSuccessRoute: '/platform/password-reset-success',
-              enforceStrongPassword: true,
-            ),
-          );
-        })()),
+        redirect: (_, state) {
+          final q = state.uri.hasQuery ? '?${state.uri.query}' : '';
+          return '/reset-password$q';
+        },
       ),
       GoRoute(
         path: '/platform/password-reset-success',
-        pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: DeferredScreen(
-          key: const ValueKey('def_d_core_63'),
-          chunkId: 'd_core',
-          loader: d_core.loadLibrary,
-          builder: (_) => d_core.SharedPasswordResetSuccessScreen(
-            isAdmin: true,
-            loginRoute: '/platform/login',
-          ),
-        )),
+        redirect: (_, state) {
+          final q = state.uri.hasQuery ? '?${state.uri.query}' : '';
+          return '/password-reset-success$q';
+        },
       ),
       GoRoute(
         path: '/activate-partner',
@@ -1094,18 +1031,6 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
             initialToken: state.uri.queryParameters['token'],
           ),
         )),
-      ),
-      GoRoute(
-        path: '/partner/login',
-        pageBuilder: (_, state) => NoTransitionPage(
-          key: state.pageKey,
-          child: DeferredScreen(
-            key: const ValueKey('def_d_partner_login'),
-            chunkId: 'd_login',
-            loader: d_login.loadLibrary,
-            builder: (_) => d_login.CompanyLoginScreen(partnerPortal: true),
-          ),
-        ),
       ),
       GoRoute(
         path: '/edushamiit',
@@ -1244,9 +1169,9 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
         navigatorKey: platformShellKey,
         builder: (_, __, child) => DeferredScreen(
           key: const ValueKey('def_d_shell_65'),
-          chunkId: 'd_shell',
-          loader: d_shell.loadLibrary,
-          builder: (_) => d_shell.PlatformShellScreen(child: child),
+          chunkId: 'd_plat',
+          loader: d_plat.loadLibrary,
+          builder: (_) => d_plat.PlatformShellScreen(child: child),
         ),
         routes: [
           GoRoute(path: '/platform', redirect: (_, __) => '/platform/dashboard'),

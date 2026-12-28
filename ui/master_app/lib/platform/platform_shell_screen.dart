@@ -1504,7 +1504,7 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
                                 onTap: () async {
                                   await ref.read(platformAuthProvider.notifier).logout();
     await ref.read(masterAuthProvider.notifier).logout();
-                                  if (context.mounted) context.go('/platform/login');
+                                  if (context.mounted) context.go('/login');
                                 },
                                 child: const Padding(
                                   padding: EdgeInsets.all(6),
@@ -1560,7 +1560,7 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
                               onPressed: () async {
                                 await ref.read(platformAuthProvider.notifier).logout();
     await ref.read(masterAuthProvider.notifier).logout();
-                                if (context.mounted) context.go('/platform/login');
+                                if (context.mounted) context.go('/login');
                               },
                             ),
                           ],

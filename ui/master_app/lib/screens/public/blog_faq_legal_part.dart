@@ -268,6 +268,10 @@ class BlogDetailScreen extends ConsumerWidget {
     final isWide = w >= 980;
     final post = data.blogBySlug(slug);
 
+    if (post != null && '${post['content_md'] ?? ''}'.trim().isEmpty) {
+      Future.microtask(() => ref.read(publicWebsiteProvider.notifier).ensureFullLoaded());
+    }
+
     if (!data.loaded && post == null) {
       return const ShamiitPublicScaffold(
         activeNav: 'insights',
@@ -1729,6 +1733,9 @@ class PublicInfoPageScreen extends ConsumerWidget {
     final w = MediaQuery.sizeOf(context).width;
     final isWide = w >= 980;
     final dbDoc = data.legalByKey(pageKey);
+    if (dbDoc != null && '${dbDoc['content_md'] ?? ''}'.trim().isEmpty) {
+      Future.microtask(() => ref.read(publicWebsiteProvider.notifier).ensureFullLoaded());
+    }
     final fallbackSpec = _resolveFallback(pageKey);
 
     final title = '${dbDoc?['title'] ?? fallbackSpec.title}';

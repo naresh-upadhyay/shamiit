@@ -462,7 +462,10 @@ def _compute_application_progress(
 
 
 async def _sync_activated_partner_downstream(partner_id: str, app_row: Dict[str, Any]) -> Dict[str, Any]:
-    """Create partner invitation via SP & persist all downstream syncs in provisioning outbox."""
+    """Ensure dedicated partner domain/subdomain, create invitation via SP & persist provisioning outbox."""
+    from app.middleware.auth import get_central_login_url
+    from app.services.domain_service import ensure_partner_portal_domain
+
     email = (app_row.get("email") or "").strip().lower()
     phone = (app_row.get("phone") or "").strip()
     owner_name = (
@@ -475,6 +478,13 @@ async def _sync_activated_partner_downstream(partner_id: str, app_row: Dict[str,
     app_id = _safe_uuid(app_row.get("id_str") or app_row.get("id"))
     app_code = str(app_row.get("application_code") or "").strip()
     partner_code = str(app_row.get("partner_code") or partner_id[:8]).strip()
+    primary_domain = await ensure_partner_portal_domain(
+        partner_id=partner_id,
+        company_name=company_name,
+        partner_code=partner_code,
+        explicit_domain=app_row.get("primary_domain"),
+    )
+    portal_login_url = f"https://{primary_domain}/login"
     invite_token = None
     activate_url = ""
 
@@ -485,8 +495,7 @@ async def _sync_activated_partner_downstream(partner_id: str, app_row: Dict[str,
             "%s::UUID, %s, %s, %s, %s",
             (partner_id, email, owner_name, phone, hashlib.sha256(invite_token.encode()).hexdigest()),
         )
-        from app.middleware.auth import get_central_login_url
-        activate_url = get_central_login_url(f"/partner/activate?token={invite_token}")
+        activate_url = get_central_login_url(f"/activate-partner?token={invite_token}")
 
     base_payload = {
         "email": email,
@@ -495,6 +504,8 @@ async def _sync_activated_partner_downstream(partner_id: str, app_row: Dict[str,
         "company_name": company_name,
         "partner_code": partner_code,
         "application_code": app_code,
+        "primary_domain": primary_domain,
+        "portal_login_url": portal_login_url,
         "activate_url": activate_url,
     }
     tasks: Dict[str, Dict[str, Any]] = {
@@ -509,7 +520,12 @@ async def _sync_activated_partner_downstream(partner_id: str, app_row: Dict[str,
         application_id=app_id,
         tasks=tasks,
     )
-    return {"invite_token": invite_token, "provisioning_status": provisioning_status}
+    return {
+        "invite_token": invite_token,
+        "primary_domain": primary_domain,
+        "portal_login_url": portal_login_url,
+        "provisioning_status": provisioning_status,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -2181,6 +2197,69 @@ async def download_partner_application_summary(
 # ===========================================================================
 # 2. ADMIN PARTNER MANAGEMENT HUB (/api/v1/admin/partners/*)
 # ===========================================================================
+@router.get("/api/v1/admin/partners/hub-overview")
+async def admin_partner_hub_overview(
+    actor: dict = Depends(require_platform_permission("partner.application.view", "partner.reports.view", "master.partners.read")),
+):
+    """Single-round-trip bootstrap for all 10 Partner Management Hub tabs."""
+    _require_hq_admin(actor)
+
+    async def _safe(coro, fallback):
+        try:
+            res = await coro
+            return res if res is not None else fallback
+        except Exception as exc:
+            logger.warning("[partner_hub] sub-query failed: %s", exc)
+            return fallback
+
+    (
+        dashboard,
+        applications,
+        kyc,
+        loans,
+        zones,
+        plans,
+        payments,
+        outbox,
+        settings_rows,
+        audit_logs,
+    ) = await asyncio.gather(
+        _safe(call_sp("fn_partner_admin_dashboard"), {}),
+        _safe(
+            call_sp(
+                "fn_partner_admin_list_applications",
+                "%s, %s, %s, %s, %s, %s, %s::INTEGER, %s::INTEGER",
+                (None, None, None, None, "created_at", "DESC", 1, 50),
+            ),
+            {"items": [], "total": 0, "page": 1, "page_size": 50},
+        ),
+        _safe(call_sp("fn_partner_admin_list_kyc", "%s, %s", (None, None)), []),
+        _safe(call_sp("fn_partner_admin_list_loans", "%s, %s", (None, None)), []),
+        _safe(call_sp("fn_partner_admin_list_zones"), []),
+        _safe(call_sp("fn_partner_admin_list_plans"), {"plans": [], "versions": []}),
+        _safe(call_sp("fn_partner_admin_list_payments", "%s", (None,)), []),
+        _safe(call_sp("fn_partner_provisioning_list", "%s::UUID, %s", (None, None)), []),
+        _safe(call_sp("fn_partner_admin_get_settings"), []),
+        _safe(call_sp("fn_partner_admin_audit_logs"), []),
+    )
+
+    return {
+        "success": True,
+        "data": {
+            "dashboard": dashboard if isinstance(dashboard, dict) else {},
+            "applications": applications if isinstance(applications, dict) else {"items": [], "total": 0},
+            "kyc": kyc if isinstance(kyc, list) else [],
+            "loans": loans if isinstance(loans, list) else [],
+            "zones": zones if isinstance(zones, list) else [],
+            "plans": plans if isinstance(plans, dict) else {"plans": [], "versions": []},
+            "payments": payments if isinstance(payments, list) else [],
+            "outbox": outbox if isinstance(outbox, list) else [],
+            "settings": settings_rows if isinstance(settings_rows, list) else [],
+            "audit_logs": audit_logs if isinstance(audit_logs, list) else [],
+        },
+    }
+
+
 @router.get("/api/v1/admin/partners/dashboard")
 async def admin_partner_dashboard_metrics(
     actor: dict = Depends(require_platform_permission("partner.reports.view", "partner.application.view", "master.partners.read")),
@@ -2448,6 +2527,8 @@ async def admin_upsert_partner_plan(
     if not res.get("success"):
         raise HTTPException(status_code=400, detail=res.get("error") or "Failed to save partner plan")
     plan = res.get("data") or {}
+    from app.cache.public_response_cache import invalidate_public_cache_prefix
+    await invalidate_public_cache_prefix("pub_ops:")
     await record_platform_audit(actor, "PARTNER_PLAN_VERSION_SAVED", "partner_plans", str(plan.get("id") or ""), reason=body.change_summary, request=request)
     return {"success": True, "data": plan}
 

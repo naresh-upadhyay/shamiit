@@ -84,25 +84,10 @@ async def resolve_otp_user(scope: str, identifier: str) -> Optional[Dict[str, An
     is_id = _is_uuid(ident)
 
     if scope == "master":
-        if is_id:
-            return await exec_one(
-                """
-                SELECT u.id::text, u.employee_code, u.email, u.full_name, u.phone, u.avatar_url,
-                       u.department, u.designation, u.role_id::text, u.is_company_owner,
-                       u.status, u.mfa_enabled, u.mfa_secret, u.mfa_backup_codes,
-                       u.bio, u.timezone, u.language, u.preferred_theme, u.preferred_primary_color,
-                       COALESCE(u.preferred_zoom_scale, 1.00)::float8 AS preferred_zoom_scale,
-                       COALESCE(u.preferred_hide_horizontal_scrollbar, FALSE) AS preferred_hide_horizontal_scrollbar,
-                       u.auth_user_id::text, r.name AS role_name, r.code AS role_code
-                FROM public.master_users u
-                LEFT JOIN public.master_roles r ON r.id = u.role_id
-                WHERE u.id = %s::uuid AND u.deleted_at IS NULL
-                LIMIT 1;
-                """,
-                (ident,),
-            )
-        return await exec_one(
-            """
+        where_master = "u.id = %s::uuid" if is_id else "LOWER(u.email) = %s"
+        master_param = ident if is_id else ident_lower
+        master_row = await exec_one(
+            f"""
             SELECT u.id::text, u.employee_code, u.email, u.full_name, u.phone, u.avatar_url,
                    u.department, u.designation, u.role_id::text, u.is_company_owner,
                    u.status, u.mfa_enabled, u.mfa_secret, u.mfa_backup_codes,
@@ -112,34 +97,37 @@ async def resolve_otp_user(scope: str, identifier: str) -> Optional[Dict[str, An
                    u.auth_user_id::text, r.name AS role_name, r.code AS role_code
             FROM public.master_users u
             LEFT JOIN public.master_roles r ON r.id = u.role_id
-            WHERE LOWER(u.email) = %s AND u.deleted_at IS NULL
+            WHERE {where_master} AND u.deleted_at IS NULL
             LIMIT 1;
             """,
-            (ident_lower,),
+            (master_param,),
         )
+        if master_row:
+            return master_row
 
-    # scope == "platform"
-    if is_id:
-        return await exec_one(
-            """
-            SELECT id::text, email, full_name, phone, status, is_platform_owner,
-                   mfa_enabled, mfa_secret_enc, mfa_backup_codes
-            FROM public.platform_users
-            WHERE id = %s::uuid AND deleted_at IS NULL
-            LIMIT 1;
-            """,
-            (ident,),
-        )
-    return await exec_one(
-        """
+    # Lookup in platform_users (directly for scope=='platform' OR unified HQ fallback for scope=='master')
+    where_plat = "id = %s::uuid" if is_id else "LOWER(email) = %s"
+    plat_param = ident if is_id else ident_lower
+    plat_row = await exec_one(
+        f"""
         SELECT id::text, email, full_name, phone, status, is_platform_owner,
+               all_institutes_scope, department, designation,
                mfa_enabled, mfa_secret_enc, mfa_backup_codes
         FROM public.platform_users
-        WHERE LOWER(email) = %s AND deleted_at IS NULL
+        WHERE {where_plat} AND deleted_at IS NULL
         LIMIT 1;
         """,
-        (ident_lower,),
+        (plat_param,),
     )
+    if not plat_row:
+        return None
+    if scope == "master":
+        from app.services.domain_service import _is_partner_scoped_marker
+        is_hq = bool(plat_row.get("is_platform_owner") or plat_row.get("all_institutes_scope"))
+        if not is_hq or _is_partner_scoped_marker(plat_row.get("department"), plat_row.get("designation")):
+            return None
+        plat_row["_source_table"] = "platform_users"
+    return plat_row
 
 
 async def issue_otp_challenge(
@@ -218,11 +206,16 @@ async def verify_otp_challenge(
         raise HTTPException(status_code=400, detail="OTP must be a 6-digit numeric code")
 
     email = str(user["email"]).strip().lower()
-    res = await call_sp(
-        "fn_auth_otp_verify",
-        "%s, %s, %s, %s, %s, %s::BOOLEAN, %s::BOOLEAN",
-        (scope, purpose, email, hash_otp_secret(clean_otp), clean_otp, bool(allow_verified), bool(consume)),
-    ) or {}
+    scopes_to_try = [scope, "platform"] if scope == "master" else [scope]
+    res: Dict[str, Any] = {}
+    for cand_scope in scopes_to_try:
+        res = await call_sp(
+            "fn_auth_otp_verify",
+            "%s, %s, %s, %s, %s, %s::BOOLEAN, %s::BOOLEAN",
+            (cand_scope, purpose, email, hash_otp_secret(clean_otp), clean_otp, bool(allow_verified), bool(consume)),
+        ) or {}
+        if res.get("success") or res.get("reason") != "not_found":
+            break
     if not res.get("success"):
         status_code = int(res.get("status_code") or 400)
         if status_code == 404:
@@ -263,6 +256,37 @@ async def apply_otp_password_reset(
         (new_password, email, new_password, email),
         fetch=False,
     )
+
+    # If HQ platform user did not yet have a master_users row, provision/sync it now so /login works immediately
+    if user.get("_source_table") == "platform_users" or scope == "platform":
+        try:
+            from app.platform.users_roles import _sync_platform_user_to_master_and_central
+            role_rows = await exec_sql(
+                """
+                SELECT r.code
+                FROM public.platform_user_roles ur
+                JOIN public.platform_roles r ON r.id = ur.role_id
+                WHERE ur.platform_user_id = %s::uuid AND COALESCE(ur.is_active, TRUE) = TRUE;
+                """,
+                (user["id"],),
+            ) or []
+            r_codes = [str(r["code"]) for r in role_rows if r.get("code")]
+            if user.get("is_platform_owner") and "PLATFORM_OWNER" not in r_codes:
+                r_codes.append("PLATFORM_OWNER")
+            await _sync_platform_user_to_master_and_central(
+                user_id=str(user["id"]),
+                email=email,
+                full_name=full_name,
+                phone=user.get("phone"),
+                department=user.get("department"),
+                designation=user.get("designation"),
+                status=user.get("status"),
+                role_codes=r_codes,
+                all_institutes_scope=bool(user.get("all_institutes_scope", True) or user.get("is_platform_owner")),
+                raw_password=new_password,
+            )
+        except Exception as sync_exc:
+            logger.debug("master_users sync skipped during password reset for %s: %s", email, sync_exc)
 
     # Sync Supabase GoTrue password for both master & platform sign-in
     auth_row = await exec_one(

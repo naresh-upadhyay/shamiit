@@ -36,11 +36,19 @@ class MasterApiService {
     onUnauthorized?.call();
   }
 
-  Future<Map<String, String>> _headers([Map<String, String>? extra]) async {
-    final prefs = await SharedPreferences.getInstance();
-    final token = prefs.getString(MasterConfig.tokenKey);
+  Future<Map<String, String>> _headers([
+    Map<String, String>? extra,
+    bool includeAuth = true,
+  ]) async {
+    String? token;
+    if (includeAuth) {
+      final prefs = await SharedPreferences.getInstance();
+      token = prefs.getString(MasterConfig.tokenKey) ??
+          prefs.getString('platform_auth_token') ??
+          prefs.getString('auth_token');
+    }
     return {
-      'Content-Type': 'application/json',
+      if (includeAuth) 'Content-Type': 'application/json',
       'Accept': 'application/json',
       if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
       ...?extra,
@@ -103,9 +111,13 @@ class MasterApiService {
     String path, {
     Map<String, dynamic>? query,
     Map<String, String>? extraHeaders,
+    bool includeAuth = true,
   }) async {
     final res = await http
-        .get(_uri(path, query), headers: await _headers(extraHeaders))
+        .get(
+          _uri(path, query),
+          headers: await _headers(extraHeaders, includeAuth),
+        )
         .timeout(_timeout);
     return _decode(res, path: path);
   }
@@ -171,7 +183,9 @@ class MasterApiService {
   }) async {
     final req = http.MultipartRequest('POST', _uri(path));
     final prefs = await SharedPreferences.getInstance();
-    final token = prefs.getString(MasterConfig.tokenKey);
+    final token = prefs.getString(MasterConfig.tokenKey) ??
+        prefs.getString('platform_auth_token') ??
+        prefs.getString('auth_token');
     if (token != null && token.isNotEmpty) {
       req.headers['Authorization'] = 'Bearer $token';
     }

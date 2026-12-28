@@ -4,6 +4,8 @@ import 'package:google_fonts/google_fonts.dart';
 import '../constants/student_colors.dart';
 import 'responsive_dialog_padding.dart';
 
+final Map<String, ThemeData> _studentThemeCache = <String, ThemeData>{};
+
 /// Crisp instant page transition for Flutter Web so route changes behave like
 /// real web page loads (no center-screen zoom/popup or mobile slide animation).
 class InstantWebPageTransitionsBuilder extends PageTransitionsBuilder {
@@ -130,17 +132,20 @@ InputDecorationTheme buildInputDecorationTheme({
 }
 
 ThemeData getStudentTheme({Brightness brightness = Brightness.light, Color? primaryColor}) {
+  final activePrimary = primaryColor ?? StudentColors.primary;
+  final cacheKey = '${brightness.name}_${activePrimary.toARGB32()}';
+  final cached = _studentThemeCache[cacheKey];
+  if (cached != null) return cached;
+
   final isDark = brightness == Brightness.dark;
   final baseTheme = isDark ? ThemeData.dark(useMaterial3: true) : ThemeData.light(useMaterial3: true);
-  
-  final activePrimary = primaryColor ?? StudentColors.primary;
   final bgColor = isDark ? StudentColors.darkBackground : StudentColors.background;
   final surfaceColor = isDark ? StudentColors.darkSurface : StudentColors.surface;
   final textColor = isDark ? StudentColors.darkText : StudentColors.text;
   final textColor2 = isDark ? StudentColors.darkText2 : StudentColors.text2;
   final textColor3 = isDark ? StudentColors.darkText3 : StudentColors.text3;
 
-  return baseTheme.copyWith(
+  return _studentThemeCache[cacheKey] = baseTheme.copyWith(
     primaryColor: activePrimary,
     scaffoldBackgroundColor: bgColor,
     pageTransitionsTheme: _webAwarePageTransitionsTheme,

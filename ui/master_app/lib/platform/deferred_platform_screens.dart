@@ -9,7 +9,6 @@ export 'package:master_shamiit_com/platform/screens/platform_institute_detail_sc
 export 'package:master_shamiit_com/platform/screens/platform_institute_register_screen.dart' show PlatformInstituteRegisterScreen;
 export 'package:master_shamiit_com/platform/screens/platform_institutes_screen.dart' show PlatformInstitutesScreen;
 export 'package:master_shamiit_com/platform/screens/platform_partner_management_screen.dart' show PlatformPartnerManagementScreen;
-export 'package:master_shamiit_com/platform/screens/platform_login_screen.dart' show PlatformLoginScreen;
 export 'package:master_shamiit_com/platform/screens/platform_subscriptions_screen.dart' show PlatformSubscriptionsScreen;
 export 'package:master_shamiit_com/platform/screens/platform_support_sessions_screen.dart' show PlatformSupportSessionsScreen;
 export 'package:master_shamiit_com/platform/screens/platform_tickets_screen.dart' show PlatformTicketsScreen;
@@ -25,4 +24,5 @@ export 'package:master_shamiit_com/admin/recruit/hr_onboarding_screen.dart' show
 export 'package:master_shamiit_com/admin/recruit/hr_training_screen.dart' show HRTrainingScreen;
 export 'package:master_shamiit_com/admin/recruit/hr_policies_screen.dart' show HRPoliciesScreen;
 export 'package:master_shamiit_com/admin/config/system_config_screen.dart' show AdminSystemConfigScreen;
+export 'package:master_shamiit_com/platform/platform_shell_screen.dart' show PlatformShellScreen;
 export 'package:master_shamiit_com/screens/finance/finance_suite_screen.dart' show FinanceSuiteScreen;

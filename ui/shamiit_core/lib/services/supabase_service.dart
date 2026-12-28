@@ -8,6 +8,17 @@ class SupabaseService {
   static bool _isInitialized = false;
   static Future<void>? _initFuture;
 
+  /// Controls whether Supabase Realtime WebSockets (`/realtime/v1/websocket`)
+  /// should be opened. Deployments without `supabase/realtime` set this false
+  /// so clients never stall page loads or loop on dead WebSocket handshakes.
+  static bool enableRealtime =
+      const bool.fromEnvironment('ENABLE_SUPABASE_REALTIME', defaultValue: true);
+  static bool realtimeUnavailable = false;
+
+  static bool get isInitialized => _isInitialized && _client != null;
+  static bool get canUseRealtime =>
+      enableRealtime && !realtimeUnavailable && isInitialized;
+
   /// Initialize Supabase client idempotently (safe for concurrent/deferred calls)
   static Future<void> initialize() {
     if (_isInitialized && _client != null) return Future.value();

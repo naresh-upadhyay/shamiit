@@ -407,6 +407,14 @@ async def create_partner(
         fetch=False,
     )
 
+    from app.services.domain_service import ensure_partner_portal_domain
+    domain_clean = await ensure_partner_portal_domain(
+        partner_id=str(partner["id"]),
+        company_name=body.company_name.strip(),
+        partner_code=code,
+        explicit_domain=domain_clean,
+    )
+
     invite_token = None
     email_sent = False
     if body.send_invite:
@@ -429,7 +437,7 @@ async def create_partner(
             from app.middleware.auth import get_central_login_url
             from app.services.email_service import get_email_service
             activate_url = get_central_login_url(f"/activate-partner?token={invite_token}")
-            portal_url = get_central_login_url("/login")
+            portal_url = f"https://{domain_clean}/login"
             email_sent = bool(
                 await asyncio.to_thread(
                     get_email_service().send_email,
@@ -438,8 +446,8 @@ async def create_partner(
                     html_content=(
                         f"<p>Hello {body.owner_name.strip()},</p>"
                         f"<p>Your partner organization <strong>{body.company_name}</strong> has been created on SHAMIIT Cloud.</p>"
-                        f"<p><strong>Activation Link:</strong> <a href='{activate_url}'>{activate_url}</a></p>"
-                        f"<p><strong>Portal URL:</strong> <a href='{portal_url}'>{portal_url}</a></p>"
+                        f"<p><strong>Activation Link (Set Password &amp; Confirm Domain):</strong> <a href='{activate_url}'>{activate_url}</a></p>"
+                        f"<p><strong>Dedicated Partner Portal URL:</strong> <a href='{portal_url}'>{portal_url}</a></p>"
                         f"<p><strong>Activation Token:</strong> <code>{invite_token}</code> (expires in 7 days)</p>"
                     ),
                 )

@@ -397,6 +397,9 @@ class EmailService:
         """Send OTP verification email."""
         self._refresh_credentials()
         brand = self.sender_name or "SHAMIIT"
+        encoded_email = urllib.parse.quote((to_email or "").strip().lower())
+        encoded_otp = urllib.parse.quote((otp or "").strip())
+        reset_link = f"{self._get_central_login_url('/reset-password')}?email={encoded_email}&otp={encoded_otp}"
         html_content = f"""
         <!DOCTYPE html>
         <html>
@@ -498,12 +501,19 @@ class EmailService:
                     </div>
                     
                     <p class="instructions">
-                        We received a request to reset your password. Use the verification code below to reset your password:
+                        We received a request to reset your password. Click the button below or use the verification code to reset your password:
                     </p>
                     
                     <div class="otp-box">
                         <div class="otp-code">{otp}</div>
                     </div>
+
+                    <div style="text-align:center;margin:20px 0;">
+                        <a href="{_html.escape(reset_link)}" target="_blank" class="button" style="color:#ffffff;">Reset Your Password &rarr;</a>
+                    </div>
+                    <p class="instructions" style="font-size:12px;word-break:break-all;">
+                        Or copy this link: {_html.escape(reset_link)}
+                    </p>
                     
                     <p class="instructions">
                         This code is valid for {settings.OTP_EXPIRATION_MINUTES} minutes. 
@@ -3155,8 +3165,9 @@ class EmailService:
         encoded_email = urllib.parse.quote(to_email.strip().lower())
         encoded_otp = urllib.parse.quote((setup_otp or "").strip())
         base_reset = reset_password_url or self._get_central_login_url("/reset-password")
+        base_reset = base_reset.replace("/platform/reset-password", "/reset-password")
         setup_link = f"{base_reset}?email={encoded_email}&otp={encoded_otp}" if setup_otp else base_reset
-        sign_in_link = login_url or self._get_central_login_url("/login")
+        sign_in_link = (login_url or self._get_central_login_url("/login")).replace("/platform/login", "/login")
 
         org_descriptor = {
             "master": "Master Control Plane",
@@ -3272,7 +3283,7 @@ async def dispatch_master_welcome_email(
             (scope, partner_id or None, request_host or None),
         ) or {}
         otp = f"{secrets.randbelow(900000) + 100000:06d}"
-        otp_scope = "master" if scope == "master" else "platform"
+        otp_scope = "master" if (scope == "master" or not partner_id) else "platform"
         otp_res = await call_sp(
             "fn_auth_otp_issue",
             "%s, %s, %s::UUID, %s, %s, %s::INT, %s::INT",
@@ -3280,8 +3291,18 @@ async def dispatch_master_welcome_email(
         ) or {}
         final_otp = otp if otp_res.get("success") else ""
 
+        from app.middleware.auth import get_central_login_url
+        login_url_resolved = str(ctx.get("login_url") or "")
+        reset_url_resolved = str(ctx.get("reset_password_url") or "")
+        if not partner_id:
+            login_url_resolved = get_central_login_url("/login")
+            reset_url_resolved = get_central_login_url("/reset-password")
+        else:
+            login_url_resolved = login_url_resolved.replace("/platform/login", "/login")
+            reset_url_resolved = reset_url_resolved.replace("/platform/reset-password", "/reset-password")
+
         svc = get_email_service()
-        token = smtp_scope_ctx.set(otp_scope)
+        token = smtp_scope_ctx.set("platform" if scope == "platform" else "master")
         try:
             sent = await asyncio.to_thread(
                 svc.send_welcome_setup_email,
@@ -3290,8 +3311,8 @@ async def dispatch_master_welcome_email(
                 org_name=str(ctx.get("org_name") or "SHAMIIT Cloud"),
                 role_label=role_label,
                 user_code=user_code,
-                login_url=str(ctx.get("login_url") or ""),
-                reset_password_url=str(ctx.get("reset_password_url") or ""),
+                login_url=login_url_resolved,
+                reset_password_url=reset_url_resolved,
                 setup_otp=final_otp,
                 brand_color=str(ctx.get("brand_color") or "#4F46E5"),
                 logo_url=str(ctx.get("logo_url") or ""),

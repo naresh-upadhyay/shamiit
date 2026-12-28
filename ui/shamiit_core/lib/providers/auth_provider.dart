@@ -12,6 +12,7 @@ import 'package:shamiit_core/utils/date_formatter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shamiit_core/services/api_service.dart';
 import 'package:shamiit_core/services/cache_service.dart';
+import 'package:shamiit_core/services/supabase_service.dart';
 import 'package:shamiit_core/services/tenant_domain_service.dart';
 import 'package:shamiit_core/screens/lms/widgets/lms_palette.dart';
 
@@ -104,13 +105,21 @@ class AuthNotifier extends StateNotifier<AuthState> {
           return;
         }
         
-        // Restore Supabase session for realtime to work
+        // Restore Supabase session for realtime to work (lazy-init Supabase only when needed)
         final supabaseRefreshToken = prefs.getString('supabase_refresh_token');
-        
-        final currentSession = Supabase.instance.client.auth.currentSession;
+        if (!SupabaseService.isInitialized &&
+            supabaseRefreshToken != null &&
+            supabaseRefreshToken.isNotEmpty) {
+          await SupabaseService.initialize();
+        }
+        final currentSession = SupabaseService.isInitialized
+            ? Supabase.instance.client.auth.currentSession
+            : null;
         if (currentSession != null) {
           debugPrint('[AuthProvider] Supabase session automatically restored by SDK');
-        } else if (supabaseRefreshToken != null) {
+        } else if (SupabaseService.isInitialized &&
+            supabaseRefreshToken != null &&
+            supabaseRefreshToken.isNotEmpty) {
           try {
             final authRes = await Supabase.instance.client.auth.setSession(supabaseRefreshToken);
             debugPrint('[AuthProvider] Supabase session restored for realtime');

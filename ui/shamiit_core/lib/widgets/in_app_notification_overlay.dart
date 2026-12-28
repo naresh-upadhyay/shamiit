@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../constants/app_fonts.dart';
 import '../services/api_service.dart';
+import '../services/supabase_service.dart';
 import '../utils/alert_sound_helper.dart';
 import '../utils/notification_nav_helper.dart';
 
@@ -46,6 +47,8 @@ class _InAppNotificationOverlayState extends State<InAppNotificationOverlay>
 
   RealtimeChannel? _channel;
   Timer? _dismissTimer;
+  Timer? _deferredSubTimer;
+  bool _everSubscribed = false;
   final Set<String> _seenRecordIds = <String>{};
 
   _NotifData? _currentNotif;
@@ -63,7 +66,17 @@ class _InAppNotificationOverlayState extends State<InAppNotificationOverlay>
     ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeOutCubic));
     _fadeAnim = Tween<double>(begin: 0, end: 1)
         .animate(CurvedAnimation(parent: _controller, curve: Curves.easeIn));
-    _subscribe();
+    _scheduleSubscribe();
+  }
+
+  void _scheduleSubscribe() {
+    if (!SupabaseService.canUseRealtime || widget.userId.trim().isEmpty) return;
+    // Never open WebSockets during first-frame layout/data load.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !SupabaseService.canUseRealtime) return;
+      _deferredSubTimer?.cancel();
+      _deferredSubTimer = Timer(const Duration(milliseconds: 800), _subscribe);
+    });
   }
 
   void _handleIncomingRecord(Map<String, dynamic> record, {required bool isBroadcast}) {
@@ -106,9 +119,14 @@ class _InAppNotificationOverlayState extends State<InAppNotificationOverlay>
   }
 
   void _subscribe() {
-    if (widget.userId.trim().isEmpty) return;
+    if (!mounted ||
+        !SupabaseService.canUseRealtime ||
+        widget.userId.trim().isEmpty) {
+      return;
+    }
     try {
-      _channel = Supabase.instance.client
+      final client = Supabase.instance.client;
+      _channel = client
           .channel('inapp_notif_${widget.userId}')
           .onPostgresChanges(
             event: PostgresChangeEvent.insert,
@@ -129,7 +147,26 @@ class _InAppNotificationOverlayState extends State<InAppNotificationOverlay>
             callback: (payload) =>
                 _handleIncomingRecord(payload.newRecord, isBroadcast: true),
           )
-          .subscribe();
+          .subscribe((status, [error]) {
+            if (status == RealtimeSubscribeStatus.subscribed) {
+              _everSubscribed = true;
+            } else if ((status == RealtimeSubscribeStatus.channelError ||
+                    status == RealtimeSubscribeStatus.timedOut) &&
+                !_everSubscribed) {
+              // Avoid infinite WebSocket retry storms when /realtime/v1 is unavailable.
+              SupabaseService.realtimeUnavailable = true;
+              final ch = _channel;
+              _channel = null;
+              if (ch != null) {
+                try {
+                  client.removeChannel(ch);
+                } catch (_) {}
+              }
+              try {
+                client.realtime.disconnect();
+              } catch (_) {}
+            }
+          });
     } catch (_) {
       // Supabase may be uninitialized in isolated widget tests.
     }
@@ -231,6 +268,7 @@ class _InAppNotificationOverlayState extends State<InAppNotificationOverlay>
 
   @override
   void dispose() {
+    _deferredSubTimer?.cancel();
     _dismissTimer?.cancel();
     _controller.dispose();
     if (_channel != null) {

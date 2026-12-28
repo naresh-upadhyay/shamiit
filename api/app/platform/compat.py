@@ -2786,6 +2786,22 @@ async def compat_users_register(
     )
     if not isinstance(res, dict) or not res.get("success"):
         raise HTTPException(status_code=400, detail=(res or {}).get("error", "Failed to save platform user"))
+    try:
+        from app.platform.users_roles import _sync_platform_user_to_master_and_central
+        await _sync_platform_user_to_master_and_central(
+            user_id=uid,
+            email=email,
+            full_name=full_name,
+            phone=payload.get("phone"),
+            department=payload.get("department") or "Platform Operations",
+            designation=payload.get("designation") or "Platform Staff",
+            status="active",
+            role_codes=[role_code],
+            all_institutes_scope=True,
+            raw_password=pwd if pwd else None,
+        )
+    except Exception:
+        pass
     await record_platform_audit(actor, "PLATFORM_USER_CREATED", "platform_users", uid, target_user_id=uid, request=request)
     try:
         from app.services.email_service import dispatch_master_welcome_email

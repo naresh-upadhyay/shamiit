@@ -140,6 +140,7 @@ jobs:
           test -s build/web/main.dart.js
           test -s build/web/flutter_bootstrap.js
           python3 -c 'import json, os; v=os.environ.get("GITHUB_SHA","v2")[:10]; p="build/web/assets/FontManifest.json"; data=json.load(open(p)); [f.__setitem__("asset", f["asset"].split("?")[0] + "?v=" + v) for fam in data for f in fam.get("fonts", []) if "asset" in f]; json.dump(data, open(p, "w"), separators=(",", ":")); idx="build/web/index.html"; html=open(idx,"r",encoding="utf-8").read().replace("__SHAMIIT_BUILD_VERSION__", v); open(idx,"w",encoding="utf-8").write(html); fb="build/web/flutter_bootstrap.js"; fbt=open(fb,"r",encoding="utf-8").read().replace("\"mainJsPath\":\"main.dart.js\"", "\"mainJsPath\":\"main.dart.js?v=" + v + "\""); open(fb,"w",encoding="utf-8").write(fbt)'
+          find build/web -type f \( -name '*.js' -o -name '*.wasm' -o -name '*.json' -o -name '*.css' -o -name '*.html' -o -name '*.otf' -o -name '*.ttf' -o -name '*.svg' \) -size +1024c -exec gzip -9 -k -f {} +
           tar -czf ../../master-web-dist.tar.gz -C build/web .
           ls -lh ../../master-web-dist.tar.gz
 

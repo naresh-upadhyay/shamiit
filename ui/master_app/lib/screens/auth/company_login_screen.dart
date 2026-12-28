@@ -18,8 +18,7 @@ import '../public/widgets/shamiit_design_tokens.dart';
 import 'widgets/shamiit_auth_shell.dart';
 
 class CompanyLoginScreen extends ConsumerStatefulWidget {
-  final bool partnerPortal;
-  const CompanyLoginScreen({super.key, this.partnerPortal = false});
+  const CompanyLoginScreen({super.key});
 
   @override
   ConsumerState<CompanyLoginScreen> createState() => _CompanyLoginScreenState();
@@ -265,56 +264,32 @@ class _CompanyLoginScreenState extends ConsumerState<CompanyLoginScreen> {
     final errMsg = _activeTab == 1 ? _otpError : (auth.error ?? _otpError);
 
     return ShamiitAuthShell(
-      topActionLabel: widget.partnerPortal ? 'Partner Program' : 'Back to Website',
-      onTopAction: () =>
-          context.go(widget.partnerPortal ? '/partner-program' : '/'),
-      badgeLabel: widget.partnerPortal ? 'EduSHAMIIT ERP Partner Portal' : null,
-      badgeIcon: widget.partnerPortal ? Icons.handshake_outlined : null,
-      heroLine1: widget.partnerPortal ? 'Partner' : 'Company',
+      topActionLabel: 'Back to Website',
+      onTopAction: () => context.go('/'),
+      heroLine1: 'Company',
       heroHighlight: 'Login',
       heroSubtitle: auth.mfaRequired
           ? 'Enter your 6-digit TOTP authenticator or recovery code to complete verification.'
-          : (widget.partnerPortal
-              ? 'Sign in to your authorized EduSHAMIIT Partner Portal to manage territories, institutions, commissions & onboarding.'
-              : 'Access the SHAMIIT Company Portal to manage partners, licensing, domains and corporate operations.'),
+          : 'Access the SHAMIIT Company Portal to manage partners, licensing, domains and corporate operations.',
       visualKind: ShamiitAuthVisualKind.loginLaptop,
-      pillars: widget.partnerPortal
-          ? const [
-              ShamiitAuthPillar(
-                icon: Icons.public_rounded,
-                title: 'Territory Console',
-                subtitle: 'Exclusive regional school & campus tracking',
-              ),
-              ShamiitAuthPillar(
-                icon: Icons.account_balance_wallet_outlined,
-                title: 'Commissions & Billing',
-                subtitle: 'Automated settlements & GST statements',
-              ),
-              ShamiitAuthPillar(
-                icon: Icons.bolt_rounded,
-                title: 'Partner Enablement',
-                subtitle: 'Sales playbooks & instant provisioning',
-              ),
-            ]
-          : const [
-              ShamiitAuthPillar(
-                icon: Icons.verified_user_outlined,
-                title: 'Secure Access',
-                subtitle: 'Enterprise-grade security',
-              ),
-              ShamiitAuthPillar(
-                icon: Icons.layers_outlined,
-                title: 'Unified Control',
-                subtitle: 'Manage partners, licenses and domains',
-              ),
-              ShamiitAuthPillar(
-                icon: Icons.bolt_rounded,
-                title: 'Operational Efficiency',
-                subtitle: 'All company operations in one place',
-              ),
-            ],
-      cardSubtitle:
-          widget.partnerPortal ? 'Partner Portal Access' : 'Company Portal',
+      pillars: const [
+        ShamiitAuthPillar(
+          icon: Icons.verified_user_outlined,
+          title: 'Secure Access',
+          subtitle: 'Enterprise-grade security',
+        ),
+        ShamiitAuthPillar(
+          icon: Icons.layers_outlined,
+          title: 'Unified Control',
+          subtitle: 'Manage partners, licenses and domains',
+        ),
+        ShamiitAuthPillar(
+          icon: Icons.bolt_rounded,
+          title: 'Operational Efficiency',
+          subtitle: 'All company operations in one place',
+        ),
+      ],
+      cardSubtitle: 'Company Portal',
       cardChild: Form(
         key: _formKey,
         child: Column(
@@ -564,9 +539,7 @@ class _CompanyLoginScreenState extends ConsumerState<CompanyLoginScreen> {
                         const SizedBox(width: 10),
                         Flexible(
                           child: Text(
-                            widget.partnerPortal
-                                ? 'Sign in with Google'
-                                : 'Sign in with Google (Company Account)',
+                            'Sign in with Google (Company Account)',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: ShamiitPalette.sans(

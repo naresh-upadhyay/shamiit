@@ -31,6 +31,15 @@ async def execute_provisioning_task(task_type: str, partner_id: str, payload: Di
     partner_code = str(payload.get("partner_code") or partner_id[:8]).strip()
     app_code = str(payload.get("application_code") or "").strip()
     activate_url = str(payload.get("activate_url") or "").strip()
+    primary_domain = str(payload.get("primary_domain") or "").strip().lower()
+    if not primary_domain:
+        from app.services.domain_service import ensure_partner_portal_domain
+        primary_domain = await ensure_partner_portal_domain(
+            partner_id=partner_id,
+            company_name=company_name,
+            partner_code=partner_code,
+        )
+    portal_login_url = str(payload.get("portal_login_url") or "").strip() or f"https://{primary_domain}/login"
 
     if task_type == "welcome_invite":
         if not email or "@" not in email or not activate_url:
@@ -48,7 +57,12 @@ async def execute_provisioning_task(task_type: str, partner_id: str, payload: Di
                 email=email,
                 phone=phone or None,
                 subject=f"Partner Account Activated — {company_name}",
-                message=f"Congratulations! Your EduSHAMIIT Partner Account is now ACTIVE. Activate your Partner Portal login here: {activate_url}",
+                message=(
+                    f"Congratulations {owner_name}! Your EduSHAMIIT Partner Account for {company_name} is now ACTIVE. "
+                    f"Step 1 — Set your password & confirm your domain here: {activate_url} . "
+                    f"Step 2 — Sign in anytime on your dedicated Partner Portal: {portal_login_url} "
+                    f"(Partners always sign in at their own portal domain, not on shamiit.com)."
+                ),
                 app_code=app_code,
             )
         except Exception:
@@ -62,6 +76,7 @@ async def execute_provisioning_task(task_type: str, partner_id: str, payload: Di
 
     if task_type == "central_identity_sync":
         from app.services.central_identity_service import (
+            ensure_central_domain,
             ensure_central_identity_membership,
             ensure_central_org,
         )
@@ -74,10 +89,19 @@ async def execute_provisioning_task(task_type: str, partner_id: str, payload: Di
             parent_org_id=settings.SHAMIIT_HQ_INSTITUTE_ID,
             root_partner_id=partner_id,
             status="active",
-            primary_domain="",
+            primary_domain=primary_domain,
             owner_email=email,
             owner_name=owner_name,
         )
+        if primary_domain and "." in primary_domain:
+            await ensure_central_domain(
+                org_id=partner_id,
+                domain=primary_domain,
+                portal_type="partner",
+                app_code="edushamiit_partners",
+                is_primary=True,
+                is_active=True,
+            )
         if email and "@" in email:
             await ensure_central_identity_membership(
                 email=email,
@@ -101,7 +125,7 @@ async def execute_provisioning_task(task_type: str, partner_id: str, payload: Di
             owner_name=owner_name,
             owner_password=None,
             company_name=company_name,
-            custom_domain="",
+            custom_domain=primary_domain,
             branding={"application_code": app_code},
         )
         return

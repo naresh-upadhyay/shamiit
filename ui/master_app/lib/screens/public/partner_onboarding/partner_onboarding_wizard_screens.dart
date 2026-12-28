@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:shamiit_core/utils/js_helper.dart'
     show openRazorpayCheckout, openZohoPaymentsCheckout;
 import 'package:shamiit_core/widgets/dropdowns/dropdowns.dart'
@@ -5339,55 +5340,134 @@ class _PartnerPaymentSuccessScreenState
               alignment: Alignment.centerLeft,
               child: Text(
                 active
-                    ? "You're all set! Here are the next steps to start your journey with EduSHAMIIT ERP."
+                    ? "You're all set! Your dedicated Partner Portal subdomain has been provisioned — check your email to set your password and sign in on your own portal."
                     : 'While gateway verification completes, you can track progress, explore training materials, or contact partner support.',
                 style: ShamiitPalette.sans(fontSize: 12, color: _kRefMuted),
               ),
             ),
             const SizedBox(height: 12),
+            Builder(builder: (context) {
+              final dom = '${a['primary_domain'] ?? ''}'.trim();
+              final rawPortalUrl = '${a['portal_login_url'] ?? ''}'.trim();
+              final portalUrl = rawPortalUrl.isNotEmpty
+                  ? rawPortalUrl
+                  : (dom.isNotEmpty ? 'https://$dom/login' : '');
+              Future<void> openPartnerPortal() async {
+                if (portalUrl.isNotEmpty) {
+                  await launchUrl(
+                    Uri.parse(portalUrl),
+                    mode: LaunchMode.externalApplication,
+                  );
+                } else {
+                  context.go('/activate-partner');
+                }
+              }
 
-            _responsiveRow([
-              _SuccessNextCard(
-                icon: Icons.laptop_mac_rounded,
-                title: 'Access Partner Portal',
-                sub: 'Log in to your partner dashboard and manage your business.',
-                ctaLabel: 'Go to Portal →',
-                primary: true,
-                onTap: () => context.go('/partner/login'),
-              ),
-              _SuccessNextCard(
-                icon: Icons.school_outlined,
-                title: 'Complete Onboarding',
-                sub: 'Get product training, sales materials and support.',
-                ctaLabel: 'Start Training →',
-                onTap: () => context.go('/partner/activate'),
-              ),
-              _SuccessNextCard(
-                icon: Icons.download_rounded,
-                title: 'Download Resources',
-                sub: 'Access brochures, demos and marketing collateral.',
-                ctaLabel: 'Download →',
-                onTap: () => context.go('/products'),
-              ),
-              _SuccessNextCard(
-                icon: Icons.headset_mic_outlined,
-                title: 'Get Support',
-                sub: 'Our partner success team is here to help you.',
-                ctaLabel: 'Contact Support →',
-                onTap: () => context.go('/contact'),
-              ),
-            ], gap: 10, breakpoint: 780),
-            const SizedBox(height: 18),
-
-            _refPrimaryCta(
-              leadingIcon: Icons.home_outlined,
-              label: active
-                  ? 'Go to Partner Dashboard →'
-                  : 'Track Application Status →',
-              onPressed: () => context.go(active
-                  ? '/partner/login'
-                  : '/partner/application/track?ref=${Uri.encodeComponent(_sess.applicationCode ?? '')}'),
-            ),
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (active && portalUrl.isNotEmpty) ...[
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(14),
+                      margin: const EdgeInsets.only(bottom: 12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFECFDF5),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: const Color(0xFFA7F3D0)),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.public_rounded,
+                              color: Color(0xFF047857), size: 20),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Your Dedicated Partner Portal URL',
+                                  style: ShamiitPalette.sans(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: const Color(0xFF065F46),
+                                  ),
+                                ),
+                                Text(
+                                  portalUrl,
+                                  style: ShamiitPalette.sans(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: _kRefInk,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: 'Copy URL',
+                            icon: const Icon(Icons.copy_rounded,
+                                size: 17, color: Color(0xFF047857)),
+                            onPressed: () {
+                              Clipboard.setData(ClipboardData(text: portalUrl));
+                              showMasterToast(context, 'Partner portal URL copied.');
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                  _responsiveRow([
+                    _SuccessNextCard(
+                      icon: Icons.laptop_mac_rounded,
+                      title: 'Access Partner Portal',
+                      sub: portalUrl.isNotEmpty
+                          ? 'Sign in at your dedicated domain ($dom).'
+                          : 'Set your password & activate your dedicated partner portal domain.',
+                      ctaLabel: portalUrl.isNotEmpty
+                          ? 'Open Partner Portal →'
+                          : 'Activate Portal →',
+                      primary: true,
+                      onTap: openPartnerPortal,
+                    ),
+                    _SuccessNextCard(
+                      icon: Icons.school_outlined,
+                      title: 'Complete Activation',
+                      sub: 'Verify your invitation token and configure your password.',
+                      ctaLabel: 'Set Password →',
+                      onTap: () => context.go('/activate-partner'),
+                    ),
+                    _SuccessNextCard(
+                      icon: Icons.download_rounded,
+                      title: 'Download Resources',
+                      sub: 'Access brochures, demos and marketing collateral.',
+                      ctaLabel: 'Download →',
+                      onTap: () => context.go('/products'),
+                    ),
+                    _SuccessNextCard(
+                      icon: Icons.headset_mic_outlined,
+                      title: 'Get Support',
+                      sub: 'Our partner success team is here to help you.',
+                      ctaLabel: 'Contact Support →',
+                      onTap: () => context.go('/contact'),
+                    ),
+                  ], gap: 10, breakpoint: 780),
+                  const SizedBox(height: 18),
+                  _refPrimaryCta(
+                    leadingIcon: Icons.home_outlined,
+                    label: active
+                        ? (portalUrl.isNotEmpty
+                            ? 'Open Partner Portal →'
+                            : 'Activate Partner Account →')
+                        : 'Track Application Status →',
+                    onPressed: active
+                        ? openPartnerPortal
+                        : () => context.go(
+                            '/partner/application/track?ref=${Uri.encodeComponent(_sess.applicationCode ?? '')}'),
+                  ),
+                ],
+              );
+            }),
           ],
         ),
       ),

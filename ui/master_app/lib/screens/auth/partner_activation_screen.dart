@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shamiit_core/services/master_api_service.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../public/widgets/shamiit_design_tokens.dart';
 import 'widgets/shamiit_auth_shell.dart';
@@ -665,7 +667,11 @@ class _PartnerActivationScreenState extends State<PartnerActivationScreen> {
     final comp =
         '${_activatedResult?['company_name'] ?? _invite?['company_name'] ?? 'Partner'}';
     final email = '${_activatedResult?['email'] ?? _invite?['email'] ?? ''}';
-    final dom = '${_activatedResult?['primary_domain'] ?? _domainCtrl.text.trim()}';
+    final dom =
+        '${_activatedResult?['primary_domain'] ?? _domainCtrl.text.trim()}'.trim();
+    final rawPortal = '${_activatedResult?['portal_login_url'] ?? ''}'.trim();
+    final portalUrl =
+        rawPortal.isNotEmpty ? rawPortal : (dom.isNotEmpty ? 'https://$dom/login' : '');
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -692,7 +698,7 @@ class _PartnerActivationScreenState extends State<PartnerActivationScreen> {
               ),
               const SizedBox(height: 6),
               Text(
-                '$comp is now active and credentials are provisioned for $email${dom.isNotEmpty ? ' ($dom)' : ''}.',
+                '$comp is now active and credentials are provisioned for $email.',
                 textAlign: TextAlign.center,
                 style: ShamiitPalette.sans(
                   fontSize: 13.2,
@@ -700,14 +706,65 @@ class _PartnerActivationScreenState extends State<PartnerActivationScreen> {
                   height: 1.5,
                 ),
               ),
+              if (portalUrl.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.25),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: Colors.white.withValues(alpha: 0.2)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.public_rounded,
+                          size: 16, color: Color(0xFF6EE7B7)),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          portalUrl,
+                          overflow: TextOverflow.ellipsis,
+                          style: ShamiitPalette.sans(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Copy Partner Portal URL',
+                        icon: const Icon(Icons.copy_rounded,
+                            size: 16, color: Colors.white70),
+                        onPressed: () {
+                          Clipboard.setData(ClipboardData(text: portalUrl));
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Partner portal URL copied'),
+                            ),
+                          );
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ],
           ),
         ),
         const SizedBox(height: 18),
-        ShamiitAuthPrimaryButton(
-          label: 'Proceed to Sign In',
-          onPressed: () => context.go('/login'),
-        ),
+        if (portalUrl.isNotEmpty)
+          ShamiitAuthPrimaryButton(
+            label: 'Sign In on Your Partner Portal →',
+            onPressed: () => launchUrl(
+              Uri.parse(portalUrl),
+              mode: LaunchMode.externalApplication,
+            ),
+          )
+        else
+          ShamiitAuthPrimaryButton(
+            label: 'Return to Website',
+            onPressed: () => context.go('/'),
+          ),
         const SizedBox(height: 10),
         TextButton(
           onPressed: () => context.go('/'),

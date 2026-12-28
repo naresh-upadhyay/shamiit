@@ -26,6 +26,10 @@
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link rel="preload" href="flutter_bootstrap.js?v=__SHAMIIT_BUILD_VERSION__" as="script">
   <link rel="preload" href="main.dart.js?v=__SHAMIIT_BUILD_VERSION__" as="script">
+  <link rel="preload" href="assets/AssetManifest.bin.json" as="fetch" crossorigin>
+  <link rel="preload" href="assets/FontManifest.json" as="fetch" crossorigin>
+  <link rel="preload" href="assets/assets/images/hero_ecosystem_3d.jpg" as="image">
+  <link rel="preload" href="assets/assets/images/shamiit_logo_clean.png" as="image">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
   <meta name="apple-mobile-web-app-title" content="SHAMIIT">
@@ -184,6 +188,38 @@
           return false;
         }
       }
+
+      // Early parallel API pre-fetch for public pages (overlaps with main.dart.js & CanvasKit download)
+      try {
+        var initPath = (window.location && window.location.pathname || '/').toLowerCase();
+        var isConsole = initPath.indexOf('/platform') === 0 ||
+                        initPath.indexOf('/console') === 0 ||
+                        initPath.indexOf('/meet') === 0;
+        if (!isConsole && typeof window.fetch === 'function') {
+          var loc = window.location;
+          var isLocalDev = (loc.hostname === 'localhost' || loc.hostname === '127.0.0.1') &&
+                           loc.port !== '' && loc.port !== '9080' && loc.port !== '80' && loc.port !== '443';
+          var apiBase = isLocalDev ? (loc.protocol + '//' + loc.hostname + ':9000') : '';
+          var fetchJson = function(url) {
+            return window.fetch(url, {
+              headers: { 'Accept': 'application/json' },
+              credentials: 'same-origin'
+            }).then(function(r) {
+              return r.ok ? r.text() : '';
+            }).catch(function() { return ''; });
+          };
+          window.__shamiitPreload = {
+            bootstrapLite: fetchJson(apiBase + '/api/public/website/bootstrap?lite=1'),
+            overview: fetchJson(apiBase + '/api/public/overview')
+          };
+          window.__shamiitTakePreload = function(key) {
+            if (!window.__shamiitPreload || !window.__shamiitPreload[key]) return Promise.resolve('');
+            var p = window.__shamiitPreload[key];
+            delete window.__shamiitPreload[key];
+            return p;
+          };
+        }
+      } catch (_) {}
 
       // Lazy-load optional external SDKs (payment gateways & portal image cropper) only when needed
       window.__shamiitLoadScript = function(url, globalName) {

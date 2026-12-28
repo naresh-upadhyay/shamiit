@@ -8,3 +8,5 @@ export 'careers_project_screens.dart'
     show CareersScreen, StartProjectScreen;
 export 'shop_cart_screens.dart'
     show ShopStoreScreen, CartCheckoutScreen;
+export 'public_announcements_screen.dart'
+    show PublicAnnouncementsScreen, PublicAnnouncementDetailScreen;

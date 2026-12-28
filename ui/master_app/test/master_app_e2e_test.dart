@@ -18,7 +18,6 @@ import 'package:master_shamiit_com/platform/platform_shell_screen.dart';
 import 'package:master_shamiit_com/widgets/deferred_screen.dart';
 import 'package:master_shamiit_com/screens/auth/company_login_screen.dart';
 import 'package:master_shamiit_com/screens/auth/partner_activation_screen.dart';
-import 'package:master_shamiit_com/platform/screens/platform_login_screen.dart';
 import 'package:master_shamiit_com/platform/screens/platform_analytics_screen.dart';
 import 'package:master_shamiit_com/platform/screens/platform_compliance_screen.dart';
 import 'package:master_shamiit_com/platform/screens/platform_dashboard_screen.dart';
@@ -97,6 +96,10 @@ class _FakeHttpClientRequest implements HttpClientRequest {
     if (p.endsWith('/platform/auth/login') || p.endsWith('/api/auth/login')) {
       code = 401;
       payload = {'success': false, 'detail': 'Invalid platform credentials'};
+    } else if (p.endsWith('/api/auth/verify-otp')) {
+      payload = {'success': true, 'message': 'OTP verified successfully'};
+    } else if (p.endsWith('/api/auth/reset-password')) {
+      payload = {'success': true, 'message': 'Password reset successfully'};
     } else if (p.endsWith('/platform/auth/logout') || p.endsWith('/api/auth/logout')) {
       code = 401;
       payload = {'success': false, 'detail': 'Not authenticated'};
@@ -743,8 +746,9 @@ void main() {
     );
   });
 
-  testWidgets('CompanyLoginScreen & PlatformLoginScreen expose logo, Forgot Password, and Email OTP login tab', (tester) async {
+  testWidgets('CompanyLoginScreen & SharedResetPasswordScreen support single /login and email link password setup', (tester) async {
     SharedPreferences.setMockInitialValues({});
+    _FakeHttpOverrides.recordedPaths.clear();
     tester.view.physicalSize = const Size(1280, 900);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -764,17 +768,30 @@ void main() {
     await tester.pump();
     expect(find.text('Send OTP to Email'), findsOneWidget);
 
-    await tester.pumpWidget(
-      const ProviderScope(
-        child: MaterialApp(home: PlatformLoginScreen()),
-      ),
-    );
-    await tester.pump();
-    expect(find.byType(BrandLogoBadge), findsOneWidget);
-    expect(find.text('Forgot Password?'), findsOneWidget);
-    await tester.tap(find.text('Email OTP Login'));
-    await tester.pump();
-    expect(find.text('Send OTP to Email'), findsOneWidget);
+    await HttpOverrides.runWithHttpOverrides(() async {
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            theme: buildMasterTheme(brightness: Brightness.light),
+            home: const SharedResetPasswordScreen(
+              email: 'newadmin@shamiit.com',
+              otp: '211533',
+              isAdmin: true,
+              authApiPrefix: '/auth',
+              loginRoute: '/login',
+              resetSuccessRoute: '/password-reset-success',
+              enforceStrongPassword: true,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        _FakeHttpOverrides.recordedPaths.any((p) => p.endsWith('/api/auth/verify-otp')),
+        isTrue,
+      );
+      expect(find.text('Create New Password'), findsOneWidget);
+    }, _FakeHttpOverrides());
   });
 
   testWidgets('PartnerActivationScreen renders 3-step verification UI cleanly on desktop and mobile', (tester) async {
@@ -1537,8 +1554,12 @@ void main() {
       '/blogs': '/blog',
       '/announcement': '/announcements',
       '/faqs': '/faq',
-      // Authenticated router redirects /my-account -> /login -> /platform/dashboard
+      // Authenticated router redirects /my-account and /platform/login -> /login -> /platform/dashboard
       '/my-account': '/platform/dashboard',
+      '/platform/login': '/platform/dashboard',
+      '/platform/forgot-password': '/forgot-password',
+      '/platform/reset-password': '/reset-password',
+      '/platform/password-reset-success': '/password-reset-success',
       '/category/products': '/products',
       '/category/software-development-it-rd': '/solutions',
       '/category/business': '/blog',
