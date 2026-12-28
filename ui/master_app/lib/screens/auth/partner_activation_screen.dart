@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
-import 'package:shamiit_core/shamiit_core.dart';
+import 'package:shamiit_core/services/master_api_service.dart';
 
 import '../public/widgets/shamiit_design_tokens.dart';
 import 'widgets/shamiit_auth_shell.dart';

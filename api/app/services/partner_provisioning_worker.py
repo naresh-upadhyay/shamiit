@@ -35,17 +35,30 @@ async def execute_provisioning_task(task_type: str, partner_id: str, payload: Di
     if task_type == "welcome_invite":
         if not email or "@" not in email or not activate_url:
             return
-        from app.routers.partner_onboarding import _notify_applicant
-        channels = await _notify_applicant(
-            email=email,
-            phone=phone or None,
-            subject=f"Partner Account Activated — {company_name}",
-            message=f"Congratulations! Your EduSHAMIIT Partner Account is now ACTIVE. Activate your Partner Portal login here: {activate_url}",
-            app_code=app_code,
+        # Strictly atomic at-most-once guard: prevents any retry / concurrent activation from sending duplicate welcome emails
+        claimed = bool(
+            await call_sp("fn_partner_claim_welcome_email_send", "%s::UUID", (partner_id,))
         )
-        if not channels.get("email") and not channels.get("whatsapp"):
-            raise RuntimeError("Neither email nor WhatsApp dispatch succeeded for partner activation invite")
-        return
+        if not claimed:
+            logger.info("[partner_provisioning] welcome_invite already claimed/sent for partner %s; skipping.", partner_id)
+            return
+        from app.routers.partner_onboarding import _notify_applicant
+        try:
+            channels = await _notify_applicant(
+                email=email,
+                phone=phone or None,
+                subject=f"Partner Account Activated — {company_name}",
+                message=f"Congratulations! Your EduSHAMIIT Partner Account is now ACTIVE. Activate your Partner Portal login here: {activate_url}",
+                app_code=app_code,
+            )
+        except Exception:
+            await call_sp("fn_partner_release_welcome_email_claim", "%s::UUID", (partner_id,))
+            raise
+        if channels.get("email") or channels.get("email_timed_out") or channels.get("whatsapp"):
+            return
+        # Only release claim for clean retry if SMTP was definitely NOT dispatched (e.g. local misconfig / refused immediately)
+        await call_sp("fn_partner_release_welcome_email_claim", "%s::UUID", (partner_id,))
+        raise RuntimeError("Neither email nor WhatsApp dispatch succeeded for partner activation invite")
 
     if task_type == "central_identity_sync":
         from app.services.central_identity_service import (
@@ -110,6 +123,17 @@ async def enqueue_and_run_partner_provisioning(
             "%s::UUID, %s::UUID, %s, %s::JSONB",
             (partner_id, application_id, task_type, json.dumps(payload)),
         )
+        curr_status = str(
+            await call_sp(
+                "fn_partner_provisioning_get_status",
+                "%s::UUID, %s",
+                (partner_id, task_type),
+            )
+            or ""
+        ).lower()
+        if curr_status == "completed":
+            results[task_type] = "completed"
+            continue
         try:
             await execute_provisioning_task(task_type, partner_id, payload)
             if task_id:

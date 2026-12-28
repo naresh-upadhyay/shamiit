@@ -1,7 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:shamiit_core/shamiit_core.dart';
+import 'package:shamiit_core/config/master_config.dart';
+import 'package:shamiit_core/services/master_api_service.dart';
+import 'package:shamiit_core/services/system_lookup_service.dart';
 
 /// Normalizes legacy double-encoded UTF-8 mojibake sequences defensively.
 String sanitizeMojibakeLabel(String raw) {
@@ -249,10 +252,34 @@ class PartnerOnboardingSession extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> loadPublicProgram() async {
+  static const _kProgramCacheKey = 'edushamiit_public_program_v1';
+
+  Future<void> _hydrateProgramCache() async {
     try {
-      final res = await MasterApiService().get('/api/v1/partners/public/program');
-      final data = (res['data'] as Map?)?.cast<String, dynamic>() ?? {};
+      if (programData.isNotEmpty && plans.isNotEmpty) return;
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_kProgramCacheKey);
+      if (raw == null || raw.isEmpty) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        final m = decoded.cast<String, dynamic>();
+        _applyProgramPayload(
+          (m['program'] as Map?)?.cast<String, dynamic>() ?? const {},
+          ((m['zones'] as List?) ?? const [])
+              .whereType<Map>()
+              .map((e) => e.cast<String, dynamic>())
+              .toList(),
+        );
+        notifyListeners();
+      }
+    } catch (_) {}
+  }
+
+  void _applyProgramPayload(
+    Map<String, dynamic> data,
+    List<Map<String, dynamic>> zones,
+  ) {
+    if (data.isNotEmpty) {
       programData = data;
       plans = ((data['plans'] as List?) ?? [])
           .whereType<Map>()
@@ -284,12 +311,36 @@ class PartnerOnboardingSession extends ChangeNotifier {
         });
         lookups = parsed;
       }
+    }
+    if (zones.isNotEmpty) {
+      catalogZones = zones;
+    }
+  }
 
-      final zRes = await MasterApiService().get('/api/v1/partners/zones/available');
-      catalogZones = ((zRes['data'] as List?) ?? [])
+  Future<void> loadPublicProgram() async {
+    await _hydrateProgramCache();
+    try {
+      final results = await Future.wait([
+        MasterApiService().get('/api/v1/partners/public/program'),
+        MasterApiService()
+            .get('/api/v1/partners/zones/available')
+            .catchError((_) => <String, dynamic>{}),
+      ]);
+      final data = (results[0]['data'] as Map?)?.cast<String, dynamic>() ?? {};
+      final zones = ((results[1]['data'] as List?) ?? [])
           .whereType<Map>()
           .map((e) => e.cast<String, dynamic>())
           .toList();
+      _applyProgramPayload(data, zones);
+      unawaited(() async {
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString(
+            _kProgramCacheKey,
+            jsonEncode({'program': data, 'zones': zones}),
+          );
+        } catch (_) {}
+      }());
       notifyListeners();
     } catch (e) {
       lastError = e.toString();

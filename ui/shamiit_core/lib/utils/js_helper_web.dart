@@ -2028,10 +2028,13 @@ Future<Map<String, dynamic>> openRazorpayCheckout({
       'theme': {'color': '#10B981'},
     });
     final script = '''
-      (function(opts, evName) {
+      (async function(opts, evName) {
         try {
+          if (typeof window.Razorpay !== 'function' && typeof window.__shamiitLoadScript === 'function') {
+            await window.__shamiitLoadScript('https://checkout.razorpay.com/v1/checkout.js', 'Razorpay');
+          }
           if (typeof window.Razorpay !== 'function') {
-            window.dispatchEvent(new CustomEvent(evName, { detail: JSON.stringify({ status: 'error', error: 'Razorpay checkout script not loaded' }) }));
+            window.dispatchEvent(new CustomEvent(evName, { detail: JSON.stringify({ status: 'error', error: 'Razorpay checkout script failed to load' }) }));
             return;
           }
           opts.modal = {
@@ -2138,8 +2141,11 @@ Future<Map<String, dynamic>> openZohoPaymentsCheckout({
       (async function(cfg, opts, evName) {
         var instance = null;
         try {
+          if (typeof window.ZPayments !== 'function' && typeof window.__shamiitLoadScript === 'function') {
+            await window.__shamiitLoadScript('https://static.zohocdn.com/zpay/zpay-js/v1/zpayments.js', 'ZPayments');
+          }
           if (typeof window.ZPayments !== 'function') {
-            window.dispatchEvent(new CustomEvent(evName, { detail: JSON.stringify({ status: 'error', error: 'Zoho Payments checkout script not loaded' }) }));
+            window.dispatchEvent(new CustomEvent(evName, { detail: JSON.stringify({ status: 'error', error: 'Zoho Payments checkout script failed to load' }) }));
             return;
           }
           instance = new window.ZPayments(cfg);

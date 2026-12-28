@@ -3,11 +3,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shamiit_core/services/master_api_service.dart';
 import 'package:shamiit_core/services/system_lookup_service.dart';
-import 'package:shamiit_core/shamiit_core.dart'
-    show
-        AppSearchableDropdownFormField,
-        openRazorpayCheckout,
-        openZohoPaymentsCheckout;
+import 'package:shamiit_core/utils/js_helper.dart'
+    show openRazorpayCheckout, openZohoPaymentsCheckout;
+import 'package:shamiit_core/widgets/dropdowns/dropdowns.dart'
+    show AppSearchableDropdownFormField;
 import 'package:shamiit_core/widgets/master_ui_kit.dart';
 import 'package:url_launcher/url_launcher.dart';
 

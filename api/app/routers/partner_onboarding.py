@@ -187,7 +187,12 @@ async def _notify_applicant(
     app_code: str = "",
 ) -> Dict[str, Any]:
     """Dispatch configurable multi-channel notifications safely without blocking API calls."""
-    channels = {"email": False, "sms": False, "whatsapp": False}
+    channels: Dict[str, Any] = {
+        "email": False,
+        "email_timed_out": False,
+        "sms": False,
+        "whatsapp": False,
+    }
     clean_email = (email or "").strip().lower()
     clean_phone = (phone or "").strip()
 
@@ -212,11 +217,15 @@ async def _notify_applicant(
                         subject=subject,
                         html_content=body_html,
                     ),
-                    timeout=5.0,
+                    timeout=45.0,
                 )
             )
+        except asyncio.TimeoutError:
+            # SMTP thread may still finish sending in background — mark ambiguous so caller does NOT spam retries
+            channels["email_timed_out"] = True
+            logger.warning("[partner_onboarding] email notify timed out waiting for SMTP thread (%s)", clean_email)
         except Exception as exc:
-            logger.debug("[partner_onboarding] email notify skipped: %s", exc)
+            logger.warning("[partner_onboarding] email notify error (%s): %s", clean_email, exc)
 
     if clean_phone and len(re.sub(r"\D+", "", clean_phone)) >= 10:
         try:

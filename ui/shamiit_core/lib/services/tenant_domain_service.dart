@@ -83,7 +83,10 @@ class TenantDomainService {
       return;
     }
 
-    if (!_testHostForced && !forceRefresh && _kKnownPlatformHosts.contains(activeHost)) {
+    if (!_testHostForced &&
+        !forceRefresh &&
+        (_kKnownPlatformHosts.contains(activeHost) ||
+            AppConfig.isWebLocalHost(activeHost))) {
       isTenantDomain = false;
       isPlatformHost = true;
       instituteId = null;

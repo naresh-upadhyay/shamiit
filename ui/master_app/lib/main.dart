@@ -84,12 +84,20 @@ void main() async {
 
   ApiService.isPlatformMode = true;
 
+  final container = ProviderContainer();
+  final initialPath = kIsWeb ? Uri.base.path.toLowerCase() : '';
+  final needsBlockingAuth = initialPath.startsWith('/platform') ||
+      initialPath.startsWith('/console') ||
+      initialPath.startsWith('/meet') ||
+      initialPath == '/oauth-callback' ||
+      Uri.base.scheme == 'shamiit-master';
+
   await AppConfig.initialize();
   await Future.wait([
     MasterConfig.initialize(),
     TenantDomainService.instance.initialize(),
-    SupabaseService.initialize(),
     CacheService().init(),
+    if (needsBlockingAuth) SupabaseService.initialize(),
   ]);
 
   if (!kIsWeb) {
@@ -101,14 +109,6 @@ void main() async {
     );
   }
 
-  final container = ProviderContainer();
-  final initialPath = kIsWeb ? Uri.base.path.toLowerCase() : '';
-  final needsBlockingAuth = initialPath.startsWith('/platform') ||
-      initialPath.startsWith('/console') ||
-      initialPath.startsWith('/meet') ||
-      initialPath == '/oauth-callback' ||
-      Uri.base.scheme == 'shamiit-master';
-
   if (needsBlockingAuth) {
     await Future.wait([
       container.read(userAppearanceProvider.notifier).initialize(),
@@ -117,11 +117,15 @@ void main() async {
       container.read(authProvider.notifier).initialize(),
     ]);
   } else {
-    // Public pages boot immediately on frame 1; appearance & sessions restore in background.
+    // Public pages boot immediately on frame 1; Supabase/appearance/sessions restore in background.
+    unawaited(
+      SupabaseService.initialize()
+          .then((_) => container.read(authProvider.notifier).initialize())
+          .catchError((_) {}),
+    );
     unawaited(container.read(userAppearanceProvider.notifier).initialize());
     unawaited(container.read(masterAuthProvider.notifier).restore());
     unawaited(container.read(platformAuthProvider.notifier).ensureRestored());
-    unawaited(container.read(authProvider.notifier).initialize());
   }
 
   runApp(

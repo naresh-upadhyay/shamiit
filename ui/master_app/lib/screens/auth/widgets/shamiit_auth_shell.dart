@@ -1,7 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
-import 'package:shamiit_core/shamiit_core.dart';
+import 'package:shamiit_core/widgets/login_method_selector.dart' show BrandLogoBadge;
 
 import '../../public/widgets/shamiit_design_tokens.dart';
 

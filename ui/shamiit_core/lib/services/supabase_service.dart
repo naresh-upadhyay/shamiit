@@ -6,9 +6,19 @@ import '../config/app_config.dart';
 class SupabaseService {
   static SupabaseClient? _client;
   static bool _isInitialized = false;
+  static Future<void>? _initFuture;
 
-  /// Initialize Supabase client
-  static Future<void> initialize() async {
+  /// Initialize Supabase client idempotently (safe for concurrent/deferred calls)
+  static Future<void> initialize() {
+    if (_isInitialized && _client != null) return Future.value();
+    _initFuture ??= _doInitialize().catchError((Object e) {
+      _initFuture = null;
+      throw e;
+    });
+    return _initFuture!;
+  }
+
+  static Future<void> _doInitialize() async {
     if (_isInitialized) return;
 
     try {

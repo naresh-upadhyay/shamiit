@@ -23,6 +23,7 @@
   <meta name="shamiit-build" content="__SHAMIIT_BUILD_VERSION__">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link rel="preload" href="flutter_bootstrap.js?v=__SHAMIIT_BUILD_VERSION__" as="script">
   <link rel="preload" href="main.dart.js?v=__SHAMIIT_BUILD_VERSION__" as="script">
   <meta name="mobile-web-app-capable" content="yes">
@@ -88,11 +89,6 @@
     ]
   }
   </script>
-  <script defer src="https://checkout.razorpay.com/v1/checkout.js"></script>
-  <script defer src="https://static.zohocdn.com/zpay/zpay-js/v1/zpayments.js"></script>
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/cropperjs/1.6.1/cropper.css" media="print" onload="this.media='all'" />
-  <noscript><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/cropperjs/1.6.1/cropper.css" /></noscript>
-  <script defer src="https://cdnjs.cloudflare.com/ajax/libs/cropperjs/1.6.1/cropper.js"></script>
 </head>
 <body style="background:#080D22;margin:0;color:#ffffff;font-family:system-ui,-apple-system,sans-serif;">
   <style>
@@ -188,6 +184,39 @@
           return false;
         }
       }
+
+      // Lazy-load optional external SDKs (payment gateways & portal image cropper) only when needed
+      window.__shamiitLoadScript = function(url, globalName) {
+        window.__shamiitLoadedScripts = window.__shamiitLoadedScripts || {};
+        if (globalName && typeof window[globalName] === 'function') {
+          return Promise.resolve(true);
+        }
+        if (window.__shamiitLoadedScripts[url]) {
+          return window.__shamiitLoadedScripts[url];
+        }
+        window.__shamiitLoadedScripts[url] = new Promise(function(resolve, reject) {
+          var s = document.createElement('script');
+          s.src = url;
+          s.async = true;
+          s.onload = function() { resolve(true); };
+          s.onerror = function(e) {
+            delete window.__shamiitLoadedScripts[url];
+            reject(e || new Error('Failed to load ' + url));
+          };
+          document.head.appendChild(s);
+        });
+        return window.__shamiitLoadedScripts[url];
+      };
+      try {
+        var p = (window.location && window.location.pathname || '').toLowerCase();
+        if (p.indexOf('/platform') === 0 || p.indexOf('/console') === 0) {
+          var cLink = document.createElement('link');
+          cLink.rel = 'stylesheet';
+          cLink.href = 'https://cdnjs.cloudflare.com/ajax/libs/cropperjs/1.6.1/cropper.css';
+          document.head.appendChild(cLink);
+          window.__shamiitLoadScript('https://cdnjs.cloudflare.com/ajax/libs/cropperjs/1.6.1/cropper.js', 'Cropper').catch(function() {});
+        }
+      } catch (_) {}
 
       // Remove instant boot splash on first Flutter frame
       function _dismissBootLoader() {

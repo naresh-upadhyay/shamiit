@@ -279,3 +279,129 @@ def test_international_onboarding_and_portal_locked_payment_methods_e2e():
             )
         if app_id:
             _cleanup_app(app_id, partner_id)
+
+
+def test_partner_activation_welcome_email_sent_at_most_once():
+    """Activation welcome email must send at most once even under slow SMTP or repeated retries."""
+    import asyncio
+    import time
+    from app.routers import partner_onboarding as po_mod
+    from app.services import partner_provisioning_worker as worker
+
+    suffix = secrets.token_hex(4)
+    app_id = None
+    partner_id = None
+    try:
+        with TestClient(app) as client:
+            cr = client.post(
+                "/api/v1/partners/applications",
+                json={"registration_type": "individual"},
+            )
+            assert cr.status_code == 200
+            app_id = cr.json()["data"]["id"]
+            tok = cr.json()["data"]["resume_token"]
+            hdr = {"X-Onboarding-Token": tok}
+            email = f"once_{suffix}@example.com"
+            exec_sql_sync(
+                "UPDATE public.partner_applications SET email = %s, email_verified = TRUE WHERE id = %s::uuid;",
+                (email, app_id),
+                fetch=False,
+            )
+            assert client.put(
+                f"/api/v1/partners/applications/{app_id}/personal-details",
+                headers=hdr,
+                json={
+                    "registration_type": "individual",
+                    "full_name": f"Once Tester {suffix}",
+                    "email": email,
+                    "phone": "9876543210",
+                    "address": "10 Tech Park",
+                    "country": "India",
+                    "state": "Delhi",
+                    "city": "New Delhi",
+                    "pincode": "110001",
+                    "pan_number": "ABCDE1234F",
+                    "aadhaar_number": "123456789012",
+                    "declarations_accepted": True,
+                    "terms_accepted": True,
+                },
+            ).status_code == 200
+            assert client.put(
+                f"/api/v1/partners/financial/{app_id}",
+                headers=hdr,
+                json={"funding_type": "self_funded"},
+            ).status_code == 200
+            assert client.put(
+                "/api/v1/partners/zones/select",
+                headers=hdr,
+                json={"application_id": app_id, "wants_dedicated_zone": False, "zone_type": "domestic", "country": "India"},
+            ).status_code == 200
+            plans = client.get("/api/v1/partners/public/program").json()["data"]["plans"]
+            assert client.put(
+                "/api/v1/partners/plans/select",
+                headers=hdr,
+                json={"application_id": app_id, "plan_code": plans[0]["code"]},
+            ).status_code == 200
+
+            init = client.post(
+                "/api/v1/partners/payments/initiate",
+                headers=hdr,
+                json={"application_id": app_id, "payment_method": "upi"},
+            )
+            pay = init.json()["data"]["payment"]
+
+            # Simulate real activation where SMTP takes >5s (was previously timing out & spamming retries)
+            send_calls = []
+
+            class _SlowEmailService:
+                def send_email(self, *, to_email, subject, html_content, **_kw):
+                    time.sleep(0.05)
+                    send_calls.append((to_email, subject))
+                    return True
+
+            with (
+                patch.object(po_mod, "get_email_service", return_value=_SlowEmailService()),
+                patch("app.services.whatsapp_service.send_whatsapp_message", AsyncMock(return_value={"success": False})),
+            ):
+                async def _exercise():
+                    app_row = {
+                        "id": app_id,
+                        "id_str": app_id,
+                        "application_code": cr.json()["data"]["application_code"],
+                        "email": email,
+                        "phone": "",
+                        "full_name": f"Once Tester {suffix}",
+                        "partner_code": f"ESH-ONCE-{suffix.upper()}",
+                    }
+                    # Force-pay record and activate via SP
+                    exec_sql_sync(
+                        "UPDATE public.partner_payments SET status = 'successful' WHERE id = %s::uuid;",
+                        (pay["id"],),
+                        fetch=False,
+                    )
+                    res = await po_mod.call_sp("fn_activate_partner_from_application", "%s::UUID, %s::UUID", (app_id, None))
+                    pid = str(res["partner_id"])
+                    await po_mod._sync_activated_partner_downstream(pid, app_row)
+                    # Replay enqueue & outbox worker multiple times — must NEVER send a second email
+                    await po_mod._sync_activated_partner_downstream(pid, app_row)
+                    await worker.execute_provisioning_task(
+                        "welcome_invite",
+                        pid,
+                        {"email": email, "company_name": "Once Co", "activate_url": "https://shamiit.com/partner/activate?token=x"},
+                    )
+                    await worker.process_partner_provisioning_outbox_batch(limit=10)
+                    return pid
+
+                partner_id = asyncio.run(_exercise())
+
+            assert len(send_calls) == 1, f"Expected exactly 1 activation email, got {len(send_calls)}: {send_calls}"
+            mp = exec_one_sync(
+                "SELECT welcome_email_sent_at FROM public.master_partners WHERE id = %s::uuid;",
+                (partner_id,),
+            )
+            assert mp and mp["welcome_email_sent_at"] is not None
+    finally:
+        if partner_id:
+            exec_sql_sync("DELETE FROM public.partner_provisioning_outbox WHERE partner_id = %s::uuid;", (partner_id,), fetch=False)
+        if app_id:
+            _cleanup_app(app_id, partner_id)

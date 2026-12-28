@@ -4,11 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:qr_flutter/qr_flutter.dart';
-import 'package:shamiit_core/shamiit_core.dart'
-    show
-        AppSearchableDropdownFormField,
-        openRazorpayCheckout,
-        openZohoPaymentsCheckout;
+import 'package:shamiit_core/utils/js_helper.dart'
+    show openRazorpayCheckout, openZohoPaymentsCheckout;
+import 'package:shamiit_core/widgets/dropdowns/dropdowns.dart'
+    show AppSearchableDropdownFormField;
 import 'package:shamiit_core/widgets/master_ui_kit.dart';
 
 import '../widgets/shamiit_design_tokens.dart';
@@ -3926,6 +3925,14 @@ class _PartnerPaymentActivationScreenState
   @override
   Widget build(BuildContext context) {
     final a = _sess.application;
+    if (_cardHolderCtrl.text.trim().isEmpty) {
+      final candidate =
+          '${a['authorized_representative'] ?? a['full_name'] ?? a['legal_business_name'] ?? ''}'
+              .trim();
+      if (candidate.isNotEmpty) {
+        _cardHolderCtrl.text = candidate;
+      }
+    }
     final isLoan =
         (_localFundingOverride ?? '${a['funding_type'] ?? 'self_funded'}') ==
             'loan';
@@ -4115,6 +4122,7 @@ class _PartnerPaymentActivationScreenState
                                     _method = 'upi';
                                     _paymentOrder = null;
                                     _dynamicQr = null;
+                                    _virtualAccount = null;
                                   });
                                   _initiatePayment(launchModal: false);
                                 },
@@ -4130,6 +4138,7 @@ class _PartnerPaymentActivationScreenState
                                     _method = 'card';
                                     _paymentOrder = null;
                                     _dynamicQr = null;
+                                    _virtualAccount = null;
                                   });
                                 },
                               ),
@@ -4144,6 +4153,7 @@ class _PartnerPaymentActivationScreenState
                                     _method = 'netbanking';
                                     _paymentOrder = null;
                                     _dynamicQr = null;
+                                    _virtualAccount = null;
                                   });
                                 },
                               ),

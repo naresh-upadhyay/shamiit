@@ -135,7 +135,7 @@ jobs:
           flutter pub get
           flutter analyze --no-pub --no-fatal-infos
           flutter test --no-pub
-          flutter build web --release --base-href=/ --no-tree-shake-icons
+          flutter build web --release --base-href=/
           test -s build/web/index.html
           test -s build/web/main.dart.js
           test -s build/web/flutter_bootstrap.js
