@@ -13,7 +13,9 @@ import 'widgets/shamiit_public_scaffold.dart';
 // ---------------------------------------------------------------------------
 
 class CareersScreen extends ConsumerStatefulWidget {
-  const CareersScreen({super.key});
+  final String? initialJobSlug;
+
+  const CareersScreen({super.key, this.initialJobSlug});
 
   @override
   ConsumerState<CareersScreen> createState() => _CareersScreenState();
@@ -25,6 +27,7 @@ class _CareersScreenState extends ConsumerState<CareersScreen> {
   final _searchCtrl = TextEditingController();
 
   bool _loading = true;
+  bool _handledInitialSlug = false;
   List<Map<String, dynamic>> _jobs = [];
   String _selectedDept = 'All';
 
@@ -40,8 +43,11 @@ class _CareersScreenState extends ConsumerState<CareersScreen> {
     super.dispose();
   }
 
-  Future<void> _loadJobs() async {
+  Future<void> _loadJobs({bool refreshCms = false}) async {
     setState(() => _loading = true);
+    if (refreshCms) {
+      await ref.read(publicWebsiteProvider.notifier).refresh();
+    }
     try {
       final res =
           await MasterApiService().get('/api/public/careers/jobs?page_size=50');
@@ -54,12 +60,31 @@ class _CareersScreenState extends ConsumerState<CareersScreen> {
         _jobs = list;
         _loading = false;
       });
+      _maybeOpenInitialJob(list);
     } catch (_) {
       if (!mounted) return;
       setState(() {
         _jobs = [];
         _loading = false;
       });
+    }
+  }
+
+  void _maybeOpenInitialJob(List<Map<String, dynamic>> list) {
+    if (_handledInitialSlug) return;
+    final target = (widget.initialJobSlug ?? '').trim().toLowerCase();
+    if (target.isEmpty) return;
+    _handledInitialSlug = true;
+    for (final j in list) {
+      final slug = '${j['slug'] ?? ''}'.trim().toLowerCase();
+      final id = '${j['id'] ?? ''}'.trim().toLowerCase();
+      final code = '${j['job_code'] ?? ''}'.trim().toLowerCase();
+      if (slug == target || id == target || code == target) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _openJobApplyDialog(j);
+        });
+        return;
+      }
     }
   }
 
@@ -172,15 +197,58 @@ class _CareersScreenState extends ConsumerState<CareersScreen> {
     );
   }
 
+  IconData _iconForKey(String? raw) {
+    switch ((raw ?? '').trim().toLowerCase()) {
+      case 'sparkles':
+      case 'diamond':
+        return Icons.auto_awesome_outlined;
+      case 'users':
+      case 'groups':
+        return Icons.groups_outlined;
+      case 'rocket':
+      case 'trending_up':
+        return Icons.rocket_launch_outlined;
+      case 'heart':
+      case 'favorite':
+        return Icons.favorite_border_rounded;
+      case 'laptop':
+        return Icons.laptop_mac_rounded;
+      case 'layers':
+        return Icons.layers_rounded;
+      case 'clock':
+      case 'schedule':
+        return Icons.schedule_rounded;
+      case 'award':
+        return Icons.workspace_premium_outlined;
+      case 'lightbulb':
+        return Icons.lightbulb_outline_rounded;
+      default:
+        return Icons.star_outline_rounded;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final data = ref.watch(publicWebsiteProvider);
     final page = data.page('careers');
     final cs = data.careersSettings;
+    final sections = (page['sections_json'] is Map)
+        ? Map<String, dynamic>.from(page['sections_json'] as Map)
+        : <String, dynamic>{};
+    final ctaBanner = (sections['cta_banner'] is Map)
+        ? Map<String, dynamic>.from(sections['cta_banner'] as Map)
+        : <String, dynamic>{};
     final w = MediaQuery.sizeOf(context).width;
     final isWide = w >= 1020;
 
     final departments = <String>{'All'};
+    final rawCmsCats = (cs['categories'] as List<dynamic>? ?? []);
+    for (final c in rawCmsCats) {
+      final cat = '$c'.trim();
+      if (cat.isNotEmpty && cat.toLowerCase() != 'all roles' && cat.toLowerCase() != 'all') {
+        departments.add(cat);
+      }
+    }
     for (final j in _jobs) {
       final dept = '${j['department'] ?? ''}'.trim();
       if (dept.isNotEmpty) departments.add(dept);
@@ -198,21 +266,51 @@ class _CareersScreenState extends ConsumerState<CareersScreen> {
           '${j['description'] ?? ''}'.toLowerCase().contains(q);
     }).toList();
 
-    final benefits = [
-      (Icons.laptop_mac_rounded, 'Work on Real Products'),
-      (Icons.layers_rounded, 'Learn & UpSkill'),
-      (Icons.rocket_launch_outlined, 'Growth Opportunities'),
-      (Icons.schedule_rounded, 'Flexible Work Culture'),
-      (Icons.groups_outlined, 'Collaborative Environment'),
-      (Icons.lightbulb_outline_rounded, 'Innovation Freedom'),
-      (Icons.favorite_outline_rounded, 'Work-Life Balance'),
-      (Icons.card_giftcard_outlined, 'Employee Benefits'),
-    ];
+    final cmsBenefits = (cs['benefits'] as List<dynamic>? ?? [])
+        .whereType<Map>()
+        .map((b) => (_iconForKey('${b['icon'] ?? ''}'), '${b['title'] ?? ''}'))
+        .where((b) => b.$2.trim().isNotEmpty)
+        .toList();
+
+    final benefits = cmsBenefits.isNotEmpty
+        ? cmsBenefits
+        : const [
+            (Icons.laptop_mac_rounded, 'Work on Real Products'),
+            (Icons.layers_rounded, 'Learn & UpSkill'),
+            (Icons.rocket_launch_outlined, 'Growth Opportunities'),
+            (Icons.schedule_rounded, 'Flexible Work Culture'),
+            (Icons.groups_outlined, 'Collaborative Environment'),
+            (Icons.lightbulb_outline_rounded, 'Innovation Freedom'),
+            (Icons.favorite_outline_rounded, 'Work-Life Balance'),
+            (Icons.card_giftcard_outlined, 'Employee Benefits'),
+          ];
+
+    final cmsStrip = (page['trust_strip'] as List<dynamic>? ?? [])
+        .whereType<Map>()
+        .map((s) => (
+              _iconForKey('${s['icon'] ?? ''}'),
+              '${s['title'] ?? ''}',
+              '${s['desc'] ?? ''}',
+            ))
+        .where((s) => s.$2.trim().isNotEmpty)
+        .toList();
+
+    final stripItems = cmsStrip.isNotEmpty
+        ? cmsStrip
+        : const [
+            (Icons.diamond_outlined, 'Meaningful Work', 'Build products that create real impact.'),
+            (Icons.groups_outlined, 'Collaborative Team', 'Learn, share and grow together.'),
+            (Icons.trending_up_rounded, 'Career Growth', 'Clear and merit-based progression.'),
+            (Icons.favorite_border_rounded, 'People-First Culture', 'Supportive and inclusive workplace.'),
+          ];
+
+    final jobsTitle = '${sections['jobs_title'] ?? 'Open Positions'}'.trim();
+    final jobsSubtitle = '${sections['jobs_subtitle'] ?? ''}'.trim();
 
     return ShamiitPublicScaffold(
       activeNav: 'careers',
       pageKey: 'careers',
-      showCtaBanner: false,
+      showCtaBanner: ctaBanner['show'] == true,
       child: Column(
         children: [
           ShamiitInnerHero(
@@ -221,7 +319,7 @@ class _CareersScreenState extends ConsumerState<CareersScreen> {
             highlight: '${page['hero_highlight'] ?? 'with SHAMIIT'}',
             subtitle:
                 '${page['hero_subtitle'] ?? 'Be a part of a team that engineers innovative software, solves real-world problems and creates lasting impact.'}',
-            primaryLabel: 'View Open Positions',
+            primaryLabel: '${page['primary_cta_label'] ?? 'View Open Positions'}',
             onPrimary: () {
               final ctx = _jobsKey.currentContext;
               if (ctx != null) {
@@ -229,7 +327,7 @@ class _CareersScreenState extends ConsumerState<CareersScreen> {
                     duration: const Duration(milliseconds: 420));
               }
             },
-            secondaryLabel: 'Life at SHAMIIT',
+            secondaryLabel: '${page['secondary_cta_label'] ?? 'Life at SHAMIIT'}',
             onSecondary: () {
               final ctx = _lifeKey.currentContext;
               if (ctx != null) {
@@ -238,12 +336,7 @@ class _CareersScreenState extends ConsumerState<CareersScreen> {
               }
             },
             heroImageAsset: 'assets/images/hero_careers_3d.jpg',
-            stripItems: const [
-              (Icons.diamond_outlined, 'Meaningful Work', 'Build products that create real impact.'),
-              (Icons.groups_outlined, 'Collaborative Team', 'Learn, share and grow together.'),
-              (Icons.trending_up_rounded, 'Career Growth', 'Clear and merit-based progression.'),
-              (Icons.favorite_border_rounded, 'People-First Culture', 'Supportive and inclusive workplace.'),
-            ],
+            stripItems: stripItems,
           ),
 
           // Life at SHAMIIT + Why Join Us?
@@ -277,7 +370,7 @@ class _CareersScreenState extends ConsumerState<CareersScreen> {
 
                     const SizedBox(height: 48),
                     // Open Positions
-                    Container(
+                    SizedBox(
                       key: _jobsKey,
                       width: double.infinity,
                       child: Column(
@@ -289,18 +382,36 @@ class _CareersScreenState extends ConsumerState<CareersScreen> {
                             alignment: WrapAlignment.spaceBetween,
                             crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
-                              Row(
-                                mainAxisSize: MainAxisSize.min,
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text('Open ',
-                                      style: ShamiitPalette.serif(
-                                          fontSize: isWide ? 34 : 26,
-                                          color: ShamiitPalette.ink)),
-                                  GradientText('Positions',
-                                      gradient: ShamiitPalette.textDarkGradient,
-                                      style: ShamiitPalette.serif(
-                                          fontSize: isWide ? 34 : 26,
-                                          fontStyle: FontStyle.italic)),
+                                  Builder(builder: (_) {
+                                    final words = jobsTitle.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+                                    final prefix = words.length > 1 ? '${words.sublist(0, words.length - 1).join(' ')} ' : '';
+                                    final last = words.isNotEmpty ? words.last : 'Positions';
+                                    return Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        if (prefix.isNotEmpty)
+                                          Text(prefix,
+                                              style: ShamiitPalette.serif(
+                                                  fontSize: isWide ? 34 : 26,
+                                                  color: ShamiitPalette.ink)),
+                                        GradientText(last,
+                                            gradient: ShamiitPalette.textDarkGradient,
+                                            style: ShamiitPalette.serif(
+                                                fontSize: isWide ? 34 : 26,
+                                                fontStyle: FontStyle.italic)),
+                                      ],
+                                    );
+                                  }),
+                                  if (jobsSubtitle.isNotEmpty) ...[
+                                    const SizedBox(height: 4),
+                                    Text(jobsSubtitle,
+                                        style: ShamiitPalette.sans(
+                                            fontSize: 13.5,
+                                            color: ShamiitPalette.inkMuted)),
+                                  ],
                                 ],
                               ),
                               Wrap(
@@ -424,7 +535,7 @@ class _CareersScreenState extends ConsumerState<CareersScreen> {
                                         onPressed: () => context.go('/contact'),
                                       ),
                                       OutlinedButton.icon(
-                                        onPressed: _loadJobs,
+                                        onPressed: () => _loadJobs(refreshCms: true),
                                         icon: const Icon(Icons.refresh_rounded,
                                             size: 16),
                                         label: const Text('Refresh Openings'),
@@ -658,16 +769,22 @@ class _CareersScreenState extends ConsumerState<CareersScreen> {
   }
 
   Widget _lifeCopy(Map<String, dynamic> cs) {
+    final cultureTitle = '${cs['culture_title'] ?? 'Life at SHAMIIT'}'.trim();
+    final words = cultureTitle.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+    final prefix = words.length > 1 ? '${words.sublist(0, words.length - 1).join(' ')} ' : '';
+    final last = words.isNotEmpty ? words.last : 'SHAMIIT';
+    final cultureBody = '${cs['culture_body'] ?? cs['culture_intro'] ?? 'We believe great software comes from empowered builders. At SHAMIIT, you work directly on real products spanning SaaS ERP, mobile engineering, cloud infrastructure and AI workflows in a culture of high ownership.'}';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Wrap(
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            Text('Life at ',
-                style: ShamiitPalette.serif(
-                    fontSize: 28, color: ShamiitPalette.ink)),
-            GradientText('SHAMIIT',
+            if (prefix.isNotEmpty)
+              Text(prefix,
+                  style: ShamiitPalette.serif(
+                      fontSize: 28, color: ShamiitPalette.ink)),
+            GradientText(last,
                 gradient: ShamiitPalette.textDarkGradient,
                 style: ShamiitPalette.serif(
                     fontSize: 28, fontStyle: FontStyle.italic)),
@@ -675,7 +792,7 @@ class _CareersScreenState extends ConsumerState<CareersScreen> {
         ),
         const SizedBox(height: 10),
         Text(
-          '${cs['culture_intro'] ?? 'We believe great software comes from empowered builders. At SHAMIIT, you work directly on real products spanning SaaS ERP, mobile engineering, cloud infrastructure and AI workflows in a culture of high ownership.'}',
+          cultureBody,
           style: ShamiitPalette.sans(
               fontSize: 14, color: ShamiitPalette.inkMuted, height: 1.65),
         ),
@@ -866,7 +983,7 @@ class _JobApplicationDialogState extends State<_JobApplicationDialog> {
       final d = res['data'] as Map<String, dynamic>? ?? {};
       if (!mounted) return;
       setState(() {
-        _refNo = '${d['reference_number'] ?? d['application_id'] ?? 'Submitted'}';
+        _refNo = '${d['application_reference'] ?? d['reference_number'] ?? d['application_id'] ?? 'Submitted'}';
         _submitting = false;
       });
     } on MasterApiException catch (e) {
@@ -936,19 +1053,32 @@ class _JobApplicationDialogState extends State<_JobApplicationDialog> {
                     decoration: BoxDecoration(
                       color: const Color(0xFFECFDF5),
                       borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: const Color(0xFFA7F3D0)),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('Application Submitted (Ref: $_refNo)',
-                            style: ShamiitPalette.sans(
-                                fontSize: 14.5,
-                                fontWeight: FontWeight.w800,
-                                color: const Color(0xFF15803D))),
-                        const SizedBox(height: 4),
-                        Text('Our HR & Engineering team will review your resume shortly.',
-                            style: ShamiitPalette.sans(
-                                fontSize: 13, color: const Color(0xFF166534))),
+                        Row(
+                          children: [
+                            const Icon(Icons.check_circle_rounded, color: Color(0xFF15803D), size: 20),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: SelectableText(
+                                'Application Submitted (Ref: $_refNo)',
+                                style: ShamiitPalette.sans(
+                                    fontSize: 14.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: const Color(0xFF15803D)),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Our HR & Engineering team will review your resume shortly. Keep Ref "$_refNo" handy to check live progress anytime using "Track Application".',
+                          style: ShamiitPalette.sans(
+                              fontSize: 13, color: const Color(0xFF166534), height: 1.45),
+                        ),
                       ],
                     ),
                   )

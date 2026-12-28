@@ -604,7 +604,9 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           key: const ValueKey('def_d_pub_car_32'),
           chunkId: 'd_pub_car',
           loader: d_pub_car.loadLibrary,
-          builder: (_) => d_pub_car.CareersScreen(),
+          builder: (_) => d_pub_car.CareersScreen(
+            initialJobSlug: state.uri.queryParameters['job'],
+          ),
         )),
       ),
       GoRoute(
@@ -966,8 +968,8 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
         path: '/reset-password',
         pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: (() {
           final args = state.extra as Map<String, dynamic>?;
-          final email = args?['email'] as String? ?? '';
-          final otp = args?['otp'] as String?;
+          final email = (args?['email'] as String?) ?? state.uri.queryParameters['email'] ?? '';
+          final otp = (args?['otp'] as String?) ?? state.uri.queryParameters['otp'];
           return DeferredScreen(
             key: const ValueKey('def_d_core_58'),
             chunkId: 'd_core',
@@ -1060,8 +1062,8 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
         path: '/platform/reset-password',
         pageBuilder: (_, state) => NoTransitionPage(key: state.pageKey, child: (() {
           final args = state.extra as Map<String, dynamic>?;
-          final email = args?['email'] as String? ?? '';
-          final otp = args?['otp'] as String?;
+          final email = (args?['email'] as String?) ?? state.uri.queryParameters['email'] ?? '';
+          final otp = (args?['otp'] as String?) ?? state.uri.queryParameters['otp'];
           return DeferredScreen(
             key: const ValueKey('def_d_core_62'),
             chunkId: 'd_core',

@@ -24,6 +24,11 @@ def set_current_user_context(user: dict):
     _current_user_context.set(user)
 
 
+def get_current_user_context() -> dict:
+    """Get the current user context dictionary (used by AI tools RBAC)."""
+    return _current_user_context.get()
+
+
 def get_current_user_id() -> str:
     """Get the current user ID from context (used by AI tools)."""
     return _current_user_context.get().get("id", "")
@@ -388,9 +393,26 @@ async def _hydrate_user_rbac(user: dict, request: Request) -> dict:
     user["portal_access"] = eff.get("portal_access", ["ADMIN"])
     user["default_scope"] = eff.get("default_scope", "INSTITUTE")
     user["perm_version"] = eff.get("perm_version", 1)
-    user["permissions"] = eff.get("allowed_keys") or []
-    user["denied_permissions"] = eff.get("denied_keys") or []
+    user["permissions"] = list(eff.get("allowed_keys") or [])
+    user["denied_permissions"] = list(eff.get("denied_keys") or [])
     user["scopes"] = eff.get("scopes_by_key") or {}
+    if user.get("master_user_id"):
+        try:
+            m_res = await call_sp(
+                "fn_master_resolve_role_permissions",
+                "%s::UUID",
+                (str(user["master_user_id"]),),
+            )
+            if isinstance(m_res, str):
+                import json as _json
+                m_res = _json.loads(m_res)
+            if isinstance(m_res, dict) and m_res.get("found"):
+                m_allowed = list(m_res.get("allowed") or [])
+                m_denied = list(m_res.get("denied") or [])
+                user["permissions"] = list(dict.fromkeys([*user["permissions"], *m_allowed]))
+                user["denied_permissions"] = list(dict.fromkeys([*user["denied_permissions"], *m_denied]))
+        except Exception:
+            pass
     user = _apply_institute_header_to_user(request, user)
     # If platform admin switched X-Institute-Id, re-evaluate institute module toggles for that institute
     if header_institute and user.get("effective_institute_id") and str(user.get("effective_institute_id")) != str(user.get("home_institute_id") or ""):
@@ -563,6 +585,7 @@ async def get_current_user(request: Request) -> dict:
 
 async def require_institute_id(request: Request, user: dict = Depends(get_current_user)) -> str:
     """Dependency to extract and validate institute_id / org_id from headers or JWT."""
+    from app.config import settings
     header_institute = (
         request.headers.get("x-org-id")
         or request.headers.get("X-Org-ID")
@@ -570,7 +593,11 @@ async def require_institute_id(request: Request, user: dict = Depends(get_curren
         or request.headers.get("X-Institute-Id")
         or ""
     ).strip() or None
-    return resolve_institute_id(user, explicit_institute_id=header_institute)
+    return resolve_institute_id(
+        user,
+        explicit_institute_id=header_institute,
+        fallback_default=settings.SHAMIIT_HQ_INSTITUTE_ID,
+    )
 
 
 async def get_current_user_optional(request: Request) -> Optional[dict]:

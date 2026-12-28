@@ -84,7 +84,7 @@ def _require_finance_admin(current_user: Any) -> dict:
     if role in _FINANCE_ADMIN_ROLES:
         return current_user
     perms = current_user.get("permissions") or []
-    if isinstance(perms, list) and any(str(p).startswith(("finance.", "payroll.", "fees.")) for p in perms):
+    if isinstance(perms, list) and any(str(p).startswith(("finance.", "payroll.", "fees.", "master.hr.", "master.billing.")) or str(p) == "*" for p in perms):
         return current_user
     raise HTTPException(status_code=403, detail="Finance/Admin privileges required for this financial operation")
 
@@ -2315,6 +2315,7 @@ async def get_staff_salary_summary(
     current_user: dict = Depends(get_current_user)
 ):
     """KPI metrics for Staff Salary Management via Stored Procedure."""
+    _require_finance_admin(current_user)
     target_month = _clean_str(month_str) or _clean_str(month) or _current_month_str()
     institute_id = _get_institute_id(current_user)
 

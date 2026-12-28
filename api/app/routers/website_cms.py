@@ -889,22 +889,18 @@ async def track_careers_application(
     email: str = Query(..., min_length=5, max_length=180),
 ):
     """Public self-service career application tracker."""
-    rows = await exec_sql(
-        """
-        SELECT a.application_reference, a.stage AS current_stage, a.status, a.applied_date,
-               a.updated_at, j.job_title, j.department, j.location, j.employment_type,
-               c.full_name AS candidate_name
-        FROM public.recruitment_applications a
-        JOIN public.recruitment_candidates c ON c.id = a.candidate_id
-        JOIN public.recruitment_jobs j ON j.id = a.job_id
-        WHERE UPPER(a.application_reference) = UPPER(%s) AND LOWER(c.email) = LOWER(%s)
-        LIMIT 1;
-        """,
+    import json
+    from app.services.db_pool import call_sp
+    res = await call_sp(
+        "fn_recruitment_track_public_application",
+        "%s, %s",
         (application_reference.strip(), email.strip()),
-    ) or []
-    if not rows:
+    ) or {}
+    if isinstance(res, str):
+        res = json.loads(res)
+    if not res.get("found") or not res.get("data"):
         raise HTTPException(status_code=404, detail="Application not found for that reference ID and email.")
-    return {"success": True, "data": _serialize_row(rows[0])}
+    return {"success": True, "data": _serialize_row(res["data"])}
 
 
 @router.post("/api/public/website/newsletter", tags=["Public Website CMS"])

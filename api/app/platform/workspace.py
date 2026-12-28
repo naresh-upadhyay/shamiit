@@ -17,7 +17,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from app.config import settings
 from app.core.platform_security import (
     get_platform_user,
     record_platform_audit,
@@ -381,6 +380,15 @@ async def delete_platform_work_item(
 # ============================================================================
 # ENCRYPTED VAULT SECRETS
 # ============================================================================
+@router.get("/vault/ai-providers")
+async def get_platform_vault_ai_providers(
+    actor: dict = Depends(require_platform_permission("platform.security.read")),
+):
+    """Return masked status of canonical AI provider credentials (Grok, Gemini, Groq, OpenAI, OpenRouter, Cloudflare)."""
+    items = await call_sp("fn_platform_get_ai_provider_catalog", "%s::UUID", (actor["id"],))
+    return {"success": True, "data": items if isinstance(items, list) else []}
+
+
 @router.get("/vault/secrets")
 async def list_platform_vault_secrets(
     search: Optional[str] = Query(None),
@@ -1211,43 +1219,25 @@ async def send_platform_ai_message(body: AiChatSendRequest, actor: dict = Depend
     if not prompt:
         raise HTTPException(status_code=400, detail="Message cannot be empty")
 
-    # Fetch live SaaS summary via stored procedure (zero institute student PII)
-    summary: Dict[str, Any] = await call_sp("fn_platform_get_dashboard_summary", "%s::INT, %s::TIMESTAMPTZ, %s::TIMESTAMPTZ", (30, None, None)) or {}
-    kpis = summary.get("kpis") or {}
+    from app.services.platform_ai_tools import (
+        actor_has_any_permission,
+        run_platform_ai_chat,
+    )
 
-    reply_text = None
-    openai_key = (os.getenv("OPENAI_API_KEY") or getattr(settings, "OPENAI_API_KEY", "") or "").strip()
-    if openai_key.startswith("sk-"):
-        try:
-            from openai import AsyncOpenAI
-            oai = AsyncOpenAI(api_key=openai_key)
-            resp = await oai.chat.completions.create(
-                model="gpt-4o-mini",
-                messages=[
-                    {
-                        "role": "system",
-                        "content": (
-                            f"You are SHAMIIT Cloud Platform Intelligence Copilot. Live telemetry: "
-                            f"{kpis.get('total_institutes', 0)} orgs ({kpis.get('active_institutes', 0)} active), "
-                            f"MRR INR {kpis.get('mrr', 0)}, open tickets {kpis.get('open_tickets', 0)}, "
-                            f"active support sessions {kpis.get('active_support_sessions', 0)}."
-                        ),
-                    },
-                    {"role": "user", "content": prompt},
-                ],
-                max_tokens=400,
-            )
-            reply_text = (resp.choices[0].message.content or "").strip() or None
-        except Exception:
-            reply_text = None
+    history: List[Dict[str, str]] = []
+    if body.conversation_id:
+        prev = await call_sp("fn_platform_get_ai_messages", "%s::UUID, %s::UUID", (body.conversation_id, actor["id"]))
+        if isinstance(prev, dict) and prev.get("success"):
+            for m in (prev.get("messages") or [])[-12:]:
+                history.append({"role": str(m.get("role") or "user"), "content": str(m.get("content") or "")})
 
-    if not reply_text:
-        reply_text = (
-            f"SHAMIIT Cloud Live Telemetry Summary:\n"
-            f"- Organizations: {kpis.get('total_institutes', 0)} (Active: {kpis.get('active_institutes', 0)}, Trial: {kpis.get('trial_institutes', 0)}, Suspended: {kpis.get('suspended_institutes', 0)})\n"
-            f"- Monthly Recurring Revenue (MRR): ₹{kpis.get('mrr', 0)} | Open Tickets: {kpis.get('open_tickets', 0)} | Active Support Sessions: {kpis.get('active_support_sessions', 0)}\n\n"
-            f"Query: \"{prompt}\" — Use Partner Directory for lifecycle updates, Support Sessions for audited access, and Billing for plan/webhook verification."
-        )
+    ai_result = await run_platform_ai_chat(actor=actor, prompt=prompt, history=history)
+    reply_text = ai_result.get("reply") or "Unable to generate a response."
+
+    kpis: Dict[str, Any] = ai_result.get("telemetry") or {}
+    if not kpis and actor_has_any_permission(actor, ("platform.dashboard.read", "platform.analytics.read")):
+        summary = await call_sp("fn_platform_get_dashboard_summary", "%s::INT, %s::TIMESTAMPTZ, %s::TIMESTAMPTZ", (30, None, None)) or {}
+        kpis = summary.get("kpis") or {}
 
     saved = await call_sp(
         "fn_platform_save_ai_turn",
@@ -1258,7 +1248,12 @@ async def send_platform_ai_message(body: AiChatSendRequest, actor: dict = Depend
             body.title,
             prompt,
             reply_text,
-            json.dumps({"kpis": kpis}),
+            json.dumps({
+                "kpis": kpis,
+                "provider": ai_result.get("provider"),
+                "model": ai_result.get("model"),
+                "tools_used": ai_result.get("tools_used") or [],
+            }),
         ),
     )
     if not isinstance(saved, dict) or not saved.get("success"):
@@ -1269,6 +1264,10 @@ async def send_platform_ai_message(body: AiChatSendRequest, actor: dict = Depend
         "data": {
             "conversation_id": saved.get("conversation_id"),
             "reply": reply_text,
+            "provider": ai_result.get("provider"),
+            "model": ai_result.get("model"),
+            "tools_used": ai_result.get("tools_used") or [],
+            "granted_tools": ai_result.get("granted_tools") or [],
             "telemetry": kpis,
         },
     }

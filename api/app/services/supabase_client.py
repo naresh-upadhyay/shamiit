@@ -687,11 +687,20 @@ def _normalize_vault_secret_map(entries):
         if upper in ("SMTP_PASS", "SMTP_PASSWORD"):
             resolved["SMTP_PASS"] = val_str
             resolved["SMTP_PASSWORD"] = val_str
+        elif upper in ("XAI_API_KEY", "GROK_API_KEY"):
+            resolved["XAI_API_KEY"] = val_str
+            resolved["GROK_API_KEY"] = val_str
+        elif upper in ("GEMINI_API_KEY", "GOOGLE_API_KEY"):
+            resolved["GEMINI_API_KEY"] = val_str
+            resolved["GOOGLE_API_KEY"] = val_str
         elif upper in (
             "SMTP_HOST", "SMTP_PORT", "SMTP_USER", "EMAIL_FROM",
             "SMTP_SENDER_NAME", "SMTP_ENCRYPTION",
             "RAZORPAY_KEY_ID", "RAZORPAY_SECRET", "RAZORPAY_WEBHOOK_SECRET",
-            "WEBHOOK_SECRET", "OPENAI_API_KEY", "GEMINI_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY",
+            "WEBHOOK_SECRET", "OPENAI_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY",
+            "GROK_MODEL", "GEMINI_MODEL", "GROQ_MODELS",
+            "CLOUDFLARE_API_KEY", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_MODEL",
+            "OPENROUTER_FALLBACK_MODELS", "AI_PROVIDER_PRIORITY",
             "GOOGLE_OAUTH_REDIRECT_URI",
         ):
             resolved[upper] = val_str
@@ -738,11 +747,15 @@ def load_active_vault_secrets_sync() -> dict:
     except Exception:
         return {}
 
-    enc_key = (
-        getattr(settings, "SUPABASE_JWT_SECRET", "")
-        or getattr(settings, "JWT_SECRET", "")
-        or "edushamiit_platform_vault_key"
-    )[:64]
+    try:
+        from app.services.vault_crypto import get_vault_encryption_key
+        enc_key = get_vault_encryption_key()
+    except Exception:
+        enc_key = (
+            getattr(settings, "SUPABASE_JWT_SECRET", "")
+            or getattr(settings, "JWT_SECRET", "")
+            or "edushamiit_platform_vault_key"
+        )[:64]
 
     entries = []
     try:

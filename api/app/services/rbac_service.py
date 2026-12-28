@@ -214,6 +214,13 @@ def has_permission(
     if "*" in allowed:
         return True
     denied = set(user.get("denied_permissions") or [])
+    if (
+        "master.hr.manage" in allowed
+        and "master.hr.manage" not in denied
+        and any(k.startswith(("hr_suite.", "attendance.", "payroll.")) for k in permission_keys)
+        and not any(k in denied for k in permission_keys)
+    ):
+        return True
 
     if require_all:
         return all(_match_single_key(k, allowed, denied) for k in permission_keys)

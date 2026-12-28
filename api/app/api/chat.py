@@ -94,6 +94,8 @@ async def chat_message(
 
     if not message and not image_b64 and not doc_b64:
         raise HTTPException(status_code=400, detail="Message, image, or document is required")
+    if len(message or "") > 32000:
+        raise HTTPException(status_code=400, detail="Message exceeds maximum allowed length (32,000 characters)")
 
     return StreamingResponse(
         _sse_generator(
@@ -554,7 +556,7 @@ async def list_available_tools(
     """List available ERP tools permitted for current user role."""
     role = user.get("role", "guest")
     all_tools = get_all_tools(institute_id)
-    permitted = filter_tools_by_role(all_tools, role, institute_id)
+    permitted = filter_tools_by_role(all_tools, role, institute_id, user=user)
 
     tools_info = [
         {
@@ -576,9 +578,13 @@ async def upload_chat_attachment(
 ):
     """Upload an attachment (image, pdf, xlsx, doc, etc.) for AI Chat and return public URL."""
     try:
-        content = await file.read()
-        file_ext = os.path.splitext(file.filename)[1].lower() if file.filename else ".bin"
-        safe_name = f"{uuid.uuid4().hex[:12]}_{os.path.basename(file.filename or 'upload' + file_ext)}"
+        from app.services.ai_security import sanitize_filename
+        max_upload_bytes = 15 * 1024 * 1024
+        content = await file.read(max_upload_bytes + 1)
+        if len(content) > max_upload_bytes:
+            raise HTTPException(status_code=413, detail="Attachment exceeds 15 MB limit")
+        clean_orig = sanitize_filename(file.filename or "upload.bin", fallback="upload.bin")
+        safe_name = f"{uuid.uuid4().hex[:12]}_{clean_orig}"
 
         # Save locally to assets/uploads
         upload_dir = os.path.join(os.getcwd(), "assets", "uploads")

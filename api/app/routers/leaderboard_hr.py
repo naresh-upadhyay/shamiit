@@ -157,7 +157,7 @@ async def add_hr_employee(body: HrEmployeeRequest, user: dict = Depends(require_
     return {"success": True, "data": row}
 
 
-@router.post("/hr/jobs")
+@router.post("/hr/company-jobs")
 async def create_hr_job(body: HrJobRequest, user: dict = Depends(require_permission("master.hr.manage"))):
     row = await exec_one(
         """
@@ -170,14 +170,14 @@ async def create_hr_job(body: HrJobRequest, user: dict = Depends(require_permiss
     return {"success": True, "data": row}
 
 
-@router.post("/hr/policies")
+@router.post("/hr/company-policies")
 async def create_hr_policy(body: HrPolicyRequest, user: dict = Depends(require_permission("master.hr.manage"))):
     import secrets as _sec
     pcode = f"POL-{1000 + _sec.randbelow(8999)}"
     row = await exec_one(
         """
         INSERT INTO public.hr_policies (institute_id, policy_code, title, category_name, current_version, description, status, effective_date)
-        VALUES ('00000000-0000-0000-0000-000000000001'::uuid, %s, %s, %s, %s, %s, 'Published', CURRENT_DATE)
+        VALUES ('00000000-0000-0000-0000-000000000001'::uuid, %s, %s, %s, %s, %s, 'PUBLISHED', CURRENT_DATE)
         RETURNING id::text, policy_code, title, category_name AS category, current_version AS version, effective_date;
         """,
         (pcode, body.title.strip(), body.category, body.version, body.summary),

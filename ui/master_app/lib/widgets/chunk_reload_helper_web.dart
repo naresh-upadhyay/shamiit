@@ -55,8 +55,16 @@ Future<void> _asyncPurgeAndReload() async {
     }
   } catch (_) {}
   try {
-    html.window.location.reload();
+    final uri = Uri.parse(html.window.location.href);
+    final qp = Map<String, String>.from(uri.queryParameters);
+    qp['_cb'] = DateTime.now().millisecondsSinceEpoch.toString();
+    final busted = uri.replace(queryParameters: qp).toString();
+    html.window.location.replace(busted);
   } catch (_) {
-    html.window.location.assign(html.window.location.href);
+    try {
+      html.window.location.reload();
+    } catch (_) {
+      html.window.location.assign(html.window.location.href);
+    }
   }
 }

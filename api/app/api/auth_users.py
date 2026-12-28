@@ -751,7 +751,7 @@ async def verify_mfa_login(request: MfaVerifyRequest, raw_req: Request):
         }
     }
 )
-async def register(request: RegisterRequest, current_user: dict = Depends(get_current_user)):
+async def register(request: RegisterRequest, http_request: Request, current_user: dict = Depends(get_current_user)):
     """Register new user (restricted to authenticated administrators)."""
     try:
         sb = get_supabase()
@@ -842,10 +842,30 @@ async def register(request: RegisterRequest, current_user: dict = Depends(get_cu
             "manager_id": request.manager_id,
         }).aexecute()
 
-        return RegisterResponse(
-            success=True,
-            message="Registration successful"
-        )
+        welcome_sent = False
+        try:
+            from app.services.email_service import dispatch_master_welcome_email
+            welcome_sent = await dispatch_master_welcome_email(
+                scope="master",
+                user_id=str(auth_response.user.id),
+                email=request.email,
+                full_name=request.full_name,
+                role_label=request.role,
+                user_code=generated_user_id,
+                request_host=http_request.headers.get("host"),
+            )
+        except Exception:
+            welcome_sent = False
+
+        return {
+            "success": True,
+            "message": (
+                "Registration successful. Welcome email with password setup link sent."
+                if welcome_sent
+                else "Registration successful"
+            ),
+            "welcome_email_sent": welcome_sent,
+        }
     except HTTPException:
         raise
     except Exception as e:

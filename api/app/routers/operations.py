@@ -247,7 +247,11 @@ async def list_company_users(user: dict = Depends(require_permission("master.rol
 
 
 @router.post("/users")
-async def create_company_user(body: CompanyUserCreateRequest, user: dict = Depends(require_permission("master.roles.manage"))):
+async def create_company_user(
+    body: CompanyUserCreateRequest,
+    request: Request,
+    user: dict = Depends(require_permission("master.roles.manage")),
+):
     email = body.email.strip().lower()
     dup = await exec_one("SELECT id FROM public.master_users WHERE LOWER(email) = %s AND deleted_at IS NULL;", (email,))
     if dup:
@@ -261,8 +265,27 @@ async def create_company_user(body: CompanyUserCreateRequest, user: dict = Depen
         (f"SHM-{secrets.randbelow(900) + 100}", email, body.password, body.full_name.strip(), body.department, body.designation, body.role_id or "10000000-0000-0000-0000-000000000002"),
     )
     await ensure_gotrue_user(email=email, password=body.password, full_name=body.full_name.strip())
+    try:
+        from app.services.db_pool import call_sp
+        await call_sp("fn_master_sync_company_user_to_platform", "%s::UUID", (row["id"],))
+    except Exception:
+        pass
+    welcome_sent = False
+    try:
+        from app.services.email_service import dispatch_master_welcome_email
+        welcome_sent = await dispatch_master_welcome_email(
+            scope="master",
+            user_id=str(row["id"]),
+            email=email,
+            full_name=body.full_name.strip(),
+            role_label=body.designation or body.department or "Company Staff",
+            user_code=str(row.get("employee_code") or ""),
+            request_host=request.headers.get("host"),
+        )
+    except Exception:
+        welcome_sent = False
     await record_audit_log(actor_id=user["id"], actor_email=user["email"], action="company_user_created", resource_type="user", resource_id=row["id"])
-    return {"success": True, "data": row}
+    return {"success": True, "data": {**row, "welcome_email_sent": welcome_sent}}
 
 
 @router.get("/audit-logs")

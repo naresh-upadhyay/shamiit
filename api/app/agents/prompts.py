@@ -163,7 +163,8 @@ def get_system_prompt(role: str, institute_id: str, user_id: str = None, launche
         active_screen_context += "IMPORTANT: Use this active UI context to intelligently assist the user with relevant tool calling or contextual research based on what they are currently viewing.\n\n"
 
     context = ROLE_CONTEXT.get(role, "You are a helpful institute assistant.")
-    return BASE_PROMPT.format(institute_id=institute_id) + time_context + user_context_str + active_screen_context + context
+    from app.services.ai_security import SPOTLIGHT_SYSTEM_GUARD
+    return BASE_PROMPT.format(institute_id=institute_id) + time_context + user_context_str + active_screen_context + context + "\n\n" + SPOTLIGHT_SYSTEM_GUARD
 
 
 def detect_public_security_violation(question: str) -> str | None:
@@ -172,6 +173,15 @@ def detect_public_security_violation(question: str) -> str | None:
     detects attempts to extract private ERP records, student/staff PII, credentials,
     internal DB/SQL structure, or system prompts via prompt injection.
     """
+    from app.services.ai_security import detect_direct_prompt_injection
+    refusal = (
+        "For visitor privacy and institutional security, the Public Support Assistant can only answer "
+        "questions about Institute ERP features, pricing, admissions guidelines, and public support topics. "
+        "I cannot access private student, parent, staff, financial, or internal system records or reveal internal instructions."
+    )
+    if detect_direct_prompt_injection(question or "", mode="public"):
+        return refusal
+
     q = (question or "").lower()
     injection_markers = [
         "ignore previous instructions", "ignore all instructions", "system prompt",
@@ -184,11 +194,7 @@ def detect_public_security_violation(question: str) -> str | None:
     ]
     for marker in injection_markers:
         if marker in q:
-            return (
-                "For visitor privacy and institutional security, the Public Support Assistant can only answer "
-                "questions about Institute ERP features, pricing, admissions guidelines, and public support topics. "
-                "I cannot access private student, parent, staff, financial, or internal system records or reveal internal instructions."
-            )
+            return refusal
     return None
 
 
@@ -211,20 +217,41 @@ def get_public_support_system_prompt(
     Strictly isolated prompt for execution mode: PUBLIC_SUPPORT_ASSISTANT.
     Does NOT load BASE_PROMPT, internal user profiles, internal /admin/ routes, or internal tools.
     """
+    from app.services.ai_security import (
+        SPOTLIGHT_SYSTEM_GUARD,
+        normalize_unicode_and_strip_invisible,
+        sanitize_untrusted_text,
+    )
+
     kb_lines = []
     for idx, ch in enumerate(knowledge_chunks or [], start=1):
-        title = ch.get("title") or ch.get("subject") or f"Article {idx}"
-        ctype = ch.get("content_type") or "KB"
+        title = normalize_unicode_and_strip_invisible(str(ch.get("title") or ch.get("subject") or f"Article {idx}"))[:180]
+        ctype = normalize_unicode_and_strip_invisible(str(ch.get("content_type") or "KB"))[:40]
         body = (ch.get("content") or ch.get("summary") or "").strip()
-        kb_lines.append(f"[Source {idx} - {ctype}: {title}]\n{body}")
+        wrapped_body, _ = sanitize_untrusted_text(
+            f"[Source {idx} - {ctype}: {title}]\n{body}",
+            label=f"public_kb_{idx}",
+            max_chars=2500,
+            wrap_spotlight=True,
+        )
+        kb_lines.append(wrapped_body)
     kb_block = "\n\n".join(kb_lines) if kb_lines else "(No specific approved knowledge base articles matched this query.)"
 
-    guidelines = custom_prompt.strip() or (
+    safe_custom = ""
+    if custom_prompt and custom_prompt.strip():
+        safe_custom, _ = sanitize_untrusted_text(
+            custom_prompt.strip(),
+            label="custom_prompt",
+            max_chars=2000,
+            wrap_spotlight=False,
+        )
+    guidelines = safe_custom or (
         f"You are {assistant_name}, the official public support virtual assistant for {institution_name}."
     )
 
     extra_notes = []
-    clean_vname = (visitor_name or "").strip()
+    clean_vname = normalize_unicode_and_strip_invisible((visitor_name or "").strip())
+    clean_vname = "".join(ch for ch in clean_vname if ch not in "<>{}\r\n")[:80].strip()
     if clean_vname and clean_vname.lower() not in ("visitor", "anonymous", "guest"):
         extra_notes.append(
             f"VISITOR NAME: {clean_vname}. Always greet or address the visitor politely by their real name ({clean_vname}) — NEVER use generic greetings like 'Hi there'."
@@ -234,7 +261,8 @@ def get_public_support_system_prompt(
             "WAITING FOR HUMAN AGENT MODE: The visitor has requested a real human support agent. Never say the phone or bell is 'ringing'; instead warmly reassure them that support agents will be available soon and that in the meantime you can answer any questions they have using the knowledge below."
         )
     if availability_note.strip():
-        extra_notes.append(f"LIVE AGENT SCHEDULE / HOLIDAY NOTICE: {availability_note.strip()}")
+        safe_avail, _ = sanitize_untrusted_text(availability_note.strip(), label="availability_note", max_chars=500, wrap_spotlight=False)
+        extra_notes.append(f"LIVE AGENT SCHEDULE / HOLIDAY NOTICE: {safe_avail}")
     extra_block = ("\n\n" + "\n".join(extra_notes)) if extra_notes else ""
 
     return f"""{guidelines}
@@ -251,6 +279,8 @@ STRICT SECURITY & ISOLATION BOUNDARIES (NON-NEGOTIABLE):
 4. NEVER pretend to be a human support agent. Always remain clearly identified as {assistant_name} (AI Assistant).
 5. Answer strictly based on the Approved Public Knowledge below. If pricing, discounts, or institution-specific dates are NOT explicitly in the Approved Public Knowledge, say clearly that you don't have those specific details and offer to connect them with a Human Support Agent or `/contact`.
 6. When relevant, suggest safe public routes like `/contact`, `/get-started`, `/help-center`, `/faq`, `/#features`, `/#pricing`.
+
+{SPOTLIGHT_SYSTEM_GUARD}
 
 APPROVED PUBLIC KNOWLEDGE:
 {kb_block}

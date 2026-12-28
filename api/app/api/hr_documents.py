@@ -207,7 +207,7 @@ class CategoryUpdateRequest(BaseModel):
 
 
 class PolicyCreateRequest(BaseModel):
-    policy_code: str = Field(..., example="POL-HR-2026-05")
+    policy_code: Optional[str] = Field(default=None, example="POL-HR-2026-05")
     title: str = Field(..., example="Social Media & Digital Conduct Policy")
     category_id: Optional[str] = None
     category_name: Optional[str] = "Employee Policies"
@@ -971,6 +971,7 @@ async def create_policy(
         raise HTTPException(status_code=400, detail="Acknowledgement deadline cannot be earlier than effective date.")
 
     new_policy_id = str(uuid.uuid4())
+    p_code = (payload.policy_code or "").strip() or f"POL-HR-{datetime.utcnow().strftime('%Y%m%d')}-{uuid.uuid4().hex[:4].upper()}"
     version_num = payload.version or "1.0"
     status_val = payload.status or "DRAFT"
 
@@ -1002,7 +1003,7 @@ async def create_policy(
     """
     try:
         policy_rows = await exec_sql(insert_policy_sql, (
-            new_policy_id, institute_id, payload.policy_code, payload.title, payload.category_id,
+            new_policy_id, institute_id, p_code, payload.title, payload.category_id,
             payload.category_name, payload.description, payload.department,
             owner_name, version_num, status_val,
             payload.effective_date, payload.review_date, payload.expiry_date,
@@ -1013,7 +1014,7 @@ async def create_policy(
         ))
     except Exception as e:
         if "uq_hr_policy_institute_code" in str(e):
-            raise HTTPException(status_code=400, detail=f"Policy with code '{payload.policy_code}' already exists.")
+            raise HTTPException(status_code=400, detail=f"Policy with code '{p_code}' already exists.")
         raise HTTPException(status_code=500, detail=str(e))
 
     # Insert version record
