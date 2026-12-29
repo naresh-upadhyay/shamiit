@@ -282,7 +282,22 @@ async def _sync_partner_owner_and_federated_edge(
         edge_base = f"{parsed.scheme}://{parsed.netloc}"
         sync_secret = (os.environ.get("MASTER_SYNC_SECRET") or os.environ.get("JWT_SECRET") or "").strip()
         mp_row = await exec_one(
-            "SELECT partner_code, status, company_name, owner_email, owner_name, primary_domain FROM public.master_partners WHERE id = %s::uuid LIMIT 1;",
+            """
+            SELECT mp.partner_code, mp.status, mp.company_name, mp.owner_email, mp.owner_name,
+                   COALESCE(NULLIF(mp.contact_phone, ''), NULLIF(mp.owner_phone, ''), i.phone, '') AS owner_phone,
+                   COALESCE(NULLIF(mp.contact_email, ''), NULLIF(mp.owner_email, ''), i.institute_email, '') AS contact_email,
+                   COALESCE(NULLIF(mp.address, ''), i.address, '') AS address,
+                   COALESCE(mp.city, '') AS city,
+                   COALESCE(mp.state, '') AS state,
+                   COALESCE(NULLIF(mp.country, ''), 'India') AS country,
+                   COALESCE(mp.pincode, '') AS pincode,
+                   mp.primary_domain,
+                   COALESCE(mp.branding_json, i.branding, '{}'::jsonb) AS branding_json
+            FROM public.master_partners mp
+            LEFT JOIN public.institutes i ON i.id = mp.id
+            WHERE mp.id = %s::uuid
+            LIMIT 1;
+            """,
             (institute_id,),
         )
         manifest_rows = await call_sp("fn_platform_domains_list", "NULL, NULL, NULL", ()) or {}
@@ -297,6 +312,9 @@ async def _sync_partner_owner_and_federated_edge(
             for d in (manifest_rows.get("domains") or [])
             if d.get("is_active", True) and d.get("domain")
         ]
+        merged_branding = dict((mp_row or {}).get("branding_json") or {}) if isinstance((mp_row or {}).get("branding_json"), dict) else {}
+        if isinstance(branding, dict):
+            merged_branding.update({k: v for k, v in branding.items() if v is not None})
         try:
             async with httpx.AsyncClient(timeout=8.0) as client:
                 r = await client.post(
@@ -310,8 +328,16 @@ async def _sync_partner_owner_and_federated_edge(
                         "old_owner_email": clean_old,
                         "owner_email": clean_new or ((mp_row or {}).get("owner_email") or ""),
                         "owner_name": clean_name or ((mp_row or {}).get("owner_name") or ""),
+                        "owner_phone": (mp_row or {}).get("owner_phone") or merged_branding.get("contact_phone") or "",
+                        "contact_email": (mp_row or {}).get("contact_email") or clean_new or merged_branding.get("contact_email") or "",
+                        "contact_phone": (mp_row or {}).get("owner_phone") or merged_branding.get("contact_phone") or "",
+                        "address": (mp_row or {}).get("address") or merged_branding.get("address") or "",
+                        "city": (mp_row or {}).get("city") or merged_branding.get("city") or "",
+                        "state": (mp_row or {}).get("state") or merged_branding.get("state") or "",
+                        "country": (mp_row or {}).get("country") or merged_branding.get("country") or "India",
+                        "pincode": (mp_row or {}).get("pincode") or merged_branding.get("pincode") or "",
                         "owner_password": pw_val or None,
-                        "branding": branding or {},
+                        "branding": merged_branding,
                         "domains": active_manifest,
                     },
                     headers={"X-Master-Sync-Secret": sync_secret},
@@ -348,8 +374,14 @@ async def _push_partner_lifecycle_to_edge(
                COALESCE(mp.partner_code, s.institute_code, '') AS partner_code,
                COALESCE(mp.status, s.subscription_status, 'active') AS status,
                COALESCE(NULLIF(mp.primary_domain, ''), NULLIF(s.custom_domain, ''), '') AS custom_domain,
-               COALESCE(mp.owner_email, s.owner_email, '') AS owner_email,
+               COALESCE(NULLIF(mp.contact_email, ''), mp.owner_email, s.institute_email, s.owner_email, '') AS owner_email,
                COALESCE(mp.owner_name, s.owner_name, '') AS owner_name,
+               COALESCE(NULLIF(mp.contact_phone, ''), NULLIF(mp.owner_phone, ''), s.phone, '') AS owner_phone,
+               COALESCE(NULLIF(mp.address, ''), s.address, '') AS address,
+               COALESCE(mp.city, '') AS city,
+               COALESCE(mp.state, '') AS state,
+               COALESCE(NULLIF(mp.country, ''), 'India') AS country,
+               COALESCE(mp.pincode, '') AS pincode,
                COALESCE(mp.branding_json, s.branding, '{}'::jsonb) AS branding
         FROM public.institutes s
         LEFT JOIN public.master_partners mp ON mp.id = s.id
@@ -387,6 +419,14 @@ async def _push_partner_lifecycle_to_edge(
                     "custom_domain": "" if deleted else eff_domain,
                     "owner_email": (mp_row or {}).get("owner_email") or "",
                     "owner_name": (mp_row or {}).get("owner_name") or "",
+                    "owner_phone": (mp_row or {}).get("owner_phone") or "",
+                    "contact_email": (mp_row or {}).get("owner_email") or "",
+                    "contact_phone": (mp_row or {}).get("owner_phone") or "",
+                    "address": (mp_row or {}).get("address") or "",
+                    "city": (mp_row or {}).get("city") or "",
+                    "state": (mp_row or {}).get("state") or "",
+                    "country": (mp_row or {}).get("country") or "India",
+                    "pincode": (mp_row or {}).get("pincode") or "",
                     "branding": (mp_row or {}).get("branding") or {},
                     "domains": active_manifest,
                 },
@@ -728,7 +768,18 @@ async def register_institute_and_invite(
         owner_password=initial_pw or None,
         company_name=body.name,
         custom_domain=body.custom_domain,
-        branding=body.branding,
+        branding={
+            **(body.branding or {}),
+            **{
+                k: v
+                for k, v in {
+                    "contact_email": (body.institute_email or body.admin_email or "").strip(),
+                    "contact_phone": (body.phone or body.admin_phone or "").strip(),
+                    "address": (body.address or "").strip(),
+                }.items()
+                if v
+            },
+        },
     )
 
     private_workspace = None
@@ -882,7 +933,18 @@ async def update_institute_profile(
         owner_password=body.owner_password,
         company_name=body.name or str(prev_row.get("name") or ""),
         custom_domain=body.custom_domain if body.custom_domain is not None else prev_row.get("custom_domain"),
-        branding=body.branding,
+        branding={
+            **(body.branding or {}),
+            **{
+                k: v
+                for k, v in {
+                    "contact_email": (body.institute_email or prev_row.get("institute_email") or "").strip(),
+                    "contact_phone": (body.phone or prev_row.get("phone") or "").strip(),
+                    "address": (body.address or prev_row.get("address") or "").strip(),
+                }.items()
+                if v
+            },
+        },
     )
     domain_probe = None
     try:

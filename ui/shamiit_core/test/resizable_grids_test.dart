@@ -274,4 +274,97 @@ void main() {
       expect(find.byType(DataTable), findsOneWidget);
     });
   });
+
+  testWidgets('CommonGrid auto-expands row height for wrapped multi-line actions without clipping', (tester) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 900,
+            height: 600,
+            child: CommonGrid<_SampleRow>(
+              title: 'Wrapped Actions Grid',
+              items: const [
+                _SampleRow(
+                  id: '1',
+                  sender: 'ESH-2026-52E8FA • Monika Upadhyay',
+                  subject: 'Uttar Pradesh (203135)',
+                  status: 'ACTIVE',
+                ),
+              ],
+              columns: [
+                CommonGridColumn<_SampleRow>(
+                  label: 'Applicant',
+                  width: 240,
+                  cellBuilder: (r) => Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(r.sender, style: const TextStyle(fontWeight: FontWeight.w700)),
+                      Text(r.subject, style: const TextStyle(fontSize: 11.5)),
+                    ],
+                  ),
+                ),
+                CommonGridColumn<_SampleRow>(
+                  label: 'Actions',
+                  width: 210,
+                  resizable: false,
+                  cellBuilder: (_) => Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      OutlinedButton(
+                        onPressed: () {},
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(0, 30),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        child: const Text('Inspect'),
+                      ),
+                      OutlinedButton(
+                        onPressed: () {},
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(0, 30),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        child: const Text('Decision / Notes'),
+                      ),
+                      FilledButton(
+                        key: const ValueKey('wrapped_second_line_btn'),
+                        onPressed: () {},
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size(0, 30),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        child: const Text('Approve KYC'),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              mobileCardBuilder: (_, r) => ListTile(title: Text(r.sender)),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final btnRect = tester.getRect(find.byKey(const ValueKey('wrapped_second_line_btn')));
+    final rowRect = tester.getRect(find.text('ESH-2026-52E8FA • Monika Upadhyay').first);
+    // Entire second-row button (30px tall) fits cleanly inside its ClipRect cell
+    final clipRect = tester.getRect(find.ancestor(
+      of: find.byKey(const ValueKey('wrapped_second_line_btn')),
+      matching: find.byType(ClipRect),
+    ).first);
+    expect(clipRect.height, greaterThanOrEqualTo(64.0));
+    expect(btnRect.top, greaterThanOrEqualTo(clipRect.top));
+    expect(btnRect.bottom, lessThanOrEqualTo(clipRect.bottom));
+    expect(rowRect.height, greaterThan(10.0));
+    expect(tester.takeException(), isNull);
+  });
 }

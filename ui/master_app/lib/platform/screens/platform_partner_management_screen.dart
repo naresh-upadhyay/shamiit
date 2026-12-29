@@ -1127,7 +1127,7 @@ class _PlatformPartnerManagementScreenState
               ),
               CommonGridColumn(
                 label: 'Checks',
-                width: 190,
+                width: 225,
                 cellBuilder: (a) => Wrap(
                   spacing: 4,
                   runSpacing: 4,
@@ -1149,13 +1149,13 @@ class _PlatformPartnerManagementScreenState
               ),
               CommonGridColumn(
                 label: 'Status',
-                width: 165,
+                width: 155,
                 compare: (a, b) => '${a['status'] ?? ''}'.compareTo('${b['status'] ?? ''}'),
                 cellBuilder: (a) => _statusChip('${a['status'] ?? 'DRAFT'}'),
               ),
               CommonGridColumn(
                 label: 'Actions',
-                width: 260,
+                width: 330,
                 resizable: false,
                 cellBuilder: (a) => Wrap(
                   spacing: 6,
@@ -1388,7 +1388,7 @@ class _PlatformPartnerManagementScreenState
               ),
               CommonGridColumn(
                 label: 'Actions',
-                width: 290,
+                width: 335,
                 resizable: false,
                 cellBuilder: (k) => Wrap(
                   spacing: 6,
@@ -1608,7 +1608,7 @@ class _PlatformPartnerManagementScreenState
               ),
               CommonGridColumn(
                 label: 'Actions',
-                width: 280,
+                width: 320,
                 resizable: false,
                 cellBuilder: (l) => Wrap(
                   spacing: 6,
@@ -2371,7 +2371,7 @@ class _PlatformPartnerManagementScreenState
                 ),
                 CommonGridColumn(
                   label: 'Prerequisites',
-                  width: 205,
+                  width: 235,
                   cellBuilder: (a) => Wrap(
                     spacing: 4,
                     runSpacing: 4,

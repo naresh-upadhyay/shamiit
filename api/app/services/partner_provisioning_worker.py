@@ -124,6 +124,16 @@ async def execute_provisioning_task(task_type: str, partner_id: str, payload: Di
 
     if task_type == "federated_edge_sync":
         from app.platform.institutes import _sync_partner_owner_and_federated_edge
+        extra_branding = {
+            "application_code": app_code,
+            "contact_email": str(payload.get("contact_email") or email or "").strip(),
+            "contact_phone": str(payload.get("contact_phone") or phone or "").strip(),
+            "address": str(payload.get("address") or "").strip(),
+            "city": str(payload.get("city") or "").strip(),
+            "state": str(payload.get("state") or "").strip(),
+            "country": str(payload.get("country") or "").strip(),
+            "pincode": str(payload.get("pincode") or "").strip(),
+        }
         await _sync_partner_owner_and_federated_edge(
             institute_id=partner_id,
             old_owner_email=email,
@@ -132,7 +142,7 @@ async def execute_provisioning_task(task_type: str, partner_id: str, payload: Di
             owner_password=None,
             company_name=company_name,
             custom_domain=primary_domain,
-            branding={"application_code": app_code},
+            branding={k: v for k, v in extra_branding.items() if v},
         )
         return
 

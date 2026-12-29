@@ -501,9 +501,25 @@ async def _sync_activated_partner_downstream(partner_id: str, app_row: Dict[str,
         )
         activate_url = get_central_login_url(f"/activate-partner?token={invite_token}")
 
+    address_parts = [
+        (app_row.get("address") or "").strip(),
+        (app_row.get("city") or app_row.get("district") or "").strip(),
+        (app_row.get("state") or "").strip(),
+        (app_row.get("country") or "").strip(),
+        (app_row.get("pincode") or "").strip(),
+    ]
+    full_address = ", ".join([p for p in address_parts if p])
+
     base_payload = {
         "email": email,
         "phone": phone,
+        "contact_email": email,
+        "contact_phone": phone,
+        "address": full_address,
+        "city": (app_row.get("city") or app_row.get("district") or "").strip(),
+        "state": (app_row.get("state") or "").strip(),
+        "country": (app_row.get("country") or "India").strip(),
+        "pincode": (app_row.get("pincode") or "").strip(),
         "owner_name": owner_name,
         "company_name": company_name,
         "partner_code": partner_code,
