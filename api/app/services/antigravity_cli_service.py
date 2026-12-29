@@ -1,9 +1,14 @@
 """
-Antigravity CLI (`agy`) Service & LangChain Wrapper
-===================================================
-Manages headless/VPS OAuth login (`agy login --no-browser`), status checks,
-logout, quota inspection, prompt execution (`agy -p ... --output-format json`),
-and a LangChain `BaseChatModel` adapter with `<tool_call>` support.
+Antigravity CLI (`agy`) Service & LangChain Wrapper (Multi-User + Global Scope)
+=============================================================================
+Supports both:
+  - `private`: Per-user isolated `$HOME` under `/app/volumes/antigravity_home/users/<user_id>`
+  - `global`:  Shared server-wide `$HOME` under `/app/volumes/antigravity_home`
+
+Resolution priority for AI Chat:
+  1. User's `private` Antigravity login (if signed in)
+  2. Server's `global` shared Antigravity login (if signed in)
+  3. Vault API-key fallback chain
 """
 
 from __future__ import annotations
@@ -14,6 +19,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 import uuid
 from pathlib import Path
@@ -27,7 +33,7 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 
-_STATUS_CACHE: Dict[str, Any] = {"ts": 0.0, "data": None}
+_STATUS_CACHE: Dict[str, Dict[str, Any]] = {}
 _STATUS_TTL_SECONDS = 25.0
 
 _MODELS_CACHE: Dict[str, Any] = {"ts": 0.0, "data": None}
@@ -35,6 +41,9 @@ _MODELS_TTL_SECONDS = 300.0
 
 _LOGIN_SESSIONS: Dict[str, Dict[str, Any]] = {}
 _LOGIN_SESSION_TTL = 600.0
+
+_AGY_CONCURRENCY_LIMIT = int(os.getenv("AGY_MAX_CONCURRENT", "12") or "12")
+_AGY_SEMAPHORE: Optional[asyncio.Semaphore] = None
 
 _INSTALL_STATE: Dict[str, Any] = {
     "state": "idle",  # idle | installing | completed | failed
@@ -45,16 +54,53 @@ _INSTALL_STATE: Dict[str, Any] = {
     "logs": [],
     "error": None,
 }
-_INSTALL_LOCK = None
-
 
 VALID_EFFORTS = ("low", "medium", "high", "xhigh")
 DEFAULT_MODEL = "gemini-4-hydrogen"
 DEFAULT_EFFORT = "low"
 
 
-def _get_writable_home() -> Optional[Path]:
-    """Return a writable HOME directory for `agy` (handles Docker --no-create-home)."""
+class AntigravityAuthError(RuntimeError):
+    """Raised when Antigravity CLI is not installed or not authenticated."""
+
+
+def _get_semaphore() -> asyncio.Semaphore:
+    global _AGY_SEMAPHORE
+    if _AGY_SEMAPHORE is None:
+        _AGY_SEMAPHORE = asyncio.Semaphore(max(1, _AGY_CONCURRENCY_LIMIT))
+    return _AGY_SEMAPHORE
+
+
+def _normalize_scope(scope: Optional[str]) -> str:
+    s = (scope or "global").strip().lower()
+    return "private" if s == "private" else "global"
+
+
+def _safe_user_key(user_id: Optional[str]) -> str:
+    clean = re.sub(r"[^a-zA-Z0-9_-]", "", str(user_id or "").strip())
+    return clean[:64]
+
+
+def _cache_key(user_id: Optional[str] = None, scope: str = "global") -> str:
+    sc = _normalize_scope(scope)
+    if sc == "private":
+        uk = _safe_user_key(user_id)
+        return f"private:{uk or 'anon'}"
+    return "global"
+
+
+def invalidate_status_cache(user_id: Optional[str] = None, scope: Optional[str] = None) -> None:
+    if scope is None and user_id is None:
+        _STATUS_CACHE.clear()
+        return
+    if scope is not None:
+        _STATUS_CACHE.pop(_cache_key(user_id, scope), None)
+    else:
+        _STATUS_CACHE.pop(_cache_key(user_id, "private"), None)
+        _STATUS_CACHE.pop("global", None)
+
+
+def _get_global_home() -> Path:
     if os.name == "nt":
         return Path.home()
     home = Path.home()
@@ -65,26 +111,79 @@ def _get_writable_home() -> Optional[Path]:
     return fallback
 
 
-def _cli_env() -> Dict[str, str]:
+def _get_writable_home(user_id: Optional[str] = None, scope: str = "global") -> Path:
+    """Return a writable HOME directory for `agy` (per-user or global shared)."""
+    global_home = _get_global_home()
+    sc = _normalize_scope(scope)
+    if sc == "private":
+        uk = _safe_user_key(user_id)
+        if uk:
+            base = (global_home / ".gemini" / "antigravity_users") if os.name == "nt" else (global_home / "users")
+            user_dir = base / uk
+            user_dir.mkdir(parents=True, exist_ok=True)
+            return user_dir
+    return global_home
+
+
+def _cli_env(user_id: Optional[str] = None, scope: str = "global") -> Dict[str, str]:
     env = os.environ.copy()
-    writable_home = _get_writable_home()
-    if writable_home is not None:
-        env["HOME"] = str(writable_home)
-        extra_bins = os.pathsep.join([
-            str(writable_home / ".local" / "bin"),
-            str(writable_home / ".gemini" / "bin"),
-        ])
-        env["PATH"] = f"{extra_bins}{os.pathsep}{env.get('PATH', '')}"
+    global_home = _get_global_home()
+    writable_home = _get_writable_home(user_id=user_id, scope=scope)
+    env["HOME"] = str(writable_home)
+    extra_bins = os.pathsep.join([
+        str(writable_home / ".local" / "bin"),
+        str(writable_home / ".gemini" / "bin"),
+        str(global_home / ".local" / "bin"),
+        str(global_home / ".gemini" / "bin"),
+    ])
+    env["PATH"] = f"{extra_bins}{os.pathsep}{env.get('PATH', '')}"
     return env
 
 
-class AntigravityAuthError(RuntimeError):
-    """Raised when Antigravity CLI is not installed or not authenticated."""
+def _get_config_path(user_id: Optional[str] = None, scope: str = "global") -> Path:
+    writable_home = _get_writable_home(user_id=user_id, scope=scope)
+    cfg_dir = writable_home / ".gemini"
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    return cfg_dir / "antigravity_ai_config.json"
 
 
-def invalidate_status_cache() -> None:
-    _STATUS_CACHE["ts"] = 0.0
-    _STATUS_CACHE["data"] = None
+def get_model_config(user_id: Optional[str] = None, scope: str = "global") -> Dict[str, str]:
+    """Load persisted default model & thinking effort for the given scope."""
+    cfg_path = _get_config_path(user_id=user_id, scope=scope)
+    model = DEFAULT_MODEL
+    effort = DEFAULT_EFFORT
+    try:
+        if cfg_path.is_file():
+            raw = json.loads(cfg_path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                if str(raw.get("model") or "").strip():
+                    model = str(raw["model"]).strip()
+                eff = str(raw.get("effort") or "").strip().lower()
+                if eff in VALID_EFFORTS:
+                    effort = eff
+    except Exception:
+        pass
+    return {"model": model, "effort": effort}
+
+
+def set_model_config(
+    model: Optional[str],
+    effort: Optional[str],
+    user_id: Optional[str] = None,
+    scope: str = "global",
+) -> Dict[str, str]:
+    """Persist default model & thinking effort for the given scope."""
+    current = get_model_config(user_id=user_id, scope=scope)
+    new_model = (model if model is not None else current["model"]).strip() or DEFAULT_MODEL
+    new_effort = (effort if effort is not None else current["effort"]).strip().lower() or DEFAULT_EFFORT
+    if new_effort not in VALID_EFFORTS:
+        raise ValueError(f"Invalid thinking effort '{new_effort}'. Allowed: {', '.join(VALID_EFFORTS)}")
+
+    cfg = {"model": new_model, "effort": new_effort}
+    cfg_path = _get_config_path(user_id=user_id, scope=scope)
+    cfg_path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    invalidate_status_cache(user_id=user_id, scope=scope)
+    return cfg
 
 
 def find_agy_binary() -> Optional[str]:
@@ -97,15 +196,18 @@ def find_agy_binary() -> Optional[str]:
         except OSError:
             pass
 
-    search_path = _cli_env().get("PATH")
+    search_path = _cli_env(scope="global").get("PATH")
     for candidate_name in ("agy", "agy.exe"):
         found = shutil.which(candidate_name, path=search_path)
         if found:
             return found
 
     home = Path.home()
-    writable_home = _get_writable_home()
+    global_home = _get_global_home()
+    bin_name = "agy.exe" if os.name == "nt" else "agy"
     extra_paths = [
+        global_home / ".local" / "bin" / bin_name,
+        global_home / ".gemini" / "bin" / bin_name,
         home / ".local" / "bin" / "agy",
         home / ".gemini" / "bin" / "agy.exe",
         home / ".gemini" / "bin" / "agy",
@@ -115,10 +217,6 @@ def find_agy_binary() -> Optional[str]:
         Path("/usr/local/bin/agy"),
         Path("/usr/bin/agy"),
     ]
-    if writable_home is not None:
-        bin_name = "agy.exe" if os.name == "nt" else "agy"
-        extra_paths.insert(0, writable_home / ".gemini" / "bin" / bin_name)
-        extra_paths.insert(0, writable_home / ".local" / "bin" / bin_name)
     for p in extra_paths:
         try:
             if p.is_file():
@@ -153,6 +251,8 @@ def _run_sync_cli(
     timeout: int = 15,
     stdin_text: Optional[str] = None,
     cwd: Optional[str] = None,
+    user_id: Optional[str] = None,
+    scope: str = "global",
 ) -> subprocess.CompletedProcess:
     agy_bin = find_agy_binary()
     if not agy_bin:
@@ -166,64 +266,27 @@ def _run_sync_cli(
         errors="replace",
         timeout=timeout,
         cwd=cwd,
-        env=_cli_env(),
+        env=_cli_env(user_id=user_id, scope=scope),
     )
 
 
-def _get_config_path() -> Path:
-    writable_home = _get_writable_home() or Path.home()
-    cfg_dir = writable_home / ".gemini"
-    cfg_dir.mkdir(parents=True, exist_ok=True)
-    return cfg_dir / "antigravity_ai_config.json"
-
-
-def get_model_config() -> Dict[str, str]:
-    """Load persisted default model & thinking effort for Antigravity CLI."""
-    cfg_path = _get_config_path()
-    model = DEFAULT_MODEL
-    effort = DEFAULT_EFFORT
-    try:
-        if cfg_path.is_file():
-            raw = json.loads(cfg_path.read_text(encoding="utf-8"))
-            if isinstance(raw, dict):
-                if str(raw.get("model") or "").strip():
-                    model = str(raw["model"]).strip()
-                eff = str(raw.get("effort") or "").strip().lower()
-                if eff in VALID_EFFORTS:
-                    effort = eff
-    except Exception:
-        pass
-    return {"model": model, "effort": effort}
-
-
-def set_model_config(model: Optional[str], effort: Optional[str]) -> Dict[str, str]:
-    """Persist default model & thinking effort for Antigravity CLI."""
-    current = get_model_config()
-    new_model = (model if model is not None else current["model"]).strip() or DEFAULT_MODEL
-    new_effort = (effort if effort is not None else current["effort"]).strip().lower() or DEFAULT_EFFORT
-    if new_effort not in VALID_EFFORTS:
-        raise ValueError(f"Invalid thinking effort '{new_effort}'. Allowed: {', '.join(VALID_EFFORTS)}")
-
-    cfg = {"model": new_model, "effort": new_effort}
-    cfg_path = _get_config_path()
-    cfg_path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
-    invalidate_status_cache()
-    return cfg
-
-
-async def get_available_models(force_refresh: bool = False) -> Dict[str, Any]:
+async def get_available_models(
+    force_refresh: bool = False,
+    user_id: Optional[str] = None,
+    scope: str = "global",
+) -> Dict[str, Any]:
     """Fetch available models via `agy models` (cached 5m) and return structured choices."""
     now = time.monotonic()
     if not force_refresh and _MODELS_CACHE["data"] is not None:
         if now - _MODELS_CACHE["ts"] < _MODELS_TTL_SECONDS:
             cached = dict(_MODELS_CACHE["data"])
-            cached["config"] = get_model_config()
+            cached["config"] = get_model_config(user_id=user_id, scope=scope)
             return cached
 
     raw_models: List[Dict[str, str]] = []
     base_models_map: Dict[str, str] = {}
     try:
-        proc = await asyncio.to_thread(_run_sync_cli, ["models"], 20)
+        proc = await asyncio.to_thread(_run_sync_cli, ["models"], 20, None, None, user_id, scope)
         if proc.returncode == 0:
             for line in proc.stdout.splitlines():
                 line = line.strip()
@@ -250,7 +313,7 @@ async def get_available_models(force_refresh: bool = False) -> Dict[str, Any]:
         "models": raw_models,
         "base_models": [{"id": k, "label": v} for k, v in base_models_map.items()],
         "efforts": list(VALID_EFFORTS),
-        "config": get_model_config(),
+        "config": get_model_config(user_id=user_id, scope=scope),
     }
     if raw_models:
         _MODELS_CACHE["ts"] = now
@@ -258,10 +321,10 @@ async def get_available_models(force_refresh: bool = False) -> Dict[str, Any]:
     return result
 
 
-async def get_usage_summary() -> Optional[Dict[str, Any]]:
+async def get_usage_summary(user_id: Optional[str] = None, scope: str = "global") -> Optional[Dict[str, Any]]:
     """Fetch quota/usage summary via `agy usage --json`."""
     try:
-        proc = await asyncio.to_thread(_run_sync_cli, ["usage", "--json"], 20)
+        proc = await asyncio.to_thread(_run_sync_cli, ["usage", "--json"], 20, None, None, user_id, scope)
         if proc.returncode != 0:
             return None
         for line in proc.stdout.splitlines():
@@ -278,16 +341,28 @@ async def get_usage_summary() -> Optional[Dict[str, Any]]:
     return None
 
 
-async def get_status(force_refresh: bool = False, include_usage: bool = False) -> Dict[str, Any]:
-    """Check whether Antigravity CLI is installed and signed in."""
+async def get_status(
+    force_refresh: bool = False,
+    include_usage: bool = False,
+    user_id: Optional[str] = None,
+    scope: str = "global",
+) -> Dict[str, Any]:
+    """Check whether Antigravity CLI is installed and signed in for a given scope."""
+    sc = _normalize_scope(scope)
+    if sc == "private" and not _safe_user_key(user_id):
+        sc = "global"
+    ck = _cache_key(user_id, sc)
     now = time.monotonic()
-    if not force_refresh and not include_usage and _STATUS_CACHE["data"] is not None:
-        if now - _STATUS_CACHE["ts"] < _STATUS_TTL_SECONDS:
-            return dict(_STATUS_CACHE["data"])
+
+    if not force_refresh and not include_usage and ck in _STATUS_CACHE:
+        entry = _STATUS_CACHE[ck]
+        if now - entry["ts"] < _STATUS_TTL_SECONDS:
+            return dict(entry["data"])
 
     agy_bin = find_agy_binary()
     if not agy_bin:
         res = {
+            "scope": sc,
             "installed": False,
             "binary_path": None,
             "logged_in": False,
@@ -295,13 +370,13 @@ async def get_status(force_refresh: bool = False, include_usage: bool = False) -
             "auth_method": None,
             "status_message": "Antigravity CLI (`agy`) is not installed on this server.",
             "usage": None,
+            "model_config": get_model_config(user_id=user_id, scope=sc),
         }
-        _STATUS_CACHE["ts"] = now
-        _STATUS_CACHE["data"] = dict(res)
+        _STATUS_CACHE[ck] = {"ts": now, "data": dict(res)}
         return res
 
     try:
-        proc = await asyncio.to_thread(_run_sync_cli, ["login", "--status"], 12)
+        proc = await asyncio.to_thread(_run_sync_cli, ["login", "--status"], 12, None, None, user_id, sc)
         combined = f"{proc.stdout}\n{proc.stderr}".strip()
         parsed = _parse_status_output(combined, proc.returncode)
     except subprocess.TimeoutExpired:
@@ -319,9 +394,10 @@ async def get_status(force_refresh: bool = False, include_usage: bool = False) -
             "status_message": f"Error checking status: {exc}",
         }
 
-    usage = await get_usage_summary() if (include_usage and parsed["logged_in"]) else None
-    cfg = get_model_config()
+    usage = await get_usage_summary(user_id=user_id, scope=sc) if (include_usage and parsed["logged_in"]) else None
+    cfg = get_model_config(user_id=user_id, scope=sc)
     res = {
+        "scope": sc,
         "installed": True,
         "binary_path": agy_bin,
         "logged_in": parsed["logged_in"],
@@ -331,15 +407,43 @@ async def get_status(force_refresh: bool = False, include_usage: bool = False) -
         "usage": usage,
         "model_config": cfg,
     }
-    _STATUS_CACHE["ts"] = now
-    _STATUS_CACHE["data"] = {**res, "usage": None}
+    _STATUS_CACHE[ck] = {"ts": now, "data": {**res, "usage": None}}
     return res
 
 
-async def is_antigravity_ready() -> bool:
-    """Fast cached check used by AI chat routing."""
-    st = await get_status(force_refresh=False, include_usage=False)
+async def is_antigravity_ready(user_id: Optional[str] = None, scope: str = "global") -> bool:
+    """Fast cached check for a specific scope."""
+    st = await get_status(force_refresh=False, include_usage=False, user_id=user_id, scope=scope)
     return bool(st.get("installed") and st.get("logged_in"))
+
+
+async def resolve_effective_scope(user_id: Optional[str] = None) -> Dict[str, Any]:
+    """
+    Resolve which Antigravity credential scope a user should use:
+      1. User's `private` Antigravity login (if signed in)
+      2. Server's `global` shared Antigravity login (if signed in)
+      3. `none` (caller falls back to API keys)
+    """
+    if _safe_user_key(user_id):
+        priv = await get_status(force_refresh=False, include_usage=False, user_id=user_id, scope="private")
+        if priv.get("installed") and priv.get("logged_in"):
+            return {
+                "scope": "private",
+                "user_id": user_id,
+                "status": priv,
+                "model_config": priv.get("model_config") or get_model_config(user_id=user_id, scope="private"),
+            }
+
+    glob = await get_status(force_refresh=False, include_usage=False, user_id=None, scope="global")
+    if glob.get("installed") and glob.get("logged_in"):
+        return {
+            "scope": "global",
+            "user_id": None,
+            "status": glob,
+            "model_config": glob.get("model_config") or get_model_config(user_id=None, scope="global"),
+        }
+
+    return {"scope": "none", "user_id": user_id, "status": glob, "model_config": get_model_config()}
 
 
 def _cleanup_login_sessions() -> None:
@@ -363,16 +467,21 @@ def _cleanup_login_sessions() -> None:
                 pass
 
 
-def _spawn_login_no_browser_sync() -> Dict[str, Any]:
-    """Start `agy login --no-browser` and capture the Google OAuth URL."""
+def _spawn_login_no_browser_sync(user_id: Optional[str] = None, scope: str = "global") -> Dict[str, Any]:
+    """Start `agy login --no-browser` for a given scope and capture the Google OAuth URL."""
     agy_bin = find_agy_binary()
     if not agy_bin:
         raise AntigravityAuthError("Antigravity CLI (`agy`) is not installed on this server.")
+
+    sc = _normalize_scope(scope)
+    if sc == "private" and not _safe_user_key(user_id):
+        raise ValueError("User ID is required for private Antigravity login.")
 
     _cleanup_login_sessions()
     session_id = str(uuid.uuid4())
     master_fd: Optional[int] = None
     proc: subprocess.Popen
+    env = _cli_env(user_id=user_id, scope=sc)
 
     use_pty = False
     try:
@@ -384,7 +493,7 @@ def _spawn_login_no_browser_sync() -> Dict[str, Any]:
             stdout=slave_fd,
             stderr=slave_fd,
             close_fds=True,
-            env=_cli_env(),
+            env=env,
         )
         os.close(slave_fd)
         use_pty = True
@@ -398,7 +507,7 @@ def _spawn_login_no_browser_sync() -> Dict[str, Any]:
             encoding="utf-8",
             errors="replace",
             bufsize=1,
-            env=_cli_env(),
+            env=env,
         )
 
     chunks: List[str] = []
@@ -425,7 +534,6 @@ def _spawn_login_no_browser_sync() -> Dict[str, Any]:
             if proc.poll() is not None:
                 break
     else:
-        # Windows / pipe mode: read line by line with a small thread-safe timeout
         import queue
         import threading
 
@@ -458,6 +566,8 @@ def _spawn_login_no_browser_sync() -> Dict[str, Any]:
     raw_output = "".join(chunks).strip()
     _LOGIN_SESSIONS[session_id] = {
         "session_id": session_id,
+        "scope": sc,
+        "user_id": user_id,
         "proc": proc,
         "master_fd": master_fd,
         "use_pty": use_pty,
@@ -468,20 +578,24 @@ def _spawn_login_no_browser_sync() -> Dict[str, Any]:
 
     return {
         "session_id": session_id,
+        "scope": sc,
         "login_url": login_url,
         "state": "awaiting_code" if login_url else ("exited" if proc.poll() is not None else "pending"),
         "raw_output": raw_output,
     }
 
 
-async def start_login() -> Dict[str, Any]:
-    return await asyncio.to_thread(_spawn_login_no_browser_sync)
+async def start_login(user_id: Optional[str] = None, scope: str = "global") -> Dict[str, Any]:
+    return await asyncio.to_thread(_spawn_login_no_browser_sync, user_id, scope)
 
 
-def _submit_login_code_sync(session_id: str, code: str) -> Dict[str, Any]:
+def _submit_login_code_sync(session_id: str, code: str, caller_user_id: Optional[str] = None) -> Dict[str, Any]:
     sess = _LOGIN_SESSIONS.get(session_id)
     if not sess:
         raise ValueError("Login session expired or not found. Please start login again.")
+
+    if sess.get("scope") == "private" and caller_user_id and str(sess.get("user_id")) != str(caller_user_id):
+        raise ValueError("This login session belongs to another user.")
 
     proc: subprocess.Popen = sess["proc"]
     master_fd: Optional[int] = sess.get("master_fd")
@@ -527,44 +641,57 @@ def _submit_login_code_sync(session_id: str, code: str) -> Dict[str, Any]:
             proc.kill()
 
     _LOGIN_SESSIONS.pop(session_id, None)
-    invalidate_status_cache()
+    invalidate_status_cache(user_id=sess.get("user_id"), scope=sess.get("scope"))
     return {
         "returncode": proc.returncode,
+        "scope": sess.get("scope", "global"),
+        "user_id": sess.get("user_id"),
         "raw_output": "".join(out_chunks).strip(),
     }
 
 
-async def submit_login_code(session_id: str, code: str) -> Dict[str, Any]:
-    res = await asyncio.to_thread(_submit_login_code_sync, session_id, code)
-    status = await get_status(force_refresh=True, include_usage=True)
+async def submit_login_code(
+    session_id: str,
+    code: str,
+    caller_user_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    res = await asyncio.to_thread(_submit_login_code_sync, session_id, code, caller_user_id)
+    sc = res.get("scope", "global")
+    uid = res.get("user_id")
+    status = await get_status(force_refresh=True, include_usage=True, user_id=uid, scope=sc)
     return {
         "success": bool(status.get("logged_in")),
+        "scope": sc,
         "status": status,
         "raw_output": res.get("raw_output", ""),
     }
 
 
-async def logout() -> Dict[str, Any]:
-    """Sign out of Antigravity CLI and clear cached credentials."""
+async def logout(user_id: Optional[str] = None, scope: str = "global") -> Dict[str, Any]:
+    """Sign out of Antigravity CLI for the specified scope and clear cached credentials."""
+    sc = _normalize_scope(scope)
     _cleanup_login_sessions()
     for sid in list(_LOGIN_SESSIONS.keys()):
-        sess = _LOGIN_SESSIONS.pop(sid, None)
-        if sess and sess.get("proc") and sess["proc"].poll() is None:
-            try:
-                sess["proc"].kill()
-            except Exception:
-                pass
+        sess = _LOGIN_SESSIONS.get(sid)
+        if sess and sess.get("scope") == sc and (sc == "global" or str(sess.get("user_id")) == str(user_id)):
+            _LOGIN_SESSIONS.pop(sid, None)
+            if sess.get("proc") and sess["proc"].poll() is None:
+                try:
+                    sess["proc"].kill()
+                except Exception:
+                    pass
     try:
-        proc = await asyncio.to_thread(_run_sync_cli, ["logout"], 15)
+        proc = await asyncio.to_thread(_run_sync_cli, ["logout"], 15, None, None, user_id, sc)
         raw = f"{proc.stdout}\n{proc.stderr}".strip()
     except AntigravityAuthError as e:
-        invalidate_status_cache()
-        return {"success": False, "message": str(e), "status": await get_status(force_refresh=True)}
-    invalidate_status_cache()
-    status = await get_status(force_refresh=True)
+        invalidate_status_cache(user_id=user_id, scope=sc)
+        return {"success": False, "scope": sc, "message": str(e), "status": await get_status(force_refresh=True, user_id=user_id, scope=sc)}
+    invalidate_status_cache(user_id=user_id, scope=sc)
+    status = await get_status(force_refresh=True, user_id=user_id, scope=sc)
     return {
         "success": not bool(status.get("logged_in")),
-        "message": raw or "Signed out from Antigravity CLI.",
+        "scope": sc,
+        "message": raw or f"Signed out from {sc} Antigravity CLI.",
         "status": status,
     }
 
@@ -580,9 +707,7 @@ def _append_install_log(line: str) -> None:
 
 
 def _run_install_worker() -> None:
-    import threading
-
-    env = _cli_env()
+    env = _cli_env(scope="global")
     if os.name == "nt":
         cmd = [
             "powershell",
@@ -635,7 +760,6 @@ def _run_install_worker() -> None:
 
 
 async def start_install() -> Dict[str, Any]:
-    """Start non-blocking installation of `agy` CLI and return current install state."""
     import threading
 
     if _INSTALL_STATE["state"] == "installing":
@@ -644,7 +768,7 @@ async def start_install() -> Dict[str, Any]:
     existing = find_agy_binary()
     if existing:
         invalidate_status_cache()
-        st = await get_status(force_refresh=True, include_usage=False)
+        st = await get_status(force_refresh=True, include_usage=False, scope="global")
         return {
             "state": "completed",
             "progress_label": f"Antigravity CLI already installed at {existing}.",
@@ -671,10 +795,10 @@ async def start_install() -> Dict[str, Any]:
 
 
 async def get_install_status() -> Dict[str, Any]:
-    """Return live installation progress, logs, and refreshed CLI status."""
     st = await get_status(
         force_refresh=(_INSTALL_STATE["state"] == "completed"),
         include_usage=False,
+        scope="global",
     )
     return {
         "state": _INSTALL_STATE["state"],
@@ -694,11 +818,12 @@ async def run_prompt(
     effort: Optional[str] = None,
     timeout: int = 90,
     session_id: Optional[str] = None,
+    user_id: Optional[str] = None,
+    scope: str = "global",
 ) -> Dict[str, Any]:
     """Execute a non-interactive prompt via `agy -p <prompt> --output-format json` in an isolated dir."""
-    import tempfile
-
-    cfg = get_model_config()
+    sc = _normalize_scope(scope)
+    cfg = get_model_config(user_id=user_id, scope=sc)
     selected_model = (model or cfg["model"]).strip()
     selected_effort = (effort or cfg["effort"]).strip().lower()
     if selected_effort not in VALID_EFFORTS:
@@ -711,16 +836,18 @@ async def run_prompt(
     def _exec_isolated() -> subprocess.CompletedProcess:
         prefix = f"agy_{re.sub(r'[^a-zA-Z0-9_-]', '', (session_id or 'chat')[:12])}_"
         with tempfile.TemporaryDirectory(prefix=prefix) as isolated_dir:
-            return _run_sync_cli(args, timeout, None, cwd=isolated_dir)
+            return _run_sync_cli(args, timeout, None, cwd=isolated_dir, user_id=user_id, scope=sc)
 
-    proc = await asyncio.to_thread(_exec_isolated)
+    async with _get_semaphore():
+        proc = await asyncio.to_thread(_exec_isolated)
+
     combined = f"{proc.stdout}\n{proc.stderr}".strip()
 
     if proc.returncode != 0:
         low = combined.lower()
         if any(tok in low for tok in ("not signed in", "sign in", "unauthenticated", "unauthorized", "login")):
-            invalidate_status_cache()
-            raise AntigravityAuthError(f"Antigravity CLI authentication required: {combined[:300]}")
+            invalidate_status_cache(user_id=user_id, scope=sc)
+            raise AntigravityAuthError(f"Antigravity CLI authentication required ({sc}): {combined[:300]}")
         raise RuntimeError(f"agy failed (exit {proc.returncode}): {combined[:400]}")
 
     parsed: Optional[Dict[str, Any]] = None
@@ -739,12 +866,15 @@ async def run_prompt(
             "duration_seconds": None,
             "usage": None,
             "conversation_id": None,
+            "model": selected_model,
+            "effort": selected_effort,
+            "scope": sc,
         }
 
     if str(parsed.get("status", "")).upper() not in ("SUCCESS", "OK", ""):
         err_msg = str(parsed.get("response") or parsed.get("error") or combined)
         if any(tok in err_msg.lower() for tok in ("not signed in", "sign in", "unauthenticated", "login")):
-            invalidate_status_cache()
+            invalidate_status_cache(user_id=user_id, scope=sc)
             raise AntigravityAuthError(err_msg)
         raise RuntimeError(err_msg)
 
@@ -756,11 +886,11 @@ async def run_prompt(
         "conversation_id": parsed.get("conversation_id"),
         "model": selected_model,
         "effort": selected_effort,
+        "scope": sc,
     }
 
 
 def _format_messages_for_cli(messages: List[BaseMessage], bound_tools: Sequence[Any]) -> str:
-    """Convert LangChain messages + optional tools into a single prompt for `agy -p`."""
     parts: List[str] = []
     system_texts: List[str] = []
 
@@ -840,11 +970,13 @@ def _extract_tool_calls(text: str) -> tuple[str, List[Dict[str, Any]]]:
 
 
 class AntigravityCliChatModel(BaseChatModel):
-    """LangChain BaseChatModel backed by local `agy -p` CLI."""
+    """LangChain BaseChatModel backed by local `agy -p` CLI (per-user or global scope)."""
 
     model_name: str = ""
     effort: str = ""
     session_id: str = ""
+    user_id: str = ""
+    scope: str = "global"
     bound_tools: List[Any] = []
 
     @property
@@ -856,6 +988,8 @@ class AntigravityCliChatModel(BaseChatModel):
             model_name=self.model_name,
             effort=self.effort,
             session_id=self.session_id,
+            user_id=self.user_id,
+            scope=self.scope,
             bound_tools=list(tools),
         )
 
@@ -881,6 +1015,8 @@ class AntigravityCliChatModel(BaseChatModel):
             model=self.model_name or None,
             effort=self.effort or None,
             session_id=self.session_id or None,
+            user_id=self.user_id or None,
+            scope=self.scope or "global",
         )
         raw_text = cli_res.get("response") or ""
         clean_text, tool_calls = _extract_tool_calls(raw_text)

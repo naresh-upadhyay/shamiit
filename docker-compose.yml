@@ -495,9 +495,9 @@ services:
     deploy:
       resources:
         limits:
-          memory: ${API_MEMORY_LIMIT:-1536M}
+          memory: ${API_MEMORY_LIMIT:-4096M}
         reservations:
-          memory: 384M
+          memory: 512M
     depends_on:
       master-db:
         condition: service_healthy

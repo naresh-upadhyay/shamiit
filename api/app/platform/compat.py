@@ -2663,8 +2663,7 @@ async def compat_ai_stream(payload: dict, actor: dict = Depends(get_platform_use
         from app.services.antigravity_cli_service import (
             AntigravityAuthError,
             AntigravityCliChatModel,
-            get_model_config,
-            is_antigravity_ready,
+            resolve_effective_scope,
         )
 
         yield f"event: info\ndata: {json.dumps({'type': 'info', 'content': 'connected', 'session_id': session_id})}\n\n"
@@ -2674,20 +2673,23 @@ async def compat_ai_stream(payload: dict, actor: dict = Depends(get_platform_use
         candidates = []
         used_antigravity = False
         try:
-            if ai_mode in ("auto", "antigravity") and await is_antigravity_ready():
-                agy_cfg = get_model_config()
+            eff_agy = await resolve_effective_scope(user_id=str(actor.get("id") or "")) if ai_mode in ("auto", "antigravity") else {"scope": "none"}
+            if ai_mode in ("auto", "antigravity") and eff_agy.get("scope") in ("private", "global"):
+                agy_cfg = eff_agy["model_config"]
                 candidates = [{
-                    "provider": "Antigravity CLI",
+                    "provider": f"Antigravity CLI ({eff_agy['scope']})",
                     "model": f"{agy_cfg['model']} ({agy_cfg['effort']})",
                     "llm": AntigravityCliChatModel(
                         model_name=agy_cfg["model"],
                         effort=agy_cfg["effort"],
                         session_id=session_id,
+                        user_id=str(eff_agy.get("user_id") or ""),
+                        scope=str(eff_agy["scope"]),
                     ),
                 }]
                 used_antigravity = True
             elif ai_mode == "antigravity":
-                last_error = "Antigravity CLI is not logged in. Open Platform Vault -> Antigravity CLI (OAuth) to sign in."
+                last_error = "Antigravity CLI is not logged in (private or global). Open Platform Vault -> Antigravity CLI (OAuth) to sign in."
             else:
                 candidates = get_candidate_chain(user_id=str(actor.get("id") or ""))
         except Exception as e:

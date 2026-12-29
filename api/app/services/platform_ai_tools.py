@@ -358,7 +358,7 @@ def build_platform_ai_tools(actor: Dict[str, Any], op_mode: str = "read") -> Tup
         from app.services.antigravity_cli_service import (
             _cli_env,
             find_agy_binary,
-            is_antigravity_ready,
+            resolve_effective_scope,
         )
         from app.services.image_studio_service import MEDIA_DIR, generate_clean_photorealistic_image
 
@@ -367,9 +367,12 @@ def build_platform_ai_tools(actor: Dict[str, Any], op_mode: str = "read") -> Tup
             return _json_dumps({"success": False, "error": "Image prompt cannot be empty."})
 
         # 1. Primary: Try Antigravity CLI built-in Nano Banana / programmatic visual creation
-        if await is_antigravity_ready():
+        eff_agy = await resolve_effective_scope(user_id=str(actor.get("id") or ""))
+        if eff_agy.get("scope") in ("private", "global"):
             agy_bin = find_agy_binary()
             if agy_bin:
+                agy_uid = eff_agy.get("user_id")
+                agy_scope = eff_agy.get("scope", "global")
                 def _run_agy_image() -> Optional[str]:
                     os.makedirs(MEDIA_DIR, exist_ok=True)
                     with tempfile.TemporaryDirectory(prefix="agy_img_") as tmp_dir:
@@ -392,7 +395,7 @@ def build_platform_ai_tools(actor: Dict[str, Any], op_mode: str = "read") -> Tup
                                     "low",
                                 ],
                                 cwd=tmp_dir,
-                                env=_cli_env(),
+                                env=_cli_env(user_id=agy_uid, scope=agy_scope),
                                 capture_output=True,
                                 text=True,
                                 encoding="utf-8",
@@ -764,21 +767,22 @@ async def run_platform_ai_chat(
     from app.services.antigravity_cli_service import (
         AntigravityAuthError,
         AntigravityCliChatModel,
-        get_model_config,
-        is_antigravity_ready,
+        resolve_effective_scope,
     )
 
-    antigravity_ready = await is_antigravity_ready()
-    if antigravity_ready:
-        agy_cfg = get_model_config()
-        # Primary mode: Antigravity CLI is logged in -> do NOT use API keys for any model
+    eff_agy = await resolve_effective_scope(user_id=str(actor.get("id") or ""))
+    if eff_agy.get("scope") in ("private", "global"):
+        agy_cfg = eff_agy["model_config"]
+        # Primary mode: Antigravity CLI is logged in (private or shared global) -> do NOT use API keys
         candidates = [
             {
-                "provider": "Antigravity CLI",
+                "provider": f"Antigravity CLI ({eff_agy['scope']})",
                 "model": f"{agy_cfg['model']} ({agy_cfg['effort']})",
                 "llm": AntigravityCliChatModel(
                     model_name=agy_cfg["model"],
                     effort=agy_cfg["effort"],
+                    user_id=str(eff_agy.get("user_id") or ""),
+                    scope=str(eff_agy["scope"]),
                 ),
             }
         ]

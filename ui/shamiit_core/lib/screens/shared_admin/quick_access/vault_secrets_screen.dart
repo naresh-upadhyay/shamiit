@@ -472,6 +472,7 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
         : <String, dynamic>{};
     String selectedModel = '${initCfg['model'] ?? 'gemini-4-hydrogen'}';
     String selectedEffort = '${initCfg['effort'] ?? 'low'}';
+    String selectedScope = 'private';
 
     final codeController = TextEditingController();
     final testPromptController = TextEditingController(text: 'Reply with exactly: ANTIGRAVITY_OK');
@@ -497,8 +498,8 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
               Future.microtask(() async {
                 try {
                   final results = await Future.wait([
-                    ApiService().get('/platform/antigravity/status?refresh=false&include_usage=true', useCache: false),
-                    ApiService().get('/platform/antigravity/models', useCache: false),
+                    ApiService().get('/platform/antigravity/status?refresh=false&include_usage=true&scope=$selectedScope', useCache: false),
+                    ApiService().get('/platform/antigravity/models?scope=$selectedScope', useCache: false),
                   ]);
                   final stRes = results[0];
                   final mRes = results[1];
@@ -544,12 +545,18 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
             final textPrimary = isDark ? Colors.white : const Color(0xFF0F172A);
             final textSecondary = isDark ? Colors.white70 : const Color(0xFF475569);
 
-            final loggedIn = _antigravityStatus?['logged_in'] == true;
-            final installed = _antigravityStatus?['installed'] == true;
-            final email = '${_antigravityStatus?['email'] ?? ''}'.trim();
-            final authMethod = '${_antigravityStatus?['auth_method'] ?? ''}'.trim();
-            final statusMsg = '${_antigravityStatus?['status_message'] ?? 'Unknown'}';
-            final usageGroups = (_antigravityStatus?['usage']?['groups'] as List?) ?? const [];
+            final scopeMap = (_antigravityStatus?[selectedScope] is Map)
+                ? Map<String, dynamic>.from(_antigravityStatus![selectedScope] as Map)
+                : (_antigravityStatus ?? const <String, dynamic>{});
+            final loggedIn = scopeMap['logged_in'] == true;
+            final installed = (scopeMap['installed'] ?? _antigravityStatus?['installed']) == true;
+            final email = '${scopeMap['email'] ?? ''}'.trim();
+            final authMethod = '${scopeMap['auth_method'] ?? ''}'.trim();
+            final statusMsg = '${scopeMap['status_message'] ?? 'Unknown'}';
+            final usageGroups = (scopeMap['usage']?['groups'] as List?) ?? const [];
+            final canManageGlobal = _antigravityStatus?['can_manage_global'] == true;
+            final effectiveScope = '${_antigravityStatus?['effective_scope'] ?? 'none'}';
+            final canEditScope = selectedScope == 'private' || canManageGlobal;
 
             Future<void> pollInstallStatus() async {
               try {
@@ -661,12 +668,32 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
               }
             }
 
-            Future<void> refreshStatus() async {
+            Future<void> refreshStatus({bool refresh = true}) async {
               setDialogState(() {
                 isBusy = true;
                 actionMessage = null;
               });
-              await _fetchAntigravityStatus(refresh: true);
+              try {
+                final results = await Future.wait([
+                  ApiService().get('/platform/antigravity/status?refresh=$refresh&include_usage=true&scope=$selectedScope', useCache: false),
+                  ApiService().get('/platform/antigravity/models?scope=$selectedScope', useCache: false),
+                ]);
+                final stRes = results[0];
+                final mRes = results[1];
+                if (mounted && stRes['success'] == true && stRes['data'] is Map) {
+                  setState(() {
+                    _antigravityStatus = Map<String, dynamic>.from(stRes['data'] as Map);
+                  });
+                }
+                if (mRes['success'] == true && mRes['data'] is Map) {
+                  final mData = Map<String, dynamic>.from(mRes['data'] as Map);
+                  if (mData['config'] is Map) {
+                    final cfg = Map<String, dynamic>.from(mData['config'] as Map);
+                    if ('${cfg['model'] ?? ''}'.isNotEmpty) selectedModel = '${cfg['model']}';
+                    if ('${cfg['effort'] ?? ''}'.isNotEmpty) selectedEffort = '${cfg['effort']}';
+                  }
+                }
+              } catch (_) {}
               if (ctx.mounted) {
                 setDialogState(() => isBusy = false);
               }
@@ -681,7 +708,7 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
                 sessionId = null;
               });
               try {
-                final res = await ApiService().post('/platform/antigravity/login/start', {});
+                final res = await ApiService().post('/platform/antigravity/login/start', {'scope': selectedScope});
                 final data = (res['data'] is Map) ? Map<String, dynamic>.from(res['data'] as Map) : <String, dynamic>{};
                 setDialogState(() {
                   sessionId = data['session_id']?.toString();
@@ -728,6 +755,9 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
                   });
                 }
                 final ok = data['success'] == true;
+                if (ok) {
+                  await refreshStatus(refresh: true);
+                }
                 setDialogState(() {
                   isBusy = false;
                   isError = !ok;
@@ -735,7 +765,7 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
                     loginUrl = null;
                     sessionId = null;
                     codeController.clear();
-                    actionMessage = 'Verified! Signed in as ${_antigravityStatus?['email'] ?? 'Google account'}.';
+                    actionMessage = 'Verified ($selectedScope)! Signed in.';
                   } else {
                     actionMessage = 'Login did not complete: ${data['raw_output'] ?? 'Try again.'}';
                   }
@@ -759,18 +789,11 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
                 testResult = null;
               });
               try {
-                final res = await ApiService().post('/platform/antigravity/logout', {});
-                final data = (res['data'] is Map) ? Map<String, dynamic>.from(res['data'] as Map) : <String, dynamic>{};
-                if (data['status'] is Map && mounted) {
-                  setState(() {
-                    _antigravityStatus = Map<String, dynamic>.from(data['status'] as Map);
-                  });
-                } else {
-                  await _fetchAntigravityStatus(refresh: true);
-                }
+                await ApiService().post('/platform/antigravity/logout', {'scope': selectedScope});
+                await refreshStatus(refresh: true);
                 setDialogState(() {
                   isBusy = false;
-                  actionMessage = 'Logged out. You can now log in with a different email.';
+                  actionMessage = 'Logged out ($selectedScope). You can now log in with a different email.';
                 });
               } catch (e) {
                 setDialogState(() {
@@ -791,6 +814,7 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
                 final res = await ApiService().put('/platform/antigravity/config', {
                   'model': selectedModel,
                   'effort': selectedEffort,
+                  'scope': selectedScope,
                 });
                 final saved = (res['data'] is Map)
                     ? Map<String, dynamic>.from(res['data'] as Map)
@@ -831,6 +855,7 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
                       : testPromptController.text.trim(),
                   'model': selectedModel,
                   'effort': selectedEffort,
+                  'scope': selectedScope,
                 });
                 final data = (res['data'] is Map) ? Map<String, dynamic>.from(res['data'] as Map) : <String, dynamic>{};
                 setDialogState(() {
@@ -879,6 +904,59 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: ChoiceChip(
+                              label: const Text('My Private Account'),
+                              selected: selectedScope == 'private',
+                              onSelected: isBusy
+                                  ? null
+                                  : (sel) {
+                                      if (sel && selectedScope != 'private') {
+                                        selectedScope = 'private';
+                                        loginUrl = null;
+                                        sessionId = null;
+                                        testResult = null;
+                                        refreshStatus(refresh: false);
+                                      }
+                                    },
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: ChoiceChip(
+                              label: const Text('Global Shared (Server)'),
+                              selected: selectedScope == 'global',
+                              onSelected: isBusy
+                                  ? null
+                                  : (sel) {
+                                      if (sel && selectedScope != 'global') {
+                                        selectedScope = 'global';
+                                        loginUrl = null;
+                                        sessionId = null;
+                                        testResult = null;
+                                        refreshStatus(refresh: false);
+                                      }
+                                    },
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        effectiveScope == 'private'
+                            ? 'AI Chat Priority: Using your Private Antigravity account'
+                            : (effectiveScope == 'global'
+                                ? 'AI Chat Priority: Sharing Global Server Antigravity account'
+                                : 'AI Chat Priority: Using Vault API Keys (no Antigravity login active)'),
+                        style: GoogleFonts.dmSans(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: effectiveScope == 'none' ? textSecondary : const Color(0xFF10B981),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
                       Container(
                         width: double.infinity,
                         padding: const EdgeInsets.all(12),
@@ -953,11 +1031,11 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
                               label: Text(installState == 'installing' ? 'Installing CLI...' : 'Install Antigravity CLI'),
                             ),
                           ElevatedButton.icon(
-                            onPressed: (isBusy || !installed || installState == 'installing') ? null : startLoginFlow,
+                            onPressed: (isBusy || !installed || installState == 'installing' || !canEditScope) ? null : startLoginFlow,
                             icon: const Icon(Icons.login_rounded, size: 16),
                             label: Text(loggedIn ? 'Switch / Re-Login Email' : 'Login with Google (Get URL)'),
                           ),
-                          if (loggedIn)
+                          if (loggedIn && canEditScope)
                             OutlinedButton.icon(
                               onPressed: isBusy ? null : doLogout,
                               icon: const Icon(Icons.logout_rounded, size: 16, color: Colors.redAccent),
@@ -1174,7 +1252,7 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
                           ),
                           const SizedBox(width: 8),
                           ElevatedButton.icon(
-                            onPressed: isBusy ? null : saveModelConfig,
+                            onPressed: (isBusy || !canEditScope) ? null : saveModelConfig,
                             icon: const Icon(Icons.save_rounded, size: 16),
                             label: const Text('Save'),
                           ),
