@@ -2988,6 +2988,7 @@ class _PartnerZoneSelectionScreenState
   String? _selectedPlanCode;
   String _selectedTierCode = 'students_2000';
   String _regionMarket = 'india';
+  String _selectedCountryFilter = 'all';
   String _selectedState = 'Uttar Pradesh';
   int _radiusKm = 50;
   bool _checking = false;
@@ -3686,102 +3687,138 @@ class _PartnerZoneSelectionScreenState
                   : Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Wrap(
-                          spacing: 12,
-                          runSpacing: 10,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.all(4),
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(color: _kRefFieldBorder),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
+                        Builder(builder: (_) {
+                          final visiblePlans = plans.where((p) {
+                            final mr = '${p['market_region'] ?? 'all'}'.toLowerCase();
+                            if (mr != 'all' && mr != _regionMarket) return false;
+                            if (_regionMarket == 'international' && _selectedCountryFilter != 'all') {
+                              final cn = '${p['country_name'] ?? ''}'.trim();
+                              if (cn.isNotEmpty && cn != _selectedCountryFilter) return false;
+                            }
+                            return true;
+                          }).toList();
+                          final intlCountries = plans
+                              .where((p) => '${p['country_name'] ?? ''}'.trim().isNotEmpty)
+                              .map((p) => '${p['country_name']}'.trim())
+                              .toSet()
+                              .toList();
+
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Wrap(
+                                spacing: 12,
+                                runSpacing: 10,
+                                crossAxisAlignment: WrapCrossAlignment.center,
                                 children: [
-                                  for (final m in const [
-                                    ('india', 'India (INR)'),
-                                    ('international', 'International (USD)'),
-                                  ])
-                                    InkWell(
-                                      onTap: () {
-                                        setState(() => _regionMarket = m.$1);
-                                        _refreshPricingPreview(silentCouponError: true);
-                                        _scheduleAutoSaveStep3();
-                                      },
-                                      borderRadius: BorderRadius.circular(7),
-                                      child: Container(
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 12, vertical: 7),
-                                        decoration: BoxDecoration(
-                                          color: _regionMarket == m.$1
-                                              ? _kRefViolet
-                                              : Colors.transparent,
-                                          borderRadius: BorderRadius.circular(7),
-                                        ),
-                                        child: Text(
-                                          m.$2,
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w700,
-                                            color: _regionMarket == m.$1
-                                                ? Colors.white
-                                                : _kRefInk,
+                                  Container(
+                                    padding: const EdgeInsets.all(4),
+                                    decoration: BoxDecoration(
+                                      color: Colors.white,
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(color: _kRefFieldBorder),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        for (final m in const [
+                                          ('india', 'India (INR)'),
+                                          ('international', 'International (USD / Country)'),
+                                        ])
+                                          InkWell(
+                                            onTap: () {
+                                              setState(() {
+                                                _regionMarket = m.$1;
+                                                _selectedCountryFilter = 'all';
+                                              });
+                                              _refreshPricingPreview(silentCouponError: true);
+                                              _scheduleAutoSaveStep3();
+                                            },
+                                            borderRadius: BorderRadius.circular(7),
+                                            child: Container(
+                                              padding: const EdgeInsets.symmetric(
+                                                  horizontal: 12, vertical: 7),
+                                              decoration: BoxDecoration(
+                                                color: _regionMarket == m.$1
+                                                    ? _kRefViolet
+                                                    : Colors.transparent,
+                                                borderRadius: BorderRadius.circular(7),
+                                              ),
+                                              child: Text(
+                                                m.$2,
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: _regionMarket == m.$1
+                                                      ? Colors.white
+                                                      : _kRefInk,
+                                                ),
+                                              ),
+                                            ),
                                           ),
-                                        ),
-                                      ),
+                                      ],
+                                    ),
+                                  ),
+                                  if (_regionMarket == 'international' && intlCountries.isNotEmpty)
+                                    Wrap(
+                                      spacing: 6,
+                                      runSpacing: 6,
+                                      children: [
+                                        for (final cName in ['all', ...intlCountries])
+                                          ChoiceChip(
+                                            selected: _selectedCountryFilter == cName,
+                                            label: Text(
+                                              cName == 'all' ? 'All Countries / USD' : cName,
+                                              style: const TextStyle(fontSize: 11.5),
+                                            ),
+                                            selectedColor: _kRefViolet.withValues(alpha: 0.16),
+                                            onSelected: (_) => setState(() => _selectedCountryFilter = cName),
+                                          ),
+                                      ],
                                     ),
                                 ],
                               ),
-                            ),
-                            Wrap(
-                              spacing: 6,
-                              runSpacing: 6,
-                              children: const [
-                                ('students_2000', 'Up to 2,000 Students'),
-                                ('students_5000', 'Up to 5,000 Students'),
-                                ('students_10000', 'Up to 10,000 Students'),
-                                ('students_unlimited', 'Unlimited Students'),
-                              ].map((t) {
-                                final sel = _selectedTierCode == t.$1;
-                                return ChoiceChip(
-                                  selected: sel,
-                                  label: Text(t.$2, style: const TextStyle(fontSize: 11.5)),
-                                  selectedColor: _kRefViolet.withValues(alpha: 0.16),
-                                  onSelected: (_) {
-                                    setState(() => _selectedTierCode = t.$1);
-                                    _refreshPricingPreview(silentCouponError: true);
-                                    _scheduleAutoSaveStep3();
-                                  },
-                                );
-                              }).toList(),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 14),
-                        _responsiveRow(
-                          [
-                            for (var i = 0; i < plans.length && i < 3; i++)
-                              _PlanTierCard(
-                                plan: plans[i],
-                                icon: _planIcon(i, '${plans[i]['code']}'),
-                                regionMarket: _regionMarket,
-                                selectedTierCode: _selectedTierCode,
-                                selected:
-                                    _selectedPlanCode == '${plans[i]['code']}',
-                                onSelect: () {
-                                  setState(() =>
-                                      _selectedPlanCode = '${plans[i]['code']}');
-                                  _refreshPricingPreview(silentCouponError: true);
-                                  _scheduleAutoSaveStep3();
+                              const SizedBox(height: 14),
+                              LayoutBuilder(
+                                builder: (ctx, c) {
+                                  final cols = c.maxWidth >= 900 ? 3 : (c.maxWidth >= 600 ? 2 : 1);
+                                  const gap = 14.0;
+                                  final cw = (c.maxWidth - gap * (cols - 1)) / cols;
+                                  return Wrap(
+                                    spacing: gap,
+                                    runSpacing: gap,
+                                    children: [
+                                      for (var i = 0; i < visiblePlans.length; i++)
+                                        SizedBox(
+                                          width: cw,
+                                          child: _PlanTierCard(
+                                            plan: visiblePlans[i],
+                                            icon: _planIcon(i, '${visiblePlans[i]['code']}'),
+                                            regionMarket: _regionMarket,
+                                            selectedTierCode: _selectedTierCode,
+                                            selected:
+                                                _selectedPlanCode == '${visiblePlans[i]['code']}',
+                                            onSelect: () {
+                                              final p = visiblePlans[i];
+                                              final capTier = p['is_unlimited_students'] == true || p['max_students'] == null
+                                                  ? 'students_unlimited'
+                                                  : 'students_${p['max_students']}';
+                                              setState(() {
+                                                _selectedPlanCode = '${p['code']}';
+                                                _selectedTierCode = capTier;
+                                              });
+                                              _refreshPricingPreview(silentCouponError: true);
+                                              _scheduleAutoSaveStep3();
+                                            },
+                                          ),
+                                        ),
+                                    ],
+                                  );
                                 },
                               ),
-                          ],
-                          gap: 14,
-                          breakpoint: 760,
-                        ),
+                            ],
+                          );
+                        }),
                         const SizedBox(height: 14),
                         Container(
                           width: double.infinity,
@@ -4020,24 +4057,23 @@ class _PlanTierCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final rec = plan['is_recommended'] == true;
     final isIntl = regionMarket == 'international';
-    final currency = isIntl ? 'USD' : 'INR';
-    final tiers = ((plan['student_tiers'] as List?) ?? [])
-        .whereType<Map>()
-        .toList();
-    final matchTier = tiers.cast<Map?>().firstWhere(
-          (t) => '${t?['tier_code']}' == selectedTierCode,
-          orElse: () => tiers.isNotEmpty ? tiers.first : null,
-        );
-    final actFee = (matchTier?[isIntl ? 'actual_price_usd' : 'actual_price_inr'] as num?) ??
-        (plan[isIntl ? 'actual_price_usd' : 'actual_price_inr'] as num?) ??
-        0;
-    final fee = (matchTier?[isIntl ? 'current_price_usd' : 'current_price_inr'] as num?) ??
-        (plan[isIntl ? 'current_price_usd' : 'current_price_inr'] as num?) ??
-        0;
-    final discPct = (matchTier?[isIntl ? 'discount_pct_usd' : 'discount_pct_inr'] as num?) ??
-        (plan[isIntl ? 'international_discount_pct' : 'india_discount_pct'] as num?) ??
+    final pCurr = '${plan['currency'] ?? 'INR'}'.toUpperCase();
+    final useCustomIntl = isIntl && pCurr != 'INR' && ((plan['actual_price'] as num?) ?? 0) > 0;
+    final currency = useCustomIntl ? pCurr : (isIntl ? 'USD' : 'INR');
+    final actFee = useCustomIntl
+        ? ((plan['actual_price'] as num?) ?? 0)
+        : ((plan[isIntl ? 'actual_price_usd' : 'actual_price_inr'] as num?) ?? 0);
+    final fee = useCustomIntl
+        ? ((plan['current_price'] as num?) ?? 0)
+        : ((plan[isIntl ? 'current_price_usd' : 'current_price_inr'] as num?) ?? 0);
+    final discPct = (plan[isIntl ? 'international_discount_pct' : 'india_discount_pct'] as num?) ??
         (plan['discount_percent'] as num?) ??
         0;
+    final isUnlim = plan['is_unlimited_students'] == true || plan['max_students'] == null;
+    final capacityLabel = '${plan['capacity_label'] ?? (isUnlim ? 'Unlimited Students' : 'Up to ${plan['max_students']} Students')}';
+    final revRaw = plan['revenue_share_pct'];
+    final hasRev = revRaw is num && revRaw > 0;
+    final countryName = '${plan['country_name'] ?? ''}'.trim();
     final benefits =
         ((plan['benefits'] as List?) ?? []).map((e) => e.toString()).toList();
     return InkWell(
@@ -4161,7 +4197,7 @@ class _PlanTierCard extends StatelessWidget {
                           ),
                         ),
                         Text(
-                          '${matchTier?['tier_label'] ?? 'per year'} • ${discPct > 0 ? '${discPct.toStringAsFixed(0)}% Off' : 'yearly'}',
+                          '$capacityLabel • ${discPct > 0 ? '${discPct.toStringAsFixed(0)}% Off' : 'Yearly'}${hasRev ? ' • $revRaw% Rev' : ''}${countryName.isNotEmpty ? ' • $countryName' : ''}',
                           style: ShamiitPalette.sans(
                               fontSize: 10.5, color: _kRefVioletDeep, fontWeight: FontWeight.w700),
                         ),

@@ -720,14 +720,20 @@ class AdminPlanUpsertRequest(BaseModel):
     description: str = ""
     plan_type: str = "partner"
     plan_tier: str = "standard"
+    market_region: str = "all"
+    country_code: Optional[str] = None
+    country_name: Optional[str] = None
+    currency: str = "INR"
+    actual_price: float = 0.0
+    current_price: float = 0.0
     actual_price_inr: float = 0.0
     current_price_inr: float = 49990.0
     actual_price_usd: float = 0.0
     current_price_usd: float = 699.0
     tax_rate_pct: float = 18.0
-    default_revenue_share_pct: float = 15.0
+    default_revenue_share_pct: Optional[float] = None
     max_institutes: int = 25
-    max_students: int = 5000
+    max_students: Optional[int] = 2000
     is_unlimited_students: bool = False
     supports_dedicated_zone: bool = True
     exclusive_zone_eligible: bool = True
@@ -735,10 +741,14 @@ class AdminPlanUpsertRequest(BaseModel):
     training_entitlement: str = "Partner Academy"
     product_access: List[str] = ["edushamiit_erp"]
     benefits: List[str] = []
+    custom_features: Optional[List[Dict[str, Any]]] = None
     limits_json: Dict[str, Any] = {}
     student_tiers: Optional[List[Dict[str, Any]]] = None
+    expires_at: Optional[str] = None
+    discount_expires_at: Optional[str] = None
     is_recommended: bool = False
     is_active: bool = True
+    sort_order: int = 10
     change_summary: str = "Updated by admin"
 
 
@@ -3103,13 +3113,14 @@ async def admin_delete_partner_plan(
     plan_id: str,
     request: Request,
     force: bool = Query(False),
+    reassign_plan_id: Optional[str] = Query(None),
     actor: dict = Depends(require_platform_permission("partner.plan.manage")),
 ):
     _require_hq_admin(actor)
     uid = _safe_uuid(plan_id)
     if not uid:
         raise HTTPException(status_code=400, detail="Valid plan_id required")
-    res = await call_sp("fn_partner_admin_delete_plan", "%s::UUID, %s::BOOLEAN, %s::UUID", (uid, bool(force), _safe_uuid(str(actor["id"])))) or {}
+    res = await call_sp("fn_platform_delete_plan", "%s::UUID, %s::BOOLEAN, %s::UUID", (uid, bool(force), _safe_uuid(reassign_plan_id))) or {}
     if not res.get("success"):
         raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Failed to delete partner plan")
     from app.cache.public_response_cache import invalidate_public_cache_prefix

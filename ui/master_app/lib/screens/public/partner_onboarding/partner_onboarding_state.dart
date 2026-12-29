@@ -207,13 +207,24 @@ class PartnerOnboardingSession extends ChangeNotifier {
   }
 
   static String formatMoney(num? amount, {String currency = 'INR'}) {
-    if (currency.trim().toUpperCase() == 'USD') {
-      final v = (amount ?? 0).toDouble();
-      return v == v.roundToDouble()
-          ? '\$${v.toStringAsFixed(0)}'
-          : '\$${v.toStringAsFixed(2)}';
-    }
-    return formatInr(amount);
+    final c = currency.trim().toUpperCase();
+    if (c == 'INR' || c.isEmpty) return formatInr(amount);
+    final v = (amount ?? 0).toDouble();
+    final sym = switch (c) {
+      'USD' => '\$',
+      'EUR' => '€',
+      'GBP' => '£',
+      'JPY' => '¥',
+      'SGD' => 'S\$',
+      'AUD' => 'A\$',
+      'CAD' => 'C\$',
+      'AED' => 'AED ',
+      'SAR' => 'SAR ',
+      _ => '$c ',
+    };
+    return v == v.roundToDouble()
+        ? '$sym${v.toStringAsFixed(0)}'
+        : '$sym${v.toStringAsFixed(2)}';
   }
 
   Future<void> ensureLoaded({bool refreshApp = false}) async {

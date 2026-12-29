@@ -39,6 +39,12 @@ class PlanUpsertRequest(BaseModel):
     plan_type: str = "partner"
     program_code: str = "edushamiit"
     plan_tier: str = "standard"
+    market_region: str = "all"  # all | india | international
+    country_code: Optional[str] = None
+    country_name: Optional[str] = None
+    currency: str = "INR"
+    actual_price: float = 0.0
+    current_price: float = 0.0
     description: Optional[str] = None
     actual_price_inr: float = 0.0
     current_price_inr: float = 0.0
@@ -48,11 +54,11 @@ class PlanUpsertRequest(BaseModel):
     discount_percent: float = 0.0
     offer_text: Optional[str] = None
     tax_rate_pct: float = 18.0
-    default_revenue_share_pct: float = 15.0
+    default_revenue_share_pct: Optional[float] = None
     trial_days: int = 14
     grace_period_days: int = 7
     max_institutes: int = 25
-    max_students: int = 5000
+    max_students: Optional[int] = 2000
     is_unlimited_students: bool = False
     max_teachers: int = 50
     max_users: int = 600
@@ -67,11 +73,27 @@ class PlanUpsertRequest(BaseModel):
     is_recommended: bool = False
     is_active: bool = True
     sort_order: int = 10
+    expires_at: Optional[str] = None
+    discount_expires_at: Optional[str] = None
     features: List[str] = []
+    custom_features: Optional[List[Dict[str, Any]]] = None
     plan_features: Optional[List[Dict[str, Any]]] = None
     student_tiers: Optional[List[Dict[str, Any]]] = None
     replace_tiers: bool = False
     change_summary: str = "Updated via Partner Plans & Billing"
+
+
+class PlanCustomFeatureRequest(BaseModel):
+    feature_id: Optional[str] = None
+    feature_name: str
+    feature_value: Optional[str] = None
+    is_included: bool = True
+    sort_order: int = 10
+
+
+class FxRatesUpdateRequest(BaseModel):
+    rates: List[Dict[str, Any]]
+    source: str = "manual"
 
 
 class StudentTierUpsertRequest(BaseModel):
@@ -501,6 +523,102 @@ async def delete_coupon(
     return {"success": True, "data": res}
 
 
+@router.get("/subscriptions/fx-rate")
+async def get_fx_exchange_rate(
+    from_currency: str = Query("INR"),
+    to_currency: str = Query("USD"),
+    refresh: bool = Query(False),
+    _: dict = Depends(require_platform_permission("platform.subscriptions.read")),
+):
+    live_updated = False
+    if refresh:
+        try:
+            import httpx
+            async with httpx.AsyncClient(timeout=3.5) as client:
+                resp = await client.get("https://open.er-api.com/v6/latest/INR")
+                if resp.status_code == 200:
+                    rates_map = (resp.json() or {}).get("rates") or {}
+                    upsert_rows = []
+                    for code_cur in ("USD", "EUR", "GBP", "AED", "SAR", "SGD", "AUD", "CAD", "JPY", "MYR", "NGN", "KES", "ZAR"):
+                        per_inr = rates_map.get(code_cur)
+                        if isinstance(per_inr, (int, float)) and per_inr > 0:
+                            upsert_rows.append({"currency_code": code_cur, "inr_per_unit": round(1.0 / float(per_inr), 6)})
+                    if upsert_rows:
+                        await call_sp("fn_platform_upsert_fx_rates", "%s::JSONB, %s", (json.dumps(upsert_rows), "live_open_er_api"))
+                        live_updated = True
+        except Exception:
+            pass
+    pair = await call_sp("fn_platform_get_fx_rate", "%s, %s", (from_currency.upper(), to_currency.upper())) or {}
+    all_rates = await call_sp("fn_platform_list_fx_rates") or []
+    return {"success": True, "data": {**pair, "live_refreshed": live_updated, "rates": all_rates}}
+
+
+@router.post("/subscriptions/fx-rates")
+async def update_fx_rates(
+    body: FxRatesUpdateRequest,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.subscriptions.manage")),
+):
+    res = await call_sp("fn_platform_upsert_fx_rates", "%s::JSONB, %s", (json.dumps(body.rates), body.source or "manual")) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=400, detail=res.get("error") or "Failed to update FX rates")
+    await record_platform_audit(actor, "FX_RATES_UPDATED", "subscription_fx_rates", None, request=request)
+    return {"success": True, "data": res}
+
+
+@router.get("/subscriptions/plans/{plan_id}/features")
+async def list_plan_custom_features(
+    plan_id: str,
+    _: dict = Depends(require_platform_permission("platform.subscriptions.read")),
+):
+    rows = await call_sp("fn_platform_list_plan_features", "%s::UUID", (plan_id,))
+    return {"success": True, "data": rows if isinstance(rows, list) else []}
+
+
+@router.post("/subscriptions/plans/{plan_id}/features")
+@router.put("/subscriptions/plans/{plan_id}/features/{feature_id}")
+async def upsert_plan_custom_feature(
+    plan_id: str,
+    body: PlanCustomFeatureRequest,
+    request: Request,
+    feature_id: Optional[str] = None,
+    actor: dict = Depends(require_platform_permission("platform.subscriptions.manage")),
+):
+    payload = body.model_dump()
+    payload["plan_id"] = plan_id
+    if feature_id:
+        payload["id"] = feature_id
+    res = await call_sp("fn_platform_upsert_plan_feature", "%s::JSONB", (json.dumps(payload),)) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=400, detail=res.get("error") or "Failed to save custom plan feature")
+    try:
+        from app.cache.public_response_cache import invalidate_public_cache_prefix
+        await invalidate_public_cache_prefix("pub_ops:")
+    except Exception:
+        pass
+    await record_platform_audit(actor, "PLAN_FEATURE_SAVED", "subscription_plan_custom_features", str((res.get("data") or {}).get("id") or ""), request=request)
+    return {"success": True, "data": res}
+
+
+@router.delete("/subscriptions/plans/{plan_id}/features/{feature_id}")
+async def delete_plan_custom_feature(
+    plan_id: str,
+    feature_id: str,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.subscriptions.manage")),
+):
+    res = await call_sp("fn_platform_delete_plan_feature", "%s::UUID", (feature_id,)) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=404, detail=res.get("error") or "Custom feature not found")
+    try:
+        from app.cache.public_response_cache import invalidate_public_cache_prefix
+        await invalidate_public_cache_prefix("pub_ops:")
+    except Exception:
+        pass
+    await record_platform_audit(actor, "PLAN_FEATURE_DELETED", "subscription_plan_custom_features", feature_id, request=request)
+    return {"success": True, "data": res}
+
+
 @router.post("/subscriptions/plans/{plan_id}/clone")
 async def clone_subscription_plan(
     plan_id: str,
@@ -515,6 +633,11 @@ async def clone_subscription_plan(
     )
     if not isinstance(res, dict) or not res.get("success"):
         raise HTTPException(status_code=400, detail=(res or {}).get("error", "Failed to clone plan"))
+    try:
+        from app.cache.public_response_cache import invalidate_public_cache_prefix
+        await invalidate_public_cache_prefix("pub_ops:")
+    except Exception:
+        pass
     await record_platform_audit(actor, "SUBSCRIPTION_PLAN_CLONED", "subscription_plans", str(res.get("plan_id")), request=request)
     return {"success": True, "data": res}
 
@@ -529,6 +652,11 @@ async def toggle_subscription_plan_status(
     res = await call_sp("fn_platform_toggle_plan_status", "%s::UUID, %s::BOOLEAN", (plan_id, body.is_active))
     if not isinstance(res, dict) or not res.get("success"):
         raise HTTPException(status_code=404, detail=(res or {}).get("error", "Plan not found"))
+    try:
+        from app.cache.public_response_cache import invalidate_public_cache_prefix
+        await invalidate_public_cache_prefix("pub_ops:")
+    except Exception:
+        pass
     await record_platform_audit(actor, "SUBSCRIPTION_PLAN_STATUS_UPDATED", "subscription_plans", plan_id, request=request, metadata={"is_active": body.is_active})
     return {"success": True, "data": res}
 
@@ -538,12 +666,18 @@ async def delete_subscription_plan(
     plan_id: str,
     request: Request,
     force: bool = Query(False),
+    reassign_plan_id: Optional[str] = Query(None),
     actor: dict = Depends(require_platform_permission("platform.subscriptions.manage")),
 ):
-    res = await call_sp("fn_platform_delete_plan", "%s::UUID, %s::BOOLEAN", (plan_id, bool(force)))
+    res = await call_sp("fn_platform_delete_plan", "%s::UUID, %s::BOOLEAN, %s::UUID", (plan_id, bool(force), reassign_plan_id))
     if not isinstance(res, dict) or not res.get("success"):
-        raise HTTPException(status_code=400, detail=(res or {}).get("error", "Cannot delete plan"))
-    await record_platform_audit(actor, "SUBSCRIPTION_PLAN_DELETED", "subscription_plans", plan_id, request=request, metadata={"force": force})
+        raise HTTPException(status_code=int((res or {}).get("status_code") or 400), detail=(res or {}).get("error", "Cannot delete plan"))
+    try:
+        from app.cache.public_response_cache import invalidate_public_cache_prefix
+        await invalidate_public_cache_prefix("pub_ops:")
+    except Exception:
+        pass
+    await record_platform_audit(actor, "SUBSCRIPTION_PLAN_DELETED", "subscription_plans", plan_id, request=request, metadata={"force": force, "reassign_plan_id": reassign_plan_id})
     return {"success": True, "data": res}
 
 

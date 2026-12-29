@@ -19,7 +19,6 @@ class CompanyHomeScreen extends ConsumerStatefulWidget {
 
 class _CompanyHomeScreenState extends ConsumerState<CompanyHomeScreen> {
   String _marketRegion = 'india';
-  String _selectedTierCode = 'students_5000';
   int? _openFaqIdx = 0;
 
   static const _serviceHighlights = [
@@ -1226,22 +1225,6 @@ class _CompanyHomeScreenState extends ConsumerState<CompanyHomeScreen> {
                                 onSelectionChanged: (s) =>
                                     setState(() => _marketRegion = s.first),
                               ),
-                              Wrap(
-                                spacing: 6,
-                                children: const [
-                                  ('students_2000', '2,000 Stu'),
-                                  ('students_5000', '5,000 Stu'),
-                                  ('students_10000', '10,000 Stu'),
-                                  ('students_unlimited', 'Unlimited'),
-                                ].map((t) {
-                                  final sel = _selectedTierCode == t.$1;
-                                  return ChoiceChip(
-                                    selected: sel,
-                                    label: Text(t.$2),
-                                    onSelected: (_) => setState(() => _selectedTierCode = t.$1),
-                                  );
-                                }).toList(),
-                              ),
                             ],
                           ),
                         ],
@@ -1249,8 +1232,12 @@ class _CompanyHomeScreenState extends ConsumerState<CompanyHomeScreen> {
                       const SizedBox(height: 18),
                       LayoutBuilder(
                         builder: (context, constraints) {
+                          final visiblePlans = data.plans.where((p) {
+                            final mr = '${p['market_region'] ?? 'all'}'.toLowerCase();
+                            return mr == 'all' || mr == _marketRegion;
+                          }).toList();
                           final cols = constraints.maxWidth >= 1000
-                              ? data.plans.length.clamp(1, 3)
+                              ? visiblePlans.length.clamp(1, 3)
                               : (constraints.maxWidth >= 620 ? 2 : 1);
                           const gap = 16.0;
                           final cw =
@@ -1258,27 +1245,21 @@ class _CompanyHomeScreenState extends ConsumerState<CompanyHomeScreen> {
                           return Wrap(
                             spacing: gap,
                             runSpacing: gap,
-                            children: data.plans.map((p) {
-                              final tiers = ((p['student_tiers'] as List?) ?? [])
-                                  .whereType<Map>()
-                                  .toList();
-                              final matchTier = tiers.cast<Map?>().firstWhere(
-                                    (t) => '${t?['tier_code']}' == _selectedTierCode,
-                                    orElse: () => tiers.isNotEmpty ? tiers.first : null,
-                                  );
+                            children: visiblePlans.map((p) {
                               final rawDisc = _marketRegion == 'international'
-                                  ? (matchTier?['international_discount_pct'] ??
-                                      p['international_discount_pct'] ??
+                                  ? (p['international_discount_pct'] ??
                                       p['discount_percent'] ??
                                       0)
-                                  : (matchTier?['india_discount_pct'] ??
-                                      p['india_discount_pct'] ??
+                                  : (p['india_discount_pct'] ??
                                       p['discount_percent'] ??
                                       0);
                               final discPct = (rawDisc is num) ? rawDisc.toDouble() : double.tryParse('$rawDisc') ?? 0;
-                              final tierLabel = '${matchTier?['tier_label'] ?? 'Annual Student Capacity Tier'}';
-                              final revPct = p['revenue_share_pct'] ?? 15;
-                              final offerText = '${matchTier?['offer_text'] ?? p['offer_text'] ?? ''}'.trim();
+                              final isUnlim = p['is_unlimited_students'] == true || p['max_students'] == null;
+                              final capacityLabel = '${p['capacity_label'] ?? (isUnlim ? 'Unlimited Students' : 'Up to ${p['max_students']} Students')}';
+                              final revRaw = p['revenue_share_pct'];
+                              final hasRev = revRaw is num && revRaw > 0;
+                              final offerText = '${p['offer_text'] ?? ''}'.trim();
+                              final countryLabel = '${p['country_name'] ?? ''}'.trim();
                               return SizedBox(
                                 width: cw,
                                 child: Container(
@@ -1322,7 +1303,7 @@ class _CompanyHomeScreenState extends ConsumerState<CompanyHomeScreen> {
                                       ),
                                       const SizedBox(height: 8),
                                       Text(
-                                        '$tierLabel • $revPct% Partner Rev Share • Yearly Plan',
+                                        '$capacityLabel${hasRev ? ' • $revRaw% Partner Rev Share' : ''}${countryLabel.isNotEmpty ? ' • $countryLabel' : ''} • Yearly Plan',
                                         style: ShamiitPalette.sans(
                                             fontSize: 12.2,
                                             fontWeight: FontWeight.w700,

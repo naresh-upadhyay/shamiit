@@ -212,7 +212,7 @@ Future<bool> showChangeSubscriptionPlanDialog(
     plans = (res['data']?['plans'] as List<dynamic>? ?? [])
         .whereType<Map>()
         .map((e) => Map<String, dynamic>.from(e))
-        .where((e) => (e['plan_type'] ?? 'erp') == 'erp')
+        .where((e) => (e['plan_type'] ?? 'partner') != 'legacy_institute' && e['is_expired'] != true)
         .toList();
   } catch (_) {}
 

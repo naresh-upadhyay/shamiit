@@ -20,7 +20,7 @@ class _PublicPartnerProgramScreenState
   bool _loading = true;
   int? _openFaq;
   String _marketRegion = 'india';
-  String _selectedStudentTier = 'students_5000';
+  String _selectedCountryFilter = 'all';
 
   @override
   void initState() {
@@ -432,8 +432,10 @@ class _PublicPartnerProgramScreenState
                                 ('international', 'International Market (Yearly)'),
                               ])
                                 InkWell(
-                                  onTap: () =>
-                                      setState(() => _marketRegion = m.$1),
+                                  onTap: () => setState(() {
+                                    _marketRegion = m.$1;
+                                    _selectedCountryFilter = 'all';
+                                  }),
                                   borderRadius: BorderRadius.circular(9),
                                   child: Container(
                                     padding: const EdgeInsets.symmetric(
@@ -459,31 +461,35 @@ class _PublicPartnerProgramScreenState
                             ],
                           ),
                         ),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: const [
-                            ('students_2000', '2,000 Students'),
-                            ('students_5000', '5,000 Students'),
-                            ('students_10000', '10,000 Students'),
-                            ('students_unlimited', 'Unlimited Students'),
-                          ].map((t) {
-                            final sel = _selectedStudentTier == t.$1;
-                            return ChoiceChip(
-                              selected: sel,
-                              label: Text(t.$2),
-                              selectedColor: ShamiitPalette.cyan,
-                              backgroundColor: ShamiitPalette.navyCard,
-                              labelStyle: TextStyle(
-                                color: sel ? Colors.black : Colors.white,
-                                fontWeight: FontWeight.w700,
-                                fontSize: 12,
-                              ),
-                              onSelected: (_) =>
-                                  setState(() => _selectedStudentTier = t.$1),
+                        if (_marketRegion == 'international') ...[
+                          Builder(builder: (_) {
+                            final intlCountries = plans
+                                .where((p) => '${p['country_name'] ?? ''}'.trim().isNotEmpty)
+                                .map((p) => '${p['country_name']}'.trim())
+                                .toSet()
+                                .toList();
+                            if (intlCountries.isEmpty) return const SizedBox.shrink();
+                            return Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                for (final cName in ['all', ...intlCountries])
+                                  ChoiceChip(
+                                    selected: _selectedCountryFilter == cName,
+                                    label: Text(cName == 'all' ? 'All Countries / USD' : cName),
+                                    selectedColor: ShamiitPalette.cyan,
+                                    backgroundColor: ShamiitPalette.navyCard,
+                                    labelStyle: TextStyle(
+                                      color: _selectedCountryFilter == cName ? Colors.black : Colors.white,
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 12,
+                                    ),
+                                    onSelected: (_) => setState(() => _selectedCountryFilter = cName),
+                                  ),
+                              ],
                             );
-                          }).toList(),
-                        ),
+                          }),
+                        ],
                       ],
                     ),
                     const SizedBox(height: 28),
@@ -495,40 +501,43 @@ class _PublicPartnerProgramScreenState
                         ),
                       )
                     else
-                      Wrap(
-                        spacing: 20,
-                        runSpacing: 20,
-                        children: plans.map((p) {
+                      Builder(builder: (_) {
+                        final visiblePlans = plans.where((p) {
+                          final mr = '${p['market_region'] ?? 'all'}'.toLowerCase();
+                          if (mr != 'all' && mr != _marketRegion) return false;
+                          if (_marketRegion == 'international' && _selectedCountryFilter != 'all') {
+                            final cName = '${p['country_name'] ?? ''}'.trim();
+                            if (cName.isNotEmpty && cName != _selectedCountryFilter) return false;
+                          }
+                          return true;
+                        }).toList();
+                        return Wrap(
+                          spacing: 20,
+                          runSpacing: 20,
+                          children: visiblePlans.map((p) {
                           final rec = p['is_recommended'] == true;
                           final benefits = ((p['benefits'] as List?) ?? [])
                               .map((e) => e.toString())
                               .toList();
                           final maxInst = p['max_institutes'] ?? 25;
-                          final revPct = p['revenue_share_pct'] ?? 15;
-                          final tiers = ((p['student_tiers'] as List?) ?? [])
-                              .whereType<Map>()
-                              .toList();
-                          final activeTier = tiers.cast<Map?>().firstWhere(
-                                (t) => '${t?['tier_code']}' == _selectedStudentTier,
-                                orElse: () => tiers.isNotEmpty ? tiers.first : null,
-                              );
+                          final revRaw = p['revenue_share_pct'];
+                          final hasRev = revRaw is num && revRaw > 0;
                           final discRaw = _marketRegion == 'international'
-                              ? (activeTier?['international_discount_pct'] ??
-                                  p['international_discount_pct'] ??
+                              ? (p['international_discount_pct'] ??
                                   p['discount_percent'] ??
                                   0)
-                              : (activeTier?['india_discount_pct'] ??
-                                  p['india_discount_pct'] ??
+                              : (p['india_discount_pct'] ??
                                   p['discount_percent'] ??
                                   0);
                           final discPct = (discRaw is num)
                               ? discRaw.toDouble()
                               : double.tryParse('$discRaw') ?? 0.0;
-                          final tierLabel =
-                              '${activeTier?['tier_label'] ?? 'Annual Student Capacity'}';
-                          final offerTxt =
-                              '${activeTier?['offer_text'] ?? p['offer_text'] ?? ''}'
-                                  .trim();
+                          final isUnlim = p['is_unlimited_students'] == true || p['max_students'] == null;
+                          final capacityLabel =
+                              '${p['capacity_label'] ?? (isUnlim ? 'Unlimited Students' : 'Up to ${p['max_students']} Students')}';
+                          final countryLabel = '${p['country_name'] ?? ''}'.trim();
+                          final offerTxt = '${p['offer_text'] ?? ''}'.trim();
+                          final discExp = '${p['discount_expires_at'] ?? ''}'.split('T').first;
                           return SizedBox(
                             width: isMobile ? double.infinity : 370,
                             child: Container(
@@ -614,17 +623,19 @@ class _PublicPartnerProgramScreenState
                                         ),
                                         const SizedBox(height: 4),
                                         Text(
-                                          '$tierLabel • ${_marketRegion == 'international' ? 'International Yearly Plan' : 'India Yearly Plan'}',
+                                          '$capacityLabel • ${_marketRegion == 'international' ? (countryLabel.isNotEmpty ? '$countryLabel (${p['currency'] ?? 'USD'}) Yearly' : 'International Yearly Plan') : 'India Yearly Plan'}',
                                           style: ShamiitPalette.sans(
                                             fontSize: 12,
                                             fontWeight: FontWeight.w700,
                                             color: Colors.white,
                                           ),
                                         ),
-                                        if (offerTxt.isNotEmpty) ...[
+                                        if (offerTxt.isNotEmpty || discExp.isNotEmpty) ...[
                                           const SizedBox(height: 2),
                                           Text(
-                                            offerTxt,
+                                            discExp.isNotEmpty
+                                                ? '${offerTxt.isNotEmpty ? '$offerTxt • ' : ''}Offer ends $discExp'
+                                                : offerTxt,
                                             style: ShamiitPalette.sans(
                                                 fontSize: 11.5,
                                                 color: Colors.white70),
@@ -635,7 +646,7 @@ class _PublicPartnerProgramScreenState
                                   ),
                                   const SizedBox(height: 10),
                                   Text(
-                                    'Yearly License Only • $revPct% Rev Share • Up to $maxInst Institutes • Coupon Codes Supported at Onboarding',
+                                    'Yearly License Only${hasRev ? ' • $revRaw% Rev Share' : ''} • Up to $maxInst Institutes • Coupon Codes Supported at Onboarding',
                                     style: ShamiitPalette.sans(
                                         fontSize: 11.5, color: Colors.white60),
                                   ),
@@ -697,7 +708,8 @@ class _PublicPartnerProgramScreenState
                             ),
                           );
                         }).toList(),
-                      ),
+                      );
+                      }),
                   ],
                 ),
               ),
