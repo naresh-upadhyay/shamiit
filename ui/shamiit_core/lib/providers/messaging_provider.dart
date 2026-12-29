@@ -276,13 +276,20 @@ class MessagingNotifier extends StateNotifier<MessagingState> {
       final response =
           await _apiService.get('/messages', useCache: useCache);
       final data = response.containsKey('data') ? response['data'] : response;
-      final rawConvs = data['conversations'] as List? ?? [];
-      final conversationsList = rawConvs.map((c) {
-        final conv = ChatConversation.fromJson(c as Map<String, dynamic>);
-        return conv.copyWith(
-          isPinned: _pinnedConversationIds.contains(conv.id) || conv.isPinned,
-        );
-      }).toList();
+      final rawConvs = data is List
+          ? data
+          : (data is Map
+              ? (data['conversations'] as List? ?? data['items'] as List? ?? const [])
+              : const []);
+      final conversationsList = rawConvs
+          .whereType<Map>()
+          .map((c) {
+            final conv = ChatConversation.fromJson(Map<String, dynamic>.from(c));
+            return conv.copyWith(
+              isPinned: _pinnedConversationIds.contains(conv.id) || conv.isPinned,
+            );
+          })
+          .toList();
 
       conversationsList.sort((a, b) {
         if (a.isPinned != b.isPinned) {
@@ -361,9 +368,14 @@ class MessagingNotifier extends StateNotifier<MessagingState> {
       final response = await _apiService
           .get('/messages/chat?chat_id=$chatId', useCache: false);
       final data = response.containsKey('data') ? response['data'] : response;
-      final rawMsgs = data['messages'] as List? ?? [];
+      final rawMsgs = data is List
+          ? data
+          : (data is Map
+              ? (data['messages'] as List? ?? data['items'] as List? ?? const [])
+              : const []);
       final history = rawMsgs
-          .map((m) => MessageItem.fromJson(m as Map<String, dynamic>))
+          .whereType<Map>()
+          .map((m) => MessageItem.fromJson(Map<String, dynamic>.from(m)))
           .toList();
       state = state.copyWith(
         isLoading: false,
@@ -561,8 +573,8 @@ class MessagingNotifier extends StateNotifier<MessagingState> {
         'is_private': isPrivate,
       });
       final data = response.containsKey('data') ? response['data'] : response;
-      final group = data['group'] as Map<String, dynamic>?;
-      final groupId = group?['id'] as String?;
+      final group = data is Map ? (data['group'] as Map<String, dynamic>?) : null;
+      final groupId = (group?['id'] ?? (data is Map ? data['thread_id'] : null) ?? response['thread_id'])?.toString();
 
       if (groupId != null) {
         if (avatarBytes != null && avatarFilename != null) {
@@ -673,8 +685,12 @@ class MessagingNotifier extends StateNotifier<MessagingState> {
     try {
       final response = await _apiService.get('/groups/$groupId/members', useCache: false);
       final data = response.containsKey('data') ? response['data'] : response;
-      final members = data['members'] as List? ?? [];
-      return List<Map<String, dynamic>>.from(members);
+      final rawMembers = data is List
+          ? data
+          : (data is Map
+              ? (data['members'] as List? ?? data['items'] as List? ?? const [])
+              : const []);
+      return rawMembers.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
     } catch (e) {
       return [];
     }
@@ -704,8 +720,10 @@ class MessagingNotifier extends StateNotifier<MessagingState> {
     try {
       final response = await _apiService.get('/users/blocked');
       final data = response.containsKey('data') ? response['data'] : response;
-      final blocked = data['blocked_ids'] as List? ?? [];
-      state = state.copyWith(blockedUserIds: List<String>.from(blocked));
+      final List<dynamic> blocked = data is List
+          ? data.map((e) => e is Map ? (e['user_id'] ?? e['id'] ?? '').toString() : e.toString()).where((s) => s.isNotEmpty).toList()
+          : (data is Map ? (data['blocked_ids'] as List? ?? const []) : const []);
+      state = state.copyWith(blockedUserIds: blocked.map((e) => e.toString()).toList());
     } catch (_) {}
   }
 

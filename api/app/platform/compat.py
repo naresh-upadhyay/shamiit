@@ -2444,7 +2444,9 @@ async def compat_groups_create(payload: dict, actor: dict = Depends(get_platform
     res = await call_sp("fn_platform_create_message_thread", "%s::UUID, %s::UUID[], %s, %s", (actor["id"], payload.get("member_ids") or [], payload.get("name") or "Platform Group", payload.get("description") or "Group created"))
     if isinstance(res, dict) and res.get("thread_id"):
         from app.services.db_pool import exec_sql
-        await exec_sql("UPDATE public.platform_message_threads SET is_group = TRUE, description = COALESCE(NULLIF(TRIM(%s), ''), description) WHERE id = %s::uuid;", (payload.get("description") or "", res["thread_id"]), fetch=False)
+        tid = str(res["thread_id"])
+        await exec_sql("UPDATE public.platform_message_threads SET is_group = TRUE, description = COALESCE(NULLIF(TRIM(%s), ''), description) WHERE id = %s::uuid;", (payload.get("description") or "", tid), fetch=False)
+        return {"success": True, "thread_id": tid, "data": {"group": {"id": tid}, "thread_id": tid}}
     return res
 
 
@@ -2610,7 +2612,11 @@ async def compat_ai_stream(payload: dict, actor: dict = Depends(get_platform_use
             clean_h, _ = sanitize_untrusted_text(content, label="chat_history", max_chars=4000, wrap_spotlight=False)
             recent_msgs.append(HumanMessage(content=clean_h))
 
-    tools, granted_names, denied_names = build_platform_ai_tools(actor, op_mode=op_mode)
+    tools, granted_names, denied_names = build_platform_ai_tools(
+        actor,
+        op_mode=op_mode,
+        include_generative_tools=True,
+    )
     tool_map = {t.name: t for t in tools}
 
     uploaded_context_block = ""

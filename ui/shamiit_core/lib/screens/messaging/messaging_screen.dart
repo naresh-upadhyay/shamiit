@@ -16,6 +16,7 @@ import '../../providers/messaging_provider.dart';
 import '../../providers/auth_provider.dart';
 import '../../services/api_service.dart';
 import '../../services/call_service.dart';
+import '../../services/supabase_service.dart';
 import '../../theme/responsive_dialog_padding.dart';
 import '../call/call_screen.dart';
 
@@ -80,7 +81,7 @@ class _MessagingScreenState extends ConsumerState<MessagingScreen> {
   }
 
   void _setupRealtimeSubscription() {
-    if (_realtimeChannel != null) return;
+    if (_realtimeChannel != null || !SupabaseService.canUseRealtime) return;
     final currentUserId = (ApiService.isPlatformMode ? ApiService.platformUser : ref.read(authProvider).userData)?['id'] as String?;
     if (currentUserId == null) return;
 
@@ -107,7 +108,7 @@ class _MessagingScreenState extends ConsumerState<MessagingScreen> {
   @override
   void dispose() {
     _searchController.dispose();
-    if (_realtimeChannel != null) {
+    if (_realtimeChannel != null && SupabaseService.isInitialized) {
       try {
         Supabase.instance.client.removeChannel(_realtimeChannel!);
       } catch (_) {}
@@ -214,13 +215,16 @@ class _MessagingScreenState extends ConsumerState<MessagingScreen> {
       } else if (_selectedCategory == 2) {
         if (c.type != 'direct' || c.role != 'parent') return false;
       } else if (_selectedCategory == 3) {
-        final r = c.role ?? '';
+        final r = (c.role ?? '').toLowerCase().trim();
         if (c.type != 'direct' ||
             (r != 'staff' &&
                 r != 'teacher' &&
                 r != 'admin' &&
                 r != 'support' &&
-                !r.startsWith('platform_') &&
+                !r.startsWith('platform') &&
+                !r.startsWith('company') &&
+                !r.contains('admin') &&
+                !r.contains('owner') &&
                 r != 'technical_admin' &&
                 r != 'billing_manager' &&
                 r != 'auditor')) {
@@ -272,13 +276,16 @@ class _MessagingScreenState extends ConsumerState<MessagingScreen> {
         .length;
     final countStaff = allConversations
         .where((c) {
-          final r = c.role ?? '';
+          final r = (c.role ?? '').toLowerCase().trim();
           return c.type == 'direct' &&
               (r == 'staff' ||
                   r == 'teacher' ||
                   r == 'admin' ||
                   r == 'support' ||
-                  r.startsWith('platform_') ||
+                  r.startsWith('platform') ||
+                  r.startsWith('company') ||
+                  r.contains('admin') ||
+                  r.contains('owner') ||
                   r == 'technical_admin' ||
                   r == 'billing_manager' ||
                   r == 'auditor');
@@ -1464,7 +1471,7 @@ class _ChatCenterPaneState extends ConsumerState<_ChatCenterPane> {
 
   void _cleanupTimers() {
     _pollTimer?.cancel();
-    if (_realtimeChannel != null) {
+    if (_realtimeChannel != null && SupabaseService.isInitialized) {
       try {
         Supabase.instance.client.removeChannel(_realtimeChannel!);
       } catch (_) {}
@@ -1474,9 +1481,11 @@ class _ChatCenterPaneState extends ConsumerState<_ChatCenterPane> {
 
   void _initChat() {
     Future.microtask(() async {
+      if (!mounted) return;
       await ref
           .read(messagingProvider.notifier)
           .fetchChatHistory(widget.conversation.id);
+      if (!mounted) return;
       _scrollToBottom();
     });
     _setupRealtime();
@@ -1495,43 +1504,46 @@ class _ChatCenterPaneState extends ConsumerState<_ChatCenterPane> {
   }
 
   void _setupRealtime() {
+    if (!SupabaseService.canUseRealtime) return;
     final currentUserId = (ApiService.isPlatformMode ? ApiService.platformUser : ref.read(authProvider).userData)?['id'] as String?;
     if (currentUserId == null) return;
 
-    final channelName = 'chat_room_${widget.conversation.id}_$currentUserId';
-    _realtimeChannel = Supabase.instance.client.channel(channelName);
+    try {
+      final channelName = 'chat_room_${widget.conversation.id}_$currentUserId';
+      _realtimeChannel = Supabase.instance.client.channel(channelName);
 
-    _realtimeChannel!
-        .onPostgresChanges(
-          event: PostgresChangeEvent.insert,
-          schema: 'public',
-          table: 'messages',
-          callback: (payload) {
-            if (!mounted) return;
-            final newRecord = payload.newRecord;
-            final msgGroupId = newRecord['group_id'] as String?;
-            final msgSenderId = newRecord['sender_id'] as String?;
-            final msgReceiverId = newRecord['receiver_id'] as String?;
+      _realtimeChannel!
+          .onPostgresChanges(
+            event: PostgresChangeEvent.insert,
+            schema: 'public',
+            table: 'messages',
+            callback: (payload) {
+              if (!mounted) return;
+              final newRecord = payload.newRecord;
+              final msgGroupId = newRecord['group_id'] as String?;
+              final msgSenderId = newRecord['sender_id'] as String?;
+              final msgReceiverId = newRecord['receiver_id'] as String?;
 
-            bool isRelevant = false;
-            if (widget.conversation.type == 'group') {
-              isRelevant = msgGroupId == widget.conversation.id;
-            } else {
-              isRelevant = (msgSenderId == widget.conversation.id &&
-                      msgReceiverId == currentUserId) ||
-                  (msgSenderId == currentUserId &&
-                      msgReceiverId == widget.conversation.id);
-            }
+              bool isRelevant = false;
+              if (widget.conversation.type == 'group') {
+                isRelevant = msgGroupId == widget.conversation.id;
+              } else {
+                isRelevant = (msgSenderId == widget.conversation.id &&
+                        msgReceiverId == currentUserId) ||
+                    (msgSenderId == currentUserId &&
+                        msgReceiverId == widget.conversation.id);
+              }
 
-            if (isRelevant) {
-              ref
-                  .read(messagingProvider.notifier)
-                  .appendNewMessage(newRecord, currentUserId);
-              _scrollToBottom();
-            }
-          },
-        )
-        .subscribe();
+              if (isRelevant) {
+                ref
+                    .read(messagingProvider.notifier)
+                    .appendNewMessage(newRecord, currentUserId);
+                _scrollToBottom();
+              }
+            },
+          )
+          .subscribe();
+    } catch (_) {}
   }
 
   void _scrollToBottom() {
@@ -1944,10 +1956,17 @@ class _ChatCenterPaneState extends ConsumerState<_ChatCenterPane> {
     if (isGroup) {
       subtitleText = 'Group • Active';
     } else {
-      final roleTitle = (widget.conversation.role ?? 'Parent').toUpperCase();
-      final phone = widget.conversation.phone ?? '+91 98765 43210';
+      final rawRole = (widget.conversation.role ?? 'User').trim();
+      final roleDisplay = rawRole.isEmpty
+          ? 'User'
+          : (rawRole.contains(' ')
+              ? rawRole
+              : '${rawRole[0].toUpperCase()}${rawRole.substring(1).toLowerCase()}');
+      final contactInfo = (widget.conversation.phone ?? '').trim().isNotEmpty
+          ? widget.conversation.phone!.trim()
+          : (widget.conversation.email ?? '').trim();
       subtitleText =
-          '${roleTitle[0]}${roleTitle.substring(1).toLowerCase()} • $phone';
+          contactInfo.isNotEmpty ? '$roleDisplay • $contactInfo' : roleDisplay;
     }
 
     return Container(
@@ -3827,13 +3846,17 @@ class _ContactDetailsPaneState extends ConsumerState<_ContactDetailsPane> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                isGroup ? 'Group Details' : 'Contact Details',
-                style: TextStyle(
-                  fontFamily: AppFonts.heading,
-                  fontSize: 15.5,
-                  fontWeight: FontWeight.w800,
-                  color: textPrimary,
+              Expanded(
+                child: Text(
+                  isGroup ? 'Group Details' : 'Contact Details',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: AppFonts.heading,
+                    fontSize: 15.5,
+                    fontWeight: FontWeight.w800,
+                    color: textPrimary,
+                  ),
                 ),
               ),
               if (onClose != null)
