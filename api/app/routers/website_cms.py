@@ -1966,7 +1966,7 @@ async def cancel_meeting_booking(reference_number: str, body: MeetingCancelReque
 # 4. ADMIN CMS ENDPOINTS (/api/platform/website/*) — Protected by Existing RBAC
 # ============================================================================
 @router.get("/api/platform/website/overview", tags=["Website CMS Admin"])
-async def admin_website_overview(_: dict = Depends(require_platform_permission("platform.configuration.read"))):
+async def admin_website_overview(_: dict = Depends(require_platform_permission("platform.website.read", "platform.website.crud.read"))):
     from app.services.db_pool import call_sp
     data = await call_sp("fn_website_admin_overview")
     if isinstance(data, dict):
@@ -1979,7 +1979,7 @@ async def admin_update_page(
     page_key: str,
     body: PageUpdateRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+    actor: dict = Depends(require_platform_permission("platform.website.crud.update")),
 ):
     payload = body.model_dump(exclude_none=True)
     if not payload:
@@ -2013,7 +2013,7 @@ async def admin_update_setting(
     setting_key: str,
     body: SettingUpdateRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+    actor: dict = Depends(require_platform_permission("platform.website.crud.update")),
 ):
     row = await exec_one(
         """
@@ -2037,7 +2037,7 @@ async def admin_update_setting(
 async def admin_upsert_product(
     body: ProductUpsertRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+    actor: dict = Depends(require_platform_permission("platform.website.crud.create", "platform.website.crud.update")),
 ):
     ext_url = (body.external_url or "").strip() or None
     ext_lbl = (body.external_label or "").strip() or None
@@ -2076,7 +2076,7 @@ async def admin_update_enquiry(
     enquiry_id: str,
     body: StatusUpdateRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+    actor: dict = Depends(require_platform_permission("platform.website.crud.update")),
 ):
     allowed = {"new", "contacted", "qualified", "in_progress", "proposal_sent", "won", "closed", "rejected", "archived"}
     st = (body.status or "").strip().lower()
@@ -2102,7 +2102,7 @@ async def admin_update_booking(
     booking_id: str,
     body: StatusUpdateRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+    actor: dict = Depends(require_platform_permission("platform.website.crud.update")),
 ):
     allowed = {"pending", "confirmed", "rescheduled", "completed", "cancelled", "no_show"}
     st = (body.status or "").strip().lower()
@@ -2129,7 +2129,7 @@ async def admin_update_booking(
 @router.post("/api/platform/website/redirects", tags=["Website CMS Admin"])
 async def admin_upsert_redirect(
     body: RedirectUpsertRequest,
-    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+    actor: dict = Depends(require_platform_permission("platform.website.crud.create", "platform.website.crud.update")),
 ):
     row = await exec_one(
         """
@@ -2153,7 +2153,7 @@ async def admin_upsert_redirect(
 async def admin_delete_product(
     product_key: str,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+    actor: dict = Depends(require_platform_permission("platform.website.crud.delete")),
 ):
     await exec_sql("DELETE FROM public.website_products WHERE product_key = %s;", (product_key,), fetch=False)
     await _invalidate_seo_ssr_cache()
@@ -2165,7 +2165,7 @@ async def admin_delete_product(
 async def admin_upsert_service(
     body: ServiceUpsertRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+    actor: dict = Depends(require_platform_permission("platform.website.crud.create", "platform.website.crud.update")),
 ):
     row = await exec_one(
         """
@@ -2197,7 +2197,7 @@ async def admin_upsert_service(
 async def admin_delete_service(
     service_key: str,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+    actor: dict = Depends(require_platform_permission("platform.website.crud.delete")),
 ):
     await exec_sql("DELETE FROM public.website_services WHERE service_key = %s;", (service_key,), fetch=False)
     await _invalidate_seo_ssr_cache()
@@ -2209,7 +2209,7 @@ async def admin_delete_service(
 async def admin_upsert_industry(
     body: IndustryUpsertRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+    actor: dict = Depends(require_platform_permission("platform.website.crud.create", "platform.website.crud.update")),
 ):
     row = await exec_one(
         """
@@ -2240,7 +2240,7 @@ async def admin_upsert_industry(
 async def admin_upsert_portfolio(
     body: PortfolioUpsertRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+    actor: dict = Depends(require_platform_permission("platform.website.crud.create", "platform.website.crud.update")),
 ):
     row = await exec_one(
         """
@@ -2271,7 +2271,7 @@ async def admin_upsert_portfolio(
 async def admin_upsert_faq(
     body: FaqUpsertRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+    actor: dict = Depends(require_platform_permission("platform.website.crud.create", "platform.website.crud.update")),
 ):
     row = await exec_one(
         """
@@ -2293,7 +2293,7 @@ async def admin_upsert_faq(
 async def admin_delete_faq(
     faq_key: str,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+    actor: dict = Depends(require_platform_permission("platform.website.crud.delete")),
 ):
     await exec_sql("DELETE FROM public.website_faqs WHERE faq_key = %s;", (faq_key,), fetch=False)
     await _invalidate_seo_ssr_cache()
@@ -2305,7 +2305,7 @@ async def admin_delete_faq(
 async def admin_delete_industry(
     industry_key: str,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+    actor: dict = Depends(require_platform_permission("platform.website.crud.delete")),
 ):
     await exec_sql("DELETE FROM public.website_industries WHERE industry_key = %s;", (industry_key,), fetch=False)
     await _invalidate_seo_ssr_cache()
@@ -2317,7 +2317,7 @@ async def admin_delete_industry(
 async def admin_delete_portfolio(
     project_key: str,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+    actor: dict = Depends(require_platform_permission("platform.website.crud.delete")),
 ):
     await exec_sql("DELETE FROM public.website_portfolio WHERE project_key = %s;", (project_key,), fetch=False)
     await _invalidate_seo_ssr_cache()
@@ -2329,7 +2329,7 @@ async def admin_delete_portfolio(
 async def admin_upsert_testimonial(
     body: TestimonialUpsertRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+    actor: dict = Depends(require_platform_permission("platform.website.crud.create", "platform.website.crud.update")),
 ):
     row = await exec_one(
         """
@@ -2357,7 +2357,7 @@ async def admin_upsert_testimonial(
 async def admin_delete_testimonial(
     testimonial_key: str,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+    actor: dict = Depends(require_platform_permission("platform.website.crud.delete")),
 ):
     await exec_sql("DELETE FROM public.website_testimonials WHERE testimonial_key = %s;", (testimonial_key,), fetch=False)
     await _invalidate_seo_ssr_cache()
@@ -2369,7 +2369,7 @@ async def admin_delete_testimonial(
 async def admin_delete_redirect(
     redirect_id: str,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+    actor: dict = Depends(require_platform_permission("platform.website.crud.delete")),
 ):
     await exec_sql("DELETE FROM public.website_redirects WHERE id = %s::uuid;", (redirect_id,), fetch=False)
     await _invalidate_seo_ssr_cache()
@@ -2381,7 +2381,7 @@ async def admin_delete_redirect(
 async def admin_upsert_blog(
     body: BlogUpsertRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+    actor: dict = Depends(require_platform_permission("platform.website.crud.create", "platform.website.crud.update")),
 ):
     clean_title = body.title.strip()
     clean_slug = _slugify_blog(body.slug or body.post_key or clean_title)
@@ -2456,7 +2456,7 @@ async def admin_upsert_blog(
 async def admin_ping_blog_index(
     post_key: str,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+    actor: dict = Depends(require_platform_permission("platform.website.crud.update")),
 ):
     post = await exec_one("SELECT post_key, slug, is_published FROM public.website_blog_posts WHERE post_key = %s OR slug = %s LIMIT 1;", (post_key, post_key))
     if not post:
@@ -2495,7 +2495,7 @@ async def admin_upload_website_media(
     request: Request,
     file: UploadFile = File(...),
     purpose: str = Query("image", description="image or attachment"),
-    actor: dict = Depends(require_platform_permission("platform.notifications.manage")),
+    actor: dict = Depends(require_platform_permission("platform.website.crud.create", "platform.announcements.crud.create")),
 ):
     orig_name = Path(file.filename or "cover.jpg").name
     ext = Path(orig_name).suffix.lower()
@@ -2551,7 +2551,7 @@ async def admin_list_blog_comments(
     sort_dir: str = Query("DESC"),
     page: int = Query(1, ge=1),
     page_size: int = Query(25, ge=1, le=200),
-    _: dict = Depends(require_platform_permission("platform.configuration.read")),
+    _: dict = Depends(require_platform_permission("platform.website.tab.blogs_legal_faqs.view", "platform.website.read", "platform.website.crud.read")),
 ):
     where = ["c.deleted_at IS NULL"]
     params: List[Any] = []
@@ -2633,7 +2633,7 @@ async def admin_moderate_blog_comment(
     comment_id: str,
     body: BlogCommentModerationRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+    actor: dict = Depends(require_platform_permission("platform.website.crud.update")),
 ):
     sets: List[str] = []
     vals: List[Any] = []
@@ -2666,7 +2666,7 @@ async def admin_staff_reply_blog_comment(
     comment_id: str,
     body: BlogCommentStaffReplyRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+    actor: dict = Depends(require_platform_permission("platform.website.crud.update", "platform.website.crud.create")),
 ):
     parent = await exec_one(
         "SELECT id::text, post_id::text, root_id::text FROM public.website_blog_comments WHERE id::text = %s AND deleted_at IS NULL LIMIT 1;",
@@ -2717,7 +2717,7 @@ async def admin_staff_reply_blog_comment(
 async def admin_bulk_blog_comments(
     body: BlogCommentBulkRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+    actor: dict = Depends(require_platform_permission("platform.website.crud.update", "platform.website.crud.delete")),
 ):
     ids = [cid.strip() for cid in body.comment_ids if cid.strip()]
     if not ids:
@@ -2744,7 +2744,7 @@ async def admin_bulk_blog_comments(
 async def admin_delete_blog_comment(
     comment_id: str,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+    actor: dict = Depends(require_platform_permission("platform.website.crud.delete")),
 ):
     await exec_sql("DELETE FROM public.website_blog_comments WHERE id::text = %s;", (comment_id.strip(),), fetch=False)
     await _invalidate_seo_ssr_cache()
@@ -2756,7 +2756,7 @@ async def admin_delete_blog_comment(
 async def admin_delete_blog(
     post_key: str,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+    actor: dict = Depends(require_platform_permission("platform.website.crud.delete")),
 ):
     await exec_sql("DELETE FROM public.website_blog_posts WHERE post_key = %s;", (post_key,), fetch=False)
     await _invalidate_seo_ssr_cache()
@@ -2769,7 +2769,7 @@ async def admin_update_legal_doc(
     doc_key: str,
     body: LegalDocUpdateRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+    actor: dict = Depends(require_platform_permission("platform.website.crud.update")),
 ):
     row = await exec_one(
         """
@@ -2799,7 +2799,7 @@ async def admin_update_legal_doc(
 async def admin_upsert_shop_item(
     body: ShopItemUpsertRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+    actor: dict = Depends(require_platform_permission("platform.website.crud.create", "platform.website.crud.update")),
 ):
     row = await exec_one(
         """
@@ -2836,7 +2836,7 @@ async def admin_upsert_shop_item(
 async def admin_delete_shop_item(
     sku: str,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+    actor: dict = Depends(require_platform_permission("platform.website.crud.delete")),
 ):
     await exec_sql("DELETE FROM public.website_shop_items WHERE sku = %s;", (sku,), fetch=False)
     await _invalidate_seo_ssr_cache()
@@ -2849,7 +2849,7 @@ async def admin_update_shop_order(
     order_id: str,
     body: StatusUpdateRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+    actor: dict = Depends(require_platform_permission("platform.website.crud.update")),
 ):
     st = (body.status or "").strip().lower()
     if st not in ("pending_verification", "paid", "license_issued", "refund_requested", "refunded", "cancelled"):

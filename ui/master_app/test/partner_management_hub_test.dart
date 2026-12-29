@@ -270,7 +270,18 @@ class _HubHttpRequest implements HttpClientRequest {
     int code = 200;
     dynamic body = {'success': true, 'data': {}};
 
-    if (p.endsWith('/v1/admin/partners/hub-overview')) {
+    if (p.endsWith('/platform/auth/me')) {
+      body = {
+        'success': true,
+        'data': {
+          'id': 'u-owner-1',
+          'email': 'owner@shamiit.com',
+          'role': 'company_owner',
+          'is_platform_owner': true,
+          'permissions': ['*'],
+        },
+      };
+    } else if (p.endsWith('/v1/admin/partners/hub-overview')) {
       if (_HubHttpOverrides.failHubOverview) {
         code = 404;
         body = {'success': false, 'detail': 'Not found'};
@@ -459,8 +470,8 @@ void main() {
 
       Future<void> tapHubTab(String label) async {
         final tabFinder = find.descendant(
-          of: find.byType(TabBar),
-          matching: find.text(label),
+          of: find.byType(PlatformTabBar),
+          matching: find.textContaining(label),
         );
         await tester.ensureVisible(tabFinder);
         await tester.tap(tabFinder);
@@ -493,8 +504,8 @@ void main() {
       expect(find.text('Delete'), findsAtLeastNWidgets(1));
 
       // Consolidated into Partner Plans & Billing: Plan Management & Payments & Ledger are no longer tabs in the Hub
-      expect(find.descendant(of: find.byType(TabBar), matching: find.text('Plan Management')), findsNothing);
-      expect(find.descendant(of: find.byType(TabBar), matching: find.text('Payments & Ledger')), findsNothing);
+      expect(find.descendant(of: find.byType(PlatformTabBar), matching: find.text('Plan Management')), findsNothing);
+      expect(find.descendant(of: find.byType(PlatformTabBar), matching: find.text('Payments & Ledger')), findsNothing);
 
       // Tab 5: Activation & Provisioning Outbox
       await tapHubTab('Activation');

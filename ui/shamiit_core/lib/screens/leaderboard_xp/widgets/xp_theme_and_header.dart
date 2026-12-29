@@ -143,6 +143,7 @@ class XpHeaderAndTabs extends StatelessWidget {
   final VoidCallback onRefresh;
   final VoidCallback? onAwardXp;
   final VoidCallback? onOpenWallet;
+  final List<int>? visibleTabs;
 
   const XpHeaderAndTabs({
     super.key,
@@ -158,6 +159,7 @@ class XpHeaderAndTabs extends StatelessWidget {
     required this.onRefresh,
     this.onAwardXp,
     this.onOpenWallet,
+    this.visibleTabs,
   });
 
   static const _tabs = [
@@ -353,6 +355,9 @@ class XpHeaderAndTabs extends StatelessWidget {
             scrollDirection: Axis.horizontal,
             child: Row(
               children: List.generate(_tabs.length, (i) {
+                if (visibleTabs != null && !visibleTabs!.contains(i)) {
+                  return const SizedBox.shrink();
+                }
                 final (icon, label) = _tabs[i];
                 final active = activeTab == i;
                 return Padding(

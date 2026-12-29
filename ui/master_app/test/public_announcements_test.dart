@@ -157,12 +157,30 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
 
         final prevPlatformMode = ApiService.isPlatformMode;
+        final prevPlatformUser = ApiService.platformUser;
         ApiService.isPlatformMode = true;
-        addTearDown(() => ApiService.isPlatformMode = prevPlatformMode);
+        ApiService.platformUser = const {
+          'id': 'u-owner-1',
+          'full_name': 'Platform Owner',
+          'email': 'owner@shamiit.com',
+          'is_platform_owner': true,
+          'permissions': ['*'],
+        };
+        addTearDown(() {
+          ApiService.isPlatformMode = prevPlatformMode;
+          ApiService.platformUser = prevPlatformUser;
+        });
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        container
+            .read(permissionProvider.notifier)
+            .applyPlatformIdentity(ApiService.platformUser!);
 
         await tester.pumpWidget(
-          const ProviderScope(
-            child: MaterialApp(
+          UncontrolledProviderScope(
+            container: container,
+            child: const MaterialApp(
               home: AnnouncementsScreen(),
             ),
           ),

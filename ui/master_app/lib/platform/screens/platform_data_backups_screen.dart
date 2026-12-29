@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -5,8 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shamiit_core/shamiit_core.dart';
 
-
-
+import '../platform_providers.dart';
 import 'platform_data_backups_dialogs.dart';
 
 class PlatformDataBackupsScreen extends ConsumerStatefulWidget {
@@ -49,13 +49,63 @@ class _PlatformDataBackupsScreenState
     '/platform/data-management/integrity',
   ];
 
+  static const _dataTabKeys = [
+    'platform.data.tab.storage.view',
+    'platform.data.tab.backups.view',
+    'platform.data.tab.deletions.view',
+    'platform.data.tab.integrity.view',
+  ];
+
+  StreamSubscription<TabSyncEvent>? _tabSyncSub;
+
+  bool _canViewDataTab(int idx) {
+    if (idx < 0 || idx >= _dataTabKeys.length) return false;
+    return ref.read(platformAuthProvider).canViewTab(_dataTabKeys[idx]);
+  }
+
+  List<int> _visibleDataTabs() => [
+        for (int i = 0; i < _dataTabKeys.length; i++)
+          if (_canViewDataTab(i)) i,
+      ];
+
+  int _resolveDataTab(int preferred) {
+    final clamped = preferred.clamp(0, _tabRoutes.length - 1);
+    if (_canViewDataTab(clamped)) return clamped;
+    final visible = _visibleDataTabs();
+    return visible.isNotEmpty ? visible.first : clamped;
+  }
+
+  bool get _canCreateData => ref.read(platformAuthProvider).canCreateModule('data');
+  bool get _canUpdateData => ref.read(platformAuthProvider).canUpdateModule('data');
+  bool get _canDeleteData => ref.read(platformAuthProvider).canDeleteModule('data');
+
   @override
   void initState() {
     super.initState();
+    final startTab = _resolveDataTab(widget.initialTab);
     _tabCtrl = TabController(
       length: _tabRoutes.length,
       vsync: this,
-      initialIndex: widget.initialTab.clamp(0, _tabRoutes.length - 1),
+      initialIndex: startTab,
+    );
+    if (startTab != widget.initialTab) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        context.go(_tabRoutes[startTab]);
+      });
+    }
+    _tabSyncSub = listenTabSyncForPaths(
+      const [
+        '/platform/data-management',
+        '/platform/backups',
+        '/platform/data-management/deletions',
+        '/platform/data-management/integrity',
+      ],
+      (tab) {
+        if (!mounted) return;
+        final target = _resolveDataTab(tab);
+        if (_tabCtrl.index != target) _tabCtrl.animateTo(target);
+      },
     );
     _load();
   }
@@ -64,12 +114,13 @@ class _PlatformDataBackupsScreenState
   void didUpdateWidget(PlatformDataBackupsScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.initialTab != widget.initialTab) {
-      _tabCtrl.animateTo(widget.initialTab.clamp(0, _tabRoutes.length - 1));
+      _tabCtrl.animateTo(_resolveDataTab(widget.initialTab));
     }
   }
 
   @override
   void dispose() {
+    _tabSyncSub?.cancel();
     _tabCtrl.dispose();
     super.dispose();
   }
@@ -391,23 +442,26 @@ class _PlatformDataBackupsScreenState
                       icon: Icons.download_rounded,
                       label: 'Export CSV',
                     ),
-                    PlatformPageHeader.secondaryButton(
-                      context: context,
-                      onPressed: _busyAction ? null : _recalculateStorage,
-                      icon: Icons.calculate_outlined,
-                      label: 'Recalculate',
-                    ),
-                    PlatformPageHeader.secondaryButton(
-                      context: context,
-                      onPressed: _createDeletionRequest,
-                      icon: Icons.delete_sweep_outlined,
-                      label: 'New Erasure',
-                    ),
-                    PlatformPageHeader.primaryButton(
-                      onPressed: _triggerBackup,
-                      icon: Icons.backup_rounded,
-                      label: 'Trigger Backup',
-                    ),
+                    if (_canUpdateData)
+                      PlatformPageHeader.secondaryButton(
+                        context: context,
+                        onPressed: _busyAction ? null : _recalculateStorage,
+                        icon: Icons.calculate_outlined,
+                        label: 'Recalculate',
+                      ),
+                    if (_canCreateData) ...[
+                      PlatformPageHeader.secondaryButton(
+                        context: context,
+                        onPressed: _createDeletionRequest,
+                        icon: Icons.delete_sweep_outlined,
+                        label: 'New Erasure',
+                      ),
+                      PlatformPageHeader.primaryButton(
+                        onPressed: _triggerBackup,
+                        icon: Icons.backup_rounded,
+                        label: 'Trigger Backup',
+                      ),
+                    ],
                   ],
                 ),
                 const SizedBox(height: 12),
@@ -498,22 +552,36 @@ class _PlatformDataBackupsScreenState
                 ),
                 const SizedBox(height: 12),
       ],
-      tabBar: PlatformTabBar(
-        controller: _tabCtrl,
-        onTap: (idx) {
-          if (idx >= 0 && idx < _tabRoutes.length) {
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted) context.go(_tabRoutes[idx]);
-            });
-          }
-        },
-        tabs: const [
-          PlatformTabItem('Storage Utilization', icon: Icons.storage_outlined),
-          PlatformTabItem('Backup & DR Console', icon: Icons.backup_outlined),
-          PlatformTabItem('Deletion Workflows', icon: Icons.delete_sweep_outlined),
-          PlatformTabItem('Tenant Isolation Monitor', icon: Icons.verified_user_outlined),
-        ],
-      ),
+      tabBar: Builder(builder: (context) {
+        final visibleTabs = _visibleDataTabs();
+        if (visibleTabs.isNotEmpty && !visibleTabs.contains(_tabCtrl.index)) {
+          final fallback = visibleTabs.first;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && _tabCtrl.index != fallback) {
+              context.go(_tabRoutes[fallback]);
+            }
+          });
+        }
+        return PlatformTabBar(
+          controller: _tabCtrl,
+          visibleIndices: visibleTabs,
+          onTap: (idx) {
+            if (idx >= 0 && idx < _tabRoutes.length) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted) context.go(_tabRoutes[idx]);
+              });
+            }
+          },
+          tabs: const [
+            PlatformTabItem('Storage Utilization', icon: Icons.storage_outlined),
+            PlatformTabItem('Backup & DR Console', icon: Icons.backup_outlined),
+            PlatformTabItem('Deletion Workflows',
+                icon: Icons.delete_sweep_outlined),
+            PlatformTabItem('Tenant Isolation Monitor',
+                icon: Icons.verified_user_outlined),
+          ],
+        );
+      }),
       body: TabBarView(
         physics: const NeverScrollableScrollPhysics(),
         controller: _tabCtrl,
@@ -751,26 +819,29 @@ class _PlatformDataBackupsScreenState
                 cellBuilder: (s) => Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    IconButton(
-                      tooltip: 'Adjust Storage Quota',
-                      icon: const Icon(Icons.tune_rounded, size: 18),
-                      onPressed: () async {
-                        final updated = await showAdjustQuotaDialog(
-                          context,
-                          instituteStorage: s,
-                        );
-                        if (updated && mounted) {
-                          showPlatformToast(context, 'Institute quota updated.');
-                          await _load();
-                        }
-                      },
-                    ),
-                    IconButton(
-                      tooltip: 'Open Institute Tenant 360',
-                      icon: const Icon(Icons.open_in_new_rounded, size: 17),
-                      onPressed: () =>
-                          context.go('/platform/institutes/${s['institute_id']}'),
-                    ),
+                    if (_canUpdateData)
+                      IconButton(
+                        tooltip: 'Adjust Storage Quota',
+                        icon: const Icon(Icons.tune_rounded, size: 18),
+                        onPressed: () async {
+                          final updated = await showAdjustQuotaDialog(
+                            context,
+                            instituteStorage: s,
+                          );
+                          if (updated && mounted) {
+                            showPlatformToast(
+                                context, 'Institute quota updated.');
+                            await _load();
+                          }
+                        },
+                      ),
+                    if (ref.read(platformAuthProvider).canReadModule('institutes'))
+                      IconButton(
+                        tooltip: 'Open Institute Tenant 360',
+                        icon: const Icon(Icons.open_in_new_rounded, size: 17),
+                        onPressed: () =>
+                            context.go('/platform/institutes/${s['institute_id']}'),
+                      ),
                   ],
                 ),
               ),
@@ -829,12 +900,13 @@ class _PlatformDataBackupsScreenState
               'Schedule: $freq @ $windowIst • Encryption: $alg • Last Drill: $drillStatus (${_drPolicy['last_drill_rto_seconds'] ?? 0}s)',
           trailing: [
             PlatformStatusBadge(autoEnabled ? 'ACTIVE' : 'PAUSED'),
-            PlatformPageHeader.secondaryButton(
-              context: context,
-              onPressed: _editPolicy,
-              icon: Icons.tune_rounded,
-              label: 'Configure DR Policy',
-            ),
+            if (_canUpdateData)
+              PlatformPageHeader.secondaryButton(
+                context: context,
+                onPressed: _editPolicy,
+                icon: Icons.tune_rounded,
+                label: 'Configure DR Policy',
+              ),
           ],
           child: Wrap(
             spacing: 10,
@@ -943,24 +1015,27 @@ class _PlatformDataBackupsScreenState
             ),
           ],
           bulkActions: (bCtx, selected) => [
-            PlatformPageHeader.secondaryButton(
-              context: bCtx,
-              onPressed: _busyAction ? null : () => _bulkDataStorageAction('verify', selected),
-              icon: Icons.verified_outlined,
-              label: 'Verify (${selected.length})',
-            ),
-            PlatformPageHeader.secondaryButton(
-              context: bCtx,
-              onPressed: _busyAction ? null : () => _bulkDataStorageAction('drill', selected),
-              icon: Icons.play_circle_outline_rounded,
-              label: 'DR Drill',
-            ),
-            PlatformPageHeader.primaryButton(
-              onPressed: _busyAction ? null : () => _bulkDataStorageAction('delete_backups', selected),
-              icon: Icons.delete_outline,
-              label: 'Delete (${selected.length})',
-              color: const Color(0xFFEF4444),
-            ),
+            if (_canUpdateData) ...[
+              PlatformPageHeader.secondaryButton(
+                context: bCtx,
+                onPressed: _busyAction ? null : () => _bulkDataStorageAction('verify', selected),
+                icon: Icons.verified_outlined,
+                label: 'Verify (${selected.length})',
+              ),
+              PlatformPageHeader.secondaryButton(
+                context: bCtx,
+                onPressed: _busyAction ? null : () => _bulkDataStorageAction('drill', selected),
+                icon: Icons.play_circle_outline_rounded,
+                label: 'DR Drill',
+              ),
+            ],
+            if (_canDeleteData)
+              PlatformPageHeader.primaryButton(
+                onPressed: _busyAction ? null : () => _bulkDataStorageAction('delete_backups', selected),
+                icon: Icons.delete_outline,
+                label: 'Delete (${selected.length})',
+                color: const Color(0xFFEF4444),
+              ),
           ],
             columns: [
               CommonGridColumn(
@@ -1071,27 +1146,30 @@ class _PlatformDataBackupsScreenState
                 cellBuilder: (b) => Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    IconButton(
-                      tooltip: 'Verify SHA-256 Checksum',
-                      icon: const Icon(Icons.verified_outlined, size: 18),
-                      onPressed: _busyAction
-                          ? null
-                          : () => _verifyBackup('${b['id']}'),
-                    ),
-                    IconButton(
-                      tooltip: 'Run DR Sandbox Restore Drill',
-                      icon: const Icon(Icons.play_circle_outline_rounded,
-                          size: 18),
-                      onPressed:
-                          _busyAction ? null : () => _runDrDrill('${b['id']}'),
-                    ),
-                    IconButton(
-                      tooltip: 'Delete Backup Snapshot',
-                      icon: const Icon(Icons.delete_outline,
-                          size: 18, color: Color(0xFFEF4444)),
-                      onPressed:
-                          _busyAction ? null : () => _deleteBackup('${b['id']}'),
-                    ),
+                    if (_canUpdateData) ...[
+                      IconButton(
+                        tooltip: 'Verify SHA-256 Checksum',
+                        icon: const Icon(Icons.verified_outlined, size: 18),
+                        onPressed: _busyAction
+                            ? null
+                            : () => _verifyBackup('${b['id']}'),
+                      ),
+                      IconButton(
+                        tooltip: 'Run DR Sandbox Restore Drill',
+                        icon: const Icon(Icons.play_circle_outline_rounded,
+                            size: 18),
+                        onPressed:
+                            _busyAction ? null : () => _runDrDrill('${b['id']}'),
+                      ),
+                    ],
+                    if (_canDeleteData)
+                      IconButton(
+                        tooltip: 'Delete Backup Snapshot',
+                        icon: const Icon(Icons.delete_outline,
+                            size: 18, color: Color(0xFFEF4444)),
+                        onPressed:
+                            _busyAction ? null : () => _deleteBackup('${b['id']}'),
+                      ),
                   ],
                 ),
               ),
@@ -1158,11 +1236,12 @@ class _PlatformDataBackupsScreenState
           subtitle:
               'Automated pre-flight dependency checks, statutory legal hold guardrails, dual approval, and 30-day DPDP SLA tracking.',
           trailing: [
-            PlatformPageHeader.primaryButton(
-              onPressed: _createDeletionRequest,
-              icon: Icons.add_rounded,
-              label: 'New Erasure Request',
-            ),
+            if (_canCreateData)
+              PlatformPageHeader.primaryButton(
+                onPressed: _createDeletionRequest,
+                icon: Icons.add_rounded,
+                label: 'New Erasure Request',
+              ),
           ],
           child: Wrap(
             spacing: 8,
@@ -1207,12 +1286,14 @@ class _PlatformDataBackupsScreenState
                       'Submit a DPDP Act Section 12/17 erasure request to run dependency mapping and legal hold verification.',
                       textAlign: TextAlign.center,
                     ),
-                    const SizedBox(height: 14),
-                    PlatformPageHeader.primaryButton(
-                      onPressed: _createDeletionRequest,
-                      icon: Icons.delete_sweep_rounded,
-                      label: 'Submit Erasure Request',
-                    ),
+                    if (_canCreateData) ...[
+                      const SizedBox(height: 14),
+                      PlatformPageHeader.primaryButton(
+                        onPressed: _createDeletionRequest,
+                        icon: Icons.delete_sweep_rounded,
+                        label: 'Submit Erasure Request',
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -1336,46 +1417,48 @@ class _PlatformDataBackupsScreenState
                               spacing: 8,
                               runSpacing: 8,
                               children: [
-                                OutlinedButton.icon(
-                                  icon: const Icon(Icons.fact_check_outlined,
-                                      size: 16),
-                                  label: const Text('Check Dependencies'),
-                                  onPressed: _busyAction
-                                      ? null
-                                      : () => _processDeletion(
-                                          d, 'check_dependencies'),
-                                ),
-                                if (!isHold)
+                                if (_canUpdateData) ...[
                                   OutlinedButton.icon(
-                                    icon: const Icon(Icons.gavel_rounded,
-                                        size: 16, color: Color(0xFFF59E0B)),
-                                    label: const Text('Place Legal Hold'),
+                                    icon: const Icon(Icons.fact_check_outlined,
+                                        size: 16),
+                                    label: const Text('Check Dependencies'),
                                     onPressed: _busyAction
                                         ? null
                                         : () => _processDeletion(
-                                            d, 'legal_hold',
-                                            legalHold: true),
-                                  )
-                                else
-                                  OutlinedButton.icon(
-                                    icon: const Icon(Icons.lock_open_rounded,
-                                        size: 16),
-                                    label: const Text('Release Hold'),
-                                    onPressed: _busyAction
-                                        ? null
-                                        : () =>
-                                            _processDeletion(d, 'release_hold'),
+                                            d, 'check_dependencies'),
                                   ),
-                                if (!isHold && status != 'approved')
-                                  OutlinedButton.icon(
-                                    icon: const Icon(Icons.thumb_up_outlined,
-                                        size: 16, color: Color(0xFF10B981)),
-                                    label: const Text('Approve'),
-                                    onPressed: _busyAction
-                                        ? null
-                                        : () => _processDeletion(d, 'approve'),
-                                  ),
-                                if (!isHold && status == 'approved')
+                                  if (!isHold)
+                                    OutlinedButton.icon(
+                                      icon: const Icon(Icons.gavel_rounded,
+                                          size: 16, color: Color(0xFFF59E0B)),
+                                      label: const Text('Place Legal Hold'),
+                                      onPressed: _busyAction
+                                          ? null
+                                          : () => _processDeletion(
+                                              d, 'legal_hold',
+                                              legalHold: true),
+                                    )
+                                  else
+                                    OutlinedButton.icon(
+                                      icon: const Icon(Icons.lock_open_rounded,
+                                          size: 16),
+                                      label: const Text('Release Hold'),
+                                      onPressed: _busyAction
+                                          ? null
+                                          : () => _processDeletion(
+                                              d, 'release_hold'),
+                                    ),
+                                  if (!isHold && status != 'approved')
+                                    OutlinedButton.icon(
+                                      icon: const Icon(Icons.thumb_up_outlined,
+                                          size: 16, color: Color(0xFF10B981)),
+                                      label: const Text('Approve'),
+                                      onPressed: _busyAction
+                                          ? null
+                                          : () => _processDeletion(d, 'approve'),
+                                    ),
+                                ],
+                                if (!isHold && status == 'approved' && _canDeleteData)
                                   ElevatedButton.icon(
                                     style: ElevatedButton.styleFrom(
                                       backgroundColor: const Color(0xFFEF4444),
@@ -1388,12 +1471,13 @@ class _PlatformDataBackupsScreenState
                                         ? null
                                         : () => _processDeletion(d, 'execute'),
                                   ),
-                                TextButton(
-                                  onPressed: _busyAction
-                                      ? null
-                                      : () => _processDeletion(d, 'reject'),
-                                  child: const Text('Reject'),
-                                ),
+                                if (_canUpdateData)
+                                  TextButton(
+                                    onPressed: _busyAction
+                                        ? null
+                                        : () => _processDeletion(d, 'reject'),
+                                    child: const Text('Reject'),
+                                  ),
                               ],
                             ),
                           ],
@@ -1422,11 +1506,12 @@ class _PlatformDataBackupsScreenState
           subtitle:
               'Checked ${_integrity['tables_checked'] ?? 0} tenant tables • RLS Enabled: ${_integrity['rls_enabled_count'] ?? 0} (${_integrity['rls_coverage_pct'] ?? 100}%) • Active Policies: ${_integrity['total_policies_count'] ?? 0} • Orphan Issues: ${_integrity['issues_count'] ?? 0}',
           trailing: [
-            PlatformPageHeader.primaryButton(
-              onPressed: _busyAction ? null : _runIntegrityScan,
-              icon: Icons.radar_rounded,
-              label: 'Run Live Integrity & RLS Scan',
-            ),
+            if (_canUpdateData)
+              PlatformPageHeader.primaryButton(
+                onPressed: _busyAction ? null : _runIntegrityScan,
+                icon: Icons.radar_rounded,
+                label: 'Run Live Integrity & RLS Scan',
+              ),
           ],
           child: Wrap(
             spacing: 8,

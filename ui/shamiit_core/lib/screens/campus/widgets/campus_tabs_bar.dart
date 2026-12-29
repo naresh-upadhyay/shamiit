@@ -5,6 +5,7 @@ class CampusTabsBar extends StatelessWidget {
   final ValueChanged<int> onTabSelected;
   final bool isKpisVisible;
   final VoidCallback? onToggleKpis;
+  final List<int>? visibleTabIndices;
 
   static const List<String> tabs = [
     'Offices & Workspaces',
@@ -23,6 +24,7 @@ class CampusTabsBar extends StatelessWidget {
     required this.onTabSelected,
     this.isKpisVisible = true,
     this.onToggleKpis,
+    this.visibleTabIndices,
   });
 
   @override
@@ -46,6 +48,9 @@ class CampusTabsBar extends StatelessWidget {
               scrollDirection: Axis.horizontal,
               child: Row(
                 children: List.generate(tabs.length, (index) {
+                  if (visibleTabIndices != null && !visibleTabIndices!.contains(index)) {
+                    return const SizedBox.shrink();
+                  }
                   final isActive = index == activeIndex;
                   return InkWell(
                     onTap: () => onTabSelected(index),

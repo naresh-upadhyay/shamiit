@@ -14,6 +14,10 @@ import 'package:shamiit_core/services/system_lookup_service.dart';
 class DocumentUploadDialog extends StatefulWidget {
   final List<FolderModel> folders;
   final String? initialFolderId;
+  final List<Map<String, String>> availableCategories;
+  final List<String> availableDepartments;
+  final bool isCorporate;
+  final String? Function()? onGetLastError;
   final Future<bool> Function({
     required List<int> bytes,
     required String filename,
@@ -31,6 +35,10 @@ class DocumentUploadDialog extends StatefulWidget {
     super.key,
     required this.folders,
     this.initialFolderId,
+    this.availableCategories = const [],
+    this.availableDepartments = const [],
+    this.isCorporate = false,
+    this.onGetLastError,
     required this.onUpload,
   });
 
@@ -44,17 +52,81 @@ class _DocumentUploadDialogState extends State<DocumentUploadDialog> {
   final _tagsController = TextEditingController();
 
   PlatformFile? _pickedFile;
-  String _category = 'academic';
+  late String _category;
   String? _selectedFolderId;
-  String _department = 'Academics';
+  late String _department;
   bool _approvalRequired = false;
   DateTime? _expiryDate;
   bool _isUploading = false;
   String? _error;
 
+  List<Map<String, String>> get _categoryOptions {
+    if (widget.availableCategories.isNotEmpty) {
+      return widget.availableCategories;
+    }
+    if (widget.isCorporate) {
+      return const [
+        {'value': 'my_uploads', 'label': 'My Uploads'},
+        {'value': 'administrative', 'label': 'Administrative'},
+        {'value': 'finance', 'label': 'Finance & Billing'},
+        {'value': 'human_resources', 'label': 'Human Resources'},
+        {'value': 'compliance', 'label': 'Compliance & Legal'},
+        {'value': 'policies', 'label': 'Policies'},
+        {'value': 'templates', 'label': 'Templates'},
+        {'value': 'general', 'label': 'General'},
+        {'value': 'others', 'label': 'Others'},
+      ];
+    }
+    return const [
+      {'value': 'academic', 'label': 'Academic'},
+      {'value': 'administration', 'label': 'Administration'},
+      {'value': 'student_records', 'label': 'Student Related'},
+      {'value': 'finance', 'label': 'Fee & Accounts'},
+      {'value': 'library', 'label': 'Library'},
+      {'value': 'transport', 'label': 'Transport'},
+      {'value': 'policies', 'label': 'Policies'},
+      {'value': 'others', 'label': 'Others'},
+    ];
+  }
+
+  List<String> get _departmentOptions {
+    if (widget.availableDepartments.isNotEmpty) {
+      return widget.availableDepartments;
+    }
+    if (widget.isCorporate) {
+      return const [
+        'Platform Operations',
+        'Executive Leadership',
+        'Partner Success',
+        'Engineering',
+        'Finance & Billing',
+        'Legal & Compliance',
+        'HR & People',
+        'Administration',
+      ];
+    }
+    return const [
+      'Academics',
+      'Administration',
+      'Finance',
+      'HR Management',
+      'Examination',
+    ];
+  }
+
   @override
   void initState() {
     super.initState();
+    final cats = _categoryOptions;
+    _category = widget.isCorporate
+        ? (cats.any((c) => c['value'] == 'my_uploads')
+            ? 'my_uploads'
+            : (cats.isNotEmpty ? cats.first['value']! : 'general'))
+        : (cats.isNotEmpty ? cats.first['value']! : 'academic');
+    final depts = _departmentOptions;
+    _department = depts.isNotEmpty
+        ? depts.first
+        : (widget.isCorporate ? 'Platform Operations' : 'Academics');
     final uploadableIds =
         widget.folders.where((f) => f.canUpload).map((f) => f.id).toSet();
     _selectedFolderId = (widget.initialFolderId != null &&
@@ -140,6 +212,11 @@ class _DocumentUploadDialogState extends State<DocumentUploadDialog> {
       setState(() => _isUploading = false);
       if (success) {
         Navigator.of(context).pop(true);
+      } else {
+        setState(() {
+          _error = widget.onGetLastError?.call() ??
+              'Upload failed. Please verify your permissions and file size.';
+        });
       }
     }
   }
@@ -302,52 +379,32 @@ class _DocumentUploadDialogState extends State<DocumentUploadDialog> {
                 builder: (context, box) {
                   final isTight = box.maxWidth < 450;
 
+                  final catOptions = _categoryOptions;
+                  final safeCatVal = catOptions.any((c) => c['value'] == _category)
+                      ? _category
+                      : catOptions.first['value']!;
+
                   final catField =
                       AppSearchableDropdownFormField<String>.fromMenuItems(
                     isExpanded: true,
-                    initialValue: _category,
+                    initialValue: safeCatVal,
                     decoration: const InputDecoration(
                       labelText: 'Category',
                       border: OutlineInputBorder(),
                       contentPadding:
                           EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                     ),
-                    items: const [
-                      DropdownMenuItem(
-                          value: 'academic',
-                          child: Text('Academic',
-                              overflow: TextOverflow.ellipsis)),
-                      DropdownMenuItem(
-                          value: 'administration',
-                          child: Text('Administration',
-                              overflow: TextOverflow.ellipsis)),
-                      DropdownMenuItem(
-                          value: 'student_records',
-                          child: Text('Student Related',
-                              overflow: TextOverflow.ellipsis)),
-                      DropdownMenuItem(
-                          value: 'finance',
-                          child: Text('Fee & Accounts',
-                              overflow: TextOverflow.ellipsis)),
-                      DropdownMenuItem(
-                          value: 'library',
-                          child:
-                              Text('Library', overflow: TextOverflow.ellipsis)),
-                      DropdownMenuItem(
-                          value: 'transport',
-                          child: Text('Transport',
-                              overflow: TextOverflow.ellipsis)),
-                      DropdownMenuItem(
-                          value: 'policies',
-                          child: Text('Policies',
-                              overflow: TextOverflow.ellipsis)),
-                      DropdownMenuItem(
-                          value: 'others',
-                          child:
-                              Text('Others', overflow: TextOverflow.ellipsis)),
-                    ],
+                    items: catOptions
+                        .map(
+                          (c) => DropdownMenuItem(
+                            value: c['value'],
+                            child: Text(c['label'] ?? c['value'] ?? '',
+                                overflow: TextOverflow.ellipsis),
+                          ),
+                        )
+                        .toList(),
                     onChanged: (val) =>
-                        setState(() => _category = val ?? 'academic'),
+                        setState(() => _category = val ?? safeCatVal),
                   );
 
                   final uploadableFolders =
@@ -406,44 +463,35 @@ class _DocumentUploadDialogState extends State<DocumentUploadDialog> {
                 builder: (context, box) {
                   final isTight = box.maxWidth < 450;
 
+                  final deptOptions = _departmentOptions;
+                  final safeDeptVal = deptOptions.contains(_department)
+                      ? _department
+                      : 'All';
+
                   final deptField =
                       AppSearchableDropdownFormField<String>.fromMenuItems(
                     isExpanded: true,
-                    initialValue: _department,
+                    initialValue: safeDeptVal,
                     decoration: const InputDecoration(
                       labelText: 'Department',
                       border: OutlineInputBorder(),
                       contentPadding:
                           EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                     ),
-                    items: const [
-                      DropdownMenuItem(
-                          value: 'Academics',
-                          child: Text('Academics',
-                              overflow: TextOverflow.ellipsis)),
-                      DropdownMenuItem(
-                          value: 'Administration',
-                          child: Text('Administration',
-                              overflow: TextOverflow.ellipsis)),
-                      DropdownMenuItem(
-                          value: 'Finance',
-                          child: Text('Finance & Accounts',
-                              overflow: TextOverflow.ellipsis)),
-                      DropdownMenuItem(
-                          value: 'HR Management',
-                          child: Text('HR Management',
-                              overflow: TextOverflow.ellipsis)),
-                      DropdownMenuItem(
-                          value: 'Examination',
-                          child: Text('Examination',
-                              overflow: TextOverflow.ellipsis)),
-                      DropdownMenuItem(
+                    items: [
+                      ...deptOptions.map(
+                        (d) => DropdownMenuItem(
+                          value: d,
+                          child: Text(d, overflow: TextOverflow.ellipsis),
+                        ),
+                      ),
+                      const DropdownMenuItem(
                           value: 'All',
                           child: Text('All Departments',
                               overflow: TextOverflow.ellipsis)),
                     ],
                     onChanged: (val) =>
-                        setState(() => _department = val ?? 'Academics'),
+                        setState(() => _department = val ?? safeDeptVal),
                   );
 
                   final tagsField = TextField(
@@ -840,6 +888,11 @@ class ShareDocumentDialog extends StatefulWidget {
   final DocumentModel? document;
   final FolderModel? folder;
   final List<DocumentShareModel> currentShares;
+  final List<Map<String, String>> availableRoles;
+  final List<String> availableDepartments;
+  final bool allowClassShare;
+  final bool isCorporate;
+  final String? Function()? onGetLastError;
   final Future<List<DocumentShareModel>> Function()? onLoadShares;
   final Future<List<Map<String, dynamic>>> Function(String query)?
       onSearchUsers;
@@ -861,6 +914,11 @@ class ShareDocumentDialog extends StatefulWidget {
     this.document,
     this.folder,
     required this.currentShares,
+    this.availableRoles = const [],
+    this.availableDepartments = const [],
+    this.allowClassShare = true,
+    this.isCorporate = false,
+    this.onGetLastError,
     this.onLoadShares,
     this.onSearchUsers,
     required this.onShare,
@@ -878,47 +936,85 @@ class ShareDocumentDialog extends StatefulWidget {
 class _ShareDocumentDialogState extends State<ShareDocumentDialog> {
   final _searchController = TextEditingController();
   final _msgController = TextEditingController();
-  String _shareType = 'user'; // user, role, department, class
+  String _shareType = 'user'; // user, role, department (plus optional class when allowClassShare)
   late String _permissionLevel; // Viewer, Commenter, Editor, Manager
   bool _allowDownload = true;
   bool _isSharing = false;
   bool _isSearchingUsers = false;
+  String? _shareError;
 
   Map<String, dynamic>? _selectedUser;
   List<Map<String, dynamic>> _userSearchResults = [];
 
-  String _selectedRole = 'Teacher';
-  String _selectedDepartment = 'Academics';
+  late String _selectedRole;
+  late String _selectedDepartment;
   String _selectedClass = 'Class 10-A';
 
   late List<DocumentShareModel> _sharesList;
 
-  static const _availableRoles = [
-    'Teacher',
-    'Student',
-    'Parent',
-    'Staff',
-    'Admin',
-    'Super Admin',
-    'Accountant',
-    'Principal',
-    'Librarian',
-    'Transport Manager',
-    'Hostel Warden',
-  ];
+  bool get _showClassShare => widget.allowClassShare && !widget.isCorporate;
 
-  static const _availableDepartments = [
-    'Academics',
-    'Administration',
-    'Finance',
-    'Examination',
-    'HR Management',
-    'Hostel',
-    'Transport',
-    'Library',
-    'Science',
-    'Sports',
-  ];
+  List<String> get _roleOptions {
+    if (widget.availableRoles.isNotEmpty) {
+      return widget.availableRoles
+          .map((r) => (r['label'] ?? r['name'] ?? r['code'] ?? '').trim())
+          .where((s) => s.isNotEmpty)
+          .toList();
+    }
+    if (widget.isCorporate) {
+      return const [
+        'Platform Owner',
+        'Platform Super Admin',
+        'Technical Admin',
+        'Billing Manager',
+        'Platform Support',
+        'Platform Auditor',
+      ];
+    }
+    return const [
+      'Teacher',
+      'Student',
+      'Parent',
+      'Staff',
+      'Admin',
+      'Super Admin',
+      'Accountant',
+      'Principal',
+      'Librarian',
+      'Transport Manager',
+      'Hostel Warden',
+    ];
+  }
+
+  List<String> get _departmentOptions {
+    if (widget.availableDepartments.isNotEmpty) {
+      return widget.availableDepartments;
+    }
+    if (widget.isCorporate) {
+      return const [
+        'Platform Operations',
+        'Executive Leadership',
+        'Partner Success',
+        'Engineering',
+        'Finance & Billing',
+        'Legal & Compliance',
+        'HR & People',
+        'Administration',
+      ];
+    }
+    return const [
+      'Academics',
+      'Administration',
+      'Finance',
+      'Examination',
+      'HR Management',
+      'Hostel',
+      'Transport',
+      'Library',
+      'Science',
+      'Sports',
+    ];
+  }
 
   static const _availableClasses = [
     'Class 1-A',
@@ -943,6 +1039,10 @@ class _ShareDocumentDialogState extends State<ShareDocumentDialog> {
   void initState() {
     super.initState();
     _permissionLevel = widget.isFolder ? 'Editor' : 'Viewer';
+    _selectedRole = _roleOptions.isNotEmpty ? _roleOptions.first : 'Admin';
+    _selectedDepartment = _departmentOptions.isNotEmpty
+        ? _departmentOptions.first
+        : (widget.isCorporate ? 'Platform Operations' : 'Administration');
     _sharesList = List.from(widget.currentShares);
     _performUserSearch('');
     _reloadShares();
@@ -990,10 +1090,10 @@ class _ShareDocumentDialogState extends State<ShareDocumentDialog> {
         targetId = _selectedUser!['id']?.toString();
         targetName = _selectedUser!['full_name']?.toString() ??
             _selectedUser!['email']?.toString();
-      } else if (_searchController.text.trim().isNotEmpty) {
-        targetId = _searchController.text.trim();
-        targetName = _searchController.text.trim();
       } else {
+        setState(() {
+          _shareError = 'Please select a user from the list above to share with.';
+        });
         return;
       }
     } else if (_shareType == 'role') {
@@ -1002,14 +1102,20 @@ class _ShareDocumentDialogState extends State<ShareDocumentDialog> {
     } else if (_shareType == 'department') {
       targetId = _selectedDepartment;
       targetName = _selectedDepartment;
-    } else if (_shareType == 'class') {
+    } else if (_shareType == 'class' && _showClassShare) {
       targetId = _selectedClass;
       targetName = _selectedClass;
     }
 
-    if (targetId == null || targetId.isEmpty) return;
+    if (targetId == null || targetId.isEmpty) {
+      setState(() => _shareError = 'Please select a recipient before sharing.');
+      return;
+    }
 
-    setState(() => _isSharing = true);
+    setState(() {
+      _isSharing = true;
+      _shareError = null;
+    });
     final success = await widget.onShare(
       docId: widget.targetEntityId,
       shareType: _shareType,
@@ -1028,6 +1134,7 @@ class _ShareDocumentDialogState extends State<ShareDocumentDialog> {
       setState(() {
         _isSharing = false;
         if (success) {
+          _shareError = null;
           if (widget.onLoadShares == null) {
             _sharesList.insert(
               0,
@@ -1046,6 +1153,9 @@ class _ShareDocumentDialogState extends State<ShareDocumentDialog> {
           _selectedUser = null;
           _searchController.clear();
           _msgController.clear();
+        } else {
+          _shareError = widget.onGetLastError?.call() ??
+              'Unable to share. Verify you have Manager/Owner access.';
         }
       });
     }
@@ -1157,7 +1267,7 @@ class _ShareDocumentDialogState extends State<ShareDocumentDialog> {
               ],
               const SizedBox(height: 14),
 
-              // Share Type Chips
+              // Share Type Chips (Class/Section shown only for school tenants)
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: Row(
@@ -1170,12 +1280,39 @@ class _ShareDocumentDialogState extends State<ShareDocumentDialog> {
                     const SizedBox(width: 8),
                     _buildTypeChip('department', 'Department',
                         Icons.business_outlined, isDark),
-                    const SizedBox(width: 8),
-                    _buildTypeChip('class', 'Class/Section',
-                        Icons.school_outlined, isDark),
+                    if (_showClassShare) ...[
+                      const SizedBox(width: 8),
+                      _buildTypeChip('class', 'Class/Section',
+                          Icons.school_outlined, isDark),
+                    ],
                   ],
                 ),
               ),
+              if (_shareError != null) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFEE2E2),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: const Color(0xFFFCA5A5)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.error_outline_rounded,
+                          size: 16, color: Color(0xFFDC2626)),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          _shareError!,
+                          style: const TextStyle(
+                              color: Color(0xFFDC2626), fontSize: 12),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               const SizedBox(height: 16),
 
               // Target Selector depending on Share Type
@@ -1280,7 +1417,9 @@ class _ShareDocumentDialogState extends State<ShareDocumentDialog> {
                         borderRadius: BorderRadius.circular(8),
                         border: Border.all(color: borderCol),
                       ),
-                      child: ListView.separated(
+                      child: Material(
+                        type: MaterialType.transparency,
+                        child: ListView.separated(
                         shrinkWrap: true,
                         itemCount: _userSearchResults.length,
                         separatorBuilder: (_, __) =>
@@ -1318,10 +1457,12 @@ class _ShareDocumentDialogState extends State<ShareDocumentDialog> {
                                 _selectedUser = u;
                                 _searchController.text = name;
                                 _userSearchResults = [];
+                                _shareError = null;
                               });
                             },
                           );
                         },
+                      ),
                       ),
                     ),
                   ],
@@ -1329,7 +1470,9 @@ class _ShareDocumentDialogState extends State<ShareDocumentDialog> {
               ] else if (_shareType == 'role') ...[
                 AppSearchableDropdownFormField<String>.fromMenuItems(
                   isExpanded: true,
-                  initialValue: _selectedRole,
+                  initialValue: _roleOptions.contains(_selectedRole)
+                      ? _selectedRole
+                      : (_roleOptions.isNotEmpty ? _roleOptions.first : ''),
                   decoration: InputDecoration(
                     labelText: 'Select Role to Share With',
                     border: OutlineInputBorder(
@@ -1340,18 +1483,24 @@ class _ShareDocumentDialogState extends State<ShareDocumentDialog> {
                         borderSide: BorderSide(color: borderCol)),
                   ),
                   dropdownColor: cardBg,
-                  items: _availableRoles
+                  items: _roleOptions
                       .map((r) => DropdownMenuItem(
                           value: r,
                           child: Text(r, style: TextStyle(color: textPrimary))))
                       .toList(),
-                  onChanged: (val) =>
-                      setState(() => _selectedRole = val ?? 'Teacher'),
+                  onChanged: (val) => setState(() {
+                    _selectedRole = val ?? _selectedRole;
+                    _shareError = null;
+                  }),
                 ),
               ] else if (_shareType == 'department') ...[
                 AppSearchableDropdownFormField<String>.fromMenuItems(
                   isExpanded: true,
-                  initialValue: _selectedDepartment,
+                  initialValue: _departmentOptions.contains(_selectedDepartment)
+                      ? _selectedDepartment
+                      : (_departmentOptions.isNotEmpty
+                          ? _departmentOptions.first
+                          : ''),
                   decoration: InputDecoration(
                     labelText: 'Select Department to Share With',
                     border: OutlineInputBorder(
@@ -1362,15 +1511,17 @@ class _ShareDocumentDialogState extends State<ShareDocumentDialog> {
                         borderSide: BorderSide(color: borderCol)),
                   ),
                   dropdownColor: cardBg,
-                  items: _availableDepartments
+                  items: _departmentOptions
                       .map((d) => DropdownMenuItem(
                           value: d,
                           child: Text(d, style: TextStyle(color: textPrimary))))
                       .toList(),
-                  onChanged: (val) =>
-                      setState(() => _selectedDepartment = val ?? 'Academics'),
+                  onChanged: (val) => setState(() {
+                    _selectedDepartment = val ?? _selectedDepartment;
+                    _shareError = null;
+                  }),
                 ),
-              ] else if (_shareType == 'class') ...[
+              ] else if (_shareType == 'class' && _showClassShare) ...[
                 AppSearchableDropdownFormField<String>.fromMenuItems(
                   isExpanded: true,
                   initialValue: _selectedClass,
@@ -1576,7 +1727,10 @@ class _ShareDocumentDialogState extends State<ShareDocumentDialog> {
       selectedColor: Theme.of(context).colorScheme.primary,
       backgroundColor:
           isDark ? const Color(0xFF0F172A) : const Color(0xFFF1F5F9),
-      onSelected: (s) => setState(() => _shareType = type),
+      onSelected: (s) => setState(() {
+        _shareType = type;
+        _shareError = null;
+      }),
     );
   }
 }
@@ -1762,6 +1916,8 @@ class _VersionHistoryDialogState extends State<VersionHistoryDialog> {
 // ============================================================================
 
 class DocumentRequestDialog extends StatefulWidget {
+  final List<Map<String, String>> availableCategories;
+  final bool isCorporate;
   final Future<bool> Function(
       {required String title,
       String? description,
@@ -1769,7 +1925,12 @@ class DocumentRequestDialog extends StatefulWidget {
       String priority,
       String? requiredByDate}) onSubmit;
 
-  const DocumentRequestDialog({super.key, required this.onSubmit});
+  const DocumentRequestDialog({
+    super.key,
+    this.availableCategories = const [],
+    this.isCorporate = false,
+    required this.onSubmit,
+  });
 
   @override
   State<DocumentRequestDialog> createState() => _DocumentRequestDialogState();
@@ -1778,10 +1939,16 @@ class DocumentRequestDialog extends StatefulWidget {
 class _DocumentRequestDialogState extends State<DocumentRequestDialog> {
   final _titleController = TextEditingController();
   final _descController = TextEditingController();
-  String _category = 'Academic';
+  late String _category;
   String _priority = 'Medium';
   DateTime? _requiredByDate;
   bool _isSubmitting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _category = widget.isCorporate ? 'Administrative' : 'Academic';
+  }
 
   @override
   void dispose() {
@@ -1869,14 +2036,47 @@ class _DocumentRequestDialogState extends State<DocumentRequestDialog> {
             Row(
               children: [
                 Expanded(
-                  child: AppSearchableDropdownFormField<String>.fromMenuItems(
-                    initialValue: _category,
-                    decoration: const InputDecoration(
-                        labelText: 'Category', border: OutlineInputBorder()),
-                    items: SystemLookupService.instance.cachedOptions('DOC_CATEGORY', platformMode: false, fallback: const [SystemLookupOption(code: 'Academic', label: 'Academic'), SystemLookupOption(code: 'Finance', label: 'Fee Receipt'), SystemLookupOption(code: 'Student Records', label: 'Student Records'), SystemLookupOption(code: 'General', label: 'General')]).map((o) => DropdownMenuItem(value: o.code, child: Text(o.label, overflow: TextOverflow.ellipsis))).toList(),
-                    onChanged: (v) =>
-                        setState(() => _category = v ?? 'Academic'),
-                  ),
+                  child: () {
+                    final reqCatOpts = widget.isCorporate
+                        ? (widget.availableCategories.isNotEmpty
+                            ? widget.availableCategories
+                                .map((c) => SystemLookupOption(
+                                    code: c['label'] ?? c['value'] ?? 'General',
+                                    label: c['label'] ?? c['value'] ?? 'General'))
+                                .toList()
+                            : const [
+                                SystemLookupOption(code: 'Administrative', label: 'Administrative'),
+                                SystemLookupOption(code: 'Finance & Billing', label: 'Finance & Billing'),
+                                SystemLookupOption(code: 'Compliance', label: 'Compliance & Legal'),
+                                SystemLookupOption(code: 'HR & People', label: 'HR & People'),
+                                SystemLookupOption(code: 'General', label: 'General'),
+                              ])
+                        : SystemLookupService.instance.cachedOptions(
+                            'DOC_CATEGORY',
+                            platformMode: false,
+                            fallback: const [
+                              SystemLookupOption(code: 'Academic', label: 'Academic'),
+                              SystemLookupOption(code: 'Finance', label: 'Fee Receipt'),
+                              SystemLookupOption(code: 'Student Records', label: 'Student Records'),
+                              SystemLookupOption(code: 'General', label: 'General'),
+                            ],
+                          );
+                    final safeReqCat = reqCatOpts.any((o) => o.code == _category)
+                        ? _category
+                        : reqCatOpts.first.code;
+                    return AppSearchableDropdownFormField<String>.fromMenuItems(
+                      initialValue: safeReqCat,
+                      decoration: const InputDecoration(
+                          labelText: 'Category', border: OutlineInputBorder()),
+                      items: reqCatOpts
+                          .map((o) => DropdownMenuItem(
+                              value: o.code,
+                              child: Text(o.label, overflow: TextOverflow.ellipsis)))
+                          .toList(),
+                      onChanged: (v) =>
+                          setState(() => _category = v ?? safeReqCat),
+                    );
+                  }(),
                 ),
                 const SizedBox(width: 10),
                 Expanded(

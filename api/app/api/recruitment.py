@@ -3005,10 +3005,31 @@ async def get_recruitment_activities(
 # 13. PUBLIC CAREERS PORTAL ENDPOINTS (NO AUTH REQUIRED)
 # ============================================================================
 
+async def _resolve_public_careers_institute_id(request: Request, explicit_institute_id: Optional[str]) -> str:
+    """Resolve public careers tenant dynamically from Host header or explicit institute_id; fail closed on mismatch."""
+    from app.services.domain_service import resolve_tenant_by_host
+    from app.services.db_pool import get_dynamic_hq_institute_id
+    host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(":")[0].strip().lower()
+    domain_tenant = await resolve_tenant_by_host(host) if host else None
+    domain_inst = (
+        str((domain_tenant or {}).get("institute_id") or (domain_tenant or {}).get("partner_id") or (domain_tenant or {}).get("org_id") or "").strip()
+        if isinstance(domain_tenant, dict)
+        else ""
+    )
+    explicit = str(explicit_institute_id or "").strip()
+    if domain_inst:
+        if explicit and explicit != domain_inst:
+            raise HTTPException(status_code=403, detail="Institute parameter does not match active portal domain")
+        return domain_inst
+    if explicit:
+        return explicit
+    return await get_dynamic_hq_institute_id()
+
+
 @public_router.get("/stats")
-async def get_public_careers_stats(institute_id: Optional[str] = Query(None)):
+async def get_public_careers_stats(request: Request, institute_id: Optional[str] = Query(None)):
     """Public KPI metrics for the Careers portal hero & highlights."""
-    target_institute = institute_id or "00000000-0000-0000-0000-000000000001"
+    target_institute = await _resolve_public_careers_institute_id(request, institute_id)
     institute_filter = "institute_id = %s AND "
     params = [target_institute]
 
@@ -3047,9 +3068,9 @@ async def get_public_careers_stats(institute_id: Optional[str] = Query(None)):
 
 
 @public_router.get("/filters")
-async def get_public_job_filters(institute_id: Optional[str] = Query(None)):
+async def get_public_job_filters(request: Request, institute_id: Optional[str] = Query(None)):
     """Fetch distinct filter values dynamically from published database records."""
-    target_institute = institute_id or "00000000-0000-0000-0000-000000000001"
+    target_institute = await _resolve_public_careers_institute_id(request, institute_id)
     base_where = """
         WHERE institute_id = %s AND is_deleted = false AND is_public = true AND publishing_status = 'Active'
           AND (application_deadline IS NULL OR application_deadline >= CURRENT_DATE)
@@ -3075,6 +3096,7 @@ async def get_public_job_filters(institute_id: Optional[str] = Query(None)):
 
 @public_router.get("/jobs")
 async def list_public_jobs(
+    request: Request,
     institute_id: Optional[str] = Query(None),
     search: Optional[str] = Query(None),
     department: Optional[str] = Query(None),
@@ -3090,7 +3112,7 @@ async def list_public_jobs(
     Search and filter public job openings.
     Strictly filters to published, active, non-expired positions and sanitizes private fields.
     """
-    target_institute = institute_id or "00000000-0000-0000-0000-000000000001"
+    target_institute = await _resolve_public_careers_institute_id(request, institute_id)
     offset = (page - 1) * page_size
     query_filters = [
         "j.institute_id = %s",

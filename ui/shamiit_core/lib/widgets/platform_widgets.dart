@@ -686,12 +686,14 @@ class PlatformTabBar extends StatelessWidget {
   final TabController controller;
   final List<PlatformTabItem> tabs;
   final ValueChanged<int>? onTap;
+  final List<int>? visibleIndices;
 
   const PlatformTabBar({
     super.key,
     required this.controller,
     required this.tabs,
     this.onTap,
+    this.visibleIndices,
   });
 
   @override
@@ -717,7 +719,8 @@ class PlatformTabBar extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 for (int i = 0; i < tabs.length; i++)
-                  InkWell(
+                  if (visibleIndices == null || visibleIndices!.contains(i))
+                    InkWell(
                     onTap: () {
                       controller.animateTo(i);
                       onTap?.call(i);

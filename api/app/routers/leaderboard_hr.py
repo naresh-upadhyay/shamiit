@@ -48,7 +48,7 @@ class HrPolicyRequest(BaseModel):
 
 # ---------------- Leaderboard & XP ----------------
 @router.get("/leaderboard/overview")
-async def get_leaderboard_overview(user: dict = Depends(get_current_user)):
+async def get_leaderboard_overview(user: dict = Depends(require_permission("platform.leaderboard.read", "platform.leaderboard.crud.read", "platform.leaderboard.tab.overview.view", "platform.leaderboard.tab.rankings.view"))):
     rankings = await exec_sql(
         """
         SELECT u.id::text AS user_id, u.full_name, u.department, u.designation,
@@ -89,7 +89,7 @@ async def get_leaderboard_overview(user: dict = Depends(get_current_user)):
 @router.post("/leaderboard/award-xp")
 async def award_team_xp(
     body: AwardXpRequest,
-    user: dict = Depends(require_permission("master.leaderboard.manage")),
+    user: dict = Depends(require_permission("platform.leaderboard.crud.create")),
 ):
     if body.xp_delta == 0:
         raise HTTPException(status_code=400, detail="xp_delta cannot be zero")
@@ -118,7 +118,7 @@ async def award_team_xp(
 
 # ---------------- Internal Company HR Suite ----------------
 @router.get("/hr/overview")
-async def get_hr_overview(user: dict = Depends(require_permission("master.hr.manage"))):
+async def get_hr_overview(user: dict = Depends(require_permission("platform.hr.read", "platform.hr.crud.read"))):
     employees = await exec_sql("SELECT id::text, employee_code, full_name, email, department, designation, employment_type, status, monthly_salary, joined_on FROM public.hr_employees ORDER BY employee_code;")
     jobs = await exec_sql("SELECT id::text, title, department, location, employment_type, openings, status, description, created_at FROM public.hr_recruitment_jobs ORDER BY created_at DESC;")
     policies = await exec_sql("SELECT id::text, policy_code, title, COALESCE(category_name, 'General') AS category, COALESCE(current_version, '1.0') AS version, COALESCE(description, '') AS summary, acknowledgement_mandatory AS is_mandatory, effective_date FROM public.hr_policies WHERE deleted_at IS NULL ORDER BY created_at DESC;")
@@ -126,7 +126,7 @@ async def get_hr_overview(user: dict = Depends(require_permission("master.hr.man
 
 
 @router.post("/hr/employees")
-async def add_hr_employee(body: HrEmployeeRequest, user: dict = Depends(require_permission("master.hr.manage"))):
+async def add_hr_employee(body: HrEmployeeRequest, user: dict = Depends(require_permission("platform.hr.crud.create"))):
     emp_count = await exec_one("SELECT COUNT(*) AS cnt FROM public.hr_employees;")
     code = f"SHM-{100 + int((emp_count or {}).get('cnt') or 0) + 1}"
     row = await exec_one(
@@ -158,7 +158,7 @@ async def add_hr_employee(body: HrEmployeeRequest, user: dict = Depends(require_
 
 
 @router.post("/hr/company-jobs")
-async def create_hr_job(body: HrJobRequest, user: dict = Depends(require_permission("master.hr.manage"))):
+async def create_hr_job(body: HrJobRequest, user: dict = Depends(require_permission("platform.hr.crud.create"))):
     row = await exec_one(
         """
         INSERT INTO public.hr_recruitment_jobs (title, department, location, employment_type, openings, description)
@@ -171,16 +171,19 @@ async def create_hr_job(body: HrJobRequest, user: dict = Depends(require_permiss
 
 
 @router.post("/hr/company-policies")
-async def create_hr_policy(body: HrPolicyRequest, user: dict = Depends(require_permission("master.hr.manage"))):
+async def create_hr_policy(body: HrPolicyRequest, user: dict = Depends(require_permission("platform.hr.crud.create"))):
     import secrets as _sec
+    inst_id = str(user.get("institute_id") or "").strip()
+    if not inst_id:
+        raise HTTPException(status_code=403, detail="Organization context required")
     pcode = f"POL-{1000 + _sec.randbelow(8999)}"
     row = await exec_one(
         """
         INSERT INTO public.hr_policies (institute_id, policy_code, title, category_name, current_version, description, status, effective_date)
-        VALUES ('00000000-0000-0000-0000-000000000001'::uuid, %s, %s, %s, %s, %s, 'PUBLISHED', CURRENT_DATE)
+        VALUES (%s::uuid, %s, %s, %s, %s, %s, 'PUBLISHED', CURRENT_DATE)
         RETURNING id::text, policy_code, title, category_name AS category, current_version AS version, effective_date;
         """,
-        (pcode, body.title.strip(), body.category, body.version, body.summary),
+        (inst_id, pcode, body.title.strip(), body.category, body.version, body.summary),
     )
     try:
         from app.services.notification_hub import emit_company_usecase_notifications

@@ -1,17 +1,27 @@
 import 'dart:math';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shamiit_core/shamiit_core.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:go_router/go_router.dart';
 
-class ApisScreen extends StatefulWidget {
+class ApisScreen extends ConsumerStatefulWidget {
   const ApisScreen({super.key});
 
   @override
-  State<ApisScreen> createState() => _ApisScreenState();
+  ConsumerState<ApisScreen> createState() => _ApisScreenState();
 }
 
-class _ApisScreenState extends State<ApisScreen> {
+class _ApisScreenState extends ConsumerState<ApisScreen> {
+  bool get _canCreateApi =>
+      !ApiService.isPlatformMode ||
+      ref.read(permissionProvider).hasPermission('platform.apis.crud.create');
+  bool get _canUpdateApi =>
+      !ApiService.isPlatformMode ||
+      ref.read(permissionProvider).hasPermission('platform.apis.crud.update');
+  bool get _canDeleteApi =>
+      !ApiService.isPlatformMode ||
+      ref.read(permissionProvider).hasPermission('platform.apis.crud.delete');
   bool _isLoading = true;
   Map<String, dynamic> _metrics = {};
   List<dynamic> _trafficOverview = [];
@@ -329,27 +339,28 @@ class _ApisScreenState extends State<ApisScreen> {
             tooltip: 'Refresh Metrics',
           ),
           const SizedBox(width: 8),
-          Builder(
-            builder: (context) {
-              final isMobileAppBar = MediaQuery.of(context).size.width < 600;
-              return isMobileAppBar
-                  ? IconButton(
-                      icon: Icon(Icons.add, color: Theme.of(context).colorScheme.primary),
-                      onPressed: () => _showCreateApiDialog(),
-                      tooltip: 'Create New API',
-                    )
-                  : ElevatedButton.icon(
-                      onPressed: () => _showCreateApiDialog(),
-                      icon: const Icon(Icons.add, color: Colors.white, size: 16),
-                      label: const Text('Create New API', style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold)),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Theme.of(context).colorScheme.primary,
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                      ),
-                    );
-            }
-          ),
+          if (_canCreateApi)
+            Builder(
+              builder: (context) {
+                final isMobileAppBar = MediaQuery.of(context).size.width < 600;
+                return isMobileAppBar
+                    ? IconButton(
+                        icon: Icon(Icons.add, color: Theme.of(context).colorScheme.primary),
+                        onPressed: () => _showCreateApiDialog(),
+                        tooltip: 'Create New API',
+                      )
+                    : ElevatedButton.icon(
+                        onPressed: () => _showCreateApiDialog(),
+                        icon: const Icon(Icons.add, color: Colors.white, size: 16),
+                        label: const Text('Create New API', style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold)),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Theme.of(context).colorScheme.primary,
+                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                        ),
+                      );
+              },
+            ),
           const SizedBox(width: 16),
         ],
       ),
@@ -1041,21 +1052,24 @@ class _ApisScreenState extends State<ApisScreen> {
                       color: Theme.of(context).colorScheme.primary,
                     ),
                   ),
-                  TextButton.icon(
-                    onPressed: _isBulkProcessing ? null : () => _executeBulkGatewayAction('enable'),
-                    icon: const Icon(Icons.check_circle_outline, size: 14),
-                    label: const Text('Enable', style: TextStyle(fontSize: 11)),
-                  ),
-                  TextButton.icon(
-                    onPressed: _isBulkProcessing ? null : () => _executeBulkGatewayAction('disable'),
-                    icon: const Icon(Icons.pause_circle_outline, size: 14),
-                    label: const Text('Disable', style: TextStyle(fontSize: 11)),
-                  ),
-                  TextButton.icon(
-                    onPressed: _isBulkProcessing ? null : () => _executeBulkGatewayAction('delete'),
-                    icon: const Icon(Icons.delete_outline, size: 14, color: Colors.redAccent),
-                    label: const Text('Delete', style: TextStyle(fontSize: 11, color: Colors.redAccent)),
-                  ),
+                  if (_canUpdateApi) ...[
+                    TextButton.icon(
+                      onPressed: _isBulkProcessing ? null : () => _executeBulkGatewayAction('enable'),
+                      icon: const Icon(Icons.check_circle_outline, size: 14),
+                      label: const Text('Enable', style: TextStyle(fontSize: 11)),
+                    ),
+                    TextButton.icon(
+                      onPressed: _isBulkProcessing ? null : () => _executeBulkGatewayAction('disable'),
+                      icon: const Icon(Icons.pause_circle_outline, size: 14),
+                      label: const Text('Disable', style: TextStyle(fontSize: 11)),
+                    ),
+                  ],
+                  if (_canDeleteApi)
+                    TextButton.icon(
+                      onPressed: _isBulkProcessing ? null : () => _executeBulkGatewayAction('delete'),
+                      icon: const Icon(Icons.delete_outline, size: 14, color: Colors.redAccent),
+                      label: const Text('Delete', style: TextStyle(fontSize: 11, color: Colors.redAccent)),
+                    ),
                   TextButton(
                     onPressed: () => setState(() => _selectedPrefixes.clear()),
                     child: const Text('Clear', style: TextStyle(fontSize: 11)),
@@ -1338,23 +1352,27 @@ class _ApisScreenState extends State<ApisScreen> {
             constraints: const BoxConstraints(),
             padding: EdgeInsets.zero,
           ),
-          const SizedBox(width: 8),
-          IconButton(
-            icon: const Icon(Icons.edit_outlined,
-                color: Color(0xFF64748B), size: 16),
-            onPressed: () => _showEditApiDialog(api),
-            constraints: const BoxConstraints(),
-            padding: EdgeInsets.zero,
-          ),
-          const SizedBox(width: 8),
-          IconButton(
-            icon: const Icon(Icons.delete_outline,
-                color: Colors.redAccent, size: 16),
-            onPressed: () => _deleteSingleApi(api),
-            constraints: const BoxConstraints(),
-            padding: EdgeInsets.zero,
-            tooltip: 'Delete API Route',
-          ),
+          if (_canUpdateApi) ...[
+            const SizedBox(width: 8),
+            IconButton(
+              icon: const Icon(Icons.edit_outlined,
+                  color: Color(0xFF64748B), size: 16),
+              onPressed: () => _showEditApiDialog(api),
+              constraints: const BoxConstraints(),
+              padding: EdgeInsets.zero,
+            ),
+          ],
+          if (_canDeleteApi) ...[
+            const SizedBox(width: 8),
+            IconButton(
+              icon: const Icon(Icons.delete_outline,
+                  color: Colors.redAccent, size: 16),
+              onPressed: () => _deleteSingleApi(api),
+              constraints: const BoxConstraints(),
+              padding: EdgeInsets.zero,
+              tooltip: 'Delete API Route',
+            ),
+          ],
         ],
       ),
     ];

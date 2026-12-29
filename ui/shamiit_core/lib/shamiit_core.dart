@@ -148,11 +148,11 @@ export 'screens/profile/my_profile_screen.dart';
 
 // Exams Module
 
-// Live Classes (Meetings & Townhalls)
-export 'screens/live_classes/live_class_management_screen.dart';
-export 'screens/live_classes/meeting_room_screen.dart';
-export 'screens/live_classes/providers/live_class_management_provider.dart';
-export 'screens/live_classes/utils/meeting_link_helper.dart';
+// Live Meetings & Townhalls
+export 'screens/live_meetings/live_meeting_management_screen.dart';
+export 'screens/live_meetings/meeting_room_screen.dart';
+export 'screens/live_meetings/providers/live_meeting_management_provider.dart';
+export 'screens/live_meetings/utils/meeting_link_helper.dart';
 
 // Hostel Module
 

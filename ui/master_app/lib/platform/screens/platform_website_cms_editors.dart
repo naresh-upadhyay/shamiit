@@ -11,6 +11,7 @@ class WebsiteHeaderFooterStudioTab extends StatefulWidget {
   final Future<void> Function(
       String key, Map<String, dynamic> valueJson, String desc) onSaveSetting;
   final VoidCallback onPreviewPublic;
+  final bool canUpdate;
 
   const WebsiteHeaderFooterStudioTab({
     super.key,
@@ -19,6 +20,7 @@ class WebsiteHeaderFooterStudioTab extends StatefulWidget {
     required this.globalSettings,
     required this.onSaveSetting,
     required this.onPreviewPublic,
+    this.canUpdate = true,
   });
 
   @override
@@ -524,11 +526,13 @@ class _WebsiteHeaderFooterStudioTabState
                   ],
                 ),
               ),
-              FilledButton.tonalIcon(
-                onPressed: () => _editLinkDialog(list, allowExternalToggle: allowExternal),
-                icon: const Icon(Icons.add_rounded, size: 16),
-                label: const Text('Add Link'),
-              ),
+              if (widget.canUpdate)
+                FilledButton.tonalIcon(
+                  onPressed: () =>
+                      _editLinkDialog(list, allowExternalToggle: allowExternal),
+                  icon: const Icon(Icons.add_rounded, size: 16),
+                  label: const Text('Add Link'),
+                ),
             ],
           ),
           const SizedBox(height: 10),
@@ -544,9 +548,13 @@ class _WebsiteHeaderFooterStudioTabState
                 final ext = it['external'] == true;
                 return InputChip(
                   label: Text('${it['label']} (${it['route']})${ext ? ' ↗' : ''}'),
-                  onPressed: () => _editLinkDialog(list,
-                      index: i, allowExternalToggle: allowExternal),
-                  onDeleted: () => setState(() => list.removeAt(i)),
+                  onPressed: widget.canUpdate
+                      ? () => _editLinkDialog(list,
+                          index: i, allowExternalToggle: allowExternal)
+                      : null,
+                  onDeleted: widget.canUpdate
+                      ? () => setState(() => list.removeAt(i))
+                      : null,
                 );
               }),
             ),
@@ -588,12 +596,14 @@ class _WebsiteHeaderFooterStudioTabState
                       icon: const Icon(Icons.open_in_new_rounded, size: 16),
                       label: const Text('View Public Website'),
                     ),
-                    const SizedBox(width: 8),
-                    FilledButton.icon(
-                      onPressed: _saving ? null : _saveHeader,
-                      icon: const Icon(Icons.save_outlined, size: 17),
-                      label: const Text('Save Header'),
-                    ),
+                    if (widget.canUpdate) ...[
+                      const SizedBox(width: 8),
+                      FilledButton.icon(
+                        onPressed: _saving ? null : _saveHeader,
+                        icon: const Icon(Icons.save_outlined, size: 17),
+                        label: const Text('Save Header'),
+                      ),
+                    ],
                   ],
                 ),
                 const Divider(height: 24),
@@ -718,11 +728,12 @@ class _WebsiteHeaderFooterStudioTabState
                         ],
                       ),
                     ),
-                    FilledButton.icon(
-                      onPressed: _saving ? null : _saveFooterAndGlobal,
-                      icon: const Icon(Icons.save_rounded, size: 17),
-                      label: const Text('Save Footer & Global Settings'),
-                    ),
+                    if (widget.canUpdate)
+                      FilledButton.icon(
+                        onPressed: _saving ? null : _saveFooterAndGlobal,
+                        icon: const Icon(Icons.save_rounded, size: 17),
+                        label: const Text('Save Footer & Global Settings'),
+                      ),
                   ],
                 ),
                 const Divider(height: 24),
@@ -797,11 +808,12 @@ class _WebsiteHeaderFooterStudioTabState
                                 style: GoogleFonts.outfit(
                                     fontSize: 14.5, fontWeight: FontWeight.w800)),
                           ),
-                          FilledButton.tonalIcon(
-                            onPressed: () => _editSocialDialog(),
-                            icon: const Icon(Icons.add_rounded, size: 16),
-                            label: const Text('Add Social'),
-                          ),
+                          if (widget.canUpdate)
+                            FilledButton.tonalIcon(
+                              onPressed: () => _editSocialDialog(),
+                              icon: const Icon(Icons.add_rounded, size: 16),
+                              label: const Text('Add Social'),
+                            ),
                         ],
                       ),
                       const SizedBox(height: 10),
@@ -812,8 +824,12 @@ class _WebsiteHeaderFooterStudioTabState
                           final s = _socials[i];
                           return InputChip(
                             label: Text('${s['name']} (${s['icon']})'),
-                            onPressed: () => _editSocialDialog(index: i),
-                            onDeleted: () => setState(() => _socials.removeAt(i)),
+                            onPressed: widget.canUpdate
+                                ? () => _editSocialDialog(index: i)
+                                : null,
+                            onDeleted: widget.canUpdate
+                                ? () => setState(() => _socials.removeAt(i))
+                                : null,
                           );
                         }),
                       ),
@@ -849,15 +865,18 @@ class _WebsiteHeaderFooterStudioTabState
                     controller: _banSubCtrl,
                     maxLines: 2,
                     decoration: const InputDecoration(labelText: 'Banner Subtitle')),
-                const SizedBox(height: 16),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: FilledButton.icon(
-                    onPressed: _saving ? null : _saveFooterAndGlobal,
-                    icon: const Icon(Icons.check_circle_outline_rounded, size: 17),
-                    label: const Text('Publish All Footer & Global Updates'),
+                if (widget.canUpdate) ...[
+                  const SizedBox(height: 16),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: FilledButton.icon(
+                      onPressed: _saving ? null : _saveFooterAndGlobal,
+                      icon: const Icon(Icons.check_circle_outline_rounded,
+                          size: 17),
+                      label: const Text('Publish All Footer & Global Updates'),
+                    ),
                   ),
-                ),
+                ],
               ],
             ),
           ),

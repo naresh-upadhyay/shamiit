@@ -1,29 +1,69 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shamiit_core/shamiit_core.dart';
 
-class ModuleToggleScreen extends StatefulWidget {
+class ModuleToggleScreen extends ConsumerStatefulWidget {
   final int initialTab;
   const ModuleToggleScreen({super.key, this.initialTab = 0});
 
   @override
-  State<ModuleToggleScreen> createState() => _ModuleToggleScreenState();
+  ConsumerState<ModuleToggleScreen> createState() => _ModuleToggleScreenState();
 }
 
-class _ModuleToggleScreenState extends State<ModuleToggleScreen> {
+class _ModuleToggleScreenState extends ConsumerState<ModuleToggleScreen> {
   static const List<String> _tabNames = [
     'All Modules',
     'Module Categories',
     'Assign Modules',
     'Module Requests',
   ];
+  static const List<String> _tabPermissionKeys = [
+    'platform.modules.tab.all_modules.view',
+    'platform.modules.tab.categories.view',
+    'platform.modules.tab.assign_modules.view',
+    'platform.modules.tab.module_requests.view',
+  ];
   late String _activeTab;
 
+  bool get _canCreateModules =>
+      !ApiService.isPlatformMode ||
+      ref.read(permissionProvider).hasPermission('platform.modules.crud.create');
+
+  bool get _canUpdateModules =>
+      !ApiService.isPlatformMode ||
+      ref.read(permissionProvider).hasPermission('platform.modules.crud.update');
+
+  bool get _canDeleteModules =>
+      !ApiService.isPlatformMode ||
+      ref.read(permissionProvider).hasPermission('platform.modules.crud.delete');
+
+  bool _canViewTab(int index) {
+    if (!ApiService.isPlatformMode) return true;
+    if (index < 0 || index >= _tabPermissionKeys.length) return false;
+    return ref.read(permissionProvider).hasPermission(_tabPermissionKeys[index]);
+  }
+
+  List<int> _permittedTabIndices() {
+    final indices = <int>[];
+    for (int i = 0; i < _tabNames.length; i++) {
+      if (_canViewTab(i)) indices.add(i);
+    }
+    return indices;
+  }
+
+  int _resolvePermittedTabIndex(int preferred) {
+    final clamped = preferred.clamp(0, _tabNames.length - 1);
+    if (_canViewTab(clamped)) return clamped;
+    final permitted = _permittedTabIndices();
+    return permitted.isNotEmpty ? permitted.first : clamped;
+  }
+
   void _switchTab(int index) {
-    if (index >= 0 && index < _tabNames.length) {
+    if (index >= 0 && index < _tabNames.length && _canViewTab(index)) {
       setState(() {
         _activeTab = _tabNames[index];
       });
@@ -32,10 +72,14 @@ class _ModuleToggleScreenState extends State<ModuleToggleScreen> {
   }
 
   void _syncTabUrl(int index) {
-    if (kIsWeb) {
-      Future.microtask(() {
-        syncAdminTabUrl('/platform/modules', index);
-      });
+    syncAdminTabUrl('/platform/modules', index);
+    if (ApiService.isPlatformMode && mounted) {
+      final router = GoRouter.maybeOf(context);
+      final target = '/platform/modules?tab=$index';
+      if (router != null &&
+          GoRouterState.of(context).uri.toString() != target) {
+        router.go(target);
+      }
     }
   }
 
@@ -225,13 +269,18 @@ class _ModuleToggleScreenState extends State<ModuleToggleScreen> {
   @override
   void initState() {
     super.initState();
-    final idx = widget.initialTab.clamp(0, _tabNames.length - 1);
+    final idx = _resolvePermittedTabIndex(widget.initialTab);
     _activeTab = _tabNames[idx];
+    if (idx != widget.initialTab) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _syncTabUrl(idx);
+      });
+    }
     _categoriesList = List<Map<String, dynamic>>.from(_predefinedCategories);
     _fetchData();
     _tabSyncSub = listenTabSyncForPath('/platform/modules', (tab) {
       if (!mounted) return;
-      final idx = tab.clamp(0, _tabNames.length - 1);
+      final idx = _resolvePermittedTabIndex(tab);
       if (_activeTab != _tabNames[idx]) {
         setState(() => _activeTab = _tabNames[idx]);
       }
@@ -244,10 +293,13 @@ class _ModuleToggleScreenState extends State<ModuleToggleScreen> {
     if (widget.initialTab != oldWidget.initialTab) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
-          final idx = widget.initialTab.clamp(0, _tabNames.length - 1);
+          final idx = _resolvePermittedTabIndex(widget.initialTab);
           setState(() {
             _activeTab = _tabNames[idx];
           });
+          if (idx != widget.initialTab) {
+            _syncTabUrl(idx);
+          }
         }
       });
     }
@@ -1492,6 +1544,18 @@ class _ModuleToggleScreenState extends State<ModuleToggleScreen> {
 
   @override
   Widget build(BuildContext context) {
+    ref.watch(permissionProvider);
+    final permittedTabs = _permittedTabIndices();
+    final activeIdx = _tabNames.indexOf(_activeTab);
+    if (permittedTabs.isNotEmpty && !permittedTabs.contains(activeIdx)) {
+      final fallbackIdx = permittedTabs.first;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _activeTab != _tabNames[fallbackIdx]) {
+          setState(() => _activeTab = _tabNames[fallbackIdx]);
+          _syncTabUrl(fallbackIdx);
+        }
+      });
+    }
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
 
@@ -1616,38 +1680,43 @@ class _ModuleToggleScreenState extends State<ModuleToggleScreen> {
             ),
           ],
         );
-        final actionBtn = ElevatedButton.icon(
-          onPressed: () {
-            if (_activeTab == 'Module Categories') {
-              _showCategoryFormDialog();
-            } else {
-              _showEditModuleDialog();
-            }
-          },
-          icon: const Icon(Icons.add, size: 16, color: Colors.white),
-          label: Text(
-            _activeTab == 'Module Categories'
-                ? 'Create New Category'
-                : 'Create New Module',
-            style:
-                GoogleFonts.dmSans(fontWeight: FontWeight.bold, fontSize: 12),
-          ),
-          style: ElevatedButton.styleFrom(
-            backgroundColor: Theme.of(context).colorScheme.primary,
-            foregroundColor: Colors.white,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-            shape:
-                RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-            elevation: 0,
-          ),
-        );
+        final Widget? actionBtn = _canCreateModules
+            ? ElevatedButton.icon(
+                onPressed: () {
+                  if (_activeTab == 'Module Categories') {
+                    _showCategoryFormDialog();
+                  } else {
+                    _showEditModuleDialog();
+                  }
+                },
+                icon: const Icon(Icons.add, size: 16, color: Colors.white),
+                label: Text(
+                  _activeTab == 'Module Categories'
+                      ? 'Create New Category'
+                      : 'Create New Module',
+                  style: GoogleFonts.dmSans(
+                      fontWeight: FontWeight.bold, fontSize: 12),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Theme.of(context).colorScheme.primary,
+                  foregroundColor: Colors.white,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8)),
+                  elevation: 0,
+                ),
+              )
+            : null;
         if (isCompact) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               titleBlock,
-              const SizedBox(height: 12),
-              actionBtn,
+              if (actionBtn != null) ...[
+                const SizedBox(height: 12),
+                actionBtn,
+              ],
             ],
           );
         }
@@ -1655,8 +1724,10 @@ class _ModuleToggleScreenState extends State<ModuleToggleScreen> {
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Expanded(child: titleBlock),
-            const SizedBox(width: 16),
-            actionBtn,
+            if (actionBtn != null) ...[
+              const SizedBox(width: 16),
+              actionBtn,
+            ],
           ],
         );
       },
@@ -1684,7 +1755,7 @@ class _ModuleToggleScreenState extends State<ModuleToggleScreen> {
         child: SingleChildScrollView(
           scrollDirection: Axis.horizontal,
           child: Row(
-            children: tabs.asMap().entries.map((entry) {
+            children: tabs.asMap().entries.where((entry) => _canViewTab(entry.key)).map((entry) {
               final index = entry.key;
               final tab = entry.value;
               final tabName = tab['name'] as String;
@@ -2026,43 +2097,46 @@ class _ModuleToggleScreenState extends State<ModuleToggleScreen> {
                       style: GoogleFonts.dmSans(fontSize: 11.5, fontWeight: FontWeight.bold, color: accentColor),
                     ),
                   ),
-                  OutlinedButton.icon(
-                    onPressed: () async {
-                      await ApiService().post('/platform/modules/bulk-action', {
-                        'module_ids': _selectedModuleIds.toList(),
-                        'action': 'enable',
-                      });
-                      setState(() => _selectedModuleIds.clear());
-                      _fetchData();
-                    },
-                    icon: const Icon(Icons.check_circle_outline, size: 14),
-                    label: const Text('Enable Selected', style: TextStyle(fontSize: 11.5)),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: () async {
-                      await ApiService().post('/platform/modules/bulk-action', {
-                        'module_ids': _selectedModuleIds.toList(),
-                        'action': 'disable',
-                      });
-                      setState(() => _selectedModuleIds.clear());
-                      _fetchData();
-                    },
-                    icon: const Icon(Icons.pause_circle_outline, size: 14),
-                    label: const Text('Disable Selected', style: TextStyle(fontSize: 11.5)),
-                  ),
-                  ElevatedButton.icon(
-                    onPressed: () async {
-                      await ApiService().post('/platform/modules/bulk-action', {
-                        'module_ids': _selectedModuleIds.toList(),
-                        'action': 'delete',
-                      });
-                      setState(() => _selectedModuleIds.clear());
-                      _fetchData();
-                    },
-                    icon: const Icon(Icons.delete_outline, size: 14),
-                    label: const Text('Delete Selected', style: TextStyle(fontSize: 11.5)),
-                    style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFEF4444), foregroundColor: Colors.white),
-                  ),
+                  if (_canUpdateModules) ...[
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        await ApiService().post('/platform/modules/bulk-action', {
+                          'module_ids': _selectedModuleIds.toList(),
+                          'action': 'enable',
+                        });
+                        setState(() => _selectedModuleIds.clear());
+                        _fetchData();
+                      },
+                      icon: const Icon(Icons.check_circle_outline, size: 14),
+                      label: const Text('Enable Selected', style: TextStyle(fontSize: 11.5)),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        await ApiService().post('/platform/modules/bulk-action', {
+                          'module_ids': _selectedModuleIds.toList(),
+                          'action': 'disable',
+                        });
+                        setState(() => _selectedModuleIds.clear());
+                        _fetchData();
+                      },
+                      icon: const Icon(Icons.pause_circle_outline, size: 14),
+                      label: const Text('Disable Selected', style: TextStyle(fontSize: 11.5)),
+                    ),
+                  ],
+                  if (_canDeleteModules)
+                    ElevatedButton.icon(
+                      onPressed: () async {
+                        await ApiService().post('/platform/modules/bulk-action', {
+                          'module_ids': _selectedModuleIds.toList(),
+                          'action': 'delete',
+                        });
+                        setState(() => _selectedModuleIds.clear());
+                        _fetchData();
+                      },
+                      icon: const Icon(Icons.delete_outline, size: 14),
+                      label: const Text('Delete Selected', style: TextStyle(fontSize: 11.5)),
+                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFEF4444), foregroundColor: Colors.white),
+                    ),
                   TextButton(
                     onPressed: () => setState(() => _selectedModuleIds.clear()),
                     child: const Text('Clear', style: TextStyle(fontSize: 11.5)),
@@ -2283,13 +2357,14 @@ class _ModuleToggleScreenState extends State<ModuleToggleScreen> {
                                       ),
                                     ),
                                   ),
-                                  AppGradientSwitch(
-                                    value: isEnabled,
-                                    width: 44,
-                                    height: 24,
-                                    onChanged: (val) =>
-                                        _saveModule(id, {'is_enabled': val}),
-                                  ),
+                                  if (_canUpdateModules)
+                                    AppGradientSwitch(
+                                      value: isEnabled,
+                                      width: 44,
+                                      height: 24,
+                                      onChanged: (val) =>
+                                          _saveModule(id, {'is_enabled': val}),
+                                    ),
                                 ],
                               ),
                             ),
@@ -2326,29 +2401,33 @@ class _ModuleToggleScreenState extends State<ModuleToggleScreen> {
                                       color: accentColor,
                                       onPressed: () => _selectModule(module),
                                     ),
-                                    const SizedBox(width: 6),
-                                    IconButton(
-                                      padding: EdgeInsets.zero,
-                                      visualDensity: VisualDensity.compact,
-                                      constraints: const BoxConstraints(
-                                          minWidth: 28, minHeight: 28),
-                                      icon: const Icon(Icons.edit_outlined,
-                                          size: 16),
-                                      color: const Color(0xFF10B981),
-                                      onPressed: () =>
-                                          _showEditModuleDialog(module),
-                                    ),
-                                    const SizedBox(width: 6),
-                                    IconButton(
-                                      padding: EdgeInsets.zero,
-                                      visualDensity: VisualDensity.compact,
-                                      constraints: const BoxConstraints(
-                                          minWidth: 28, minHeight: 28),
-                                      icon: const Icon(Icons.delete_outline,
-                                          size: 16),
-                                      color: const Color(0xFFEF4444),
-                                      onPressed: () => _deleteModule(id),
-                                    ),
+                                    if (_canUpdateModules) ...[
+                                      const SizedBox(width: 6),
+                                      IconButton(
+                                        padding: EdgeInsets.zero,
+                                        visualDensity: VisualDensity.compact,
+                                        constraints: const BoxConstraints(
+                                            minWidth: 28, minHeight: 28),
+                                        icon: const Icon(Icons.edit_outlined,
+                                            size: 16),
+                                        color: const Color(0xFF10B981),
+                                        onPressed: () =>
+                                            _showEditModuleDialog(module),
+                                      ),
+                                    ],
+                                    if (_canDeleteModules) ...[
+                                      const SizedBox(width: 6),
+                                      IconButton(
+                                        padding: EdgeInsets.zero,
+                                        visualDensity: VisualDensity.compact,
+                                        constraints: const BoxConstraints(
+                                            minWidth: 28, minHeight: 28),
+                                        icon: const Icon(Icons.delete_outline,
+                                            size: 16),
+                                        color: const Color(0xFFEF4444),
+                                        onPressed: () => _deleteModule(id),
+                                      ),
+                                    ],
                                   ],
                                 ),
                               ),
@@ -2674,45 +2753,47 @@ class _ModuleToggleScreenState extends State<ModuleToggleScreen> {
                   'Created On', created, textSecondary, textPrimary),
               _buildDetailSidebarRow(
                   'Developed By', dev, textSecondary, textPrimary),
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      style: OutlinedButton.styleFrom(
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(8)),
-                        padding: const EdgeInsets.symmetric(vertical: 12),
+              if (_canUpdateModules) ...[
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(8)),
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                        ),
+                        onPressed: () => _showEditModuleDialog(module),
+                        child: Text('Edit Module',
+                            style: GoogleFonts.dmSans(
+                                fontSize: 12, fontWeight: FontWeight.bold)),
                       ),
-                      onPressed: () => _showEditModuleDialog(module),
-                      child: Text('Edit Module',
-                          style: GoogleFonts.dmSans(
-                              fontSize: 12, fontWeight: FontWeight.bold)),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: ElevatedButton(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: isEnabled
-                            ? const Color(0xFFEF4444)
-                            : const Color(0xFF10B981),
-                        foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(8)),
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        elevation: 0,
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: isEnabled
+                              ? const Color(0xFFEF4444)
+                              : const Color(0xFF10B981),
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(8)),
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          elevation: 0,
+                        ),
+                        onPressed: () =>
+                            _saveModule(id, {'is_enabled': !isEnabled}),
+                        child: Text(
+                            isEnabled ? 'Disable Module' : 'Enable Module',
+                            style: GoogleFonts.dmSans(
+                                fontSize: 12, fontWeight: FontWeight.bold)),
                       ),
-                      onPressed: () =>
-                          _saveModule(id, {'is_enabled': !isEnabled}),
-                      child: Text(
-                          isEnabled ? 'Disable Module' : 'Enable Module',
-                          style: GoogleFonts.dmSans(
-                              fontSize: 12, fontWeight: FontWeight.bold)),
                     ),
-                  ),
-                ],
-              ),
+                  ],
+                ),
+              ],
             ],
           ),
         ),
@@ -2795,30 +2876,34 @@ class _ModuleToggleScreenState extends State<ModuleToggleScreen> {
                     final isChecked = _assignedInstituteIds.contains(sId);
 
                     return InkWell(
-                      onTap: () {
-                        setState(() {
-                          if (isChecked) {
-                            _assignedInstituteIds.remove(sId);
-                          } else {
-                            _assignedInstituteIds.add(sId);
-                          }
-                        });
-                      },
+                      onTap: _canUpdateModules
+                          ? () {
+                              setState(() {
+                                if (isChecked) {
+                                  _assignedInstituteIds.remove(sId);
+                                } else {
+                                  _assignedInstituteIds.add(sId);
+                                }
+                              });
+                            }
+                          : null,
                       child: Padding(
                         padding: const EdgeInsets.symmetric(vertical: 4),
                         child: Row(
                           children: [
                             Checkbox(
                               value: isChecked,
-                              onChanged: (val) {
-                                setState(() {
-                                  if (val == true) {
-                                    _assignedInstituteIds.add(sId);
-                                  } else {
-                                    _assignedInstituteIds.remove(sId);
-                                  }
-                                });
-                              },
+                              onChanged: _canUpdateModules
+                                  ? (val) {
+                                      setState(() {
+                                        if (val == true) {
+                                          _assignedInstituteIds.add(sId);
+                                        } else {
+                                          _assignedInstituteIds.remove(sId);
+                                        }
+                                      });
+                                    }
+                                  : null,
                             ),
                             Expanded(
                               child: Column(
@@ -2842,24 +2927,26 @@ class _ModuleToggleScreenState extends State<ModuleToggleScreen> {
                   },
                 ),
               ),
-              const SizedBox(height: 16),
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Theme.of(context).colorScheme.primary,
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(8)),
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    elevation: 0,
+              if (_canUpdateModules) ...[
+                const SizedBox(height: 16),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Theme.of(context).colorScheme.primary,
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(8)),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      elevation: 0,
+                    ),
+                    onPressed: _updateModuleAssignment,
+                    child: Text('Update Assignment',
+                        style: GoogleFonts.dmSans(
+                            fontSize: 12, fontWeight: FontWeight.bold)),
                   ),
-                  onPressed: _updateModuleAssignment,
-                  child: Text('Update Assignment',
-                      style: GoogleFonts.dmSans(
-                          fontSize: 12, fontWeight: FontWeight.bold)),
                 ),
-              ),
+              ],
             ],
           ),
         ),
@@ -3087,23 +3174,25 @@ class _ModuleToggleScreenState extends State<ModuleToggleScreen> {
                     ),
                   ),
                 ),
-                const SizedBox(width: 12),
-                ElevatedButton.icon(
-                  icon: const Icon(Icons.add, size: 16),
-                  label: Text('Create Category',
-                      style: GoogleFonts.dmSans(
-                          fontSize: 12, fontWeight: FontWeight.bold)),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: Theme.of(context).colorScheme.primary,
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(8)),
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 16, vertical: 12),
-                    elevation: 0,
+                if (_canCreateModules) ...[
+                  const SizedBox(width: 12),
+                  ElevatedButton.icon(
+                    icon: const Icon(Icons.add, size: 16),
+                    label: Text('Create Category',
+                        style: GoogleFonts.dmSans(
+                            fontSize: 12, fontWeight: FontWeight.bold)),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Theme.of(context).colorScheme.primary,
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(8)),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 12),
+                      elevation: 0,
+                    ),
+                    onPressed: () => _showCategoryFormDialog(),
                   ),
-                  onPressed: () => _showCategoryFormDialog(),
-                ),
+                ],
               ],
             ),
           ),
@@ -3264,29 +3353,34 @@ class _ModuleToggleScreenState extends State<ModuleToggleScreen> {
                                         });
                                       },
                                     ),
-                                    const SizedBox(width: 6),
-                                    IconButton(
-                                      padding: EdgeInsets.zero,
-                                      visualDensity: VisualDensity.compact,
-                                      constraints: const BoxConstraints(
-                                          minWidth: 28, minHeight: 28),
-                                      icon: const Icon(Icons.edit_outlined,
-                                          size: 16),
-                                      color: const Color(0xFF10B981),
-                                      onPressed: () =>
-                                          _showCategoryFormDialog(category: cat),
-                                    ),
-                                    const SizedBox(width: 6),
-                                    IconButton(
-                                      padding: EdgeInsets.zero,
-                                      visualDensity: VisualDensity.compact,
-                                      constraints: const BoxConstraints(
-                                          minWidth: 28, minHeight: 28),
-                                      icon: const Icon(Icons.delete_outline,
-                                          size: 16),
-                                      color: const Color(0xFFEF4444),
-                                      onPressed: () => _deleteCategory(cat),
-                                    ),
+                                    if (_canUpdateModules) ...[
+                                      const SizedBox(width: 6),
+                                      IconButton(
+                                        padding: EdgeInsets.zero,
+                                        visualDensity: VisualDensity.compact,
+                                        constraints: const BoxConstraints(
+                                            minWidth: 28, minHeight: 28),
+                                        icon: const Icon(Icons.edit_outlined,
+                                            size: 16),
+                                        color: const Color(0xFF10B981),
+                                        onPressed: () =>
+                                            _showCategoryFormDialog(
+                                                category: cat),
+                                      ),
+                                    ],
+                                    if (_canDeleteModules) ...[
+                                      const SizedBox(width: 6),
+                                      IconButton(
+                                        padding: EdgeInsets.zero,
+                                        visualDensity: VisualDensity.compact,
+                                        constraints: const BoxConstraints(
+                                            minWidth: 28, minHeight: 28),
+                                        icon: const Icon(Icons.delete_outline,
+                                            size: 16),
+                                        color: const Color(0xFFEF4444),
+                                        onPressed: () => _deleteCategory(cat),
+                                      ),
+                                    ],
                                   ],
                                 ),
                               ),
@@ -3433,95 +3527,97 @@ class _ModuleToggleScreenState extends State<ModuleToggleScreen> {
                   'Created By', 'SHAMIIT Team', textSecondary, textPrimary),
               _buildDetailSidebarRow('Status', cat['status'] ?? 'Active',
                   textSecondary, textPrimary),
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      style: OutlinedButton.styleFrom(
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(8)),
-                        padding: const EdgeInsets.symmetric(vertical: 12),
+              if (_canUpdateModules) ...[
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(8)),
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                        ),
+                        onPressed: () => _showCategoryFormDialog(category: cat),
+                        child: Text('Edit Category',
+                            style: GoogleFonts.dmSans(
+                                fontSize: 12, fontWeight: FontWeight.bold)),
                       ),
-                      onPressed: () => _showCategoryFormDialog(category: cat),
-                      child: Text('Edit Category',
-                          style: GoogleFonts.dmSans(
-                              fontSize: 12, fontWeight: FontWeight.bold)),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: ElevatedButton(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: cat['status'] == 'Active'
-                            ? const Color(0xFFEF4444)
-                            : const Color(0xFF10B981),
-                        foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(8)),
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        elevation: 0,
-                      ),
-                      onPressed: () {
-                        final newStatus =
-                            cat['status'] == 'Active' ? 'Inactive' : 'Active';
-                        if (newStatus == 'Inactive') {
-                          final catName = cat['name'];
-                          final dependentModules = _modules
-                              .where((m) => m['category'] == catName)
-                              .toList();
-                          if (dependentModules.isNotEmpty) {
-                            _showDependencyWarningDialog(
-                              title: 'Cannot Disable Category',
-                              subtitle:
-                                  'The category "$catName" cannot be disabled because it contains the following active module(s):',
-                              categoryName: catName,
-                              dependentModules: dependentModules,
-                              instruction:
-                                  'Please reassign these modules to another category or disable them first.',
-                            );
-                            return;
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: cat['status'] == 'Active'
+                              ? const Color(0xFFEF4444)
+                              : const Color(0xFF10B981),
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(8)),
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          elevation: 0,
+                        ),
+                        onPressed: () {
+                          final newStatus =
+                              cat['status'] == 'Active' ? 'Inactive' : 'Active';
+                          if (newStatus == 'Inactive') {
+                            final catName = cat['name'];
+                            final dependentModules = _modules
+                                .where((m) => m['category'] == catName)
+                                .toList();
+                            if (dependentModules.isNotEmpty) {
+                              _showDependencyWarningDialog(
+                                title: 'Cannot Disable Category',
+                                subtitle:
+                                    'The category "$catName" cannot be disabled because it contains the following active module(s):',
+                                categoryName: catName,
+                                dependentModules: dependentModules,
+                                instruction:
+                                    'Please reassign these modules to another category or disable them first.',
+                              );
+                              return;
+                            }
                           }
-                        }
 
-                        Future<void> toggleStatus() async {
-                          try {
-                            final res = await ApiService().put(
-                              '/platform/modules/categories/${Uri.encodeComponent(cat['name'].toString())}',
-                              {
-                                'description':
-                                    cat['desc'] ?? cat['description'] ?? '',
-                                'status': newStatus,
-                              },
-                            );
-                            if (res['success'] == true) {
-                              _showSnackBar(
-                                  'Category status updated to $newStatus');
-                              _fetchData();
-                            } else {
-                              _showSnackBar(
-                                  res['detail'] ??
-                                      'Failed to update category status',
+                          Future<void> toggleStatus() async {
+                            try {
+                              final res = await ApiService().put(
+                                '/platform/modules/categories/${Uri.encodeComponent(cat['name'].toString())}',
+                                {
+                                  'description':
+                                      cat['desc'] ?? cat['description'] ?? '',
+                                  'status': newStatus,
+                                },
+                              );
+                              if (res['success'] == true) {
+                                _showSnackBar(
+                                    'Category status updated to $newStatus');
+                                _fetchData();
+                              } else {
+                                _showSnackBar(
+                                    res['detail'] ??
+                                        'Failed to update category status',
+                                    isError: true);
+                              }
+                            } catch (e) {
+                              _showSnackBar('Error updating status: $e',
                                   isError: true);
                             }
-                          } catch (e) {
-                            _showSnackBar('Error updating status: $e',
-                                isError: true);
                           }
-                        }
 
-                        toggleStatus();
-                      },
-                      child: Text(
-                          cat['status'] == 'Active'
-                              ? 'Disable Category'
-                              : 'Enable Category',
-                          style: GoogleFonts.dmSans(
-                              fontSize: 12, fontWeight: FontWeight.bold)),
+                          toggleStatus();
+                        },
+                        child: Text(
+                            cat['status'] == 'Active'
+                                ? 'Disable Category'
+                                : 'Enable Category',
+                            style: GoogleFonts.dmSans(
+                                fontSize: 12, fontWeight: FontWeight.bold)),
+                      ),
                     ),
-                  ),
-                ],
-              ),
+                  ],
+                ),
+              ],
             ],
           ),
         ),
@@ -4255,15 +4351,17 @@ class _ModuleToggleScreenState extends State<ModuleToggleScreen> {
 
                       return DataRow(
                         selected: isChecked,
-                        onSelectChanged: (val) {
-                          setState(() {
-                            if (val == true) {
-                              _assignTabCheckedModuleIds.add(id);
-                            } else {
-                              _assignTabCheckedModuleIds.remove(id);
-                            }
-                          });
-                        },
+                        onSelectChanged: _canUpdateModules
+                            ? (val) {
+                                setState(() {
+                                  if (val == true) {
+                                    _assignTabCheckedModuleIds.add(id);
+                                  } else {
+                                    _assignTabCheckedModuleIds.remove(id);
+                                  }
+                                });
+                              }
+                            : null,
                         cells: [
                           DataCell(
                             SizedBox(
@@ -4640,45 +4738,47 @@ class _ModuleToggleScreenState extends State<ModuleToggleScreen> {
                       fontSize: 13,
                       fontWeight: FontWeight.bold)),
               const SizedBox(height: 12),
-              InkWell(
-                onTap: () {
-                  setState(() {
-                    for (var m in _modules) {
-                      if (m['is_enabled'] == true) {
-                        _assignTabCheckedModuleIds.add(m['id']);
+              if (_canUpdateModules) ...[
+                InkWell(
+                  onTap: () {
+                    setState(() {
+                      for (var m in _modules) {
+                        if (m['is_enabled'] == true) {
+                          _assignTabCheckedModuleIds.add(m['id']);
+                        }
                       }
-                    }
-                  });
-                },
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 6),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.select_all,
-                          size: 16, color: Colors.grey),
-                      const SizedBox(width: 8),
-                      Text('Select All Active Modules',
-                          style: GoogleFonts.dmSans(
-                              fontSize: 12, color: textSecondary)),
-                    ],
+                    });
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.select_all,
+                            size: 16, color: Colors.grey),
+                        const SizedBox(width: 8),
+                        Text('Select All Active Modules',
+                            style: GoogleFonts.dmSans(
+                                fontSize: 12, color: textSecondary)),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-              InkWell(
-                onTap: () => setState(() => _assignTabCheckedModuleIds.clear()),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 6),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.deselect, size: 16, color: Colors.grey),
-                      const SizedBox(width: 8),
-                      Text('Deselect All',
-                          style: GoogleFonts.dmSans(
-                              fontSize: 12, color: textSecondary)),
-                    ],
+                InkWell(
+                  onTap: () => setState(() => _assignTabCheckedModuleIds.clear()),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.deselect, size: 16, color: Colors.grey),
+                        const SizedBox(width: 8),
+                        Text('Deselect All',
+                            style: GoogleFonts.dmSans(
+                                fontSize: 12, color: textSecondary)),
+                      ],
+                    ),
                   ),
                 ),
-              ),
+              ],
               const SizedBox(height: 16),
               Row(
                 children: [
@@ -4695,23 +4795,26 @@ class _ModuleToggleScreenState extends State<ModuleToggleScreen> {
                               fontSize: 12, fontWeight: FontWeight.bold)),
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: ElevatedButton(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Theme.of(context).colorScheme.primary,
-                        foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(8)),
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        elevation: 0,
+                  if (_canUpdateModules) ...[
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor:
+                              Theme.of(context).colorScheme.primary,
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(8)),
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          elevation: 0,
+                        ),
+                        onPressed: () => setState(() => _assignStep = 3),
+                        child: Text('Review & Confirm',
+                            style: GoogleFonts.dmSans(
+                                fontSize: 12, fontWeight: FontWeight.bold)),
                       ),
-                      onPressed: () => setState(() => _assignStep = 3),
-                      child: Text('Review & Confirm',
-                          style: GoogleFonts.dmSans(
-                              fontSize: 12, fontWeight: FontWeight.bold)),
                     ),
-                  ),
+                  ],
                 ],
               ),
             ],
@@ -5844,7 +5947,7 @@ class _ModuleToggleScreenState extends State<ModuleToggleScreen> {
                         color: textSecondary, fontSize: 12, height: 1.4)),
               ],
               const SizedBox(height: 16),
-              if (isPending) ...[
+              if (isPending && _canUpdateModules) ...[
                 Row(
                   children: [
                     Expanded(
@@ -5884,26 +5987,27 @@ class _ModuleToggleScreenState extends State<ModuleToggleScreen> {
                 ),
                 const SizedBox(height: 8),
               ],
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton(
-                  style: OutlinedButton.styleFrom(
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(8)),
-                    padding: const EdgeInsets.symmetric(vertical: 12),
+              if (_canViewTab(2))
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(8)),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                    ),
+                    onPressed: () {
+                      _selectInstituteForAssign(req['institute_id']);
+                      setState(() {
+                        _assignStep = 2;
+                      });
+                      _switchTab(2);
+                    },
+                    child: Text('View Institution',
+                        style: GoogleFonts.dmSans(
+                            fontSize: 11, fontWeight: FontWeight.bold)),
                   ),
-                  onPressed: () {
-                    _selectInstituteForAssign(req['institute_id']);
-                    setState(() {
-                      _activeTab = 'Assign Modules';
-                      _assignStep = 2;
-                    });
-                  },
-                  child: Text('View Institution',
-                      style: GoogleFonts.dmSans(
-                          fontSize: 11, fontWeight: FontWeight.bold)),
                 ),
-              ),
             ],
           ),
         ),

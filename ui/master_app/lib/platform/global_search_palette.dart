@@ -553,7 +553,7 @@ List<GlobalSearchEntry> buildGlobalSearchCatalog() {
       kind: 'Screen',
       category: 'Partners & Orgs',
       icon: Icons.hub_rounded,
-      permission: 'platform.institutes.read',
+      permission: 'platform.partners_hub.read',
       keywords: 'partner onboarding kyc loan reviews zones plans payments activation hub',
     ),
     GlobalSearchEntry(
@@ -564,7 +564,7 @@ List<GlobalSearchEntry> buildGlobalSearchCatalog() {
       kind: 'Tab',
       category: 'Partners & Orgs',
       icon: Icons.verified_user_rounded,
-      permission: 'platform.institutes.read',
+      permission: 'platform.partners_hub.tab.kyc.view',
       keywords: 'kyc pan aadhaar gstin partner verification',
     ),
     GlobalSearchEntry(
@@ -575,7 +575,7 @@ List<GlobalSearchEntry> buildGlobalSearchCatalog() {
       kind: 'Tab',
       category: 'Partners & Orgs',
       icon: Icons.request_quote_rounded,
-      permission: 'platform.institutes.read',
+      permission: 'platform.partners_hub.tab.loans.view',
       keywords: 'loan partner financing credit review approve reject',
     ),
     GlobalSearchEntry(
@@ -586,7 +586,7 @@ List<GlobalSearchEntry> buildGlobalSearchCatalog() {
       kind: 'Tab',
       category: 'Partners & Orgs',
       icon: Icons.map_rounded,
-      permission: 'platform.institutes.read',
+      permission: 'platform.partners_hub.tab.zones.view',
       keywords: 'zones territory pincode exclusive district country domestic international',
     ),
     GlobalSearchEntry(
@@ -630,7 +630,7 @@ List<GlobalSearchEntry> buildGlobalSearchCatalog() {
       kind: 'Tab',
       category: 'Partners & Orgs',
       icon: Icons.extension_rounded,
-      permission: 'platform.modules.read',
+      permission: 'platform.modules.tab.all_modules.view',
       keywords: 'modules features plugins entitlements toggles',
     ),
     GlobalSearchEntry(
@@ -641,7 +641,7 @@ List<GlobalSearchEntry> buildGlobalSearchCatalog() {
       kind: 'Tab',
       category: 'Partners & Orgs',
       icon: Icons.workspaces_rounded,
-      permission: 'platform.modules.read',
+      permission: 'platform.modules.tab.categories.view',
       keywords: 'module categories grouping catalog',
     ),
     GlobalSearchEntry(
@@ -652,7 +652,7 @@ List<GlobalSearchEntry> buildGlobalSearchCatalog() {
       kind: 'Tab',
       category: 'Partners & Orgs',
       icon: Icons.assignment_turned_in_rounded,
-      permission: 'platform.modules.read',
+      permission: 'platform.modules.tab.assign_modules.view',
       keywords: 'assign enable disable modules per partner institute',
     ),
     GlobalSearchEntry(
@@ -663,7 +663,7 @@ List<GlobalSearchEntry> buildGlobalSearchCatalog() {
       kind: 'Tab',
       category: 'Partners & Orgs',
       icon: Icons.pending_actions_rounded,
-      permission: 'platform.modules.read',
+      permission: 'platform.modules.tab.module_requests.view',
       keywords: 'module requests approvals upgrades',
     ),
     GlobalSearchEntry(
@@ -674,7 +674,7 @@ List<GlobalSearchEntry> buildGlobalSearchCatalog() {
       kind: 'Tab',
       category: 'Billing & Infra',
       icon: Icons.workspace_premium_rounded,
-      permission: 'platform.subscriptions.read',
+      permission: 'platform.subscriptions.tab.plans.view',
       keywords: 'plans pricing tiers starter premium advance yearly coupons student limit',
     ),
     GlobalSearchEntry(
@@ -685,7 +685,7 @@ List<GlobalSearchEntry> buildGlobalSearchCatalog() {
       kind: 'Tab',
       category: 'Billing & Infra',
       icon: Icons.local_offer_rounded,
-      permission: 'platform.subscriptions.read',
+      permission: 'platform.subscriptions.tab.coupons.view',
       keywords: 'coupons promo codes discount offers percentage fixed india international',
     ),
     GlobalSearchEntry(
@@ -1788,13 +1788,26 @@ class _GlobalSearchPaletteDialogState
   String _selectedCategory = 'All';
   int _highlightedIndex = 0;
 
+  bool _isEntryPermitted(String route, String? permission) {
+    if (permission != null && !widget.authState.hasPermission(permission)) {
+      return false;
+    }
+    final parsed = Uri.tryParse(route);
+    if (parsed != null && parsed.path.startsWith('/platform')) {
+      return widget.authState.canAccessPlatformRoute(
+        parsed.path,
+        queryParams: parsed.queryParameters,
+      );
+    }
+    return true;
+  }
+
   @override
   void initState() {
     super.initState();
-    _permittedCatalog = buildGlobalSearchCatalog().where((e) {
-      if (e.permission == null) return true;
-      return widget.authState.hasPermission(e.permission!);
-    }).toList();
+    _permittedCatalog = buildGlobalSearchCatalog()
+        .where((e) => _isEntryPermitted(e.route, e.permission))
+        .toList();
     _loadRecent();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _inputFocus.requestFocus();
@@ -1827,7 +1840,7 @@ class _GlobalSearchPaletteDialogState
         if (route.isEmpty) continue;
         if (byRoute.containsKey(route)) {
           loaded.add(byRoute[route]!);
-        } else {
+        } else if (_isEntryPermitted(route, null)) {
           loaded.add(
             GlobalSearchEntry(
               id: '${item['id'] ?? route}',
@@ -1902,22 +1915,25 @@ class _GlobalSearchPaletteDialogState
           .whereType<Map>()
           .map((m) => Map<String, dynamic>.from(m))
           .toList();
-      return items.map((m) {
-        final entityType = '${m['entity_type'] ?? ''}';
-        return GlobalSearchEntry(
-          id: 'live_${entityType}_${m['id']}',
-          title: '${m['title'] ?? ''}',
-          breadcrumb: '${m['subtitle'] ?? ''}'.trim().isNotEmpty
-              ? '${m['subtitle']}'
-              : '${m['route'] ?? ''}',
-          route: '${m['route'] ?? '/platform/dashboard'}',
-          kind: '${m['badge'] ?? 'Record'}',
-          category: _mapEntityCategory(entityType),
-          icon: _iconForEntity(entityType),
-          status: m['status']?.toString(),
-          isLiveEntity: true,
-        );
-      }).toList();
+      return items
+          .map((m) {
+            final entityType = '${m['entity_type'] ?? ''}';
+            return GlobalSearchEntry(
+              id: 'live_${entityType}_${m['id']}',
+              title: '${m['title'] ?? ''}',
+              breadcrumb: '${m['subtitle'] ?? ''}'.trim().isNotEmpty
+                  ? '${m['subtitle']}'
+                  : '${m['route'] ?? ''}',
+              route: '${m['route'] ?? '/platform/dashboard'}',
+              kind: '${m['badge'] ?? 'Record'}',
+              category: _mapEntityCategory(entityType),
+              icon: _iconForEntity(entityType),
+              status: m['status']?.toString(),
+              isLiveEntity: true,
+            );
+          })
+          .where((e) => _isEntryPermitted(e.route, null))
+          .toList();
     } catch (_) {
       return const [];
     }

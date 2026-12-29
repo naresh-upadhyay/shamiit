@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../config/master_config.dart';
 import '../services/master_api_service.dart';
+import 'permission_provider.dart';
 import 'user_appearance_provider.dart';
 
 class MasterAuthState {
@@ -14,6 +15,7 @@ class MasterAuthState {
   final String? token;
   final Map<String, dynamic>? user;
   final Set<String> permissions;
+  final Set<String> deniedPermissions;
   final bool isCompanyOwner;
   final String? error;
 
@@ -25,13 +27,18 @@ class MasterAuthState {
     this.token,
     this.user,
     this.permissions = const {},
+    this.deniedPermissions = const {},
     this.isCompanyOwner = false,
     this.error,
   });
 
   bool hasPermission(String key) {
-    if (isCompanyOwner || permissions.contains('*')) return true;
-    return permissions.contains(key);
+    return PlatformRbacHelper.hasPermission(
+      key,
+      permissions: permissions,
+      denied: deniedPermissions,
+      isOwner: isCompanyOwner,
+    );
   }
 
   String get fullName => (user?['full_name'] ?? 'SHAMIIT Owner').toString();
@@ -56,13 +63,18 @@ class MasterAuthNotifier extends StateNotifier<MasterAuthState> {
       final perms = (u['permissions'] as List<dynamic>? ?? [])
           .map((e) => e.toString())
           .toSet();
+      final denied = (u['denied_permissions'] as List<dynamic>? ?? [])
+          .map((e) => e.toString())
+          .toSet();
       state = MasterAuthState(
         isAuthenticated: true,
         token: token,
         user: u,
         permissions: perms,
-        isCompanyOwner: u['is_company_owner'] == true,
+        deniedPermissions: denied,
+        isCompanyOwner: u['is_company_owner'] == true || u['is_platform_owner'] == true,
       );
+      _ref?.read(permissionProvider.notifier).applyPlatformIdentity(u);
       await _ref?.read(userAppearanceProvider.notifier).syncFromProfile(u);
     } catch (e) {
       final msg = e.toString().toLowerCase();
@@ -201,6 +213,9 @@ class MasterAuthNotifier extends StateNotifier<MasterAuthState> {
     final perms = (data['permissions'] as List<dynamic>? ?? [])
         .map((e) => e.toString())
         .toSet();
+    final denied = ((data['denied_permissions'] ?? user['denied_permissions']) as List<dynamic>? ?? [])
+        .map((e) => e.toString())
+        .toSet();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(MasterConfig.tokenKey, token);
     await prefs.setString(MasterConfig.userKey, jsonEncode(user));
@@ -209,8 +224,10 @@ class MasterAuthNotifier extends StateNotifier<MasterAuthState> {
       token: token,
       user: user,
       permissions: perms,
-      isCompanyOwner: data['is_company_owner'] == true,
+      deniedPermissions: denied,
+      isCompanyOwner: data['is_company_owner'] == true || data['is_platform_owner'] == true,
     );
+    _ref?.read(permissionProvider.notifier).applyPlatformIdentity(user);
     await _ref?.read(userAppearanceProvider.notifier).syncFromProfile(user);
   }
 
@@ -242,6 +259,7 @@ class MasterAuthNotifier extends StateNotifier<MasterAuthState> {
       }
       await prefs.remove(MasterConfig.tokenKey);
       await prefs.remove(MasterConfig.userKey);
+      _ref?.read(permissionProvider.notifier).clear();
       await _ref?.read(userAppearanceProvider.notifier).resetSessionPreferences();
       state = const MasterAuthState();
     } finally {

@@ -18,7 +18,7 @@ from psycopg2.extras import RealDictCursor
 
 from app.config import settings
 from app.middleware.auth import get_current_user, require_institute_id, require_any_role
-from app.api.live_classes import sync_schedule_to_live_class
+from app.api.live_meetings import sync_schedule_to_live_class
 
 logger = logging.getLogger(__name__)
 router = APIRouter()

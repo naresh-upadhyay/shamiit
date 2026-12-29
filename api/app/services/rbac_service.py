@@ -187,6 +187,97 @@ async def get_effective_permissions(
     }
 
 
+_PLATFORM_PREFIX_BRIDGE: Dict[str, str] = {
+    "accounting_finance": "finance",
+    "fee_management": "finance",
+    "staff_payroll": "hr",
+    "hr_suite": "hr",
+    "attendance": "hr",
+    "payroll": "hr",
+    "xp": "leaderboard",
+    "leaderboard_xp": "leaderboard",
+    "contact_queries": "contact_queries",
+    "contact_management": "contact_queries",
+    "live_chat": "live_chat",
+    "lms": "lms",
+    "campus": "offices",
+    "space_booking": "offices",
+    "maintenance": "offices",
+    "safety_compliance": "offices",
+    "device_management": "offices",
+    "documents": "documents",
+    "live_classes": "meetings",
+    "live_meetings": "meetings",
+    "calendar": "calendar",
+    "alerts_notifications": "notifications",
+    "notices": "announcements",
+    "message_queue": "announcements",
+    "roles_permissions": "roles",
+    "users": "users",
+    "it_support": "tickets",
+    "lookups": "lookups",
+    "system_config": "configuration",
+    "audit_logs": "audit",
+    "ai_insights": "ai",
+}
+
+
+def _match_platform_bridge(key: str, allowed: set, denied: set) -> bool:
+    if not key or "." not in key:
+        return False
+    parts = key.split(".")
+    mod = _PLATFORM_PREFIX_BRIDGE.get(parts[0])
+    if not mod:
+        return False
+    if not any(p.startswith(f"platform.{mod}.") for p in allowed):
+        return False
+
+    from app.core.platform_security import _match_platform_key
+
+    last = parts[-1].lower()
+    if last in ("delete", "remove"):
+        candidates = (f"platform.{mod}.crud.delete", f"platform.{mod}.delete")
+    elif last in ("create", "add"):
+        candidates = (f"platform.{mod}.crud.create", f"platform.{mod}.create")
+    elif last in (
+        "view", "read", "view_all", "view_reports", "view_audit",
+        "insights", "report", "staff",
+    ) or (len(parts) >= 3 and parts[-2] == "tab"):
+        if mod == "hr" and len(parts) >= 3:
+            sub = parts[2].lower() if parts[1] == "screen" else parts[0].lower()
+            sub_map = {
+                "attendance": "platform.hr.attendance.read",
+                "payroll": "platform.hr.payroll.read",
+                "staff_payroll": "platform.hr.payroll.read",
+                "recruitment": "platform.hr.recruitment.read",
+                "onboarding": "platform.hr.onboarding.read",
+                "training": "platform.hr.training.read",
+                "policies": "platform.hr.policies.read",
+            }
+            sub_key = sub_map.get(sub)
+            if sub_key:
+                return _match_platform_key(sub_key, allowed, denied)
+        if mod == "lms" and ("studio" in parts or "editor" in parts):
+            candidates = (
+                "platform.lms.studio.read",
+                "platform.lms.crud.create",
+                "platform.lms.crud.update",
+                "platform.lms.read",
+            )
+        else:
+            candidates = (f"platform.{mod}.read", f"platform.{mod}.crud.read")
+    else:
+        candidates = (
+            f"platform.{mod}.crud.update",
+            f"platform.{mod}.update",
+            f"platform.{mod}.crud.create",
+        )
+
+    if any(c in denied for c in candidates):
+        return False
+    return any(_match_platform_key(c, allowed, denied) for c in candidates)
+
+
 def _match_single_key(key: str, allowed: set, denied: set) -> bool:
     if key in denied:
         return False
@@ -197,6 +288,8 @@ def _match_single_key(key: str, allowed: set, denied: set) -> bool:
             return False
         if alias in allowed:
             return True
+    if _match_platform_bridge(key, allowed, denied):
+        return True
     return False
 
 

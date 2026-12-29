@@ -57,7 +57,7 @@ from app.api import (
     leaderboard_xp,
     leaderboard_xp_modules,
     live_chat,
-    live_classes,
+    live_meetings,
     lms,
     lookups,
     maintenance,
@@ -631,7 +631,7 @@ app.include_router(safety_compliance.router, prefix="/api/safety-compliance", ta
 app.include_router(safety_compliance.router, prefix="/api/v1/safety-compliance", tags=["Workplace Safety & Compliance v1"])
 app.include_router(device_management.router, prefix="/api/devices", tags=["Smart Office Devices & Control"])
 app.include_router(device_management.router, prefix="/api/v1/devices", tags=["Smart Office Devices & Control v1"])
-app.include_router(live_classes.router, prefix="/api", tags=["Meetings & Video Syncs"])
+app.include_router(live_meetings.router, prefix="/api", tags=["Meetings & Video Syncs"])
 app.include_router(whiteboards.router, prefix="/api", tags=["Collaborative Whiteboards"])
 app.include_router(whiteboards.router, prefix="/api/v1", tags=["Collaborative Whiteboards v1"])
 app.include_router(lms.router, prefix="/api/lms", tags=["Corporate LMS & Upskilling"])

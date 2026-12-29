@@ -51,6 +51,11 @@ router = APIRouter()
 ALLOWED_CATEGORIES = {
     "academic",
     "administration",
+    "administrative",
+    "human_resources",
+    "compliance",
+    "templates",
+    "archive",
     "student_records",
     "finance",
     "library",
@@ -91,6 +96,32 @@ def _serialize_datetime(val: Any) -> Any:
     if isinstance(val, list):
         return [_serialize_datetime(item) for item in val]
     return val
+
+
+async def _resolve_doc_actor_id(user: Optional[dict], institute_id: str) -> str:
+    """Resolve authenticated actor into an existing public.profiles(id) UUID for DB FK compatibility."""
+    if not user:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    raw_uid = str(user.get("id") or "").strip()
+    if not raw_uid:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    try:
+        uuid.UUID(raw_uid)
+    except Exception:
+        return raw_uid
+    rows = await exec_sql(
+        "SELECT public.fn_resolve_doc_actor_profile_id(%s::uuid, %s, %s, %s, %s, %s)::text AS pid;",
+        (
+            raw_uid,
+            institute_id,
+            user.get("email"),
+            user.get("full_name") or user.get("name"),
+            user.get("platform_role_code") or user.get("role"),
+            user.get("department"),
+        ),
+    )
+    pid = str((rows[0] or {}).get("pid") or "").strip() if rows else ""
+    return pid or raw_uid
 
 
 def _detect_file_type(filename: str, mime_type: Optional[str] = None) -> str:
@@ -269,7 +300,7 @@ async def get_document_stats(
     by the logged-in user (owned, uploaded, AI-generated/saved, shared with user,
     or inside owned/shared folders).
     """
-    user_id = user["id"]
+    user_id = await _resolve_doc_actor_id(user, institute_id)
 
     # Unified scoped stats across only this user's accessible non-deleted documents
     stats_sql = """
@@ -363,7 +394,7 @@ async def list_folders(
     Return folders owned by or actively shared with the logged-in user,
     with hierarchical tree structure, effective user permissions, and scoped doc counts.
     """
-    user_id = user["id"]
+    user_id = await _resolve_doc_actor_id(user, institute_id)
     sql = """
         SELECT
             af.id, af.parent_id, af.name, af.description, af.category, af.color, af.icon,
@@ -428,7 +459,7 @@ async def create_folder(
     if not name:
         raise HTTPException(status_code=400, detail="Folder name is required")
 
-    user_id = user["id"]
+    user_id = await _resolve_doc_actor_id(user, institute_id)
     parent_id = _clean_uuid_or_none(body.parent_id, "parent_id")
 
     # If creating inside a parent folder, caller must have Editor or Manager permission on parent
@@ -496,7 +527,7 @@ async def update_folder(
     institute_id=Depends(require_institute_id),
 ):
     """Update folder metadata, rename or move (requires Editor+ permission)."""
-    user_id = user["id"]
+    user_id = await _resolve_doc_actor_id(user, institute_id)
     min_req = 4 if body.parent_id is not None else 3
     folder, _ = await _require_folder_access(institute_id, folder_id, user_id, min_rank=min_req)
 
@@ -557,7 +588,7 @@ async def delete_folder(
     institute_id=Depends(require_institute_id),
 ):
     """Soft-delete a folder (requires Manager/owner permission). Reassigns child items safely."""
-    user_id = user["id"]
+    user_id = await _resolve_doc_actor_id(user, institute_id)
     folder, acc = await _require_folder_access(institute_id, folder_id, user_id, min_rank=4)
     if str(folder.get("owner_id") or "") != str(user_id) and not acc.get("is_owner"):
         raise HTTPException(status_code=403, detail="Only the folder owner can delete this folder.")
@@ -594,7 +625,7 @@ async def share_folder(
     Share a folder (and recursively all existing & newly uploaded documents inside it)
     with a user, role, department, or class.
     """
-    user_id = user["id"]
+    user_id = await _resolve_doc_actor_id(user, institute_id)
     folder, _ = await _require_folder_access(institute_id, folder_id, user_id, min_rank=4)
 
     norm_share_type = (body.share_type or "user").lower().strip()
@@ -645,7 +676,7 @@ async def list_folder_shares(
     institute_id=Depends(require_institute_id),
 ):
     """List all current active shares on a folder."""
-    user_id = user["id"]
+    user_id = await _resolve_doc_actor_id(user, institute_id)
     await _require_folder_access(institute_id, folder_id, user_id, min_rank=1)
 
     sql = """
@@ -680,32 +711,56 @@ async def search_document_users(
     user=Depends(get_current_user),
     institute_id=Depends(require_institute_id),
 ):
-    """Search registered users in the institute for document sharing."""
-    search_term = f"%{q.strip().lower()}%" if q.strip() else "%"
-    sql = """
-        SELECT id, full_name, email, role, avatar_url, phone
-        FROM profiles
-        WHERE institute_id = %s
-          AND (LOWER(full_name) LIKE %s OR LOWER(COALESCE(email, '')) LIKE %s)
-        ORDER BY full_name ASC
-        LIMIT 30;
-    """
-    rows = await exec_sql(sql, (institute_id, search_term, search_term))
+    """Search all active registered users across profiles, platform team & org memberships for document sharing."""
+    await _resolve_doc_actor_id(user, institute_id)
+    rows = await exec_sql(
+        "SELECT public.fn_doc_search_share_users(%s, %s) AS users;",
+        (institute_id, q or ""),
+    )
+    raw_users = (rows[0] or {}).get("users") if rows else []
+    if isinstance(raw_users, str):
+        try:
+            raw_users = json.loads(raw_users)
+        except Exception:
+            raw_users = []
+    users_list = raw_users if isinstance(raw_users, list) else []
     return {
         "success": True,
         "data": {
             "users": [
                 {
-                    "id": str(r["id"]),
+                    "id": str(r.get("id") or ""),
                     "full_name": r.get("full_name") or "User",
                     "email": r.get("email") or "",
                     "role": r.get("role") or "User",
+                    "department": r.get("department") or "",
                     "avatar_url": r.get("avatar_url"),
                     "phone": r.get("phone") or "",
                 }
-                for r in rows
+                for r in users_list
+                if r.get("id")
             ]
-        }
+        },
+    }
+
+
+@router.get("/meta-options")
+async def get_document_meta_options(
+    user=Depends(get_current_user),
+    institute_id=Depends(require_institute_id),
+):
+    """Return DB-driven roles, departments, categories, and corporate mode flags for Document dialogs."""
+    await _resolve_doc_actor_id(user, institute_id)
+    rows = await exec_sql("SELECT public.fn_doc_get_meta_options(%s) AS data;", (institute_id,))
+    raw_data = (rows[0] or {}).get("data") if rows else {}
+    if isinstance(raw_data, str):
+        try:
+            raw_data = json.loads(raw_data)
+        except Exception:
+            raw_data = {}
+    return {
+        "success": True,
+        "data": raw_data if isinstance(raw_data, dict) else {},
     }
 
 
@@ -811,9 +866,11 @@ async def _save_room_to_database(room, user: dict) -> dict:
     raw_user_id = user.get("id")
     try:
         uuid.UUID(str(raw_user_id))
-        user_id = str(raw_user_id)
+        user_id = await _resolve_doc_actor_id(user, institute_id)
     except Exception:
-        user_id = str(doc.get("owner_id") or "5198c4b0-f1cb-45db-9649-41688d0438ba")
+        user_id = str(doc.get("owner_id") or "")
+        if user_id:
+            user_id = await _resolve_doc_actor_id({"id": user_id}, institute_id)
     user_name = user.get("full_name") or user.get("name") or "User"
 
     # Insert into document_versions
@@ -961,6 +1018,8 @@ async def resolve_document_user_and_access(
             return (user, doc, False, "forbidden_institute", "This document belongs to another organization. Cross-organization access is prohibited under SHAMIIT Data Isolation protocols.")
 
     target_institute = doc_institute_id or user_institute_id
+    user_id = await _resolve_doc_actor_id(user, target_institute)
+    user["id"] = user_id
     acc_res = await exec_sql(
         "SELECT * FROM public.fn_document_user_access(%s, %s::uuid, %s::uuid);",
         (target_institute, doc_id, user_id),
@@ -1340,7 +1399,7 @@ async def list_documents(
     - Multi-column sorting & pagination
     - Seamless backward compatibility for older API callers
     """
-    user_id = user["id"]
+    user_id = await _resolve_doc_actor_id(user, institute_id)
     if limit is not None:
         page_size = limit
     if offset is not None:
@@ -1381,7 +1440,7 @@ async def list_documents(
         where_clauses.append("COALESCE(d.is_deleted, FALSE) = FALSE")
 
         if tab == "my_documents":
-            where_clauses.append("(d.owner_id = %s::uuid OR d.created_by = %s::uuid)")
+            where_clauses.append("(acc.is_owner = TRUE OR d.owner_id = %s::uuid OR d.created_by = %s::uuid)")
             params.extend([user_id, user_id])
         elif tab == "shared_with_me":
             where_clauses.append("acc.is_shared_with_me = TRUE")
@@ -1408,10 +1467,12 @@ async def list_documents(
             where_clauses.append("d.folder_id = %s::uuid")
             params.append(clean_fid)
 
-    # Owner filter
+    # Owner filter (supports profiles, platform_users, master_users, and central_identities UUIDs)
     if isinstance(owner_id, str) and owner_id.strip() and owner_id.strip().lower() != "all":
-        where_clauses.append("d.owner_id = %s::uuid")
-        params.append(owner_id.strip())
+        where_clauses.append(
+            "d.owner_id = ANY(COALESCE((SELECT actor_ids FROM public.fn_doc_user_effective_context(%s, %s::uuid)), ARRAY[%s::uuid]))"
+        )
+        params.extend([institute_id, owner_id.strip(), owner_id.strip()])
 
     # Category filter
     if isinstance(category, str) and category.lower() != "all" and category.strip():
@@ -1560,7 +1621,7 @@ async def upload_document(
     Upload a document (PDF, DOCX, XLSX, Images, etc.) with metadata,
     into user's root OR into an owned/Editor-shared folder for multi-user collaboration.
     """
-    user_id = user["id"]
+    user_id = await _resolve_doc_actor_id(user, institute_id)
     clean_folder_id = _clean_uuid_or_none(folder_id, "folder_id")
     if clean_folder_id:
         # Must own the folder OR have Editor/Manager share access to upload into it!
@@ -1717,7 +1778,7 @@ async def save_ai_document(
     if not content:
         raise HTTPException(status_code=400, detail="Content is required")
 
-    user_id = user["id"]
+    user_id = await _resolve_doc_actor_id(user, institute_id)
     if clean_folder_id:
         await _require_folder_access(institute_id, clean_folder_id, user_id, min_rank=3)
 
@@ -1762,7 +1823,7 @@ async def empty_trash(
     institute_id=Depends(require_institute_id),
 ):
     """Permanently delete ONLY the current user's documents in Trash."""
-    user_id = user["id"]
+    user_id = await _resolve_doc_actor_id(user, institute_id)
     await exec_sql(
         """
         DELETE FROM user_documents
@@ -1782,7 +1843,7 @@ async def list_pending_approvals(
     institute_id=Depends(require_institute_id),
 ):
     """List pending approval documents that the logged-in user can access."""
-    user_id = user["id"]
+    user_id = await _resolve_doc_actor_id(user, institute_id)
     sql = """
         SELECT 
             d.id, d.title, d.file_name, d.file_size, d.file_type, d.category, d.created_at,
@@ -1817,6 +1878,7 @@ async def create_document_request(
     institute_id=Depends(require_institute_id),
 ):
     """Submit a document request (e.g. transfer certificate, receipt, bonafide)."""
+    user_id = await _resolve_doc_actor_id(user, institute_id)
     req_id = str(uuid.uuid4())
     sql = """
         INSERT INTO document_requests (id, institute_id, requester_id, title, description, category, priority, required_by_date, status)
@@ -1824,7 +1886,7 @@ async def create_document_request(
         RETURNING *;
     """
     res = await exec_sql(sql, (
-        req_id, institute_id, user["id"], body.title, body.description or "",
+        req_id, institute_id, user_id, body.title, body.description or "",
         body.category, body.priority, body.required_by_date or None
     ))
 
@@ -1838,7 +1900,7 @@ async def list_document_requests(
     institute_id=Depends(require_institute_id),
 ):
     """List document requests (users see their own requests; admins/document managers see institute queue)."""
-    user_id = user["id"]
+    user_id = await _resolve_doc_actor_id(user, institute_id)
     role = (user.get("role") or "").lower()
     where_sql = "r.institute_id = %s"
     params = [institute_id]
@@ -1872,7 +1934,7 @@ async def fulfill_document_request(
     institute_id=Depends(require_institute_id),
 ):
     """Fulfill a document request by associating an accessible document."""
-    user_id = user["id"]
+    user_id = await _resolve_doc_actor_id(user, institute_id)
     await _require_document_access(institute_id, document_id, user_id, min_rank=1)
     r_res = await exec_sql("SELECT * FROM document_requests WHERE id = %s AND institute_id = %s;", (request_id, institute_id))
     if not r_res:
@@ -1905,7 +1967,7 @@ async def update_document_request(
     institute_id=Depends(require_institute_id),
 ):
     """Update status and remarks for a document request."""
-    user_id = user["id"]
+    user_id = await _resolve_doc_actor_id(user, institute_id)
     r_res = await exec_sql("SELECT * FROM document_requests WHERE id = %s AND institute_id = %s;", (request_id, institute_id))
     if not r_res:
         raise HTTPException(status_code=404, detail="Request not found")
@@ -1956,7 +2018,7 @@ async def delete_document_request(
     institute_id=Depends(require_institute_id),
 ):
     """Delete a document request."""
-    user_id = user["id"]
+    user_id = await _resolve_doc_actor_id(user, institute_id)
     r_res = await exec_sql("SELECT requester_id FROM document_requests WHERE id = %s AND institute_id = %s;", (request_id, institute_id))
     if not r_res:
         raise HTTPException(status_code=404, detail="Request not found")
@@ -1988,7 +2050,7 @@ async def bulk_move_documents(
     if not body.document_ids:
         raise HTTPException(status_code=400, detail="No document IDs provided")
 
-    user_id = user["id"]
+    user_id = await _resolve_doc_actor_id(user, institute_id)
     target_folder_id = _clean_uuid_or_none(body.target_folder_id, "target_folder_id")
     if target_folder_id:
         await _require_folder_access(institute_id, target_folder_id, user_id, min_rank=3)
@@ -2022,7 +2084,7 @@ async def bulk_delete_documents(
     if not body.document_ids:
         raise HTTPException(status_code=400, detail="No document IDs provided")
 
-    user_id = user["id"]
+    user_id = await _resolve_doc_actor_id(user, institute_id)
     if not permanent:
         sql = """
             UPDATE user_documents
@@ -2062,7 +2124,7 @@ async def bulk_restore_documents(
     if not body.document_ids:
         raise HTTPException(status_code=400, detail="No document IDs provided")
 
-    user_id = user["id"]
+    user_id = await _resolve_doc_actor_id(user, institute_id)
     sql = """
         UPDATE user_documents
         SET is_deleted = FALSE, deleted_at = NULL, deleted_by_id = NULL, updated_at = NOW()
@@ -2087,7 +2149,7 @@ async def bulk_star_documents(
     if not body.document_ids:
         raise HTTPException(status_code=400, detail="No document IDs provided")
 
-    user_id = user["id"]
+    user_id = await _resolve_doc_actor_id(user, institute_id)
     acc_rows = await exec_sql(
         """
         SELECT document_id
@@ -2129,7 +2191,7 @@ async def bulk_download_zip(
     if not body.document_ids:
         raise HTTPException(status_code=400, detail="No document IDs provided")
 
-    user_id = user["id"]
+    user_id = await _resolve_doc_actor_id(user, institute_id)
     sql = """
         SELECT d.id, d.title, d.file_name, d.storage_path, d.file_url, d.content
         FROM public.fn_user_accessible_documents(%s, %s::uuid, FALSE) acc
@@ -2228,7 +2290,7 @@ async def get_document_detail(
     Get full metadata, versions, permissions, and recent activity for an accessible document.
     Also tracks recent activity for the user.
     """
-    user_id = user["id"]
+    user_id = await _resolve_doc_actor_id(user, institute_id)
     _, acc = await _require_document_access(institute_id, doc_id, user_id, min_rank=1, include_deleted=True)
 
     sql = """
@@ -2321,7 +2383,7 @@ async def update_document_metadata(
     institute_id=Depends(require_institute_id),
 ):
     """Update metadata for an existing document (requires Editor+ permission)."""
-    user_id = user["id"]
+    user_id = await _resolve_doc_actor_id(user, institute_id)
     doc, _ = await _require_document_access(institute_id, doc_id, user_id, min_rank=3)
 
     new_folder = doc["folder_id"]
@@ -2372,7 +2434,7 @@ async def delete_document(
     """
     Soft-delete document (owner/Manager) or permanently delete (owner only).
     """
-    user_id = user["id"]
+    user_id = await _resolve_doc_actor_id(user, institute_id)
     doc, acc = await _require_document_access(institute_id, doc_id, user_id, min_rank=4, include_deleted=True)
 
     if not permanent:
@@ -2446,7 +2508,7 @@ async def restore_document(
     institute_id=Depends(require_institute_id),
 ):
     """Restore a soft-deleted document from Trash (owner/deleter only)."""
-    user_id = user["id"]
+    user_id = await _resolve_doc_actor_id(user, institute_id)
     doc, _ = await _require_document_access(institute_id, doc_id, user_id, min_rank=4, include_deleted=True)
 
     folder_id = _clean_uuid_or_none(target_folder_id, "target_folder_id") if target_folder_id else doc.get("folder_id")
@@ -2486,7 +2548,7 @@ async def toggle_favorite(
     institute_id=Depends(require_institute_id),
 ):
     """Toggle per-user starred status for an accessible document."""
-    user_id = user["id"]
+    user_id = await _resolve_doc_actor_id(user, institute_id)
     _, acc = await _require_document_access(institute_id, doc_id, user_id, min_rank=1)
 
     fav_check = await exec_sql("SELECT id FROM document_favorites WHERE user_id = %s::uuid AND document_id = %s::uuid;", (user_id, doc_id))
@@ -2522,7 +2584,7 @@ async def download_document(
     """
     Authenticated streaming download (enforces document/folder access + allow_download).
     """
-    user_id = user["id"]
+    user_id = await _resolve_doc_actor_id(user, institute_id)
     doc, _ = await _require_document_access(institute_id, doc_id, user_id, min_rank=1, require_download=True)
 
     # Increment download count
@@ -2571,7 +2633,7 @@ async def preview_document(
     Authenticated preview endpoint (enforces document/folder access).
     Serves the document inline with appropriate Content-Disposition: inline headers.
     """
-    user_id = user["id"]
+    user_id = await _resolve_doc_actor_id(user, institute_id)
     doc, _ = await _require_document_access(institute_id, doc_id, user_id, min_rank=1)
 
     await exec_sql("UPDATE user_documents SET preview_count = preview_count + 1 WHERE id = %s::uuid;", (doc_id,), fetch=False)
@@ -2617,7 +2679,7 @@ async def share_document(
     institute_id=Depends(require_institute_id),
 ):
     """Share document with a user, role, department, or class (requires Manager/owner permission)."""
-    user_id = user["id"]
+    user_id = await _resolve_doc_actor_id(user, institute_id)
     await _require_document_access(institute_id, doc_id, user_id, min_rank=4)
 
     share_id = str(uuid.uuid4())
@@ -2662,7 +2724,7 @@ async def list_document_shares(
     institute_id=Depends(require_institute_id),
 ):
     """List all current shares for a document (requires Manager/owner permission)."""
-    user_id = user["id"]
+    user_id = await _resolve_doc_actor_id(user, institute_id)
     await _require_document_access(institute_id, doc_id, user_id, min_rank=4)
 
     sql = """
@@ -2683,7 +2745,7 @@ async def revoke_share(
     institute_id=Depends(require_institute_id),
 ):
     """Revoke an existing document OR folder share (only creator or Manager)."""
-    user_id = user["id"]
+    user_id = await _resolve_doc_actor_id(user, institute_id)
     s_res = await exec_sql("SELECT * FROM document_shares WHERE id = %s::uuid AND institute_id = %s;", (share_id, institute_id))
     if not s_res:
         raise HTTPException(status_code=404, detail="Share record not found")
@@ -2727,7 +2789,7 @@ async def create_new_version(
     """
     Upload a replacement file creating a new immutable version (requires Editor+ permission).
     """
-    user_id = user["id"]
+    user_id = await _resolve_doc_actor_id(user, institute_id)
     doc, _ = await _require_document_access(institute_id, doc_id, user_id, min_rank=3)
 
     file_bytes = await file.read()
@@ -2793,7 +2855,8 @@ async def list_versions(
     institute_id=Depends(require_institute_id),
 ):
     """List all version history for an accessible document."""
-    await _require_document_access(institute_id, doc_id, user["id"], min_rank=1)
+    user_id = await _resolve_doc_actor_id(user, institute_id)
+    await _require_document_access(institute_id, doc_id, user_id, min_rank=1)
 
     sql = """
         SELECT v.*, p.full_name AS uploader_name
@@ -2814,7 +2877,7 @@ async def restore_version(
     institute_id=Depends(require_institute_id),
 ):
     """Restore a historical version to become the current document version (requires Editor+ permission)."""
-    user_id = user["id"]
+    user_id = await _resolve_doc_actor_id(user, institute_id)
     await _require_document_access(institute_id, doc_id, user_id, min_rank=3)
 
     v_res = await exec_sql("SELECT * FROM document_versions WHERE id = %s::uuid AND document_id = %s::uuid;", (version_id, doc_id))
@@ -2860,7 +2923,7 @@ async def submit_for_approval(
     institute_id=Depends(require_institute_id),
 ):
     """Submit document for review and approval (requires Editor+ permission)."""
-    user_id = user["id"]
+    user_id = await _resolve_doc_actor_id(user, institute_id)
     await _require_document_access(institute_id, doc_id, user_id, min_rank=3)
 
     doc_rows = await exec_sql(
@@ -2924,7 +2987,7 @@ async def approve_document(
     institute_id=Depends(require_institute_id),
 ):
     """Approve a pending document (requires Manager permission)."""
-    user_id = user["id"]
+    user_id = await _resolve_doc_actor_id(user, institute_id)
     await _require_document_access(institute_id, doc_id, user_id, min_rank=4)
 
     pending = await exec_sql(
@@ -2995,7 +3058,7 @@ async def reject_document(
     institute_id=Depends(require_institute_id),
 ):
     """Reject a pending document with mandatory reason (requires Manager permission)."""
-    user_id = user["id"]
+    user_id = await _resolve_doc_actor_id(user, institute_id)
     await _require_document_access(institute_id, doc_id, user_id, min_rank=4)
 
     reason = (body.reason or body.comments or "").strip()
@@ -3073,7 +3136,8 @@ async def get_document_activity(
     institute_id=Depends(require_institute_id),
 ):
     """Retrieve full chronological activity history for an accessible document."""
-    await _require_document_access(institute_id, doc_id, user["id"], min_rank=1)
+    user_id = await _resolve_doc_actor_id(user, institute_id)
+    await _require_document_access(institute_id, doc_id, user_id, min_rank=1)
 
     sql = """
         SELECT a.*, p.full_name AS user_name, p.role AS user_role, p.avatar_url

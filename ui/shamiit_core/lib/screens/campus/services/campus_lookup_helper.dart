@@ -239,40 +239,8 @@ class CampusLookupHelper {
   List<Map<String, dynamic>> _cachedUsers = [];
 
   List<Map<String, dynamic>> _getDefaultStaffUsers() {
-    return [
-      {
-        'id': '5198c4b0-f1cb-45db-9649-41688d0438ba',
-        'full_name': 'King Doe',
-        'role': 'super_admin',
-        'email': 'mathematicsking888@gmail.com',
-        'phone': '+91 98450 12345',
-        'department': 'Maintenance & Facilities',
-      },
-      {
-        'id': '00000000-0000-0000-0000-000000000001',
-        'full_name': 'Aarav Sharma',
-        'role': 'super_admin',
-        'email': 'shamiitltd@gmail.com',
-        'phone': '+91 98765 43210',
-        'department': 'Administration',
-      },
-      {
-        'id': 'd1a22222-2222-2222-2222-222222222222',
-        'full_name': 'Rohit Sharma',
-        'role': 'admin',
-        'email': 'rohit.sharma@shamiit.com',
-        'phone': '+91-9876543212',
-        'department': 'Administration',
-      },
-      {
-        'id': 'd1a11111-1111-1111-1111-111111111111',
-        'full_name': 'Anjali Mehta',
-        'role': 'teacher',
-        'email': 'anjali.mehta@shamiit.com',
-        'phone': '+91-9876543211',
-        'department': 'Academic / Teaching',
-      },
-    ];
+    // Dynamic staff/member records must load from API per active tenant; never hardcode cross-tenant UUIDs.
+    return const <Map<String, dynamic>>[];
   }
 
   Future<List<Map<String, dynamic>>> getStaffUsers({bool forceRefresh = false}) async {

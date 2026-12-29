@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -61,27 +60,125 @@ class _AdminRolesScreenState extends ConsumerState<AdminRolesScreen> {
   List<Map<String, dynamic>> _institutes = [];
   String _selectedInstituteFilter = 'all';
 
+  bool _canViewRoleTab(int index, PermissionState perm) {
+    if (perm.isSystemRoot || !perm.isLoaded) return true;
+    if (ApiService.isPlatformMode) {
+      const tabKeys = [
+        'platform.roles.tab.roles.view',
+        'platform.roles.tab.hierarchy.view',
+        'platform.roles.tab.assign_permissions.view',
+        'platform.roles.tab.drafted_permissions.view',
+        'platform.roles.tab.user_overrides.view',
+      ];
+      if (index < 0 || index >= tabKeys.length) return false;
+      return perm.hasPermission(tabKeys[index]);
+    }
+    return perm.canViewTabByRouteAndLabel('/admin/roles', _tabNames[index]);
+  }
+
+  int _firstPermittedTabIndex(PermissionState perm) {
+    for (int i = 0; i < _tabNames.length; i++) {
+      if (_canViewRoleTab(i, perm)) return i;
+    }
+    return 0;
+  }
+
+  bool get _canCreateRole {
+    final perm = ref.watch(permissionProvider);
+    if (perm.isSystemRoot) return true;
+    if (ApiService.isPlatformMode) {
+      return perm.hasAnyPermission(
+          const ['platform.roles.crud.create', 'platform.roles.manage']);
+    }
+    return perm.hasAnyPermission(const [
+      'roles_permissions.screen.main.create',
+      'roles_permissions.feature.create_role'
+    ]);
+  }
+
+  bool get _canUpdateRole {
+    final perm = ref.watch(permissionProvider);
+    if (perm.isSystemRoot) return true;
+    if (ApiService.isPlatformMode) {
+      return perm.hasAnyPermission(
+          const ['platform.roles.crud.update', 'platform.roles.manage']);
+    }
+    return perm.canUpdate('roles_permissions.screen.main');
+  }
+
+  bool get _canDeleteRole {
+    final perm = ref.watch(permissionProvider);
+    if (perm.isSystemRoot) return true;
+    if (ApiService.isPlatformMode) {
+      return perm.hasAnyPermission(
+          const ['platform.roles.crud.delete', 'platform.roles.manage']);
+    }
+    return perm.canDelete('roles_permissions.screen.main');
+  }
+
+  bool get _canCloneRole {
+    final perm = ref.watch(permissionProvider);
+    if (perm.isSystemRoot) return true;
+    if (ApiService.isPlatformMode) {
+      return perm.hasAnyPermission(const [
+        'platform.roles.feature.clone',
+        'platform.roles.crud.create',
+        'platform.roles.manage'
+      ]);
+    }
+    return perm.canCreate('roles_permissions.screen.main');
+  }
+
+  bool get _canSimulateRole {
+    final perm = ref.watch(permissionProvider);
+    if (perm.isSystemRoot) return true;
+    if (ApiService.isPlatformMode) {
+      return perm.hasAnyPermission(
+          const ['platform.roles.feature.simulate', 'platform.roles.manage']);
+    }
+    return true;
+  }
+
+  bool get _canViewVersions {
+    final perm = ref.watch(permissionProvider);
+    if (perm.isSystemRoot) return true;
+    if (ApiService.isPlatformMode) {
+      return perm.hasAnyPermission(const [
+        'platform.roles.feature.rollback',
+        'platform.roles.tab.assign_permissions.view',
+        'platform.roles.manage'
+      ]);
+    }
+    return true;
+  }
+
+  bool get _canExportHierarchyPdf {
+    final perm = ref.watch(permissionProvider);
+    if (perm.isSystemRoot) return true;
+    if (ApiService.isPlatformMode) {
+      return perm.hasAnyPermission(
+          const ['platform.roles.feature.export', 'platform.roles.manage']);
+    }
+    return true;
+  }
+
   void _switchTab(int index) {
     if (index >= 0 && index < _tabNames.length) {
       setState(() {
         _activeTab = _tabNames[index];
       });
+      _syncTabUrl(index);
       if (ApiService.isPlatformMode) {
         context.go('/platform/roles?tab=$index');
-      } else {
-        _syncTabUrl(index);
       }
     }
   }
 
   void _syncTabUrl(int index) {
-    if (kIsWeb) {
-      Future.microtask(() {
-        syncAdminTabUrl(
-            ApiService.isPlatformMode ? '/platform/roles' : '/admin/roles',
-            index);
-      });
-    }
+    syncAdminTabUrl(
+      ApiService.isPlatformMode ? '/platform/roles' : '/admin/roles',
+      index,
+    );
   }
 
   // Modules data
@@ -172,8 +269,16 @@ class _AdminRolesScreenState extends ConsumerState<AdminRolesScreen> {
   @override
   void initState() {
     super.initState();
-    final idx = widget.initialTab.clamp(0, _tabNames.length - 1);
+    final perm = ref.read(permissionProvider);
+    final rawIdx = widget.initialTab.clamp(0, _tabNames.length - 1);
+    final idx = _canViewRoleTab(rawIdx, perm) ? rawIdx : _firstPermittedTabIndex(perm);
     _activeTab = _tabNames[idx];
+    if (idx != rawIdx && ApiService.isPlatformMode) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) context.go('/platform/roles?tab=$idx');
+      });
+    }
+    _syncTabUrl(idx);
     _fetchInstitutes();
     _fetchRoles();
     _fetchModules();
@@ -629,6 +734,8 @@ class _AdminRolesScreenState extends ConsumerState<AdminRolesScreen> {
         // Create New Role Button (Purple Glow CTA)
         PermissionGate(
           anyOf: const [
+            'platform.roles.crud.create',
+            'platform.roles.manage',
             'roles_permissions.screen.main.create',
             'roles_permissions.feature.create_role'
           ],
@@ -851,6 +958,23 @@ class _AdminRolesScreenState extends ConsumerState<AdminRolesScreen> {
   // DYNAMIC TABS BAR (Roles | Role Hierarchy | Assign Permissions | Drafted Permissions)
   // =========================================================================
   Widget _buildTabsRow() {
+    final perm = ref.watch(permissionProvider);
+    final currIdx = _tabNames.indexOf(_activeTab);
+    if (currIdx >= 0 && !_canViewRoleTab(currIdx, perm)) {
+      final nextIdx = _firstPermittedTabIndex(perm);
+      if (nextIdx != currIdx) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _switchTab(nextIdx);
+        });
+      }
+    }
+    final tabDefs = <(String, IconData, int)>[
+      ("Roles", Icons.badge_outlined, 0),
+      ("Role Hierarchy", Icons.account_tree_outlined, 1),
+      ("Assign Permissions", Icons.security_outlined, 2),
+      ("Drafted Permissions", Icons.rule_folder_outlined, 3),
+      ("User Overrides", Icons.person_add_alt_1_outlined, 4),
+    ];
     return Container(
       margin: const EdgeInsets.fromLTRB(20, 8, 20, 12),
       height: 48,
@@ -868,15 +992,9 @@ class _AdminRolesScreenState extends ConsumerState<AdminRolesScreen> {
                 scrollDirection: Axis.horizontal,
                 child: Row(
                   children: [
-                    _buildTabItem("Roles", Icons.badge_outlined, 0),
-                    _buildTabItem(
-                        "Role Hierarchy", Icons.account_tree_outlined, 1),
-                    _buildTabItem(
-                        "Assign Permissions", Icons.security_outlined, 2),
-                    _buildTabItem(
-                        "Drafted Permissions", Icons.rule_folder_outlined, 3),
-                    _buildTabItem(
-                        "User Overrides", Icons.person_add_alt_1_outlined, 4),
+                    for (final td in tabDefs)
+                      if (_canViewRoleTab(td.$3, perm))
+                        _buildTabItem(td.$1, td.$2, td.$3),
                   ],
                 ),
               ),
@@ -1514,16 +1632,18 @@ class _AdminRolesScreenState extends ConsumerState<AdminRolesScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.end,
                     children: [
-                      InkWell(
-                        onTap: () => _openRoleFormModal(role: role),
-                        borderRadius: BorderRadius.circular(4),
-                        child: Padding(
-                          padding: const EdgeInsets.all(4.0),
-                          child: Icon(Icons.edit_outlined,
-                              size: 14, color: _textSecondary),
+                      if (_canUpdateRole) ...[
+                        InkWell(
+                          onTap: () => _openRoleFormModal(role: role),
+                          borderRadius: BorderRadius.circular(4),
+                          child: Padding(
+                            padding: const EdgeInsets.all(4.0),
+                            child: Icon(Icons.edit_outlined,
+                                size: 14, color: _textSecondary),
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 4),
+                        const SizedBox(width: 4),
+                      ],
                       PopupMenuButton<String>(
                         padding: EdgeInsets.zero,
                         color: _dialogBg,
@@ -1531,115 +1651,124 @@ class _AdminRolesScreenState extends ConsumerState<AdminRolesScreen> {
                             size: 16, color: _textSecondary),
                         onSelected: (action) =>
                             _handleRoleRowAction(action, role),
-                        itemBuilder: (context) => [
-                          const PopupMenuItem(
-                            value: 'view_users',
-                            child: Row(
-                              children: [
-                                Icon(Icons.people_outline_rounded, size: 14),
-                                SizedBox(width: 8),
-                                Text('View Users',
-                                    style: TextStyle(fontSize: 11.5)),
-                              ],
-                            ),
-                          ),
-                          const PopupMenuItem(
-                            value: 'manage_perms',
-                            child: Row(
-                              children: [
-                                Icon(Icons.vpn_key_outlined, size: 14),
-                                SizedBox(width: 8),
-                                Text('Manage Permissions',
-                                    style: TextStyle(fontSize: 11.5)),
-                              ],
-                            ),
-                          ),
-                          const PopupMenuItem(
-                            value: 'clone_role',
-                            child: Row(
-                              children: [
-                                Icon(Icons.copy_all_rounded, size: 14),
-                                SizedBox(width: 8),
-                                Text('Clone Role',
-                                    style: TextStyle(fontSize: 11.5)),
-                              ],
-                            ),
-                          ),
-                          const PopupMenuItem(
-                            value: 'simulate',
-                            child: Row(
-                              children: [
-                                Icon(Icons.visibility_outlined, size: 14),
-                                SizedBox(width: 8),
-                                Text('Simulate Access',
-                                    style: TextStyle(fontSize: 11.5)),
-                              ],
-                            ),
-                          ),
-                          const PopupMenuItem(
-                            value: 'versions',
-                            child: Row(
-                              children: [
-                                Icon(Icons.restore_rounded, size: 14),
-                                SizedBox(width: 8),
-                                Text('Versions & Rollback',
-                                    style: TextStyle(fontSize: 11.5)),
-                              ],
-                            ),
-                          ),
-                          const PopupMenuItem(
-                            value: 'add_child',
-                            child: Row(
-                              children: [
-                                Icon(Icons.account_tree_outlined, size: 14),
-                                SizedBox(width: 8),
-                                Text('Add Sub Role',
-                                    style: TextStyle(fontSize: 11.5)),
-                              ],
-                            ),
-                          ),
-                          const PopupMenuItem(
-                            value: 'audit_logs',
-                            child: Row(
-                              children: [
-                                Icon(Icons.history_rounded, size: 14),
-                                SizedBox(width: 8),
-                                Text('Audit Logs',
-                                    style: TextStyle(fontSize: 11.5)),
-                              ],
-                            ),
-                          ),
-                          PopupMenuItem(
-                            value: 'toggle_status',
-                            child: Row(
-                              children: [
-                                Icon(
-                                    isActive
-                                        ? Icons.block_rounded
-                                        : Icons.check_circle_outline,
-                                    size: 14),
-                                const SizedBox(width: 8),
-                                Text(isActive ? 'Deactivate' : 'Activate',
-                                    style: const TextStyle(fontSize: 11.5)),
-                              ],
-                            ),
-                          ),
-                          if (isCustom)
+                        itemBuilder: (context) {
+                          final perm = ref.read(permissionProvider);
+                          return [
                             const PopupMenuItem(
-                              value: 'delete',
+                              value: 'view_users',
                               child: Row(
                                 children: [
-                                  Icon(Icons.delete_outline,
-                                      size: 14, color: Color(0xFFEF4444)),
+                                  Icon(Icons.people_outline_rounded, size: 14),
                                   SizedBox(width: 8),
-                                  Text('Delete Role',
-                                      style: TextStyle(
-                                          fontSize: 11.5,
-                                          color: Color(0xFFEF4444))),
+                                  Text('View Users',
+                                      style: TextStyle(fontSize: 11.5)),
                                 ],
                               ),
                             ),
-                        ],
+                            if (_canViewRoleTab(2, perm))
+                              const PopupMenuItem(
+                                value: 'manage_perms',
+                                child: Row(
+                                  children: [
+                                    Icon(Icons.vpn_key_outlined, size: 14),
+                                    SizedBox(width: 8),
+                                    Text('Manage Permissions',
+                                        style: TextStyle(fontSize: 11.5)),
+                                  ],
+                                ),
+                              ),
+                            if (_canCloneRole)
+                              const PopupMenuItem(
+                                value: 'clone_role',
+                                child: Row(
+                                  children: [
+                                    Icon(Icons.copy_all_rounded, size: 14),
+                                    SizedBox(width: 8),
+                                    Text('Clone Role',
+                                        style: TextStyle(fontSize: 11.5)),
+                                  ],
+                                ),
+                              ),
+                            if (_canSimulateRole)
+                              const PopupMenuItem(
+                                value: 'simulate',
+                                child: Row(
+                                  children: [
+                                    Icon(Icons.visibility_outlined, size: 14),
+                                    SizedBox(width: 8),
+                                    Text('Simulate Access',
+                                        style: TextStyle(fontSize: 11.5)),
+                                  ],
+                                ),
+                              ),
+                            if (_canViewVersions)
+                              const PopupMenuItem(
+                                value: 'versions',
+                                child: Row(
+                                  children: [
+                                    Icon(Icons.restore_rounded, size: 14),
+                                    SizedBox(width: 8),
+                                    Text('Versions & Rollback',
+                                        style: TextStyle(fontSize: 11.5)),
+                                  ],
+                                ),
+                              ),
+                            if (_canCreateRole)
+                              const PopupMenuItem(
+                                value: 'add_child',
+                                child: Row(
+                                  children: [
+                                    Icon(Icons.account_tree_outlined, size: 14),
+                                    SizedBox(width: 8),
+                                    Text('Add Sub Role',
+                                        style: TextStyle(fontSize: 11.5)),
+                                  ],
+                                ),
+                              ),
+                            const PopupMenuItem(
+                              value: 'audit_logs',
+                              child: Row(
+                                children: [
+                                  Icon(Icons.history_rounded, size: 14),
+                                  SizedBox(width: 8),
+                                  Text('Audit Logs',
+                                      style: TextStyle(fontSize: 11.5)),
+                                ],
+                              ),
+                            ),
+                            if (_canUpdateRole)
+                              PopupMenuItem(
+                                value: 'toggle_status',
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                        isActive
+                                            ? Icons.block_rounded
+                                            : Icons.check_circle_outline,
+                                        size: 14),
+                                    const SizedBox(width: 8),
+                                    Text(isActive ? 'Deactivate' : 'Activate',
+                                        style: const TextStyle(fontSize: 11.5)),
+                                  ],
+                                ),
+                              ),
+                            if (isCustom && _canDeleteRole)
+                              const PopupMenuItem(
+                                value: 'delete',
+                                child: Row(
+                                  children: [
+                                    Icon(Icons.delete_outline,
+                                        size: 14, color: Color(0xFFEF4444)),
+                                    SizedBox(width: 8),
+                                    Text('Delete Role',
+                                        style: TextStyle(
+                                            fontSize: 11.5,
+                                            color: Color(0xFFEF4444))),
+                                  ],
+                                ),
+                              ),
+                          ];
+                        },
                       ),
                     ],
                   ),
@@ -1808,23 +1937,25 @@ class _AdminRolesScreenState extends ConsumerState<AdminRolesScreen> {
           const SizedBox(height: 14),
           Row(
             children: [
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: () => _openRoleFormModal(role: role),
-                  icon: const Icon(Icons.edit_outlined, size: 14),
-                  label: const Text('Edit Role',
-                      style: TextStyle(
-                          fontSize: 11.5, fontWeight: FontWeight.bold)),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: _textPrimary,
-                    side: BorderSide(color: _borderColor),
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(8)),
+              if (_canUpdateRole) ...[
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () => _openRoleFormModal(role: role),
+                    icon: const Icon(Icons.edit_outlined, size: 14),
+                    label: const Text('Edit Role',
+                        style: TextStyle(
+                            fontSize: 11.5, fontWeight: FontWeight.bold)),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: _textPrimary,
+                      side: BorderSide(color: _borderColor),
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(8)),
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 8),
+                const SizedBox(width: 8),
+              ],
               Expanded(
                 child: ElevatedButton.icon(
                   onPressed: () => _showUsersAssignedModal(role),
@@ -1843,74 +1974,84 @@ class _AdminRolesScreenState extends ConsumerState<AdminRolesScreen> {
               ),
             ],
           ),
-          const SizedBox(height: 8),
-          SizedBox(
-            width: double.infinity,
-            child: OutlinedButton.icon(
-              onPressed: () => _switchTab(2),
-              icon: const Icon(Icons.settings_outlined, size: 14),
-              label: const Text('Manage Permissions',
-                  style:
-                      TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: _textPrimary,
-                side: BorderSide(color: _borderColor),
-                padding: const EdgeInsets.symmetric(vertical: 10),
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8)),
+          if (_canViewRoleTab(2, ref.watch(permissionProvider))) ...[
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: () => _switchTab(2),
+                icon: const Icon(Icons.settings_outlined, size: 14),
+                label: const Text('Manage Permissions',
+                    style:
+                        TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold)),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: _textPrimary,
+                  side: BorderSide(color: _borderColor),
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8)),
+                ),
               ),
             ),
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: () => showCloneRoleDialog(
-                    context: context,
-                    sourceRole: role,
-                    selectedInstituteId: _selectedInstituteFilter,
-                    onCloned: _fetchRoles,
+          ],
+          if (_canCloneRole || _canSimulateRole || _canViewVersions) ...[
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                if (_canCloneRole) ...[
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () => showCloneRoleDialog(
+                        context: context,
+                        sourceRole: role,
+                        selectedInstituteId: _selectedInstituteFilter,
+                        onCloned: _fetchRoles,
+                      ),
+                      icon: const Icon(Icons.copy_all_rounded, size: 13),
+                      label: const Text('Clone', style: TextStyle(fontSize: 11)),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: _textPrimary,
+                        side: BorderSide(color: _borderColor),
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                      ),
+                    ),
                   ),
-                  icon: const Icon(Icons.copy_all_rounded, size: 13),
-                  label: const Text('Clone', style: TextStyle(fontSize: 11)),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: _textPrimary,
-                    side: BorderSide(color: _borderColor),
-                    padding: const EdgeInsets.symmetric(vertical: 8),
+                  if (_canSimulateRole || _canViewVersions)
+                    const SizedBox(width: 6),
+                ],
+                if (_canSimulateRole) ...[
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () => showSimulateRoleDialog(
+                        context: context,
+                        role: role,
+                        instituteId: _selectedInstituteFilter,
+                      ),
+                      icon: const Icon(Icons.visibility_outlined, size: 13),
+                      label: const Text('Simulate', style: TextStyle(fontSize: 11)),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: _textPrimary,
+                        side: BorderSide(color: _borderColor),
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                      ),
+                    ),
                   ),
-                ),
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: () => showSimulateRoleDialog(
-                    context: context,
-                    role: role,
-                    instituteId: _selectedInstituteFilter,
+                  if (_canViewVersions) const SizedBox(width: 6),
+                ],
+                if (_canViewVersions)
+                  IconButton(
+                    tooltip: 'Version History & Rollback',
+                    onPressed: () => showRoleVersionsDialog(
+                      context: context,
+                      role: role,
+                      onRolledBack: _fetchRoles,
+                    ),
+                    icon: Icon(Icons.history_rounded,
+                        size: 17, color: _textSecondary),
                   ),
-                  icon: const Icon(Icons.visibility_outlined, size: 13),
-                  label: const Text('Simulate', style: TextStyle(fontSize: 11)),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: _textPrimary,
-                    side: BorderSide(color: _borderColor),
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 6),
-              IconButton(
-                tooltip: 'Version History & Rollback',
-                onPressed: () => showRoleVersionsDialog(
-                  context: context,
-                  role: role,
-                  onRolledBack: _fetchRoles,
-                ),
-                icon: Icon(Icons.history_rounded,
-                    size: 17, color: _textSecondary),
-              ),
-            ],
-          ),
+              ],
+            ),
+          ],
         ],
         ),
       ),
@@ -2054,24 +2195,26 @@ class _AdminRolesScreenState extends ConsumerState<AdminRolesScreen> {
                             borderRadius: BorderRadius.circular(6)),
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    // Export Hierarchy PDF
-                    IconButton(
-                      onPressed: _exportHierarchyPdf,
-                      tooltip: 'Download Role Hierarchy (PDF)',
-                      icon: const Icon(Icons.picture_as_pdf_rounded,
-                          size: 16, color: Color(0xFF818CF8)),
-                      style: IconButton.styleFrom(
-                        side: BorderSide(
-                            color: Theme.of(context)
-                                .colorScheme
-                                .primary
-                                .withValues(alpha: 0.3)),
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(6)),
-                        padding: const EdgeInsets.all(6),
+                    if (_canExportHierarchyPdf) ...[
+                      const SizedBox(width: 8),
+                      // Export Hierarchy PDF
+                      IconButton(
+                        onPressed: _exportHierarchyPdf,
+                        tooltip: 'Download Role Hierarchy (PDF)',
+                        icon: const Icon(Icons.picture_as_pdf_rounded,
+                            size: 16, color: Color(0xFF818CF8)),
+                        style: IconButton.styleFrom(
+                          side: BorderSide(
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .primary
+                                  .withValues(alpha: 0.3)),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(6)),
+                          padding: const EdgeInsets.all(6),
+                        ),
                       ),
-                    ),
+                    ],
                   ],
                 );
 
@@ -2782,16 +2925,18 @@ class _AdminRolesScreenState extends ConsumerState<AdminRolesScreen> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
-                    InkWell(
-                      onTap: () => _openRoleFormModal(role: role),
-                      borderRadius: BorderRadius.circular(4),
-                      child: Padding(
-                        padding: const EdgeInsets.all(4.0),
-                        child: Icon(Icons.edit_outlined,
-                            size: 14, color: _textSecondary),
+                    if (_canUpdateRole) ...[
+                      InkWell(
+                        onTap: () => _openRoleFormModal(role: role),
+                        borderRadius: BorderRadius.circular(4),
+                        child: Padding(
+                          padding: const EdgeInsets.all(4.0),
+                          child: Icon(Icons.edit_outlined,
+                              size: 14, color: _textSecondary),
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 4),
+                      const SizedBox(width: 4),
+                    ],
                     SizedBox(
                       width: 24,
                       height: 24,
@@ -2802,52 +2947,124 @@ class _AdminRolesScreenState extends ConsumerState<AdminRolesScreen> {
                             size: 16, color: _textSecondary),
                         onSelected: (action) =>
                             _handleRoleRowAction(action, role),
-                        itemBuilder: (context) => [
-                          const PopupMenuItem(
-                            value: 'view_users',
-                            child: Row(
-                              children: [
-                                Icon(Icons.people_outline_rounded, size: 14),
-                                SizedBox(width: 8),
-                                Text('View Users',
-                                    style: TextStyle(fontSize: 11.5)),
-                              ],
+                        itemBuilder: (context) {
+                          final perm = ref.read(permissionProvider);
+                          return [
+                            const PopupMenuItem(
+                              value: 'view_users',
+                              child: Row(
+                                children: [
+                                  Icon(Icons.people_outline_rounded, size: 14),
+                                  SizedBox(width: 8),
+                                  Text('View Users',
+                                      style: TextStyle(fontSize: 11.5)),
+                                ],
+                              ),
                             ),
-                          ),
-                          const PopupMenuItem(
-                            value: 'manage_perms',
-                            child: Row(
-                              children: [
-                                Icon(Icons.vpn_key_outlined, size: 14),
-                                SizedBox(width: 8),
-                                Text('Manage Permissions',
-                                    style: TextStyle(fontSize: 11.5)),
-                              ],
+                            if (_canViewRoleTab(2, perm))
+                              const PopupMenuItem(
+                                value: 'manage_perms',
+                                child: Row(
+                                  children: [
+                                    Icon(Icons.vpn_key_outlined, size: 14),
+                                    SizedBox(width: 8),
+                                    Text('Manage Permissions',
+                                        style: TextStyle(fontSize: 11.5)),
+                                  ],
+                                ),
+                              ),
+                            if (_canCloneRole)
+                              const PopupMenuItem(
+                                value: 'clone_role',
+                                child: Row(
+                                  children: [
+                                    Icon(Icons.copy_all_rounded, size: 14),
+                                    SizedBox(width: 8),
+                                    Text('Clone Role',
+                                        style: TextStyle(fontSize: 11.5)),
+                                  ],
+                                ),
+                              ),
+                            if (_canSimulateRole)
+                              const PopupMenuItem(
+                                value: 'simulate',
+                                child: Row(
+                                  children: [
+                                    Icon(Icons.visibility_outlined, size: 14),
+                                    SizedBox(width: 8),
+                                    Text('Simulate Access',
+                                        style: TextStyle(fontSize: 11.5)),
+                                  ],
+                                ),
+                              ),
+                            if (_canViewVersions)
+                              const PopupMenuItem(
+                                value: 'versions',
+                                child: Row(
+                                  children: [
+                                    Icon(Icons.restore_rounded, size: 14),
+                                    SizedBox(width: 8),
+                                    Text('Versions & Rollback',
+                                        style: TextStyle(fontSize: 11.5)),
+                                  ],
+                                ),
+                              ),
+                            if (_canCreateRole)
+                              const PopupMenuItem(
+                                value: 'add_child',
+                                child: Row(
+                                  children: [
+                                    Icon(Icons.account_tree_outlined, size: 14),
+                                    SizedBox(width: 8),
+                                    Text('Add Sub Role',
+                                        style: TextStyle(fontSize: 11.5)),
+                                  ],
+                                ),
+                              ),
+                            const PopupMenuItem(
+                              value: 'audit_logs',
+                              child: Row(
+                                children: [
+                                  Icon(Icons.history_rounded, size: 14),
+                                  SizedBox(width: 8),
+                                  Text('Audit Logs',
+                                      style: TextStyle(fontSize: 11.5)),
+                                ],
+                              ),
                             ),
-                          ),
-                          const PopupMenuItem(
-                            value: 'add_child',
-                            child: Row(
-                              children: [
-                                Icon(Icons.account_tree_outlined, size: 14),
-                                SizedBox(width: 8),
-                                Text('Add Sub Role',
-                                    style: TextStyle(fontSize: 11.5)),
-                              ],
-                            ),
-                          ),
-                          const PopupMenuItem(
-                            value: 'audit_logs',
-                            child: Row(
-                              children: [
-                                Icon(Icons.history_rounded, size: 14),
-                                SizedBox(width: 8),
-                                Text('Audit Logs',
-                                    style: TextStyle(fontSize: 11.5)),
-                              ],
-                            ),
-                          ),
-                        ],
+                            if (_canUpdateRole)
+                              PopupMenuItem(
+                                value: 'toggle_status',
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                        isActive
+                                            ? Icons.block_rounded
+                                            : Icons.check_circle_outline,
+                                        size: 14),
+                                    const SizedBox(width: 8),
+                                    Text(isActive ? 'Deactivate' : 'Activate',
+                                        style: const TextStyle(fontSize: 11.5)),
+                                  ],
+                                ),
+                              ),
+                            if (isCustom && _canDeleteRole)
+                              const PopupMenuItem(
+                                value: 'delete',
+                                child: Row(
+                                  children: [
+                                    Icon(Icons.delete_outline,
+                                        size: 14, color: Color(0xFFEF4444)),
+                                    SizedBox(width: 8),
+                                    Text('Delete',
+                                        style: TextStyle(
+                                            fontSize: 11.5,
+                                            color: Color(0xFFEF4444))),
+                                  ],
+                                ),
+                              ),
+                          ];
+                        },
                       ),
                     ),
                   ],
@@ -3124,53 +3341,53 @@ class _AdminRolesScreenState extends ConsumerState<AdminRolesScreen> {
               const SizedBox(height: 14),
               Row(
                 children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: () => _openRoleFormModal(parentRole: role),
-                      icon: const Icon(Icons.add_rounded, size: 14),
-                      label: const Text(
-                        'Add Sub Role',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                            fontSize: 11, fontWeight: FontWeight.bold),
-                      ),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: _textPrimary,
-                        side: BorderSide(color: _borderColor),
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 10),
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(8)),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: () {
-                        setState(() {
-                          _activeTab = "Assign Permissions";
-                        });
-                      },
-                      icon: const Icon(Icons.settings_outlined, size: 14),
-                      label: const Text(
-                        'Manage Permissions',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                            fontSize: 11, fontWeight: FontWeight.bold),
-                      ),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: _textPrimary,
-                        side: BorderSide(color: _borderColor),
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 10),
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(8)),
+                  if (_canCreateRole) ...[
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () => _openRoleFormModal(parentRole: role),
+                        icon: const Icon(Icons.add_rounded, size: 14),
+                        label: const Text(
+                          'Add Sub Role',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              fontSize: 11, fontWeight: FontWeight.bold),
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: _textPrimary,
+                          side: BorderSide(color: _borderColor),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 10),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(8)),
+                        ),
                       ),
                     ),
-                  ),
+                    if (_canViewRoleTab(2, ref.watch(permissionProvider)))
+                      const SizedBox(width: 8),
+                  ],
+                  if (_canViewRoleTab(2, ref.watch(permissionProvider)))
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () => _switchTab(2),
+                        icon: const Icon(Icons.settings_outlined, size: 14),
+                        label: const Text(
+                          'Manage Permissions',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              fontSize: 11, fontWeight: FontWeight.bold),
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: _textPrimary,
+                          side: BorderSide(color: _borderColor),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 10),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(8)),
+                        ),
+                      ),
+                    ),
                 ],
               ),
               const SizedBox(height: 8),
@@ -3988,6 +4205,9 @@ class _AdminRolesScreenState extends ConsumerState<AdminRolesScreen> {
                                 _showSuccessSnackBar(isEdit
                                     ? 'Role updated successfully'
                                     : 'Role created successfully');
+                                ref
+                                    .read(permissionProvider.notifier)
+                                    .fetchPermissions(silent: true);
                                 _fetchRoles();
                               } else {
                                 _showErrorSnackBar(

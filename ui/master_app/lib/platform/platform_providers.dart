@@ -2,9 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shamiit_core/config/app_config.dart';
 import 'package:shamiit_core/providers/auth_provider.dart';
+import 'package:shamiit_core/providers/permission_provider.dart';
 import 'package:shamiit_core/providers/user_appearance_provider.dart';
 import 'package:shamiit_core/services/api_service.dart';
+import 'package:shamiit_core/services/call_service.dart';
 import 'package:shamiit_core/services/lookup_event_bus.dart';
 
 /// Holds authenticated Platform Owner / Internal SaaS Staff state,
@@ -18,6 +21,12 @@ class PlatformAuthState {
   final String? sessionId;
   final Map<String, dynamic>? user;
   final Set<String> permissions;
+  final Set<String> deniedPermissions;
+  final Set<String> screens;
+  final Set<String> tabs;
+  final Set<String> features;
+  final Set<String> routes;
+  final Map<String, dynamic> crud;
   final bool isPlatformOwner;
   final String? error;
 
@@ -30,19 +39,77 @@ class PlatformAuthState {
     this.sessionId,
     this.user,
     this.permissions = const {},
+    this.deniedPermissions = const {},
+    this.screens = const {},
+    this.tabs = const {},
+    this.features = const {},
+    this.routes = const {},
+    this.crud = const {},
     this.isPlatformOwner = false,
     this.error,
   });
 
   bool hasPermission(String key) {
-    if (isPlatformOwner) return true;
-    return permissions.contains(key);
+    return PlatformRbacHelper.hasPermission(
+      key,
+      permissions: permissions,
+      denied: deniedPermissions,
+      isOwner: isPlatformOwner,
+    );
   }
 
   bool hasAnyPermission(List<String> keys) {
-    if (isPlatformOwner) return true;
-    return keys.any(permissions.contains);
+    return PlatformRbacHelper.hasAny(
+      keys,
+      permissions: permissions,
+      denied: deniedPermissions,
+      isOwner: isPlatformOwner,
+    );
   }
+
+  bool canReadModule(String moduleKey) =>
+      hasPermission('platform.$moduleKey.read') || hasPermission('platform.$moduleKey.crud.read');
+
+  bool canCreateModule(String moduleKey) =>
+      hasPermission('platform.$moduleKey.crud.create');
+
+  bool canUpdateModule(String moduleKey) =>
+      hasPermission('platform.$moduleKey.crud.update');
+
+  bool canDeleteModule(String moduleKey) =>
+      hasPermission('platform.$moduleKey.crud.delete');
+
+  bool canViewTab(String tabPermissionKey) => hasPermission(tabPermissionKey);
+
+  bool canUseFeature(String featureKey) => hasPermission(featureKey);
+
+  bool canAccessPlatformRoute(
+    String path, {
+    Map<String, String> queryParams = const {},
+  }) {
+    return PlatformRbacHelper.canAccessRoute(
+      path,
+      queryParams: queryParams,
+      permissions: permissions,
+      denied: deniedPermissions,
+      isOwner: isPlatformOwner,
+    );
+  }
+
+  String? firstPermittedTabRoute(String path) {
+    return PlatformRbacHelper.firstPermittedTabQueryRoute(
+      path,
+      permissions: permissions,
+      denied: deniedPermissions,
+      isOwner: isPlatformOwner,
+    );
+  }
+
+  String get firstPermittedRoute => PlatformRbacHelper.firstPermittedRoute(
+        permissions: permissions,
+        denied: deniedPermissions,
+        isOwner: isPlatformOwner,
+      );
 
   String get fullName => (user?['full_name'] ?? 'Platform Admin').toString();
   String get email => (user?['email'] ?? '').toString();
@@ -58,15 +125,75 @@ class PlatformAuthState {
 class PlatformAuthNotifier extends StateNotifier<PlatformAuthState> {
   final Ref? _ref;
   Future<void>? _restoreFuture;
+  Future<bool>? _refreshInFlight;
+  DateTime? _lastIdentityRefreshAt;
   bool _isLoggingOut = false;
 
   PlatformAuthNotifier([this._ref]) : super(const PlatformAuthState()) {
+    PlatformRbacHelper.onPlatformRbacMutated = () async {
+      await refreshIdentity(force: true);
+    };
     restore();
   }
 
   Future<void> restore() {
     _restoreFuture ??= _doRestore();
     return _restoreFuture!;
+  }
+
+  /// Force-fetches latest `/platform/auth/me` (roles + overrides + effective_rbac)
+  /// so runtime permission grants/revocations update immediately without requiring re-login.
+  Future<bool> refreshIdentity({bool force = false}) {
+    if (_isLoggingOut || !state.isAuthenticated || state.token == null) {
+      return Future.value(false);
+    }
+    if (!force && _lastIdentityRefreshAt != null) {
+      final elapsed = DateTime.now().difference(_lastIdentityRefreshAt!);
+      if (elapsed.inMilliseconds < 2500) {
+        return Future.value(false);
+      }
+    }
+    if (_refreshInFlight != null) return _refreshInFlight!;
+    _refreshInFlight = _doRefreshIdentity();
+    return _refreshInFlight!.whenComplete(() {
+      _refreshInFlight = null;
+    });
+  }
+
+  Future<bool> _doRefreshIdentity() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final token = prefs.getString('platform_auth_token') ??
+          prefs.getString('shamiit_master_token') ??
+          state.token;
+      if (token == null || token.isEmpty) return false;
+      ApiService().setToken(token);
+      ApiService.isPlatformMode = true;
+      _lastIdentityRefreshAt = DateTime.now();
+
+      final res = await ApiService()
+          .get('/platform/auth/me', useCache: false)
+          .timeout(const Duration(seconds: 5));
+      if (res['success'] == true && res['data'] is Map<String, dynamic>) {
+        final fresh = Map<String, dynamic>.from(res['data'] as Map);
+        await prefs.setString('platform_user_json', jsonEncode(fresh));
+        await _applyUser(token, prefs.getString('platform_session_id') ?? state.sessionId, fresh);
+        return true;
+      }
+    } catch (e) {
+      final msg = e.toString().toLowerCase();
+      final isAuthReject = (e is ApiException && e.statusCode == 401) ||
+          msg.contains('unauthorized') ||
+          msg.contains('disabled') ||
+          msg.contains('deleted') ||
+          msg.contains('expired') ||
+          msg.contains('revoked') ||
+          msg.contains('invalid token');
+      if (isAuthReject) {
+        await logout(notifyServer: false);
+      }
+    }
+    return false;
   }
 
   Future<void> _doRestore() async {
@@ -122,16 +249,40 @@ class PlatformAuthNotifier extends StateNotifier<PlatformAuthState> {
     final perms = (user['permissions'] as List<dynamic>? ?? [])
         .map((e) => e.toString())
         .toSet();
-    final isOwner = user['is_platform_owner'] == true;
+    final denied = (user['denied_permissions'] as List<dynamic>? ?? [])
+        .map((e) => e.toString())
+        .toSet();
+    final eff = user['effective_rbac'];
+    Set<String> extractSet(String k) {
+      final raw = user[k] ?? (eff is Map ? eff[k] : null);
+      if (raw is Iterable) return raw.map((e) => e.toString()).toSet();
+      return const {};
+    }
+    final rawCrud = user['crud'] ?? (eff is Map ? eff['crud'] : null);
+    final crudMap = rawCrud is Map ? Map<String, dynamic>.from(rawCrud) : const <String, dynamic>{};
+    final isOwner = user['is_platform_owner'] == true ||
+        user['is_company_owner'] == true ||
+        (eff is Map && eff['is_system_root'] == true);
     state = PlatformAuthState(
       isAuthenticated: true,
       token: token,
       sessionId: sessionId,
       user: user,
       permissions: perms,
+      deniedPermissions: denied,
+      screens: extractSet('screens'),
+      tabs: extractSet('tabs'),
+      features: extractSet('features'),
+      routes: extractSet('routes'),
+      crud: crudMap,
       isPlatformOwner: isOwner,
     );
+    _ref?.read(permissionProvider.notifier).applyPlatformIdentity(user);
     await _ref?.read(userAppearanceProvider.notifier).syncFromProfile(user);
+    final callUid = (user['id'] ?? user['user_id'] ?? user['userId'] ?? '').toString().trim();
+    if (callUid.isNotEmpty) {
+      CallService.instance.initialize(callUid, AppConfig.baseUrl);
+    }
     final authSt = _ref?.read(authProvider);
     if (authSt != null && (!authSt.isAuthenticated || authSt.token != token)) {
       _ref?.read(authProvider.notifier).initialize();
@@ -175,6 +326,12 @@ class PlatformAuthNotifier extends StateNotifier<PlatformAuthState> {
       sessionId: state.sessionId,
       user: updatedUser,
       permissions: state.permissions,
+      deniedPermissions: state.deniedPermissions,
+      screens: state.screens,
+      tabs: state.tabs,
+      features: state.features,
+      routes: state.routes,
+      crud: state.crud,
       isPlatformOwner: state.isPlatformOwner,
     );
     try {
@@ -342,19 +499,7 @@ class PlatformAuthNotifier extends StateNotifier<PlatformAuthState> {
     await _applyUser(token, sessionId, user);
   }
 
-  Future<void> refreshProfile() async {
-    try {
-      final res = await ApiService().get('/platform/auth/me', useCache: false);
-      if (res['success'] == true && res['data'] is Map<String, dynamic>) {
-        final prefs = await SharedPreferences.getInstance();
-        final fresh = Map<String, dynamic>.from(res['data'] as Map);
-        await prefs.setString('platform_user_json', jsonEncode(fresh));
-        if (state.token != null) {
-          _applyUser(state.token!, state.sessionId, fresh);
-        }
-      }
-    } catch (_) {}
-  }
+  Future<void> refreshProfile() => refreshIdentity(force: false);
 
   Future<void> syncFromMasterLogin(String token, Map<String, dynamic> user) async {
     if (token.isEmpty) return;
@@ -393,7 +538,9 @@ class PlatformAuthNotifier extends StateNotifier<PlatformAuthState> {
       await prefs.remove('user_data');
       ApiService().setToken('');
       ApiService.platformUser = null;
+      CallService.instance.dispose();
       ApiService().clearCache();
+      _ref?.read(permissionProvider.notifier).clear();
       await _ref?.read(userAppearanceProvider.notifier).resetSessionPreferences();
       state = const PlatformAuthState();
     } finally {

@@ -1164,7 +1164,7 @@ def sync_nginx_portal_map_sync() -> bool:
                   AND s.deleted_at IS NULL
                   AND (mp.id IS NULL OR (mp.deleted_at IS NULL AND LOWER(COALESCE(mp.status, 'active')) NOT IN ('terminated', 'cancelled', 'archived', 'suspended')))
                   AND LOWER(COALESCE(s.subscription_status, 'active')) NOT IN ('terminated', 'cancelled', 'archived', 'suspended')
-                  AND s.id <> '00000000-0000-0000-0000-000000000001'::uuid
+                  AND s.id IS DISTINCT FROM public.fn_get_company_hq_org_id()
                 UNION
                 SELECT LOWER(TRIM(pd.domain)) AS domain, 'partner' AS portal_type,
                        mp.company_name AS partner_name,

@@ -18,6 +18,31 @@ from app.config import settings
 _pool: Optional[pg_pool.ThreadedConnectionPool] = None
 _pool_lock = threading.Lock()
 _leader_conns: Dict[str, Any] = {}
+_hq_org_cache: Optional[str] = None
+_hq_org_cache_lock = threading.Lock()
+
+
+def get_dynamic_hq_institute_id_sync() -> str:
+    """Resolve Company HQ org UUID dynamically from PostgreSQL central_organizations."""
+    global _hq_org_cache
+    with _hq_org_cache_lock:
+        if _hq_org_cache:
+            return _hq_org_cache
+    try:
+        rows = exec_sql_sync("SELECT public.fn_get_company_hq_org_id()::text AS id;")
+        hq = str((rows[0] or {}).get("id") or "").strip() if rows else ""
+        if hq:
+            with _hq_org_cache_lock:
+                _hq_org_cache = hq
+            return hq
+    except Exception:
+        pass
+    return str(getattr(settings, "SHAMIIT_HQ_INSTITUTE_ID", "") or "").strip()
+
+
+async def get_dynamic_hq_institute_id() -> str:
+    """Async dynamic Company HQ org UUID resolver backed by DB stored procedure."""
+    return await asyncio.to_thread(get_dynamic_hq_institute_id_sync)
 
 
 def reset_pool() -> None:

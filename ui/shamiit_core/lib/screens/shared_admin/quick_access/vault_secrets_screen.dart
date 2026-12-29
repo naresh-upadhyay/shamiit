@@ -2,19 +2,32 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 import 'package:shamiit_core/shamiit_core.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-class VaultSecretsScreen extends StatefulWidget {
+class VaultSecretsScreen extends ConsumerStatefulWidget {
   const VaultSecretsScreen({super.key});
 
   @override
-  State<VaultSecretsScreen> createState() => _VaultSecretsScreenState();
+  ConsumerState<VaultSecretsScreen> createState() => _VaultSecretsScreenState();
 }
 
-class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
+class _VaultSecretsScreenState extends ConsumerState<VaultSecretsScreen> {
+  bool get _canCreateSecrets =>
+      !ApiService.isPlatformMode ||
+      ref.read(permissionProvider).hasPermission('platform.vault.crud.create');
+  bool get _canUpdateSecrets =>
+      !ApiService.isPlatformMode ||
+      ref.read(permissionProvider).hasPermission('platform.vault.crud.update');
+  bool get _canDeleteSecrets =>
+      !ApiService.isPlatformMode ||
+      ref.read(permissionProvider).hasPermission('platform.vault.crud.delete');
+  bool get _canRevealSecrets =>
+      !ApiService.isPlatformMode ||
+      ref.read(permissionProvider).hasPermission('platform.vault.feature.reveal');
   List<dynamic> _secrets = [];
   List<dynamic> _aiProviders = [];
   Map<String, dynamic>? _antigravityStatus;
@@ -2598,23 +2611,25 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
                   ),
                 ),
               ),
-              const SizedBox(width: 8),
-              ElevatedButton.icon(
-                onPressed: () => _showCreateOrEditDialog(),
-                icon: const Icon(Icons.add, size: 14, color: Colors.white),
-                label: Text('Create',
-                    style: GoogleFonts.dmSans(
-                        fontWeight: FontWeight.bold, fontSize: 12)),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: accentColor,
-                  foregroundColor: Colors.white,
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8)),
-                  elevation: 0,
+              if (_canCreateSecrets) ...[
+                const SizedBox(width: 8),
+                ElevatedButton.icon(
+                  onPressed: () => _showCreateOrEditDialog(),
+                  icon: const Icon(Icons.add, size: 14, color: Colors.white),
+                  label: Text('Create',
+                      style: GoogleFonts.dmSans(
+                          fontWeight: FontWeight.bold, fontSize: 12)),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: accentColor,
+                    foregroundColor: Colors.white,
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8)),
+                    elevation: 0,
+                  ),
                 ),
-              ),
+              ],
             ],
           ),
           const SizedBox(height: 8),
@@ -2654,22 +2669,24 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
             ],
           ),
         ),
-        const SizedBox(width: 16),
-        ElevatedButton.icon(
-          onPressed: () => _showCreateOrEditDialog(),
-          icon: const Icon(Icons.add, size: 16, color: Colors.white),
-          label: Text('Create Secret',
-              style: GoogleFonts.dmSans(fontWeight: FontWeight.bold)),
-          style: ElevatedButton.styleFrom(
-            backgroundColor: accentColor,
-            foregroundColor: Colors.white,
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(8),
+        if (_canCreateSecrets) ...[
+          const SizedBox(width: 16),
+          ElevatedButton.icon(
+            onPressed: () => _showCreateOrEditDialog(),
+            icon: const Icon(Icons.add, size: 16, color: Colors.white),
+            label: Text('Create Secret',
+                style: GoogleFonts.dmSans(fontWeight: FontWeight.bold)),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: accentColor,
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(8),
+              ),
+              elevation: 0,
             ),
-            elevation: 0,
           ),
-        ),
+        ],
       ],
     );
   }
@@ -3246,22 +3263,26 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
                       color: accentColor,
                     ),
                   ),
-                  TextButton.icon(
-                    onPressed: _isBulkActionLoading
-                        ? null
-                        : () => _executeBulkVaultAction('activate'),
-                    icon: const Icon(Icons.check_circle_outline, size: 14),
-                    label: const Text('Activate', style: TextStyle(fontSize: 11)),
-                  ),
-                  TextButton.icon(
-                    onPressed: _isBulkActionLoading
-                        ? null
-                        : () => _executeBulkVaultAction('delete'),
-                    icon: const Icon(Icons.delete_outline,
-                        size: 14, color: Colors.redAccent),
-                    label: const Text('Delete',
-                        style: TextStyle(fontSize: 11, color: Colors.redAccent)),
-                  ),
+                  if (_canUpdateSecrets)
+                    TextButton.icon(
+                      onPressed: _isBulkActionLoading
+                          ? null
+                          : () => _executeBulkVaultAction('activate'),
+                      icon: const Icon(Icons.check_circle_outline, size: 14),
+                      label:
+                          const Text('Activate', style: TextStyle(fontSize: 11)),
+                    ),
+                  if (_canDeleteSecrets)
+                    TextButton.icon(
+                      onPressed: _isBulkActionLoading
+                          ? null
+                          : () => _executeBulkVaultAction('delete'),
+                      icon: const Icon(Icons.delete_outline,
+                          size: 14, color: Colors.redAccent),
+                      label: const Text('Delete',
+                          style:
+                              TextStyle(fontSize: 11, color: Colors.redAccent)),
+                    ),
                   TextButton(
                     onPressed: () => setState(() => _selectedSecretIds.clear()),
                     child: const Text('Clear', style: TextStyle(fontSize: 11)),
@@ -3545,59 +3566,64 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
                                     mainAxisAlignment:
                                         MainAxisAlignment.spaceBetween,
                                     children: [
-                                      InkWell(
-                                        onTap: () => _revealSecret(id),
-                                        child: Padding(
-                                          padding: const EdgeInsets.symmetric(
-                                              horizontal: 4, vertical: 8),
-                                          child: Icon(
-                                            _revealedSecrets.containsKey(id)
-                                                ? Icons.visibility_off_outlined
-                                                : Icons.visibility_outlined,
-                                            size: 14,
-                                            color: textSecondary,
+                                      if (_canRevealSecrets)
+                                        InkWell(
+                                          onTap: () => _revealSecret(id),
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 4, vertical: 8),
+                                            child: Icon(
+                                              _revealedSecrets.containsKey(id)
+                                                  ? Icons.visibility_off_outlined
+                                                  : Icons.visibility_outlined,
+                                              size: 14,
+                                              color: textSecondary,
+                                            ),
                                           ),
                                         ),
-                                      ),
                                       const Spacer(),
-                                      PopupMenuButton<String>(
-                                        icon: Icon(Icons.more_vert,
-                                            size: 14, color: textSecondary),
-                                        padding: EdgeInsets.zero,
-                                        constraints: const BoxConstraints(minWidth: 168, maxWidth: 280),
-                  style: IconButton.styleFrom(minimumSize: const Size(28, 28), fixedSize: const Size(28, 28), tapTargetSize: MaterialTapTargetSize.shrinkWrap),
-                                        color: cardBg,
-                                        onSelected: (val) {
-                                          if (val == 'edit') {
-                                            _showCreateOrEditDialog(sec);
-                                          } else if (val == 'rotate') {
-                                            _showCreateOrEditDialog(sec);
-                                          } else if (val == 'delete') {
-                                            _confirmDeleteDialog(id, name);
-                                          }
-                                        },
-                                        itemBuilder: (context) => [
-                                          PopupMenuItem(
-                                              value: 'edit',
-                                              child: Text('Edit Details',
-                                                  style: GoogleFonts.dmSans(
-                                                      fontSize: 12,
-                                                      color: textPrimary))),
-                                          PopupMenuItem(
-                                              value: 'rotate',
-                                              child: Text('Rotate Secret',
-                                                  style: GoogleFonts.dmSans(
-                                                      fontSize: 12,
-                                                      color: textPrimary))),
-                                          PopupMenuItem(
-                                              value: 'delete',
-                                              child: Text('Delete Secret',
-                                                  style: GoogleFonts.dmSans(
-                                                      fontSize: 12,
-                                                      color:
-                                                          Colors.redAccent))),
-                                        ],
-                                      ),
+                                      if (_canUpdateSecrets || _canDeleteSecrets)
+                                        PopupMenuButton<String>(
+                                          icon: Icon(Icons.more_vert,
+                                              size: 14, color: textSecondary),
+                                          padding: EdgeInsets.zero,
+                                          constraints: const BoxConstraints(minWidth: 168, maxWidth: 280),
+                    style: IconButton.styleFrom(minimumSize: const Size(28, 28), fixedSize: const Size(28, 28), tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                                          color: cardBg,
+                                          onSelected: (val) {
+                                            if (val == 'edit') {
+                                              _showCreateOrEditDialog(sec);
+                                            } else if (val == 'rotate') {
+                                              _showCreateOrEditDialog(sec);
+                                            } else if (val == 'delete') {
+                                              _confirmDeleteDialog(id, name);
+                                            }
+                                          },
+                                          itemBuilder: (context) => [
+                                            if (_canUpdateSecrets) ...[
+                                              PopupMenuItem(
+                                                  value: 'edit',
+                                                  child: Text('Edit Details',
+                                                      style: GoogleFonts.dmSans(
+                                                          fontSize: 12,
+                                                          color: textPrimary))),
+                                              PopupMenuItem(
+                                                  value: 'rotate',
+                                                  child: Text('Rotate Secret',
+                                                      style: GoogleFonts.dmSans(
+                                                          fontSize: 12,
+                                                          color: textPrimary))),
+                                            ],
+                                            if (_canDeleteSecrets)
+                                              PopupMenuItem(
+                                                  value: 'delete',
+                                                  child: Text('Delete Secret',
+                                                      style: GoogleFonts.dmSans(
+                                                          fontSize: 12,
+                                                          color:
+                                                              Colors.redAccent))),
+                                          ],
+                                        ),
                                     ],
                                   ),
                                 ),
@@ -3806,17 +3832,19 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
                             ),
                           ),
                   ),
-                  const SizedBox(width: 8),
-                  InkWell(
-                    onTap: () => _revealSecret(id),
-                    child: Icon(
-                        isRevealed
-                            ? Icons.visibility_off_outlined
-                            : Icons.visibility_outlined,
-                        size: 16,
-                        color: textSecondary),
-                  ),
-                  if (isRevealed) ...[
+                  if (_canRevealSecrets) ...[
+                    const SizedBox(width: 8),
+                    InkWell(
+                      onTap: () => _revealSecret(id),
+                      child: Icon(
+                          isRevealed
+                              ? Icons.visibility_off_outlined
+                              : Icons.visibility_outlined,
+                          size: 16,
+                          color: textSecondary),
+                    ),
+                  ],
+                  if (isRevealed && _canRevealSecrets) ...[
                     const SizedBox(width: 10),
                     InkWell(
                       onTap: () {
@@ -3871,35 +3899,38 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
             const SizedBox(height: 24),
 
             // Action Buttons
-            OutlinedButton.icon(
-              onPressed: () => _showCreateOrEditDialog(sec),
-              icon:
-                  Icon(Icons.rotate_left_rounded, size: 16, color: accentColor),
-              label: Text('Rotate Secret',
-                  style: GoogleFonts.dmSans(
-                      fontWeight: FontWeight.bold, color: accentColor)),
-              style: OutlinedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(vertical: 16),
-                side: BorderSide(color: accentColor.withValues(alpha: 0.5)),
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8)),
+            if (_canUpdateSecrets) ...[
+              OutlinedButton.icon(
+                onPressed: () => _showCreateOrEditDialog(sec),
+                icon: Icon(Icons.rotate_left_rounded,
+                    size: 16, color: accentColor),
+                label: Text('Rotate Secret',
+                    style: GoogleFonts.dmSans(
+                        fontWeight: FontWeight.bold, color: accentColor)),
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  side: BorderSide(color: accentColor.withValues(alpha: 0.5)),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8)),
+                ),
               ),
-            ),
-            const SizedBox(height: 12),
-            OutlinedButton.icon(
-              onPressed: () => _confirmDeleteDialog(id, name),
-              icon: const Icon(Icons.delete_outline,
-                  size: 16, color: Colors.redAccent),
-              label: Text('Delete Secret',
-                  style: GoogleFonts.dmSans(
-                      fontWeight: FontWeight.bold, color: Colors.redAccent)),
-              style: OutlinedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(vertical: 16),
-                side: const BorderSide(color: Colors.redAccent),
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8)),
+              const SizedBox(height: 12),
+            ],
+            if (_canDeleteSecrets)
+              OutlinedButton.icon(
+                onPressed: () => _confirmDeleteDialog(id, name),
+                icon: const Icon(Icons.delete_outline,
+                    size: 16, color: Colors.redAccent),
+                label: Text('Delete Secret',
+                    style: GoogleFonts.dmSans(
+                        fontWeight: FontWeight.bold, color: Colors.redAccent)),
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  side: const BorderSide(color: Colors.redAccent),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8)),
+                ),
               ),
-            ),
             const SizedBox(height: 24),
 
             // About Vault Secrets info card

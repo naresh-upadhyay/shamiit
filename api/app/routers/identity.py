@@ -1080,7 +1080,7 @@ async def central_logout(request: Request):
 # 4. MASTER CONTROL PLANE GOVERNANCE (/api/identity/admin/*)
 # ============================================================================
 @router.get("/api/identity/admin/overview")
-async def admin_identity_overview(user: dict = Depends(require_permission("master.identity.manage"))):
+async def admin_identity_overview(user: dict = Depends(require_permission("platform.identity.read", "platform.identity.crud.read"))):
     stats = await call_sp("fn_identity_admin_overview")
     return {"success": True, "data": stats or {}}
 
@@ -1097,7 +1097,7 @@ async def admin_list_central_orgs(
     sort_dir: str = Query("ASC"),
     limit: int = Query(25, ge=1, le=500),
     offset: int = Query(0, ge=0),
-    user: dict = Depends(require_permission("master.identity.manage")),
+    user: dict = Depends(require_permission("platform.identity.tab.organizations.view", "platform.identity.read")),
 ):
     data = await call_sp(
         "fn_identity_admin_list_orgs",
@@ -1121,7 +1121,7 @@ async def admin_list_central_orgs(
 @router.post("/api/identity/admin/organizations")
 async def admin_create_or_update_central_org(
     body: CentralOrgUpsertRequest,
-    user: dict = Depends(require_permission("master.identity.manage")),
+    user: dict = Depends(require_permission("platform.identity.crud.create")),
 ):
     oid = body.id or str(uuid.uuid4())
     org = await ensure_central_org(
@@ -1167,7 +1167,7 @@ async def admin_create_or_update_central_org(
 async def admin_update_central_org(
     org_id: str,
     body: Dict[str, Any],
-    user: dict = Depends(require_permission("master.identity.manage")),
+    user: dict = Depends(require_permission("platform.identity.crud.update")),
 ):
     existing = await exec_one(
         "SELECT id::text FROM public.central_organizations WHERE id = %s::uuid AND deleted_at IS NULL LIMIT 1;",
@@ -1218,7 +1218,7 @@ async def admin_list_central_users(
     sort_dir: str = Query("DESC"),
     limit: int = Query(25, ge=1, le=500),
     offset: int = Query(0, ge=0),
-    user: dict = Depends(require_permission("master.identity.manage")),
+    user: dict = Depends(require_permission("platform.identity.tab.identities.view", "platform.identity.read")),
 ):
     clean_org = None if (not org_id or org_id.lower() == "all") else org_id
     data = await call_sp(
@@ -1242,7 +1242,7 @@ async def admin_list_central_users(
 @router.post("/api/identity/admin/users/{identity_id}/revoke-sessions")
 async def admin_revoke_user_sessions(
     identity_id: str,
-    user: dict = Depends(require_permission("master.identity.manage")),
+    user: dict = Depends(require_permission("platform.identity.crud.update")),
 ):
     await exec_sql(
         "UPDATE public.central_sessions SET is_revoked = TRUE, revoked_reason = 'admin_revoked' WHERE identity_id = %s::uuid AND is_revoked = FALSE;",
@@ -1271,7 +1271,7 @@ async def admin_service_clients(
     sort_dir: str = Query("ASC"),
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
-    user: dict = Depends(require_permission("master.identity.manage")),
+    user: dict = Depends(require_permission("platform.identity.tab.service_clients.view", "platform.identity.read")),
 ):
     data = await call_sp(
         "fn_identity_admin_list_service_clients",
@@ -1296,7 +1296,7 @@ async def admin_list_webhook_outbox(
     sort_dir: str = Query("DESC"),
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
-    user: dict = Depends(require_permission("master.identity.manage")),
+    user: dict = Depends(require_permission("platform.identity.tab.service_clients.view", "platform.identity.read")),
 ):
     clean_org = None if (not org_id or org_id.lower() == "all") else org_id
     data = await call_sp(
@@ -1314,7 +1314,7 @@ async def admin_list_webhook_outbox(
 @router.post("/api/identity/admin/webhook-outbox/{delivery_id}/replay")
 async def admin_replay_webhook(
     delivery_id: str,
-    user: dict = Depends(require_permission("master.identity.manage")),
+    user: dict = Depends(require_permission("platform.identity.crud.update")),
 ):
     res = await replay_webhook_event(delivery_id)
     if not res.get("found"):

@@ -117,7 +117,7 @@ async def list_all_domains(
 async def bind_institute_domain(
     body: DomainUpsertRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.domains.manage")),
+    actor: dict = Depends(require_platform_permission("platform.domains.crud.create")),
 ):
     """Bind or update a custom domain for an institute and immediately return live DNS instructions."""
     clean_dom = normalize_hostname(body.domain)
@@ -208,7 +208,7 @@ async def update_institute_domain(
     domain_id: str,
     body: DomainUpdateRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.domains.manage")),
+    actor: dict = Depends(require_platform_permission("platform.domains.crud.update")),
 ):
     existing = await call_sp("fn_platform_domains_list", "NULL, NULL, NULL", ())
     match = next((d for d in (existing or {}).get("domains", []) if str(d.get("id")) == domain_id), None)
@@ -307,7 +307,7 @@ async def provision_domain_ssl_endpoint(
     domain_id: str,
     request: Request,
     body: Optional[ProvisionSslRequest] = None,
-    actor: dict = Depends(require_platform_permission("platform.domains.manage")),
+    actor: dict = Depends(require_platform_permission("platform.domains.crud.update")),
 ):
     """Verify DNS and automatically issue/apply a Let's Encrypt SSL certificate for this custom domain."""
     existing = await call_sp("fn_platform_domains_list", "NULL, NULL, NULL", ())
@@ -399,7 +399,7 @@ async def verify_institute_domain(
 async def remove_institute_domain(
     domain_id: str,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.domains.manage")),
+    actor: dict = Depends(require_platform_permission("platform.domains.crud.delete")),
 ):
     res = await call_sp(
         "fn_platform_domain_delete",
@@ -462,7 +462,7 @@ class DomainBulkActionRequest(BaseModel):
 async def bulk_action_domains(
     body: DomainBulkActionRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.domains.manage")),
+    actor: dict = Depends(require_platform_permission("platform.domains.crud.update", "platform.domains.crud.delete")),
 ):
     if not body.domain_ids:
         raise HTTPException(status_code=400, detail="Select at least one domain")

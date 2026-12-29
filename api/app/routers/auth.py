@@ -30,7 +30,7 @@ from app.core.security import (
     record_audit_log,
     verify_totp,
 )
-from app.services.db_pool import exec_one, exec_sql
+from app.services.db_pool import call_sp, exec_one, exec_sql
 from app.services.otp_auth_service import (
     apply_otp_password_reset,
     issue_otp_challenge,
@@ -135,9 +135,29 @@ async def _issue_session_response(user_row: dict, request: Request, supabase_ses
         (_client_ip(request), user_row["id"]),
         fetch=False,
     )
-    perms = await load_user_permissions(
-        user_row["id"], user_row.get("role_id"), bool(user_row.get("is_company_owner"))
+    resolved_rbac = await call_sp(
+        "fn_platform_resolve_user_permissions",
+        "%s::UUID, %s, %s::UUID, %s::BOOLEAN",
+        (user_row["id"], user_row.get("email"), user_row.get("role_id"), bool(user_row.get("is_company_owner"))),
     )
+    if isinstance(resolved_rbac, dict) and isinstance(resolved_rbac.get("permissions"), list):
+        perms = {str(p) for p in resolved_rbac["permissions"] if p}
+    else:
+        perms = await load_user_permissions(
+            user_row["id"],
+            user_row.get("role_id"),
+            bool(user_row.get("is_company_owner")),
+            email=user_row.get("email"),
+        )
+    eff_rbac = (resolved_rbac or {}).get("effective_rbac") if isinstance(resolved_rbac, dict) else None
+    denied_perms = (eff_rbac or {}).get("denied_keys") or [] if isinstance(eff_rbac, dict) else []
+    screens_list = (eff_rbac or {}).get("screens") or [] if isinstance(eff_rbac, dict) else []
+    tabs_list = (eff_rbac or {}).get("tabs") or [] if isinstance(eff_rbac, dict) else []
+    features_list = (eff_rbac or {}).get("features") or [] if isinstance(eff_rbac, dict) else []
+    routes_list = (eff_rbac or {}).get("routes") or [] if isinstance(eff_rbac, dict) else []
+    crud_map = (eff_rbac or {}).get("crud") or {} if isinstance(eff_rbac, dict) else {}
+    platform_uid = (resolved_rbac or {}).get("platform_user_id") if isinstance(resolved_rbac, dict) else None
+    platform_role_code = (resolved_rbac or {}).get("platform_role_code") if isinstance(resolved_rbac, dict) else None
     auth_uid_row = await exec_one(
         """
         SELECT COALESCE(u.auth_user_id, au.id, pu.id)::text AS auth_uid
@@ -150,9 +170,12 @@ async def _issue_session_response(user_row: dict, request: Request, supabase_ses
         (user_row["id"],),
     )
     auth_uid = (auth_uid_row or {}).get("auth_uid") or user_row["id"]
-    is_owner = bool(user_row.get("is_company_owner"))
-    role_code = "super_admin" if is_owner else (user_row.get("role_code") or "admin").lower()
-    hq_institute_id = "00000000-0000-0000-0000-000000000001"
+    is_owner = bool(user_row.get("is_company_owner")) or bool(
+        isinstance(eff_rbac, dict) and eff_rbac.get("is_system_root")
+    )
+    from app.services.db_pool import get_dynamic_hq_institute_id
+    role_code = "super_admin" if is_owner else (user_row.get("role_code") or platform_role_code or "admin").lower()
+    hq_institute_id = await get_dynamic_hq_institute_id()
 
     token = create_access_token(
         {
@@ -207,9 +230,23 @@ async def _issue_session_response(user_row: dict, request: Request, supabase_ses
     clean_user["auth_user_id"] = auth_uid
     clean_user["institute_id"] = hq_institute_id
     clean_user["role"] = role_code
+    clean_user["is_company_owner"] = is_owner
     clean_user["is_platform_owner"] = is_owner
+    clean_user["is_platform_user"] = True
+    if platform_uid:
+        clean_user["platform_user_id"] = platform_uid
+    if platform_role_code:
+        clean_user["platform_role_code"] = platform_role_code
     clean_user["session_id"] = sess["id"]
     clean_user["permissions"] = sorted(perms)
+    clean_user["denied_permissions"] = denied_perms
+    clean_user["screens"] = screens_list
+    clean_user["tabs"] = tabs_list
+    clean_user["features"] = features_list
+    clean_user["routes"] = routes_list
+    clean_user["crud"] = crud_map
+    if isinstance(eff_rbac, dict):
+        clean_user["effective_rbac"] = eff_rbac
     return {
         "success": True,
         "access_token": token,
@@ -222,8 +259,16 @@ async def _issue_session_response(user_row: dict, request: Request, supabase_ses
             "session_id": sess["id"],
             "user": clean_user,
             "permissions": sorted(perms),
+            "denied_permissions": denied_perms,
+            "screens": screens_list,
+            "tabs": tabs_list,
+            "features": features_list,
+            "routes": routes_list,
+            "crud": crud_map,
+            "effective_rbac": eff_rbac,
             "is_company_owner": is_owner,
             "is_platform_owner": is_owner,
+            "is_platform_user": True,
             "institute_id": hq_institute_id,
             "auth_provider": "supabase_gotrue",
             "supabase_access_token": (supabase_session or {}).get("access_token"),
@@ -488,6 +533,8 @@ async def refresh_session(request: Request, user: dict = Depends(get_current_use
             )
         except Exception:
             pass
+    from app.services.db_pool import get_dynamic_hq_institute_id
+    inst_claim = user.get("institute_id") or (await get_dynamic_hq_institute_id() if (user.get("is_company_owner") or user.get("is_platform_owner")) else None)
     token = create_access_token(
         {
             "sub": user["id"],
@@ -495,7 +542,7 @@ async def refresh_session(request: Request, user: dict = Depends(get_current_use
             "sid": sid,
             "jti": sid,
             "email": user["email"],
-            "institute_id": user.get("institute_id") or "00000000-0000-0000-0000-000000000001",
+            "institute_id": inst_claim,
             "role": user.get("role") or "admin",
             "is_company_owner": bool(user.get("is_company_owner")),
             "is_platform_owner": bool(user.get("is_platform_owner")),

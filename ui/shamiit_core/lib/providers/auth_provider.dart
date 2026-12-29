@@ -151,7 +151,11 @@ class AuthNotifier extends StateNotifier<AuthState> {
         }
         // Hydrate dynamic RBAC permissions (instant cache first, then background refresh)
         final permNotifier = ref.read(permissionProvider.notifier);
-        await permNotifier.loadFromCache(userId: userData?['id']?.toString());
+        if (ApiService.isPlatformMode && userData != null) {
+          permNotifier.applyPlatformIdentity(userData);
+        } else {
+          await permNotifier.loadFromCache(userId: userData?['id']?.toString());
+        }
         permNotifier.fetchPermissions(silent: true);
         _hydrateMyInstitute();
         ref.read(systemConfigProvider.notifier).loadConfig(

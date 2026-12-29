@@ -13,7 +13,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.config import settings
-from app.core.security import decode_token, get_current_user
+from app.core.security import decode_token, get_current_user, require_permission
 from app.services.db_pool import exec_one, exec_sql
 
 router = APIRouter(prefix="/api", tags=["Company Workspace"])
@@ -107,7 +107,7 @@ class WorkLinkRequest(BaseModel):
 @router.get("/calendar/events")
 async def list_calendar_events(
     event_type: Optional[str] = None,
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_permission("platform.calendar.read", "platform.calendar.crud.read")),
 ):
     where = "WHERE e.deleted_at IS NULL"
     params: list = []
@@ -131,7 +131,7 @@ async def list_calendar_events(
 
 
 @router.post("/calendar/events")
-async def create_calendar_event(body: CalendarEventRequest, user: dict = Depends(get_current_user)):
+async def create_calendar_event(body: CalendarEventRequest, user: dict = Depends(require_permission("platform.calendar.crud.create"))):
     row = await exec_one(
         """
         INSERT INTO public.calendar_events (
@@ -162,7 +162,7 @@ async def create_calendar_event(body: CalendarEventRequest, user: dict = Depends
 
 
 @router.delete("/calendar/events/{event_id}")
-async def delete_calendar_event(event_id: str, user: dict = Depends(get_current_user)):
+async def delete_calendar_event(event_id: str, user: dict = Depends(require_permission("platform.calendar.crud.delete"))):
     ev = await exec_one("SELECT organizer_id::text FROM public.calendar_events WHERE id = %s::uuid AND deleted_at IS NULL;", (event_id,))
     if not ev:
         raise HTTPException(status_code=404, detail="Event not found")
@@ -178,7 +178,7 @@ async def delete_calendar_event(event_id: str, user: dict = Depends(get_current_
 
 # ---------------- 2. Direct & Partner Channel Messaging ----------------
 @router.get("/messages/threads")
-async def list_threads(user: dict = Depends(get_current_user)):
+async def list_threads(user: dict = Depends(require_permission("platform.messages.read", "platform.messages.crud.read"))):
     rows = await exec_sql(
         """
         SELECT t.id::text, t.title, t.thread_type, t.partner_id::text, t.last_message_at,
@@ -194,7 +194,7 @@ async def list_threads(user: dict = Depends(get_current_user)):
 
 
 @router.post("/messages/threads")
-async def create_thread(body: ThreadCreateRequest, user: dict = Depends(get_current_user)):
+async def create_thread(body: ThreadCreateRequest, user: dict = Depends(require_permission("platform.messages.crud.create"))):
     t = await exec_one(
         """
         INSERT INTO public.message_threads (title, thread_type, partner_id, created_by)
@@ -222,7 +222,7 @@ async def create_thread(body: ThreadCreateRequest, user: dict = Depends(get_curr
 
 
 @router.get("/messages/threads/{thread_id}")
-async def get_thread_messages(thread_id: str, user: dict = Depends(get_current_user)):
+async def get_thread_messages(thread_id: str, user: dict = Depends(require_permission("platform.messages.read", "platform.messages.crud.read"))):
     part = await exec_one(
         """
         SELECT 1 FROM public.message_threads t
@@ -246,7 +246,7 @@ async def get_thread_messages(thread_id: str, user: dict = Depends(get_current_u
 
 
 @router.post("/messages/threads/{thread_id}/send")
-async def send_message(thread_id: str, body: MessageSendRequest, user: dict = Depends(get_current_user)):
+async def send_message(thread_id: str, body: MessageSendRequest, user: dict = Depends(require_permission("platform.messages.crud.create"))):
     part = await exec_one(
         """
         SELECT 1 FROM public.message_threads t
@@ -312,7 +312,7 @@ async def ws_messages(ws: WebSocket, token: str = Query(...)):
 
 # ---------------- 3. Company AI Assistant (+ SSE Streaming) ----------------
 @router.get("/ai-chat/sessions")
-async def list_ai_sessions(user: dict = Depends(get_current_user)):
+async def list_ai_sessions(user: dict = Depends(require_permission("platform.ai.use", "platform.ai.crud.read"))):
     rows = await exec_sql(
         "SELECT id::text, title, model_name, created_at, updated_at FROM public.ai_chat_sessions WHERE user_id = %s::uuid AND deleted_at IS NULL ORDER BY updated_at DESC;",
         (user["id"],),
@@ -321,7 +321,7 @@ async def list_ai_sessions(user: dict = Depends(get_current_user)):
 
 
 @router.get("/ai-chat/sessions/{session_id}/messages")
-async def list_ai_messages(session_id: str, user: dict = Depends(get_current_user)):
+async def list_ai_messages(session_id: str, user: dict = Depends(require_permission("platform.ai.use", "platform.ai.crud.read"))):
     sess = await exec_one(
         "SELECT id::text FROM public.ai_chat_sessions WHERE id = %s::uuid AND user_id = %s::uuid AND deleted_at IS NULL;",
         (session_id, user["id"]),
@@ -377,7 +377,7 @@ async def _generate_company_ai_reply(prompt: str) -> str:
 
 
 @router.post("/ai-chat/stream")
-async def stream_ai_chat(body: AiPromptRequest, user: dict = Depends(get_current_user)):
+async def stream_ai_chat(body: AiPromptRequest, user: dict = Depends(require_permission("platform.ai.crud.create", "platform.ai.use"))):
     sid = body.session_id
     if sid:
         owned = await exec_one(
@@ -418,7 +418,7 @@ async def stream_ai_chat(body: AiPromptRequest, user: dict = Depends(get_current
 async def get_work_overview(
     status: Optional[str] = None,
     priority: Optional[str] = None,
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_permission("platform.work.read", "platform.work.crud.read")),
 ):
     sprints = await exec_sql(
         "SELECT id::text, name, goal, status, start_date, end_date FROM public.work_sprints WHERE deleted_at IS NULL ORDER BY created_at DESC;"
@@ -449,20 +449,26 @@ async def get_work_overview(
 
 
 @router.post("/work/sprints")
-async def create_sprint(body: WorkSprintRequest, user: dict = Depends(get_current_user)):
+async def create_sprint(body: WorkSprintRequest, user: dict = Depends(require_permission("platform.work.crud.create"))):
+    inst_id = str(user.get("institute_id") or "").strip()
+    if not inst_id:
+        raise HTTPException(status_code=403, detail="Organization context required")
     row = await exec_one(
         """
         INSERT INTO public.work_sprints (institute_id, name, goal, status, owner_id)
-        VALUES ('00000000-0000-0000-0000-000000000001'::uuid, %s, %s, %s, %s::uuid)
+        VALUES (%s::uuid, %s, %s, %s, %s::uuid)
         RETURNING id::text, name, goal, status, start_date, end_date;
         """,
-        (body.name.strip(), body.goal, body.status, user["id"]),
+        (inst_id, body.name.strip(), body.goal, body.status, user["id"]),
     )
     return {"success": True, "data": row}
 
 
 @router.post("/work/items")
-async def create_work_item(body: WorkItemRequest, user: dict = Depends(get_current_user)):
+async def create_work_item(body: WorkItemRequest, user: dict = Depends(require_permission("platform.work.crud.create"))):
+    inst_id = str(user.get("institute_id") or "").strip()
+    if not inst_id:
+        raise HTTPException(status_code=403, detail="Organization context required")
     key = f"SHM-{secrets.token_hex(4).upper()}"
     wt = (body.item_type or "Task").title()
     if wt not in ("Task", "Epic", "Story", "Bug", "Issue", "ChangeRequest"):
@@ -472,16 +478,26 @@ async def create_work_item(body: WorkItemRequest, user: dict = Depends(get_curre
     if pr not in ("Low", "Medium", "High", "Critical"):
         pr = "Medium"
     board_row = await exec_one(
-        "SELECT id::text FROM public.work_boards WHERE institute_id = '00000000-0000-0000-0000-000000000001'::uuid ORDER BY CASE WHEN id = '00000000-0000-0000-0000-000000000021'::uuid THEN 0 ELSE 1 END, created_at ASC LIMIT 1;"
+        "SELECT id::text FROM public.work_boards WHERE institute_id = %s::uuid ORDER BY created_at ASC LIMIT 1;",
+        (inst_id,),
     )
-    board_id = (board_row or {}).get("id") or "00000000-0000-0000-0000-000000000021"
+    if not board_row:
+        board_row = await exec_one(
+            """
+            INSERT INTO public.work_boards (institute_id, name, board_type)
+            VALUES (%s::uuid, 'Operations Kanban', 'kanban')
+            RETURNING id::text;
+            """,
+            (inst_id,),
+        )
+    board_id = (board_row or {}).get("id")
     row = await exec_one(
         """
         INSERT INTO public.work_items (
             institute_id, board_id, item_number, title, description, work_type, status, priority, story_points,
             sprint_id, reporter_id, due_date, created_by
         ) VALUES (
-            '00000000-0000-0000-0000-000000000001'::uuid,
+            %s::uuid,
             %s::uuid,
             %s, %s, %s, %s, %s, %s, %s,
             %s::uuid, %s::uuid, %s::timestamptz, %s::uuid
@@ -489,6 +505,7 @@ async def create_work_item(body: WorkItemRequest, user: dict = Depends(get_curre
         RETURNING id::text, item_number AS item_key, title, work_type AS item_type, status, priority, story_points;
         """,
         (
+            inst_id,
             board_id,
             key,
             body.title.strip(),
@@ -516,12 +533,14 @@ async def create_work_item(body: WorkItemRequest, user: dict = Depends(get_curre
 
 
 @router.patch("/work/items/{item_id}/status")
-async def move_work_item_status(item_id: str, status: str = Query(...), user: dict = Depends(get_current_user)):
+async def move_work_item_status(item_id: str, status: str = Query(...), user: dict = Depends(require_permission("platform.work.crud.update"))):
     smap = {"backlog": "Backlog", "todo": "To Do", "in_progress": "In Progress", "in_review": "Review", "done": "Done"}
     norm = smap.get(status.lower(), status)
     if norm not in ("Backlog", "To Do", "In Progress", "Review", "Done", "Blocked", "Cancelled"):
         raise HTTPException(status_code=400, detail="Invalid work item status")
-    inst_id = str(user.get("institute_id") or "00000000-0000-0000-0000-000000000001")
+    inst_id = str(user.get("institute_id") or "").strip()
+    if not inst_id:
+        raise HTTPException(status_code=403, detail="Organization context required")
     is_privileged = bool(
         user.get("is_company_owner")
         or str(user.get("role") or "").lower() in ("platform_owner", "super_admin", "admin", "manager", "director")
@@ -533,9 +552,9 @@ async def move_work_item_status(item_id: str, status: str = Query(...), user: di
                EXISTS(SELECT 1 FROM public.work_item_assignees a WHERE a.work_item_id = w.id AND a.user_id = %s::uuid) AS is_assigned
         FROM public.work_items w
         WHERE w.id = %s::uuid
-          AND (%s OR w.institute_id = %s::uuid OR w.institute_id = '00000000-0000-0000-0000-000000000001'::uuid);
+          AND w.institute_id = %s::uuid;
         """,
-        (user["id"], item_id, bool(user.get("is_company_owner")), inst_id),
+        (user["id"], item_id, inst_id),
     )
     if not existing:
         raise HTTPException(status_code=404, detail="Work item not found")
@@ -577,7 +596,7 @@ async def move_work_item_status(item_id: str, status: str = Query(...), user: di
 
 
 @router.post("/work/items/{item_id}/links")
-async def link_work_items(item_id: str, body: WorkLinkRequest, user: dict = Depends(get_current_user)):
+async def link_work_items(item_id: str, body: WorkLinkRequest, user: dict = Depends(require_permission("platform.work.crud.update", "platform.work.crud.create"))):
     if item_id == body.target_item_id:
         raise HTTPException(status_code=400, detail="Cannot link an item to itself")
     row = await exec_one(

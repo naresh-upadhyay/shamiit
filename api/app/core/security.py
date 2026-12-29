@@ -91,7 +91,22 @@ def generate_totp_secret() -> str:
     return base64.b32encode(secrets.token_bytes(20)).decode("ascii").rstrip("=")
 
 
-async def load_user_permissions(user_id: str, role_id: Optional[str], is_owner: bool) -> Set[str]:
+async def load_user_permissions(
+    user_id: str,
+    role_id: Optional[str],
+    is_owner: bool,
+    email: Optional[str] = None,
+) -> Set[str]:
+    try:
+        res = await call_sp(
+            "fn_platform_resolve_user_permissions",
+            "%s::UUID, %s, %s::UUID, %s::BOOLEAN",
+            (user_id, email, role_id, bool(is_owner)),
+        )
+        if isinstance(res, dict) and isinstance(res.get("permissions"), list):
+            return {str(p) for p in res["permissions"] if p}
+    except Exception:
+        pass
     if is_owner:
         rows = await exec_sql("SELECT key FROM public.master_permissions;")
         return {"*", *[r["key"] for r in rows]}
@@ -200,9 +215,11 @@ async def get_current_user(
             (linked_master or {}).get("id") or resolved_uid,
             (linked_master or {}).get("role_id"),
             is_owner,
+            email=plat_email or (linked_master or {}).get("email"),
         )
+        denied_set = {str(d) for d in (identity.get("denied_permissions") or []) if d}
         for p in (identity.get("permissions") or []):
-            if p:
+            if p and str(p) not in denied_set:
                 perms.add(str(p))
 
         user_payload = dict(linked_master) if linked_master else {
@@ -222,9 +239,26 @@ async def get_current_user(
         }
         user_payload["is_company_owner"] = is_owner
         user_payload["is_platform_owner"] = bool(identity.get("is_platform_owner"))
+        user_payload["is_platform_user"] = True
         user_payload["platform_user_id"] = resolved_uid
+        if identity.get("role"):
+            user_payload["platform_role_code"] = identity.get("role")
         user_payload["session_id"] = str(token_jti)
-        user_payload["permissions"] = sorted(perms)
+        user_payload["permissions"] = sorted(perms - denied_set)
+        user_payload["denied_permissions"] = sorted(denied_set)
+        eff_rbac = identity.get("effective_rbac")
+        user_payload["effective_rbac"] = eff_rbac
+        user_payload["screens"] = identity.get("screens") or ((eff_rbac or {}).get("screens") if isinstance(eff_rbac, dict) else []) or []
+        user_payload["tabs"] = identity.get("tabs") or ((eff_rbac or {}).get("tabs") if isinstance(eff_rbac, dict) else []) or []
+        user_payload["features"] = identity.get("features") or ((eff_rbac or {}).get("features") if isinstance(eff_rbac, dict) else []) or []
+        user_payload["routes"] = identity.get("routes") or ((eff_rbac or {}).get("routes") if isinstance(eff_rbac, dict) else []) or []
+        user_payload["crud"] = identity.get("crud") or ((eff_rbac or {}).get("crud") if isinstance(eff_rbac, dict) else {}) or {}
+        resolved_org = await _resolve_security_org_id(
+            request, claims, is_privileged=bool(is_owner or identity.get("all_institutes_scope")),
+            scoped_ids=identity.get("scoped_institute_ids") or [],
+        )
+        user_payload["institute_id"] = resolved_org
+        user_payload["org_id"] = resolved_org
         return user_payload
 
     user = await exec_one(
@@ -274,24 +308,137 @@ async def get_current_user(
         fetch=False,
     )
 
-    perms = await load_user_permissions(
-        user_id, user.get("role_id"), bool(user.get("is_company_owner"))
+    resolved_res = await call_sp(
+        "fn_platform_resolve_user_permissions",
+        "%s::UUID, %s, %s::UUID, %s::BOOLEAN",
+        (user_id, user.get("email"), user.get("role_id"), bool(user.get("is_company_owner"))),
     )
+    if isinstance(resolved_res, dict) and isinstance(resolved_res.get("permissions"), list):
+        perms = {str(p) for p in resolved_res["permissions"] if p}
+        eff_rbac = resolved_res.get("effective_rbac")
+        if resolved_res.get("platform_user_id"):
+            user["platform_user_id"] = resolved_res["platform_user_id"]
+            user["is_platform_user"] = True
+        if resolved_res.get("platform_role_code"):
+            user["platform_role_code"] = resolved_res["platform_role_code"]
+        if isinstance(eff_rbac, dict):
+            user["effective_rbac"] = eff_rbac
+            user["denied_permissions"] = eff_rbac.get("denied_keys") or []
+            user["screens"] = eff_rbac.get("screens") or []
+            user["tabs"] = eff_rbac.get("tabs") or []
+            user["features"] = eff_rbac.get("features") or []
+            user["routes"] = eff_rbac.get("routes") or []
+            user["crud"] = eff_rbac.get("crud") or {}
+            if eff_rbac.get("is_system_root"):
+                user["is_company_owner"] = True
+                user["is_platform_owner"] = True
+    else:
+        perms = await load_user_permissions(
+            user_id, user.get("role_id"), bool(user.get("is_company_owner")), email=user.get("email")
+        )
     user["session_id"] = sess_id
-    user["permissions"] = sorted(perms)
+    denied_set = {str(d) for d in (user.get("denied_permissions") or []) if d}
+    user["permissions"] = sorted(perms - denied_set)
+    resolved_org = await _resolve_security_org_id(
+        request, claims, is_privileged=bool(user.get("is_company_owner") or user.get("is_platform_owner")),
+        scoped_ids=[],
+    )
+    user["institute_id"] = resolved_org
+    user["org_id"] = resolved_org
     return user
 
 
-def require_permission(permission_key: str) -> Callable:
+async def _resolve_security_org_id(
+    request: Request,
+    claims: Dict[str, Any],
+    *,
+    is_privileged: bool,
+    scoped_ids: List[Any],
+) -> str:
+    """Resolve validated active organization UUID (dynamic HQ default for Master HQ actors)."""
+    from app.services.db_pool import get_dynamic_hq_institute_id
+
+    raw_hdr = (
+        request.headers.get("X-Institute-Id")
+        or request.headers.get("X-Org-ID")
+        or ""
+    ).strip()
+    req_org: Optional[str] = None
+    if raw_hdr:
+        try:
+            req_org = str(uuid.UUID(raw_hdr))
+        except Exception:
+            raise HTTPException(status_code=400, detail="Invalid organization identifier header")
+
+    token_org: Optional[str] = None
+    raw_tok = str(claims.get("institute_id") or claims.get("org_id") or "").strip()
+    if raw_tok:
+        try:
+            token_org = str(uuid.UUID(raw_tok))
+        except Exception:
+            token_org = None
+
+    scoped_set = {str(x).strip() for x in (scoped_ids or []) if x}
+    if req_org:
+        if not is_privileged and req_org != token_org and req_org not in scoped_set:
+            raise HTTPException(status_code=403, detail="Access denied to requested organization context")
+        return req_org
+    if token_org:
+        return token_org
+    hq = await get_dynamic_hq_institute_id()
+    if not hq:
+        raise HTTPException(status_code=403, detail="Organization context required")
+    return hq
+
+
+_MASTER_TO_PLATFORM_EQUIV: Dict[str, List[str]] = {
+    "master.dashboard.read": ["platform.dashboard.read", "platform.dashboard.crud.read"],
+    "master.partners.read": ["platform.institutes.read", "platform.institutes.crud.read", "partner.application.view", "platform.partners_hub.read", "platform.partners_hub.crud.read"],
+    "master.partners.write": ["platform.institutes.create", "platform.institutes.update", "platform.institutes.delete", "platform.partners_hub.crud.create", "platform.partners_hub.crud.update"],
+    "master.billing.read": ["platform.subscriptions.read", "platform.subscriptions.crud.read"],
+    "master.billing.write": ["platform.billing.manage", "platform.subscriptions.manage", "platform.subscriptions.crud.create", "platform.subscriptions.crud.update"],
+    "master.domains.manage": ["platform.domains.manage", "platform.domains.crud.create", "platform.domains.crud.update", "platform.domains.crud.delete"],
+    "master.tickets.manage": ["platform.tickets.manage", "platform.tickets.crud.create", "platform.tickets.crud.update"],
+    "master.vault.manage": ["platform.vault.manage", "platform.vault.crud.create", "platform.vault.crud.update", "platform.vault.crud.delete"],
+    "master.roles.manage": ["platform.roles.manage", "platform.roles.crud.create", "platform.roles.crud.update", "platform.roles.crud.delete"],
+    "master.config.manage": ["platform.configuration.manage", "platform.configuration.crud.update"],
+    "master.infra.read": ["platform.infra.read", "platform.infra.crud.read", "platform.dashboard.read"],
+    "master.work.manage": ["platform.work.manage", "platform.work.crud.create", "platform.work.crud.update", "platform.work.crud.delete"],
+    "master.calendar.manage": ["platform.calendar.manage", "platform.calendar.crud.create", "platform.calendar.crud.update", "platform.calendar.crud.delete"],
+    "master.hr.manage": ["platform.hr.crud.create", "platform.hr.crud.update", "platform.hr.crud.delete"],
+    "master.leaderboard.manage": ["platform.leaderboard.crud.create", "platform.leaderboard.crud.update", "platform.leaderboard.crud.delete"],
+    "master.payment_bridge.manage": ["platform.payment_bridge.crud.create", "platform.payment_bridge.crud.update", "platform.payment_bridge.crud.delete"],
+    "master.sms_gateway.manage": ["platform.sms_gateway.crud.create", "platform.sms_gateway.crud.update", "platform.sms_gateway.crud.delete"],
+    "master.identity.manage": ["platform.identity.crud.create", "platform.identity.crud.update", "platform.identity.crud.delete"],
+}
+
+
+def require_permission(*permission_keys: str) -> Callable:
+    from app.core.platform_security import has_platform_permission
+
     async def _dep(user: Dict[str, Any] = Depends(get_current_user)) -> Dict[str, Any]:
-        if user.get("is_company_owner") or "*" in user.get("permissions", []):
+        if user.get("is_company_owner") or user.get("is_platform_owner") or "*" in user.get("permissions", []):
             return user
-        if permission_key not in user.get("permissions", []):
+        denied = set(user.get("denied_permissions") or [])
+        granular = [k for k in permission_keys if k.startswith("platform.") and not k.endswith(".manage")]
+        if granular and all(k in denied for k in granular):
             raise HTTPException(
                 status_code=403,
-                detail=f"Missing required permission: {permission_key}",
+                detail=f"Permission explicitly denied: {', '.join(granular)}",
             )
-        return user
+        expanded: List[str] = []
+        for k in permission_keys:
+            expanded.append(k)
+            expanded.extend(_MASTER_TO_PLATFORM_EQUIV.get(k, ()))
+        if has_platform_permission(user, *expanded):
+            return user
+        user_perms = set(user.get("permissions") or [])
+        if any((k in user_perms and k not in denied) for k in expanded):
+            return user
+        raise HTTPException(
+            status_code=403,
+            detail=f"Missing required permission: {', '.join(permission_keys)}",
+        )
 
     return _dep
 

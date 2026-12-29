@@ -7,7 +7,8 @@ import 'package:shamiit_core/utils/responsive.dart';
 import 'package:shamiit_core/services/api_service.dart';
 import '../../models/calendar_models.dart';
 import '../../../classes/services/academic_lookup_helper.dart';
-import '../../../live_classes/utils/meeting_link_helper.dart';
+import '../../../live_meetings/utils/live_meeting_theme.dart';
+import '../../../live_meetings/utils/meeting_link_helper.dart';
 import 'recurrence_scope_dialog.dart';
 import '../../../../utils/date_formatter.dart';
 
@@ -963,9 +964,13 @@ class _CreateEditScheduleDialogState extends State<CreateEditScheduleDialog>
                             Text(
                               widget.customTitle ??
                                   (widget.isLiveClass
-                                      ? (widget.initialSchedule != null
-                                          ? 'Edit Live Class'
-                                          : 'Schedule Live Class')
+                                      ? (LiveClassTheme.isCorporateWorkspace()
+                                          ? (widget.initialSchedule != null
+                                              ? 'Edit Meeting'
+                                              : 'Schedule Meeting')
+                                          : (widget.initialSchedule != null
+                                              ? 'Edit Live Class'
+                                              : 'Schedule Live Class'))
                                       : (widget.initialSchedule != null
                                           ? 'Edit Schedule'
                                           : 'Create Schedule')),
@@ -1329,12 +1334,16 @@ class _CreateEditScheduleDialogState extends State<CreateEditScheduleDialog>
                                 ? (isMobile
                                     ? 'Update'
                                     : (widget.isLiveClass
-                                        ? 'Update Live Class'
+                                        ? (LiveClassTheme.isCorporateWorkspace()
+                                            ? 'Update Meeting'
+                                            : 'Update Live Class')
                                         : 'Update Schedule'))
                                 : (isMobile
                                     ? (widget.isLiveClass ? 'Schedule' : 'Create')
                                     : (widget.isLiveClass
-                                        ? 'Schedule Live Class'
+                                        ? (LiveClassTheme.isCorporateWorkspace()
+                                            ? 'Schedule Meeting'
+                                            : 'Schedule Live Class')
                                         : 'Create Schedule')),
                             style: TextStyle(
                                 fontSize: (11.5 * ts).roundToDouble(),
@@ -1402,7 +1411,9 @@ class _CreateEditScheduleDialogState extends State<CreateEditScheduleDialog>
           style: itemStyle,
           decoration: InputDecoration(
             isDense: true,
-            hintText: 'e.g., Team Sprint Review, Mathematics Class 9-A...',
+            hintText: LiveClassTheme.isCorporateWorkspace()
+                ? 'e.g., Q1 Partner Sync, Sprint Review, Executive Townhall...'
+                : 'e.g., Team Sprint Review, Mathematics Class 9-A...',
             hintStyle: hintStyle,
             filled: true,
             fillColor:

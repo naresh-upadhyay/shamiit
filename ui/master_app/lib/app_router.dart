@@ -1,8 +1,10 @@
+import 'dart:async' show unawaited;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shamiit_core/providers/auth_provider.dart' show authProvider;
 import 'package:shamiit_core/providers/master_auth_provider.dart' show MasterAuthState, masterAuthProvider;
+import 'package:shamiit_core/providers/permission_provider.dart' show PlatformRbacHelper;
 import 'package:shamiit_core/services/api_service.dart' show ApiService;
 import 'package:shamiit_core/utils/tab_url_sync.dart' show clearSyncedTabsExcept, getLastSyncedTab;
 import 'package:master_shamiit_com/platform/platform_providers.dart';
@@ -211,7 +213,8 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
       }
       if (cleanPath == '/platform/login') {
         final q = state.uri.hasQuery ? '?${state.uri.query}' : '';
-        return isAuth ? '/platform/dashboard' : '/login$q';
+        if (!isAuth) return '/login$q';
+        return pAuth.isAuthenticated ? pAuth.firstPermittedRoute : '/platform/dashboard';
       }
       if (cleanPath == '/platform/forgot-password' ||
           cleanPath == '/platform/otp-verification' ||
@@ -222,7 +225,8 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
         return '$canonical$q';
       }
       if (cleanPath == '/login') {
-        return isAuth ? '/platform/dashboard' : null;
+        if (!isAuth) return null;
+        return pAuth.isAuthenticated ? pAuth.firstPermittedRoute : '/platform/dashboard';
       }
       if (cleanPath.isEmpty ||
           publicAuthPaths.contains(cleanPath) ||
@@ -269,44 +273,59 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
         return '/login';
       }
       if (isAuth && path.startsWith('/platform/')) {
-        bool hasRoutePerm(String permKey) {
-          if (pAuth.isAuthenticated && pAuth.hasPermission(permKey)) return true;
-          if (mAuth.isAuthenticated && mAuth.hasPermission(permKey)) return true;
-          return false;
-        }
+        // Wait cleanly if auth restore/login is still populating permissions
+        if (pAuth.isLoading || mAuth.isLoading) return null;
 
-        const rootOnlyPrefixes = [
-          '/platform/vault',
-          '/platform/infra',
-          '/platform/config',
-          '/platform/compliance',
-          '/platform/data-management',
-          '/platform/backups',
-          '/platform/apis',
-          '/platform/lookups',
-        ];
-        final isRoot = (mAuth.isAuthenticated && mAuth.isCompanyOwner) || pAuth.isPlatformOwner;
-        if (!isRoot &&
-            rootOnlyPrefixes.any((p) => path == p || path.startsWith('$p/'))) {
-          return '/platform/dashboard';
-        }
+        final isOwner = (pAuth.isAuthenticated && pAuth.isPlatformOwner) ||
+            (mAuth.isAuthenticated && mAuth.isCompanyOwner);
+        final effectivePerms = pAuth.isAuthenticated
+            ? pAuth.permissions
+            : mAuth.permissions;
+        final effectiveDenied = pAuth.isAuthenticated
+            ? pAuth.deniedPermissions
+            : mAuth.deniedPermissions;
 
-        const routePermissionMap = <String, String>{
-          '/platform/users': 'platform.users.read',
-          '/platform/roles': 'platform.roles.read',
-          '/platform/audit-logs': 'platform.audit.read',
-          '/platform/subscriptions': 'platform.subscriptions.read',
-          '/platform/billing': 'platform.subscriptions.read',
-          '/platform/modules': 'platform.modules.read',
-          '/platform/domains': 'platform.domains.read',
-          '/platform/website': 'platform.configuration.read',
-          '/platform/analytics': 'platform.analytics.read',
-          '/platform/support-sessions': 'platform.support.read',
-        };
-        for (final entry in routePermissionMap.entries) {
-          if ((path == entry.key || path.startsWith('${entry.key}/')) &&
-              !hasRoutePerm(entry.value)) {
-            return '/platform/dashboard';
+        // If user hit a specific ?tab=N they are NOT authorized to view, redirect to the
+        // first permitted tab on that screen or their first permitted platform route.
+        final allowed = PlatformRbacHelper.canAccessRoute(
+          cleanPath,
+          queryParams: state.uri.queryParameters,
+          permissions: effectivePerms,
+          denied: effectiveDenied,
+          isOwner: isOwner,
+        );
+        if (!allowed) {
+          // If cached session denies this route, verify against fresh /platform/auth/me in background
+          // so newly granted permissions don't keep redirecting a logged-in user.
+          if (pAuth.isAuthenticated) {
+            unawaited(ref.read(platformAuthProvider.notifier).refreshIdentity());
+          }
+          if (state.uri.queryParameters.containsKey('tab')) {
+            final baseAllowed = PlatformRbacHelper.canAccessRoute(
+              cleanPath,
+              permissions: effectivePerms,
+              denied: effectiveDenied,
+              isOwner: isOwner,
+            );
+            if (baseAllowed) {
+              final tabFallback = PlatformRbacHelper.firstPermittedTabQueryRoute(
+                cleanPath,
+                permissions: effectivePerms,
+                denied: effectiveDenied,
+                isOwner: isOwner,
+              );
+              if (tabFallback != null && tabFallback != state.uri.toString()) {
+                return tabFallback;
+              }
+            }
+          }
+          final fallback = PlatformRbacHelper.firstPermittedRoute(
+            permissions: effectivePerms,
+            denied: effectiveDenied,
+            isOwner: isOwner,
+          );
+          if (cleanPath != fallback) {
+            return fallback;
           }
         }
       }

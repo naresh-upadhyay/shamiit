@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../providers/lookup_provider.dart';
+import '../../../providers/permission_provider.dart';
+import '../../../services/api_service.dart';
 import 'dialogs/create_edit_lookup_key_dialog.dart';
 
 class LookupHeaderBar extends ConsumerWidget {
@@ -148,26 +150,31 @@ class LookupHeaderBar extends ConsumerWidget {
                   ),
 
                   // Create Lookup Key Primary Button
-                  ElevatedButton.icon(
-                    onPressed: () {
-                      showDialog(
-                        context: context,
-                        builder: (ctx) => const CreateEditLookupKeyDialog(),
-                      );
-                    },
-                    icon: const Icon(Icons.add_rounded, size: 18),
-                    label: Text(
-                      isMobile ? 'New Key' : 'Create Lookup Key',
-                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                  if (!ApiService.isPlatformMode ||
+                      ref.watch(permissionProvider).hasPermission('platform.lookups.crud.create'))
+                    ElevatedButton.icon(
+                      onPressed: () {
+                        showDialog(
+                          context: context,
+                          builder: (ctx) => const CreateEditLookupKeyDialog(),
+                        );
+                      },
+                      icon: const Icon(Icons.add_rounded, size: 18),
+                      label: Text(
+                        isMobile ? 'New Key' : 'Create Lookup Key',
+                        style: const TextStyle(
+                            fontWeight: FontWeight.w700, fontSize: 13),
+                      ),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: Theme.of(context).colorScheme.primary,
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 16, vertical: 10),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8)),
+                      ),
                     ),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Theme.of(context).colorScheme.primary,
-                      foregroundColor: Colors.white,
-                      elevation: 0,
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                    ),
-                  ),
                 ],
               ),
             ],

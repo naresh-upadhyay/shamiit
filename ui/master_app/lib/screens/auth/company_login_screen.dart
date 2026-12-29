@@ -123,7 +123,8 @@ class _CompanyLoginScreenState extends ConsumerState<CompanyLoginScreen> {
       await container.read(authProvider.notifier).initialize();
       if (mounted) {
         setState(() => _checkingGoogle = false);
-        context.go('/platform/dashboard');
+        final target = container.read(platformAuthProvider).firstPermittedRoute;
+        context.go(target);
       }
       return;
     }
@@ -169,7 +170,10 @@ class _CompanyLoginScreenState extends ConsumerState<CompanyLoginScreen> {
               .syncFromMasterLogin(mState.token!, mState.user!);
         }
         await ref.read(authProvider.notifier).initialize();
-        if (mounted) context.go('/platform/dashboard');
+        if (mounted) {
+          final target = ref.read(platformAuthProvider).firstPermittedRoute;
+          context.go(target);
+        }
       }
       return;
     }
@@ -191,7 +195,10 @@ class _CompanyLoginScreenState extends ConsumerState<CompanyLoginScreen> {
             .syncFromMasterLogin(mState.token!, mState.user!);
       }
       await ref.read(authProvider.notifier).initialize();
-      if (mounted) context.go('/platform/dashboard');
+      if (mounted) {
+        final target = ref.read(platformAuthProvider).firstPermittedRoute;
+        context.go(target);
+      }
     }
   }
 

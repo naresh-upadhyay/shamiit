@@ -449,11 +449,12 @@ class _PlatformSupportSessionsScreenState
             isLoading: _loading,
             onRefresh: _load,
             actions: [
-              PlatformPageHeader.primaryButton(
-                onPressed: () => _openStartDialog(),
-                icon: Icons.play_circle_outline_rounded,
-                label: 'New Support Session',
-              ),
+              if (ref.watch(platformAuthProvider).hasPermission('platform.support.create'))
+                PlatformPageHeader.primaryButton(
+                  onPressed: () => _openStartDialog(),
+                  icon: Icons.play_circle_outline_rounded,
+                  label: 'New Support Session',
+                ),
             ],
           ),
           const SizedBox(height: 16),
@@ -518,26 +519,34 @@ class _PlatformSupportSessionsScreenState
                       ),
                     ),
                   ],
-                  bulkActions: (bCtx, selected) => [
-                    PlatformPageHeader.secondaryButton(
-                      context: bCtx,
-                      onPressed: () => _bulkSessionsAction(selected, 'approve'),
-                      icon: Icons.check_circle_outline,
-                      label: 'Approve (${selected.length})',
-                    ),
-                    PlatformPageHeader.secondaryButton(
-                      context: bCtx,
-                      onPressed: () => _bulkSessionsAction(selected, 'end'),
-                      icon: Icons.stop_circle_outlined,
-                      label: 'End',
-                    ),
-                    PlatformPageHeader.primaryButton(
-                      onPressed: () => _bulkSessionsAction(selected, 'revoke'),
-                      icon: Icons.block,
-                      label: 'Revoke (${selected.length})',
-                      color: const Color(0xFFEF4444),
-                    ),
-                  ],
+                  bulkActions: (bCtx, selected) {
+                    final pAuth = ref.read(platformAuthProvider);
+                    final canApproveSup = pAuth.hasPermission('platform.support.approve');
+                    final canUpdateSup = pAuth.canUpdateModule('support');
+                    return [
+                      if (canApproveSup)
+                        PlatformPageHeader.secondaryButton(
+                          context: bCtx,
+                          onPressed: () => _bulkSessionsAction(selected, 'approve'),
+                          icon: Icons.check_circle_outline,
+                          label: 'Approve (${selected.length})',
+                        ),
+                      if (canUpdateSup) ...[
+                        PlatformPageHeader.secondaryButton(
+                          context: bCtx,
+                          onPressed: () => _bulkSessionsAction(selected, 'end'),
+                          icon: Icons.stop_circle_outlined,
+                          label: 'End',
+                        ),
+                        PlatformPageHeader.primaryButton(
+                          onPressed: () => _bulkSessionsAction(selected, 'revoke'),
+                          icon: Icons.block,
+                          label: 'Revoke (${selected.length})',
+                          color: const Color(0xFFEF4444),
+                        ),
+                      ],
+                    ];
+                  },
               columns: [
                 CommonGridColumn(label: 'Code', sortKey: 'session_code', width: 120, cellBuilder: (s) => Text('${s['session_code']}', style: const TextStyle(fontWeight: FontWeight.w700))),
                 CommonGridColumn(label: 'Partner Org', sortKey: 'institute_name', width: 200, cellBuilder: (s) => Text('${s['institute_name']}')),
@@ -548,39 +557,45 @@ class _PlatformSupportSessionsScreenState
                 CommonGridColumn(
                   label: 'Actions',
                   width: 240,
-                  cellBuilder: (s) => Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      IconButton(
-                        tooltip: 'View Session Detail & Events',
-                        icon: const Icon(Icons.visibility_outlined, size: 18),
-                        onPressed: () => context.go('/platform/support-sessions/${s['id']}'),
-                      ),
-                      if (s['status'] == 'active') ...[
-                        TextButton(
-                          onPressed: () => _launchIntoErp(s),
-                          child: const Text('Open Portal'),
-                        ),
+                  cellBuilder: (s) {
+                    final pAuth = ref.read(platformAuthProvider);
+                    final canApproveSup = pAuth.hasPermission('platform.support.approve');
+                    final canUpdateSup = pAuth.canUpdateModule('support');
+                    return Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
                         IconButton(
-                          tooltip: 'Revoke Immediately',
-                          icon: const Icon(Icons.block, size: 18, color: Color(0xFFEF4444)),
-                          onPressed: () => _endOrRevoke('${s['id']}', true),
+                          tooltip: 'View Session Detail & Events',
+                          icon: const Icon(Icons.visibility_outlined, size: 18),
+                          onPressed: () => context.go('/platform/support-sessions/${s['id']}'),
                         ),
+                        if (s['status'] == 'active') ...[
+                          TextButton(
+                            onPressed: () => _launchIntoErp(s),
+                            child: const Text('Open Portal'),
+                          ),
+                          if (canUpdateSup)
+                            IconButton(
+                              tooltip: 'Revoke Immediately',
+                              icon: const Icon(Icons.block, size: 18, color: Color(0xFFEF4444)),
+                              onPressed: () => _endOrRevoke('${s['id']}', true),
+                            ),
+                        ],
+                        if (s['status'] == 'pending_approval' && canApproveSup) ...[
+                          IconButton(
+                            tooltip: 'Approve',
+                            icon: const Icon(Icons.check_circle, size: 18, color: Color(0xFF10B981)),
+                            onPressed: () => _decide('${s['id']}', 'approve'),
+                          ),
+                          IconButton(
+                            tooltip: 'Reject',
+                            icon: const Icon(Icons.cancel, size: 18, color: Color(0xFFEF4444)),
+                            onPressed: () => _decide('${s['id']}', 'reject'),
+                          ),
+                        ],
                       ],
-                      if (s['status'] == 'pending_approval') ...[
-                        IconButton(
-                          tooltip: 'Approve',
-                          icon: const Icon(Icons.check_circle, size: 18, color: Color(0xFF10B981)),
-                          onPressed: () => _decide('${s['id']}', 'approve'),
-                        ),
-                        IconButton(
-                          tooltip: 'Reject',
-                          icon: const Icon(Icons.cancel, size: 18, color: Color(0xFFEF4444)),
-                          onPressed: () => _decide('${s['id']}', 'reject'),
-                        ),
-                      ],
-                    ],
-                  ),
+                    );
+                  },
                 ),
               ],
               mobileCardBuilder: (ctx, s) => Card(

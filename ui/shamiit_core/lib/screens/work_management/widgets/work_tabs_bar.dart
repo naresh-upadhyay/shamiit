@@ -4,12 +4,14 @@ class WorkTabsBar extends StatelessWidget {
   final int activeTab;
   final Function(int) onTabSelected;
   final List<String> tabs;
+  final List<int>? visibleIndices;
 
   const WorkTabsBar({
     super.key,
     required this.activeTab,
     required this.onTabSelected,
     this.tabs = tabTitles,
+    this.visibleIndices,
   });
 
   static const List<String> tabTitles = [
@@ -39,6 +41,9 @@ class WorkTabsBar extends StatelessWidget {
         scrollDirection: Axis.horizontal,
         child: Row(
           children: List.generate(tabs.length, (index) {
+            if (visibleIndices != null && !visibleIndices!.contains(index)) {
+              return const SizedBox.shrink();
+            }
             final isSelected = activeTab == index;
             return InkWell(
               onTap: () => onTabSelected(index),

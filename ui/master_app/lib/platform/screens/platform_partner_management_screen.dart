@@ -1,16 +1,19 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shamiit_core/shamiit_core.dart';
 
+import '../platform_providers.dart';
 import '../../screens/public/partner_onboarding/partner_onboarding_state.dart';
 
 /// Integrated Master Admin Partner Management Hub (`/platform/partners/hub`).
-class PlatformPartnerManagementScreen extends StatefulWidget {
+class PlatformPartnerManagementScreen extends ConsumerStatefulWidget {
   final int initialTab;
   final String? initialAppId;
   final String? initialLoanId;
@@ -23,12 +26,12 @@ class PlatformPartnerManagementScreen extends StatefulWidget {
   });
 
   @override
-  State<PlatformPartnerManagementScreen> createState() =>
+  ConsumerState<PlatformPartnerManagementScreen> createState() =>
       _PlatformPartnerManagementScreenState();
 }
 
 class _PlatformPartnerManagementScreenState
-    extends State<PlatformPartnerManagementScreen>
+    extends ConsumerState<PlatformPartnerManagementScreen>
     with SingleTickerProviderStateMixin {
   static const _hubRoute = '/platform/partners/hub';
   static final _uuidKeyRegex = RegExp(
@@ -104,18 +107,81 @@ class _PlatformPartnerManagementScreenState
     (Icons.history_rounded, 'Audit & Reports'),
   ];
 
+  static const _partnerTabKeys = [
+    'platform.partners_hub.tab.dashboard.view',
+    'platform.partners_hub.tab.applications.view',
+    'platform.partners_hub.tab.kyc.view',
+    'platform.partners_hub.tab.loans.view',
+    'platform.partners_hub.tab.zones.view',
+    'platform.partners_hub.tab.activation.view',
+    'platform.partners_hub.tab.settings.view',
+    'platform.partners_hub.tab.audit_reports.view',
+  ];
+
+  StreamSubscription<TabSyncEvent>? _tabSyncSub;
+
+  bool _canViewPartnerTab(int idx) {
+    if (idx < 0 || idx >= _partnerTabKeys.length) return false;
+    return ref.read(platformAuthProvider).canViewTab(_partnerTabKeys[idx]);
+  }
+
+  List<int> _visiblePartnerTabs() => [
+        for (int i = 0; i < _partnerTabKeys.length; i++)
+          if (_canViewPartnerTab(i)) i,
+      ];
+
+  int _resolvePartnerTab(int preferred) {
+    final clamped = preferred.clamp(0, _tabs.length - 1);
+    if (_canViewPartnerTab(clamped)) return clamped;
+    final visible = _visiblePartnerTabs();
+    return visible.isNotEmpty ? visible.first : clamped;
+  }
+
+  bool get _canCreatePartner =>
+      ref.read(platformAuthProvider).canCreateModule('partners_hub');
+  bool get _canUpdatePartner =>
+      ref.read(platformAuthProvider).canUpdateModule('partners_hub');
+  bool get _canDeletePartner =>
+      ref.read(platformAuthProvider).canDeleteModule('partners_hub');
+
   @override
   void initState() {
     super.initState();
-    final idx = widget.initialTab.clamp(0, _tabs.length - 1);
+    final idx = _resolvePartnerTab(widget.initialTab);
     _tabCtrl = TabController(length: _tabs.length, vsync: this, initialIndex: idx);
     _tabCtrl.addListener(_onTabChanged);
+    if (idx != widget.initialTab) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        syncAdminTabUrl(_hubRoute, idx);
+        final router = GoRouter.maybeOf(context);
+        final target = '$_hubRoute?tab=$idx';
+        if (router != null &&
+            GoRouterState.of(context).uri.toString() != target) {
+          router.go(target);
+        }
+      });
+    }
+    _tabSyncSub = listenTabSyncForPath(_hubRoute, (tab) {
+      if (!mounted) return;
+      final target = _resolvePartnerTab(tab);
+      if (_tabCtrl.index != target) {
+        _tabCtrl.animateTo(target);
+        setState(() {});
+      }
+    });
     _loadAll();
   }
 
   void _onTabChanged() {
     if (!mounted || _tabCtrl.indexIsChanging) return;
-    syncAdminTabUrl(_hubRoute, _tabCtrl.index);
+    final idx = _tabCtrl.index;
+    syncAdminTabUrl(_hubRoute, idx);
+    final router = GoRouter.maybeOf(context);
+    final target = '$_hubRoute?tab=$idx';
+    if (router != null && GoRouterState.of(context).uri.toString() != target) {
+      router.go(target);
+    }
     setState(() {});
   }
 
@@ -123,7 +189,7 @@ class _PlatformPartnerManagementScreenState
   void didUpdateWidget(covariant PlatformPartnerManagementScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.initialTab != oldWidget.initialTab) {
-      final idx = widget.initialTab.clamp(0, _tabs.length - 1);
+      final idx = _resolvePartnerTab(widget.initialTab);
       if (_tabCtrl.index != idx) {
         _tabCtrl.animateTo(idx);
       }
@@ -132,6 +198,7 @@ class _PlatformPartnerManagementScreenState
 
   @override
   void dispose() {
+    _tabSyncSub?.cancel();
     _tabCtrl.removeListener(_onTabChanged);
     _tabCtrl.dispose();
     _appSearch.dispose();
@@ -546,6 +613,7 @@ class _PlatformPartnerManagementScreenState
 
   @override
   Widget build(BuildContext context) {
+    ref.watch(platformAuthProvider);
     final cs = Theme.of(context).colorScheme;
     final dark = Theme.of(context).brightness == Brightness.dark;
     final size = MediaQuery.sizeOf(context);
@@ -561,18 +629,20 @@ class _PlatformPartnerManagementScreenState
       isLoading: _loading,
       onRefresh: _loadAll,
       actions: [
-        PlatformPageHeader.secondaryButton(
-          context: context,
-          onPressed: () => context.go('/platform/institutes'),
-          icon: Icons.apartment_rounded,
-          label: 'Partner Directory',
-        ),
-        PlatformPageHeader.secondaryButton(
-          context: context,
-          onPressed: () => context.go('/platform/subscriptions/plans'),
-          icon: Icons.workspace_premium_rounded,
-          label: 'Plans, Coupons & Billing',
-        ),
+        if (ref.read(platformAuthProvider).canReadModule('institutes'))
+          PlatformPageHeader.secondaryButton(
+            context: context,
+            onPressed: () => context.go('/platform/institutes'),
+            icon: Icons.apartment_rounded,
+            label: 'Partner Directory',
+          ),
+        if (ref.read(platformAuthProvider).canReadModule('subscriptions'))
+          PlatformPageHeader.secondaryButton(
+            context: context,
+            onPressed: () => context.go('/platform/subscriptions/plans'),
+            icon: Icons.workspace_premium_rounded,
+            label: 'Plans, Coupons & Billing',
+          ),
         PlatformPageHeader.primaryButton(
           onPressed: _loading ? null : _loadAll,
           icon: Icons.refresh_rounded,
@@ -580,6 +650,17 @@ class _PlatformPartnerManagementScreenState
         ),
       ],
     );
+
+    final visibleTabs = _visiblePartnerTabs();
+    if (visibleTabs.isNotEmpty && !visibleTabs.contains(_tabCtrl.index)) {
+      final fallback = visibleTabs.first;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _tabCtrl.index != fallback) {
+          _tabCtrl.animateTo(fallback);
+          setState(() {});
+        }
+      });
+    }
 
     final tabBarBox = Container(
       decoration: BoxDecoration(
@@ -598,45 +679,21 @@ class _PlatformPartnerManagementScreenState
           ),
         ],
       ),
-      child: TabBar(
+      child: PlatformTabBar(
         controller: _tabCtrl,
-        isScrollable: true,
-        tabAlignment: TabAlignment.start,
-        dividerColor: Colors.transparent,
-        indicatorWeight: 3,
+        visibleIndices: visibleTabs,
+        onTap: (_) => setState(() {}),
         tabs: [
           for (var i = 0; i < _tabs.length; i++)
-            Builder(builder: (_) {
-              final badge = _tabCountBadge(i);
-              return Tab(
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(_tabs[i].$1, size: 16),
-                    const SizedBox(width: 6),
-                    Text(_tabs[i].$2),
-                    if (badge != null && badge > 0) ...[
-                      const SizedBox(width: 6),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                        decoration: BoxDecoration(
-                          color: cs.primary.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Text(
-                          '$badge',
-                          style: TextStyle(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w800,
-                            color: cs.primary,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              );
-            }),
+            PlatformTabItem(
+              () {
+                final badge = _tabCountBadge(i);
+                return badge != null && badge > 0
+                    ? '${_tabs[i].$2} ($badge)'
+                    : _tabs[i].$2;
+              }(),
+              icon: _tabs[i].$1,
+            ),
         ],
       ),
     );
@@ -968,11 +1025,12 @@ class _PlatformPartnerManagementScreenState
             searchMatcher: (a) =>
                 '${a['application_code']} ${a['applicant_name']} ${a['email']} ${a['plan_code']} ${a['zone_summary']} ${a['status']}',
             extraCommandActions: [
-              PlatformPageHeader.primaryButton(
-                onPressed: () => _openAppUpsertDialog(),
-                icon: Icons.add_rounded,
-                label: 'New Application',
-              ),
+              if (_canCreatePartner)
+                PlatformPageHeader.primaryButton(
+                  onPressed: () => _openAppUpsertDialog(),
+                  icon: Icons.add_rounded,
+                  label: 'New Application',
+                ),
             ],
             extraCommandFilters: [
               SizedBox(
@@ -1129,29 +1187,33 @@ class _PlatformPartnerManagementScreenState
                       icon: Icons.visibility_outlined,
                       onPressed: () => _openAppDetailDialog('${a['id'] ?? ''}'),
                     ),
-                    _miniActionButton(
-                      label: 'Edit',
-                      icon: Icons.edit_outlined,
-                      onPressed: () => _openAppUpsertDialog(existing: a),
-                    ),
-                    _miniActionButton(
-                      label: 'Review / Notes',
-                      icon: Icons.rate_review_outlined,
-                      onPressed: () => _openAppReviewDialog(a),
-                    ),
-                    if ('${a['partner_id'] ?? ''}'.isNotEmpty)
+                    if (_canUpdatePartner) ...[
+                      _miniActionButton(
+                        label: 'Edit',
+                        icon: Icons.edit_outlined,
+                        onPressed: () => _openAppUpsertDialog(existing: a),
+                      ),
+                      _miniActionButton(
+                        label: 'Review / Notes',
+                        icon: Icons.rate_review_outlined,
+                        onPressed: () => _openAppReviewDialog(a),
+                      ),
+                    ],
+                    if ('${a['partner_id'] ?? ''}'.isNotEmpty &&
+                        ref.read(platformAuthProvider).canReadModule('institutes'))
                       _miniActionButton(
                         label: 'Open Partner',
                         icon: Icons.open_in_new_rounded,
                         filled: true,
                         onPressed: () => context.go('/platform/institutes/${a['partner_id']}'),
                       ),
-                    _miniActionButton(
-                      label: 'Delete',
-                      icon: Icons.delete_outline_rounded,
-                      color: Colors.red,
-                      onPressed: () => _deleteApplication(a),
-                    ),
+                    if (_canDeletePartner)
+                      _miniActionButton(
+                        label: 'Delete',
+                        icon: Icons.delete_outline_rounded,
+                        color: Colors.red,
+                        onPressed: () => _deleteApplication(a),
+                      ),
                   ],
                 ),
               ),
@@ -1175,29 +1237,33 @@ class _PlatformPartnerManagementScreenState
                         icon: Icons.visibility_outlined,
                         onPressed: () => _openAppDetailDialog('${a['id'] ?? ''}'),
                       ),
-                      _miniActionButton(
-                        label: 'Edit',
-                        icon: Icons.edit_outlined,
-                        onPressed: () => _openAppUpsertDialog(existing: a),
-                      ),
-                      _miniActionButton(
-                        label: 'Review / Notes',
-                        icon: Icons.rate_review_outlined,
-                        onPressed: () => _openAppReviewDialog(a),
-                      ),
-                      if ('${a['partner_id'] ?? ''}'.isNotEmpty)
+                      if (_canUpdatePartner) ...[
+                        _miniActionButton(
+                          label: 'Edit',
+                          icon: Icons.edit_outlined,
+                          onPressed: () => _openAppUpsertDialog(existing: a),
+                        ),
+                        _miniActionButton(
+                          label: 'Review / Notes',
+                          icon: Icons.rate_review_outlined,
+                          onPressed: () => _openAppReviewDialog(a),
+                        ),
+                      ],
+                      if ('${a['partner_id'] ?? ''}'.isNotEmpty &&
+                          ref.read(platformAuthProvider).canReadModule('institutes'))
                         _miniActionButton(
                           label: 'Open Partner',
                           icon: Icons.open_in_new_rounded,
                           filled: true,
                           onPressed: () => context.go('/platform/institutes/${a['partner_id']}'),
                         ),
-                      _miniActionButton(
-                        label: 'Delete',
-                        icon: Icons.delete_outline_rounded,
-                        color: Colors.red,
-                        onPressed: () => _deleteApplication(a),
-                      ),
+                      if (_canDeletePartner)
+                        _miniActionButton(
+                          label: 'Delete',
+                          icon: Icons.delete_outline_rounded,
+                          color: Colors.red,
+                          onPressed: () => _deleteApplication(a),
+                        ),
                     ],
                   ),
                 ],
@@ -1305,11 +1371,12 @@ class _PlatformPartnerManagementScreenState
             searchMatcher: (k) =>
                 '${k['application_code']} ${k['applicant_name']} ${k['pan_masked']} ${k['gstin']} ${k['business_reg_number']} ${k['verification_status']}',
             extraCommandActions: [
-              PlatformPageHeader.primaryButton(
-                onPressed: () => _openKycUpsertDialog(),
-                icon: Icons.add_rounded,
-                label: 'Add KYC Record',
-              ),
+              if (_canCreatePartner)
+                PlatformPageHeader.primaryButton(
+                  onPressed: () => _openKycUpsertDialog(),
+                  icon: Icons.add_rounded,
+                  label: 'Add KYC Record',
+                ),
             ],
             extraCommandFilters: [
               SizedBox(
@@ -1391,29 +1458,32 @@ class _PlatformPartnerManagementScreenState
                       icon: Icons.folder_open_rounded,
                       onPressed: () => _openAppDetailDialog('${k['application_id'] ?? ''}'),
                     ),
-                    _miniActionButton(
-                      label: 'Edit',
-                      icon: Icons.edit_outlined,
-                      onPressed: () => _openKycUpsertDialog(existing: k),
-                    ),
-                    _miniActionButton(
-                      label: 'Decision / Notes',
-                      icon: Icons.edit_note_rounded,
-                      onPressed: () => _openKycDecisionDialog(k),
-                    ),
-                    _miniActionButton(
-                      label: 'Approve KYC',
-                      icon: Icons.verified_user_rounded,
-                      filled: true,
-                      color: const Color(0xFF10B981),
-                      onPressed: () => _decideKyc('${k['id']}', 'approve'),
-                    ),
-                    _miniActionButton(
-                      label: 'Delete',
-                      icon: Icons.delete_outline_rounded,
-                      color: Colors.red,
-                      onPressed: () => _deleteKyc(k),
-                    ),
+                    if (_canUpdatePartner) ...[
+                      _miniActionButton(
+                        label: 'Edit',
+                        icon: Icons.edit_outlined,
+                        onPressed: () => _openKycUpsertDialog(existing: k),
+                      ),
+                      _miniActionButton(
+                        label: 'Decision / Notes',
+                        icon: Icons.edit_note_rounded,
+                        onPressed: () => _openKycDecisionDialog(k),
+                      ),
+                      _miniActionButton(
+                        label: 'Approve KYC',
+                        icon: Icons.verified_user_rounded,
+                        filled: true,
+                        color: const Color(0xFF10B981),
+                        onPressed: () => _decideKyc('${k['id']}', 'approve'),
+                      ),
+                    ],
+                    if (_canDeletePartner)
+                      _miniActionButton(
+                        label: 'Delete',
+                        icon: Icons.delete_outline_rounded,
+                        color: Colors.red,
+                        onPressed: () => _deleteKyc(k),
+                      ),
                   ],
                 ),
               ),
@@ -1436,29 +1506,32 @@ class _PlatformPartnerManagementScreenState
                         icon: Icons.folder_open_rounded,
                         onPressed: () => _openAppDetailDialog('${k['application_id'] ?? ''}'),
                       ),
-                      _miniActionButton(
-                        label: 'Edit',
-                        icon: Icons.edit_outlined,
-                        onPressed: () => _openKycUpsertDialog(existing: k),
-                      ),
-                      _miniActionButton(
-                        label: 'Decision / Notes',
-                        icon: Icons.edit_note_rounded,
-                        onPressed: () => _openKycDecisionDialog(k),
-                      ),
-                      _miniActionButton(
-                        label: 'Approve KYC',
-                        icon: Icons.verified_user_rounded,
-                        filled: true,
-                        color: const Color(0xFF10B981),
-                        onPressed: () => _decideKyc('${k['id']}', 'approve'),
-                      ),
-                      _miniActionButton(
-                        label: 'Delete',
-                        icon: Icons.delete_outline_rounded,
-                        color: Colors.red,
-                        onPressed: () => _deleteKyc(k),
-                      ),
+                      if (_canUpdatePartner) ...[
+                        _miniActionButton(
+                          label: 'Edit',
+                          icon: Icons.edit_outlined,
+                          onPressed: () => _openKycUpsertDialog(existing: k),
+                        ),
+                        _miniActionButton(
+                          label: 'Decision / Notes',
+                          icon: Icons.edit_note_rounded,
+                          onPressed: () => _openKycDecisionDialog(k),
+                        ),
+                        _miniActionButton(
+                          label: 'Approve KYC',
+                          icon: Icons.verified_user_rounded,
+                          filled: true,
+                          color: const Color(0xFF10B981),
+                          onPressed: () => _decideKyc('${k['id']}', 'approve'),
+                        ),
+                      ],
+                      if (_canDeletePartner)
+                        _miniActionButton(
+                          label: 'Delete',
+                          icon: Icons.delete_outline_rounded,
+                          color: Colors.red,
+                          onPressed: () => _deleteKyc(k),
+                        ),
                     ],
                   ),
                 ],
@@ -1531,11 +1604,12 @@ class _PlatformPartnerManagementScreenState
             searchMatcher: (l) =>
                 '${l['loan_reference']} ${l['application_code']} ${l['applicant_name']} ${l['plan_code']} ${l['zone_summary']} ${l['status']}',
             extraCommandActions: [
-              PlatformPageHeader.primaryButton(
-                onPressed: () => _openLoanUpsertDialog(),
-                icon: Icons.add_rounded,
-                label: 'Add Loan Entry',
-              ),
+              if (_canCreatePartner)
+                PlatformPageHeader.primaryButton(
+                  onPressed: () => _openLoanUpsertDialog(),
+                  icon: Icons.add_rounded,
+                  label: 'Add Loan Entry',
+                ),
             ],
             extraCommandFilters: [
               SizedBox(
@@ -1640,29 +1714,32 @@ class _PlatformPartnerManagementScreenState
                       icon: Icons.visibility_outlined,
                       onPressed: () => _openAppDetailDialog('${l['application_id'] ?? ''}'),
                     ),
-                    _miniActionButton(
-                      label: 'Edit',
-                      icon: Icons.edit_outlined,
-                      onPressed: () => _openLoanUpsertDialog(existing: l),
-                    ),
-                    _miniActionButton(
-                      label: 'Review',
-                      icon: Icons.rate_review_outlined,
-                      onPressed: () => _openLoanDecisionDialog(l),
-                    ),
-                    _miniActionButton(
-                      label: 'Approve Loan',
-                      icon: Icons.check_circle_outline_rounded,
-                      filled: true,
-                      color: const Color(0xFF10B981),
-                      onPressed: () => _openLoanDecisionDialog(l, presetAction: 'approve'),
-                    ),
-                    _miniActionButton(
-                      label: 'Delete',
-                      icon: Icons.delete_outline_rounded,
-                      color: Colors.red,
-                      onPressed: () => _deleteLoan(l),
-                    ),
+                    if (_canUpdatePartner) ...[
+                      _miniActionButton(
+                        label: 'Edit',
+                        icon: Icons.edit_outlined,
+                        onPressed: () => _openLoanUpsertDialog(existing: l),
+                      ),
+                      _miniActionButton(
+                        label: 'Review',
+                        icon: Icons.rate_review_outlined,
+                        onPressed: () => _openLoanDecisionDialog(l),
+                      ),
+                      _miniActionButton(
+                        label: 'Approve Loan',
+                        icon: Icons.check_circle_outline_rounded,
+                        filled: true,
+                        color: const Color(0xFF10B981),
+                        onPressed: () => _openLoanDecisionDialog(l, presetAction: 'approve'),
+                      ),
+                    ],
+                    if (_canDeletePartner)
+                      _miniActionButton(
+                        label: 'Delete',
+                        icon: Icons.delete_outline_rounded,
+                        color: Colors.red,
+                        onPressed: () => _deleteLoan(l),
+                      ),
                   ],
                 ),
               ),
@@ -1685,29 +1762,32 @@ class _PlatformPartnerManagementScreenState
                         icon: Icons.visibility_outlined,
                         onPressed: () => _openAppDetailDialog('${l['application_id'] ?? ''}'),
                       ),
-                      _miniActionButton(
-                        label: 'Edit',
-                        icon: Icons.edit_outlined,
-                        onPressed: () => _openLoanUpsertDialog(existing: l),
-                      ),
-                      _miniActionButton(
-                        label: 'Review',
-                        icon: Icons.rate_review_outlined,
-                        onPressed: () => _openLoanDecisionDialog(l),
-                      ),
-                      _miniActionButton(
-                        label: 'Approve Loan',
-                        icon: Icons.check_circle_outline_rounded,
-                        filled: true,
-                        color: const Color(0xFF10B981),
-                        onPressed: () => _openLoanDecisionDialog(l, presetAction: 'approve'),
-                      ),
-                      _miniActionButton(
-                        label: 'Delete',
-                        icon: Icons.delete_outline_rounded,
-                        color: Colors.red,
-                        onPressed: () => _deleteLoan(l),
-                      ),
+                      if (_canUpdatePartner) ...[
+                        _miniActionButton(
+                          label: 'Edit',
+                          icon: Icons.edit_outlined,
+                          onPressed: () => _openLoanUpsertDialog(existing: l),
+                        ),
+                        _miniActionButton(
+                          label: 'Review',
+                          icon: Icons.rate_review_outlined,
+                          onPressed: () => _openLoanDecisionDialog(l),
+                        ),
+                        _miniActionButton(
+                          label: 'Approve Loan',
+                          icon: Icons.check_circle_outline_rounded,
+                          filled: true,
+                          color: const Color(0xFF10B981),
+                          onPressed: () => _openLoanDecisionDialog(l, presetAction: 'approve'),
+                        ),
+                      ],
+                      if (_canDeletePartner)
+                        _miniActionButton(
+                          label: 'Delete',
+                          icon: Icons.delete_outline_rounded,
+                          color: Colors.red,
+                          onPressed: () => _deleteLoan(l),
+                        ),
                     ],
                   ),
                 ],
@@ -1781,11 +1861,12 @@ class _PlatformPartnerManagementScreenState
               ),
             ],
             extraCommandActions: [
-              PlatformPageHeader.primaryButton(
-                onPressed: () => _openZoneDialog(),
-                icon: Icons.add_location_alt_rounded,
-                label: 'Create / Edit Zone',
-              ),
+              if (_canCreatePartner)
+                PlatformPageHeader.primaryButton(
+                  onPressed: () => _openZoneDialog(),
+                  icon: Icons.add_location_alt_rounded,
+                  label: 'Create / Edit Zone',
+                ),
             ],
             columns: [
               CommonGridColumn(
@@ -1858,17 +1939,19 @@ class _PlatformPartnerManagementScreenState
                   spacing: 6,
                   runSpacing: 4,
                   children: [
-                    _miniActionButton(
-                      label: 'Edit',
-                      icon: Icons.edit_outlined,
-                      onPressed: () => _openZoneDialog(existing: z),
-                    ),
-                    _miniActionButton(
-                      label: 'Delete',
-                      icon: Icons.delete_outline_rounded,
-                      color: Colors.red,
-                      onPressed: () => _deleteZone(z),
-                    ),
+                    if (_canUpdatePartner)
+                      _miniActionButton(
+                        label: 'Edit',
+                        icon: Icons.edit_outlined,
+                        onPressed: () => _openZoneDialog(existing: z),
+                      ),
+                    if (_canDeletePartner)
+                      _miniActionButton(
+                        label: 'Delete',
+                        icon: Icons.delete_outline_rounded,
+                        color: Colors.red,
+                        onPressed: () => _deleteZone(z),
+                      ),
                   ],
                 ),
               ),
@@ -1885,17 +1968,19 @@ class _PlatformPartnerManagementScreenState
                   Wrap(
                     spacing: 6,
                     children: [
-                      _miniActionButton(
-                        label: 'Edit',
-                        icon: Icons.edit_outlined,
-                        onPressed: () => _openZoneDialog(existing: z),
-                      ),
-                      _miniActionButton(
-                        label: 'Delete',
-                        icon: Icons.delete_outline_rounded,
-                        color: Colors.red,
-                        onPressed: () => _deleteZone(z),
-                      ),
+                      if (_canUpdatePartner)
+                        _miniActionButton(
+                          label: 'Edit',
+                          icon: Icons.edit_outlined,
+                          onPressed: () => _openZoneDialog(existing: z),
+                        ),
+                      if (_canDeletePartner)
+                        _miniActionButton(
+                          label: 'Delete',
+                          icon: Icons.delete_outline_rounded,
+                          color: Colors.red,
+                          onPressed: () => _deleteZone(z),
+                        ),
                     ],
                   ),
                 ],
@@ -2050,13 +2135,14 @@ class _PlatformPartnerManagementScreenState
                     spacing: 6,
                     runSpacing: 4,
                     children: [
-                      if ('${a['status']}' == 'ACTIVE')
-                        _miniActionButton(
-                          label: 'Manage Partner',
-                          icon: Icons.open_in_new_rounded,
-                          onPressed: () => context.go('/platform/institutes/${a['partner_id']}'),
-                        )
-                      else
+                      if ('${a['status']}' == 'ACTIVE') ...[
+                        if (ref.read(platformAuthProvider).canReadModule('institutes'))
+                          _miniActionButton(
+                            label: 'Manage Partner',
+                            icon: Icons.open_in_new_rounded,
+                            onPressed: () => context.go('/platform/institutes/${a['partner_id']}'),
+                          ),
+                      ] else if (_canUpdatePartner)
                         _miniActionButton(
                           label: 'Activate Now',
                           icon: Icons.bolt_rounded,
@@ -2076,17 +2162,19 @@ class _PlatformPartnerManagementScreenState
                             }
                           },
                         ),
-                      _miniActionButton(
-                        label: 'Edit',
-                        icon: Icons.edit_outlined,
-                        onPressed: () => _openAppUpsertDialog(existing: a),
-                      ),
-                      _miniActionButton(
-                        label: 'Delete',
-                        icon: Icons.delete_outline_rounded,
-                        color: Colors.red,
-                        onPressed: () => _deleteApplication(a),
-                      ),
+                      if (_canUpdatePartner)
+                        _miniActionButton(
+                          label: 'Edit',
+                          icon: Icons.edit_outlined,
+                          onPressed: () => _openAppUpsertDialog(existing: a),
+                        ),
+                      if (_canDeletePartner)
+                        _miniActionButton(
+                          label: 'Delete',
+                          icon: Icons.delete_outline_rounded,
+                          color: Colors.red,
+                          onPressed: () => _deleteApplication(a),
+                        ),
                     ],
                   ),
                 ),
@@ -2099,13 +2187,14 @@ class _PlatformPartnerManagementScreenState
                   spacing: 6,
                   runSpacing: 6,
                   children: [
-                    if ('${a['status']}' == 'ACTIVE')
-                      _miniActionButton(
-                        label: 'Manage Partner',
-                        icon: Icons.open_in_new_rounded,
-                        onPressed: () => context.go('/platform/institutes/${a['partner_id']}'),
-                      )
-                    else
+                    if ('${a['status']}' == 'ACTIVE') ...[
+                      if (ref.read(platformAuthProvider).canReadModule('institutes'))
+                        _miniActionButton(
+                          label: 'Manage Partner',
+                          icon: Icons.open_in_new_rounded,
+                          onPressed: () => context.go('/platform/institutes/${a['partner_id']}'),
+                        ),
+                    ] else if (_canUpdatePartner)
                       _miniActionButton(
                         label: 'Activate Now',
                         icon: Icons.bolt_rounded,
@@ -2122,17 +2211,19 @@ class _PlatformPartnerManagementScreenState
                           }
                         },
                       ),
-                    _miniActionButton(
-                      label: 'Edit',
-                      icon: Icons.edit_outlined,
-                      onPressed: () => _openAppUpsertDialog(existing: a),
-                    ),
-                    _miniActionButton(
-                      label: 'Delete',
-                      icon: Icons.delete_outline_rounded,
-                      color: Colors.red,
-                      onPressed: () => _deleteApplication(a),
-                    ),
+                    if (_canUpdatePartner)
+                      _miniActionButton(
+                        label: 'Edit',
+                        icon: Icons.edit_outlined,
+                        onPressed: () => _openAppUpsertDialog(existing: a),
+                      ),
+                    if (_canDeletePartner)
+                      _miniActionButton(
+                        label: 'Delete',
+                        icon: Icons.delete_outline_rounded,
+                        color: Colors.red,
+                        onPressed: () => _deleteApplication(a),
+                      ),
                   ],
                 ),
               ),
@@ -2149,34 +2240,36 @@ class _PlatformPartnerManagementScreenState
               searchHint: 'Search task type, partner ID, error...',
               searchMatcher: (o) => '${o['task_type']} ${o['partner_id']} ${o['status']} ${o['last_error']}',
               extraCommandActions: [
-                PlatformPageHeader.primaryButton(
-                  onPressed: () => _openOutboxUpsertDialog(),
-                  icon: Icons.add_rounded,
-                  label: 'Queue Task',
-                ),
-                ElevatedButton.icon(
-                  onPressed: _retryingOutbox
-                      ? null
-                      : () async {
-                          setState(() => _retryingOutbox = true);
-                          try {
-                            final res = await ApiService().post(
-                              '/v1/admin/partners/provisioning-outbox/retry',
-                              {},
-                            );
-                            if (!mounted) return;
-                            final processed = (res['data']?['processed'] ?? 0).toString();
-                            showMasterToast(context, 'Provisioning outbox processed $processed item(s).');
-                            await _reloadOutbox();
-                          } catch (e) {
-                            if (mounted) showMasterToast(context, e.toString(), isError: true);
-                          } finally {
-                            if (mounted) setState(() => _retryingOutbox = false);
-                          }
-                        },
-                  icon: const Icon(Icons.replay_rounded, size: 17),
-                  label: Text(_retryingOutbox ? 'Retrying Outbox...' : 'Retry Provisioning Outbox'),
-                ),
+                if (_canCreatePartner)
+                  PlatformPageHeader.primaryButton(
+                    onPressed: () => _openOutboxUpsertDialog(),
+                    icon: Icons.add_rounded,
+                    label: 'Queue Task',
+                  ),
+                if (_canUpdatePartner)
+                  ElevatedButton.icon(
+                    onPressed: _retryingOutbox
+                        ? null
+                        : () async {
+                            setState(() => _retryingOutbox = true);
+                            try {
+                              final res = await ApiService().post(
+                                '/v1/admin/partners/provisioning-outbox/retry',
+                                {},
+                              );
+                              if (!mounted) return;
+                              final processed = (res['data']?['processed'] ?? 0).toString();
+                              showMasterToast(context, 'Provisioning outbox processed $processed item(s).');
+                              await _reloadOutbox();
+                            } catch (e) {
+                              if (mounted) showMasterToast(context, e.toString(), isError: true);
+                            } finally {
+                              if (mounted) setState(() => _retryingOutbox = false);
+                            }
+                          },
+                    icon: const Icon(Icons.replay_rounded, size: 17),
+                    label: Text(_retryingOutbox ? 'Retrying Outbox...' : 'Retry Provisioning Outbox'),
+                  ),
               ],
               columns: [
                 CommonGridColumn(
@@ -2228,17 +2321,19 @@ class _PlatformPartnerManagementScreenState
                     spacing: 6,
                     runSpacing: 4,
                     children: [
-                      _miniActionButton(
-                        label: 'Edit',
-                        icon: Icons.edit_outlined,
-                        onPressed: () => _openOutboxUpsertDialog(existing: o),
-                      ),
-                      _miniActionButton(
-                        label: 'Delete',
-                        icon: Icons.delete_outline_rounded,
-                        color: Colors.red,
-                        onPressed: () => _deleteOutbox(o),
-                      ),
+                      if (_canUpdatePartner)
+                        _miniActionButton(
+                          label: 'Edit',
+                          icon: Icons.edit_outlined,
+                          onPressed: () => _openOutboxUpsertDialog(existing: o),
+                        ),
+                      if (_canDeletePartner)
+                        _miniActionButton(
+                          label: 'Delete',
+                          icon: Icons.delete_outline_rounded,
+                          color: Colors.red,
+                          onPressed: () => _deleteOutbox(o),
+                        ),
                     ],
                   ),
                 ),
@@ -2250,17 +2345,19 @@ class _PlatformPartnerManagementScreenState
                 child: Wrap(
                   spacing: 6,
                   children: [
-                    _miniActionButton(
-                      label: 'Edit',
-                      icon: Icons.edit_outlined,
-                      onPressed: () => _openOutboxUpsertDialog(existing: o),
-                    ),
-                    _miniActionButton(
-                      label: 'Delete',
-                      icon: Icons.delete_outline_rounded,
-                      color: Colors.red,
-                      onPressed: () => _deleteOutbox(o),
-                    ),
+                    if (_canUpdatePartner)
+                      _miniActionButton(
+                        label: 'Edit',
+                        icon: Icons.edit_outlined,
+                        onPressed: () => _openOutboxUpsertDialog(existing: o),
+                      ),
+                    if (_canDeletePartner)
+                      _miniActionButton(
+                        label: 'Delete',
+                        icon: Icons.delete_outline_rounded,
+                        color: Colors.red,
+                        onPressed: () => _deleteOutbox(o),
+                      ),
                   ],
                 ),
               ),
@@ -2290,8 +2387,9 @@ class _PlatformPartnerManagementScreenState
                 title: 'Partner Activation Prerequisites & Payment Config',
                 subtitle: 'Controls UPI checkout, GST invoicing, loan SLA, and Partner Support contact links',
                 trailing: [
-                  ElevatedButton.icon(
-                    onPressed: _savingSettings
+                  if (_canUpdatePartner)
+                    ElevatedButton.icon(
+                      onPressed: _savingSettings
                         ? null
                         : () async {
                             setState(() => _savingSettings = true);
@@ -2489,12 +2587,13 @@ class _PlatformPartnerManagementScreenState
                     return Wrap(
                       spacing: 6,
                       children: [
-                        _miniActionButton(
-                          label: 'Edit JSON',
-                          icon: Icons.data_object_rounded,
-                          onPressed: () => _openJsonSettingDialog(r),
-                        ),
-                        if (!isCore)
+                        if (_canUpdatePartner)
+                          _miniActionButton(
+                            label: 'Edit JSON',
+                            icon: Icons.data_object_rounded,
+                            onPressed: () => _openJsonSettingDialog(r),
+                          ),
+                        if (!isCore && _canDeletePartner)
                           _miniActionButton(
                             label: 'Delete',
                             icon: Icons.delete_outline_rounded,
@@ -2513,12 +2612,13 @@ class _PlatformPartnerManagementScreenState
                   title: key,
                   subtitle: '${r['description'] ?? ''}\n${jsonEncode(r['config_value'])}',
                   trailing: [
-                    _miniActionButton(
-                      label: 'Edit JSON',
-                      icon: Icons.data_object_rounded,
-                      onPressed: () => _openJsonSettingDialog(r),
-                    ),
-                    if (!isCore)
+                    if (_canUpdatePartner)
+                      _miniActionButton(
+                        label: 'Edit JSON',
+                        icon: Icons.data_object_rounded,
+                        onPressed: () => _openJsonSettingDialog(r),
+                      ),
+                    if (!isCore && _canDeletePartner)
                       _miniActionButton(
                         label: 'Delete',
                         icon: Icons.delete_outline_rounded,
@@ -2829,11 +2929,12 @@ class _PlatformPartnerManagementScreenState
             searchMatcher: (log) =>
                 '${log['application_code']} ${log['actor_email']} ${log['actor_role']} ${log['previous_status']} ${log['new_status']} ${log['reason']}',
             extraCommandActions: [
-              PlatformPageHeader.primaryButton(
-                onPressed: () => _openAuditUpsertDialog(),
-                icon: Icons.add_rounded,
-                label: 'Add Audit Entry',
-              ),
+              if (_canCreatePartner)
+                PlatformPageHeader.primaryButton(
+                  onPressed: () => _openAuditUpsertDialog(),
+                  icon: Icons.add_rounded,
+                  label: 'Add Audit Entry',
+                ),
               ElevatedButton.icon(
                 onPressed: _exportingCsv
                     ? null
@@ -2914,17 +3015,19 @@ class _PlatformPartnerManagementScreenState
                   spacing: 6,
                   runSpacing: 4,
                   children: [
-                    _miniActionButton(
-                      label: 'Edit',
-                      icon: Icons.edit_outlined,
-                      onPressed: () => _openAuditUpsertDialog(existing: log),
-                    ),
-                    _miniActionButton(
-                      label: 'Delete',
-                      icon: Icons.delete_outline_rounded,
-                      color: Colors.red,
-                      onPressed: () => _deleteAuditLog(log),
-                    ),
+                    if (_canUpdatePartner)
+                      _miniActionButton(
+                        label: 'Edit',
+                        icon: Icons.edit_outlined,
+                        onPressed: () => _openAuditUpsertDialog(existing: log),
+                      ),
+                    if (_canDeletePartner)
+                      _miniActionButton(
+                        label: 'Delete',
+                        icon: Icons.delete_outline_rounded,
+                        color: Colors.red,
+                        onPressed: () => _deleteAuditLog(log),
+                      ),
                   ],
                 ),
               ),
@@ -2939,17 +3042,19 @@ class _PlatformPartnerManagementScreenState
                   Wrap(
                     spacing: 6,
                     children: [
-                      _miniActionButton(
-                        label: 'Edit',
-                        icon: Icons.edit_outlined,
-                        onPressed: () => _openAuditUpsertDialog(existing: log),
-                      ),
-                      _miniActionButton(
-                        label: 'Delete',
-                        icon: Icons.delete_outline_rounded,
-                        color: Colors.red,
-                        onPressed: () => _deleteAuditLog(log),
-                      ),
+                      if (_canUpdatePartner)
+                        _miniActionButton(
+                          label: 'Edit',
+                          icon: Icons.edit_outlined,
+                          onPressed: () => _openAuditUpsertDialog(existing: log),
+                        ),
+                      if (_canDeletePartner)
+                        _miniActionButton(
+                          label: 'Delete',
+                          icon: Icons.delete_outline_rounded,
+                          color: Colors.red,
+                          onPressed: () => _deleteAuditLog(log),
+                        ),
                     ],
                   ),
                 ],

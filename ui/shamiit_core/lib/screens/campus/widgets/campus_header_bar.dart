@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../providers/permission_provider.dart';
 import '../../../providers/role_provider.dart';
+import '../../../services/api_service.dart';
 
 class CampusHeaderBar extends ConsumerWidget {
   final int activeTab;
@@ -37,6 +39,9 @@ class CampusHeaderBar extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final isBulkAdmin = ref.watch(isBulkAdminProvider);
+    final perm = ref.watch(permissionProvider);
+    final bool canCreateOffices = !ApiService.isPlatformMode ||
+        perm.hasPermission('platform.offices.crud.create');
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final primaryColor = Theme.of(context).colorScheme.primary;
 
@@ -76,48 +81,54 @@ class CampusHeaderBar extends ConsumerWidget {
         subtitle = 'Track institutional grounds, auditoriums, sports facilities, labs & cafeterias';
         actionButtons = [
           buildOutlinedBtn('Export Facilities', Icons.file_download_outlined, onExport),
-          if (isBulkAdmin)
+          if (isBulkAdmin && canCreateOffices)
             buildOutlinedBtn('Bulk Import', Icons.file_upload_outlined, onBulkImport),
-          buildElevatedBtn('Add Facility', Icons.add, onAddFacility),
+          if (canCreateOffices)
+            buildElevatedBtn('Add Facility', Icons.add, onAddFacility),
         ];
         break;
       case 2:
         subtitle = 'Schedule class spaces, auditoriums, labs, and exam venues across campus';
         actionButtons = [
           buildOutlinedBtn('Export Bookings', Icons.file_download_outlined, onExport),
-          buildElevatedBtn('Book a Space', Icons.calendar_month, onBookSpace),
+          if (canCreateOffices)
+            buildElevatedBtn('Book a Space', Icons.calendar_month, onBookSpace),
         ];
         break;
       case 3:
         subtitle = 'Campus work orders, technician SLAs, breakdown tickets and preventative plans';
         actionButtons = [
           buildOutlinedBtn('Export Requests', Icons.file_download_outlined, onExport),
-          if (onMaintenancePlan != null)
+          if (onMaintenancePlan != null && canCreateOffices)
             buildOutlinedBtn('Maintenance Plan', Icons.assignment_turned_in_outlined, onMaintenancePlan),
-          buildElevatedBtn('Raise Request', Icons.build_rounded, onRaiseMaintenanceRequest),
+          if (canCreateOffices)
+            buildElevatedBtn('Raise Request', Icons.build_rounded, onRaiseMaintenanceRequest),
         ];
         break;
       case 4:
         subtitle = 'Fire safety audits, building structural clearances, statutory NOCs & evacuation drills';
         actionButtons = [
           buildOutlinedBtn('Export Safety Log', Icons.file_download_outlined, onExport),
-          if (onScheduleDrill != null)
+          if (onScheduleDrill != null && canCreateOffices)
             buildOutlinedBtn('Schedule Drill', Icons.schedule_rounded, onScheduleDrill),
-          buildElevatedBtn('Report Incident', Icons.warning_amber_rounded, onReportSafetyIncident),
+          if (canCreateOffices)
+            buildElevatedBtn('Report Incident', Icons.warning_amber_rounded, onReportSafetyIncident),
         ];
         break;
       case 5:
         subtitle = 'Smart office IoT automation, sensors, HVAC relays, surveillance & energy controllers';
         actionButtons = [
           buildOutlinedBtn('Export Devices', Icons.file_download_outlined, onExport),
-          buildElevatedBtn('Add Device', Icons.add, onAddDevice),
+          if (canCreateOffices)
+            buildElevatedBtn('Add Device', Icons.add, onAddDevice),
         ];
         break;
       case 6:
         subtitle = 'Substation grid power, rooftop solar, diesel generators, water tanks & RO plants';
         actionButtons = [
           buildOutlinedBtn('Export Readings', Icons.file_download_outlined, onExport),
-          buildElevatedBtn('Log Reading', Icons.bolt_rounded, onLogUtilityReading),
+          if (canCreateOffices)
+            buildElevatedBtn('Log Reading', Icons.bolt_rounded, onLogUtilityReading),
         ];
         break;
       case 7:
@@ -130,9 +141,10 @@ class CampusHeaderBar extends ConsumerWidget {
         subtitle = 'Manage corporate offices, workspaces, facilities & smart infrastructure';
         actionButtons = [
           buildOutlinedBtn('Export', Icons.file_download_outlined, onExport),
-          if (isBulkAdmin)
+          if (isBulkAdmin && canCreateOffices)
             buildOutlinedBtn('Bulk Import', Icons.file_upload_outlined, onBulkImport),
-          buildElevatedBtn('Add Building', Icons.add, onAddBuilding),
+          if (canCreateOffices)
+            buildElevatedBtn('Add Building', Icons.add, onAddBuilding),
         ];
     }
 

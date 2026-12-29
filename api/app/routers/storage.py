@@ -9,7 +9,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 
-from app.core.security import get_current_user, record_audit_log
+from app.core.security import get_current_user, record_audit_log, require_permission
 from app.services.db_pool import exec_one, exec_sql
 from app.services.supabase_service import storage_delete_object, storage_upload_object
 
@@ -24,7 +24,7 @@ def _safe_filename(name: str) -> str:
 
 
 @router.get("/buckets")
-async def list_storage_buckets(user: dict = Depends(get_current_user)):
+async def list_storage_buckets(user: dict = Depends(require_permission("platform.data.read", "platform.documents.read"))):
     rows = await exec_sql(
         "SELECT id, name, public, file_size_limit, created_at FROM storage.buckets ORDER BY name;"
     )
@@ -36,7 +36,7 @@ async def list_storage_files(
     bucket: Optional[str] = None,
     partner_id: Optional[str] = None,
     category: Optional[str] = None,
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_permission("platform.data.read", "platform.documents.read")),
 ):
     clauses = ["1=1"]
     params: list = []
@@ -96,7 +96,7 @@ async def upload_file_to_supabase(
     bucket: str = Form("master-assets"),
     category: str = Form("general"),
     partner_id: Optional[str] = Form(None),
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_permission("platform.documents.crud.create", "platform.data.crud.create")),
 ):
     target_bucket = bucket.strip() if bucket.strip() in _ALLOWED_BUCKETS else "master-assets"
     data = await file.read()
@@ -167,7 +167,7 @@ async def upload_file_to_supabase(
 
 
 @router.delete("/files/{file_id}")
-async def delete_storage_file(file_id: str, user: dict = Depends(get_current_user)):
+async def delete_storage_file(file_id: str, user: dict = Depends(require_permission("platform.documents.crud.delete", "platform.data.crud.delete"))):
     row = await exec_one(
         "SELECT id::text, bucket, object_path, uploaded_by::text, partner_id::text FROM public.master_storage_files WHERE id = %s::uuid;",
         (file_id,),

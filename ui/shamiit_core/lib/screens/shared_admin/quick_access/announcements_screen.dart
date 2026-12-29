@@ -858,10 +858,21 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
             padding: const EdgeInsets.only(right: 8),
             child: InkWell(
               borderRadius: BorderRadius.circular(10),
-              onTap: () => setState(() {
-                _activePortalTab = t.$1;
-                if (t.$1 != 0) _isCreatingOrEditing = false;
-              }),
+              onTap: () {
+                setState(() {
+                  _activePortalTab = t.$1;
+                  if (t.$1 != 0) _isCreatingOrEditing = false;
+                });
+                if (ApiService.isPlatformMode) {
+                  updateTabUrl('/platform/announcements', t.$1);
+                  final router = GoRouter.maybeOf(context);
+                  final target = '/platform/announcements?tab=${t.$1}';
+                  if (router != null &&
+                      GoRouterState.of(context).uri.toString() != target) {
+                    router.go(target);
+                  }
+                }
+              },
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 160),
                 padding:
@@ -974,7 +985,9 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
             ),
           )
         : const SizedBox.shrink();
-    final createBtn = _isCreatingOrEditing || _activePortalTab != 0
+    final bool canCreateAnn = !ApiService.isPlatformMode ||
+        ref.watch(permissionProvider).hasPermission('platform.announcements.crud.create');
+    final createBtn = (_isCreatingOrEditing || _activePortalTab != 0 || !canCreateAnn)
         ? const SizedBox.shrink()
         : ElevatedButton.icon(
             onPressed: _openCreateForm,
@@ -1005,7 +1018,8 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
                 runSpacing: 8,
                 children: [
                   if (ApiService.isPlatformMode) openPublicBtn,
-                  if (!_isCreatingOrEditing && _activePortalTab == 0) createBtn,
+                  if (!_isCreatingOrEditing && _activePortalTab == 0 && canCreateAnn)
+                    createBtn,
                 ],
               ),
             ],
@@ -1021,7 +1035,8 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
               runSpacing: 8,
               children: [
                 if (ApiService.isPlatformMode) openPublicBtn,
-                if (!_isCreatingOrEditing && _activePortalTab == 0) createBtn,
+                if (!_isCreatingOrEditing && _activePortalTab == 0 && canCreateAnn)
+                  createBtn,
               ],
             ),
           ],
@@ -1530,19 +1545,20 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
                                       children: [
                                         if (ApiService.isPlatformMode &&
                                             ann['is_public'] == true) ...[
-                                          IconButton(
-                                            padding: EdgeInsets.zero,
-                                            constraints: const BoxConstraints(
-                                                minWidth: 28, minHeight: 28),
-                                            icon: const Icon(
-                                                Icons.forward_to_inbox_rounded,
-                                                size: 15,
-                                                color: Color(0xFF7C3AED)),
-                                            onPressed: () =>
-                                                _triggerManualEmailBlast(ann),
-                                            tooltip:
-                                                "Send Email Alert to Subscribers",
-                                          ),
+                                          if (ref.read(permissionProvider).hasPermission('platform.announcements.crud.update'))
+                                            IconButton(
+                                              padding: EdgeInsets.zero,
+                                              constraints: const BoxConstraints(
+                                                  minWidth: 28, minHeight: 28),
+                                              icon: const Icon(
+                                                  Icons.forward_to_inbox_rounded,
+                                                  size: 15,
+                                                  color: Color(0xFF7C3AED)),
+                                              onPressed: () =>
+                                                  _triggerManualEmailBlast(ann),
+                                              tooltip:
+                                                  "Send Email Alert to Subscribers",
+                                            ),
                                           IconButton(
                                             padding: EdgeInsets.zero,
                                             constraints: const BoxConstraints(
@@ -1556,30 +1572,34 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
                                             tooltip: "Email Delivery Log",
                                           ),
                                         ],
-                                        IconButton(
-                                          padding: EdgeInsets.zero,
-                                          constraints: const BoxConstraints(
-                                              minWidth: 28, minHeight: 28),
-                                          icon: Icon(Icons.edit_rounded,
-                                              size: 15,
-                                              color: Theme.of(context)
-                                                  .colorScheme
-                                                  .primary),
-                                          onPressed: () => _openEditForm(ann),
-                                          tooltip: "Edit",
-                                        ),
-                                        IconButton(
-                                          padding: EdgeInsets.zero,
-                                          constraints: const BoxConstraints(
-                                              minWidth: 28, minHeight: 28),
-                                          icon: const Icon(
-                                              Icons.delete_outline_rounded,
-                                              size: 15,
-                                              color: Color(0xFFEF4444)),
-                                          onPressed: () =>
-                                              _showConfirmDelete(ann['id']),
-                                          tooltip: "Delete",
-                                        ),
+                                        if (!ApiService.isPlatformMode ||
+                                            ref.read(permissionProvider).hasPermission('platform.announcements.crud.update'))
+                                          IconButton(
+                                            padding: EdgeInsets.zero,
+                                            constraints: const BoxConstraints(
+                                                minWidth: 28, minHeight: 28),
+                                            icon: Icon(Icons.edit_rounded,
+                                                size: 15,
+                                                color: Theme.of(context)
+                                                    .colorScheme
+                                                    .primary),
+                                            onPressed: () => _openEditForm(ann),
+                                            tooltip: "Edit",
+                                          ),
+                                        if (!ApiService.isPlatformMode ||
+                                            ref.read(permissionProvider).hasPermission('platform.announcements.crud.delete'))
+                                          IconButton(
+                                            padding: EdgeInsets.zero,
+                                            constraints: const BoxConstraints(
+                                                minWidth: 28, minHeight: 28),
+                                            icon: const Icon(
+                                                Icons.delete_outline_rounded,
+                                                size: 15,
+                                                color: Color(0xFFEF4444)),
+                                            onPressed: () =>
+                                                _showConfirmDelete(ann['id']),
+                                            tooltip: "Delete",
+                                          ),
                                       ],
                                     ),
                                   ),

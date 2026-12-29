@@ -13,10 +13,12 @@ import 'package:shamiit_core/providers/master_auth_provider.dart';
 import 'package:shamiit_core/providers/user_appearance_provider.dart';
 import 'package:shamiit_core/services/api_service.dart';
 import 'package:shamiit_core/services/cache_service.dart';
+import 'package:shamiit_core/services/call_service.dart';
 import 'package:shamiit_core/services/supabase_service.dart';
 import 'package:shamiit_core/services/tenant_domain_service.dart';
 import 'package:shamiit_core/theme/app_scroll_behavior.dart';
 import 'package:shamiit_core/theme/student_theme.dart';
+import 'package:shamiit_core/widgets/call_notification_overlay.dart';
 import 'package:shamiit_core/widgets/desktop_viewport_scale.dart';
 import 'package:master_shamiit_com/app_router.dart';
 import 'package:master_shamiit_com/platform/platform_providers.dart';
@@ -91,6 +93,13 @@ void main() async {
   );
 
   final container = ProviderContainer();
+  CallNotificationOverlay.globalNavigatorKey = masterRootNavigatorKey;
+  AuthNotifier.onLogin = (userId, baseUrl) {
+    CallService.instance.initialize(userId, baseUrl);
+  };
+  AuthNotifier.onLogout = () {
+    CallService.instance.dispose();
+  };
   final initialPath = kIsWeb ? Uri.base.path.toLowerCase() : '';
   final needsBlockingAuth = initialPath.startsWith('/platform') ||
       initialPath.startsWith('/console') ||
@@ -222,7 +231,10 @@ class ShamiitMasterApp extends ConsumerWidget {
           hideHorizontalScrollbar: hideHorizontalScrollbar,
           child: DesktopViewportScale(
             scale: activeZoomScale,
-            child: child ?? const SizedBox.shrink(),
+            child: CallNotificationOverlay(
+              navigatorKey: masterRootNavigatorKey,
+              child: child ?? const SizedBox.shrink(),
+            ),
           ),
         );
 

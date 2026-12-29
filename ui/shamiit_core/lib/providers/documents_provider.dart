@@ -43,6 +43,13 @@ class DocumentsState {
   final List<DocumentActivityModel> activities;
   final List<DocumentRequestModel> requests;
 
+  // Dynamic metadata options loaded from /documents/meta-options (no school jargon on corporate/partner)
+  final bool isCorporate;
+  final bool allowClassShare;
+  final List<Map<String, String>> availableRoles;
+  final List<String> availableDepartments;
+  final List<Map<String, String>> availableCategories;
+
   const DocumentsState({
     this.documents = const [],
     this.selectedDocument,
@@ -75,6 +82,11 @@ class DocumentsState {
     this.shares = const [],
     this.activities = const [],
     this.requests = const [],
+    this.isCorporate = false,
+    this.allowClassShare = true,
+    this.availableRoles = const [],
+    this.availableDepartments = const [],
+    this.availableCategories = const [],
   });
 
   DocumentsState copyWith({
@@ -113,6 +125,11 @@ class DocumentsState {
     List<DocumentShareModel>? shares,
     List<DocumentActivityModel>? activities,
     List<DocumentRequestModel>? requests,
+    bool? isCorporate,
+    bool? allowClassShare,
+    List<Map<String, String>>? availableRoles,
+    List<String>? availableDepartments,
+    List<Map<String, String>>? availableCategories,
   }) {
     return DocumentsState(
       documents: documents ?? this.documents,
@@ -146,6 +163,11 @@ class DocumentsState {
       shares: shares ?? this.shares,
       activities: activities ?? this.activities,
       requests: requests ?? this.requests,
+      isCorporate: isCorporate ?? this.isCorporate,
+      allowClassShare: allowClassShare ?? this.allowClassShare,
+      availableRoles: availableRoles ?? this.availableRoles,
+      availableDepartments: availableDepartments ?? this.availableDepartments,
+      availableCategories: availableCategories ?? this.availableCategories,
     );
   }
 
@@ -159,17 +181,77 @@ class DocumentsState {
 class DocumentsNotifier extends StateNotifier<DocumentsState> {
   final ApiService _api;
 
-  DocumentsNotifier(this._api) : super(const DocumentsState());
+  DocumentsNotifier(this._api)
+      : super(DocumentsState(
+          isCorporate: ApiService.isPlatformMode,
+          allowClassShare: !ApiService.isPlatformMode,
+        ));
 
   /// Initial full synchronization.
   Future<void> init() async {
     await Future.wait([
+      loadMetaOptions(),
       loadStats(),
       loadFolders(),
       loadDocuments(page: 1),
       loadUsers(),
       loadRequests(),
     ]);
+  }
+
+  /// Load DB-driven corporate/tenant metadata options (roles, departments, categories, allow_class_share).
+  Future<void> loadMetaOptions() async {
+    try {
+      final res = await _api.get('/documents/meta-options', useCache: false);
+      final data = res['data'] as Map<String, dynamic>? ?? {};
+      final isCorp = data['is_corporate'] == true || ApiService.isPlatformMode;
+      final allowClass = (data['allow_class_share'] ?? !isCorp) == true && !isCorp;
+
+      final rolesRaw = data['roles'] as List<dynamic>? ?? [];
+      final roles = rolesRaw.map((r) {
+        if (r is Map) {
+          return {
+            'id': (r['id'] ?? '').toString(),
+            'code': (r['code'] ?? r['name'] ?? '').toString(),
+            'name': (r['name'] ?? r['label'] ?? '').toString(),
+            'label': (r['label'] ?? r['name'] ?? '').toString(),
+          };
+        }
+        final s = r.toString();
+        return {'id': s, 'code': s, 'name': s, 'label': s};
+      }).toList();
+
+      final deptsRaw = data['departments'] as List<dynamic>? ?? [];
+      final depts = deptsRaw.map((d) => d.toString()).where((d) => d.trim().isNotEmpty).toList();
+
+      final catsRaw = data['categories'] as List<dynamic>? ?? [];
+      final cats = catsRaw.map((c) {
+        if (c is Map) {
+          return {
+            'value': (c['value'] ?? '').toString(),
+            'label': (c['label'] ?? c['value'] ?? '').toString(),
+            'short_label': (c['short_label'] ?? c['label'] ?? c['value'] ?? '').toString(),
+          };
+        }
+        final s = c.toString();
+        return {'value': s, 'label': s, 'short_label': s};
+      }).where((c) => c['value']!.isNotEmpty).toList();
+
+      state = state.copyWith(
+        isCorporate: isCorp,
+        allowClassShare: allowClass,
+        availableRoles: roles,
+        availableDepartments: depts,
+        availableCategories: cats,
+      );
+    } catch (_) {
+      if (ApiService.isPlatformMode) {
+        state = state.copyWith(
+          isCorporate: true,
+          allowClassShare: false,
+        );
+      }
+    }
   }
 
   /// Load KPI statistics from `/documents/stats`.

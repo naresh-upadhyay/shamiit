@@ -65,7 +65,7 @@ async def get_antigravity_status(
     refresh: bool = False,
     include_usage: bool = True,
     scope: str = "private",
-    actor: dict = Depends(get_platform_user),
+    actor: dict = Depends(require_platform_permission("platform.configuration.read", "platform.ai.use", "platform.ai.crud.read")),
 ):
     uid = str(actor.get("id") or "")
     sc = agy_svc._normalize_scope(scope)
@@ -99,7 +99,7 @@ async def get_antigravity_status(
 @router.get("/models")
 async def get_antigravity_models(
     scope: str = "private",
-    actor: dict = Depends(get_platform_user),
+    actor: dict = Depends(require_platform_permission("platform.configuration.read", "platform.ai.use", "platform.ai.crud.read")),
 ):
     sc = agy_svc._normalize_scope(scope)
     uid = str(actor.get("id") or "") if sc == "private" else None
@@ -112,7 +112,7 @@ async def get_antigravity_models(
 async def update_antigravity_config(
     body: AntigravityConfigUpdateRequest,
     request: Request,
-    actor: dict = Depends(get_platform_user),
+    actor: dict = Depends(require_platform_permission("platform.configuration.crud.update", "platform.configuration.manage")),
 ):
     sc = _ensure_scope_write_allowed(actor, body.scope)
     uid = str(actor.get("id") or "") if sc == "private" else None
@@ -134,7 +134,7 @@ async def update_antigravity_config(
 @router.post("/install/start")
 async def start_antigravity_install(
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+    actor: dict = Depends(require_platform_permission("platform.configuration.crud.update", "platform.configuration.manage")),
 ):
     data = await agy_svc.start_install()
     await record_platform_audit(
@@ -150,7 +150,7 @@ async def start_antigravity_install(
 
 @router.get("/install/status")
 async def get_antigravity_install_status(
-    _: dict = Depends(get_platform_user),
+    _: dict = Depends(require_platform_permission("platform.configuration.read", "platform.ai.use", "platform.ai.crud.read")),
 ):
     data = await agy_svc.get_install_status()
     return {"success": True, "data": data}
@@ -160,7 +160,7 @@ async def get_antigravity_install_status(
 async def start_antigravity_login(
     request: Request,
     body: Optional[AntigravityScopeRequest] = None,
-    actor: dict = Depends(get_platform_user),
+    actor: dict = Depends(require_platform_permission("platform.configuration.crud.update", "platform.ai.crud.create")),
 ):
     sc = _ensure_scope_write_allowed(actor, body.scope if body else "private")
     uid = str(actor.get("id") or "") if sc == "private" else None
@@ -186,7 +186,7 @@ async def start_antigravity_login(
 async def complete_antigravity_login(
     body: AntigravityLoginCompleteRequest,
     request: Request,
-    actor: dict = Depends(get_platform_user),
+    actor: dict = Depends(require_platform_permission("platform.configuration.crud.update", "platform.ai.crud.create")),
 ):
     sess = agy_svc._LOGIN_SESSIONS.get(body.session_id)
     if sess and sess.get("scope") == "global" and not _can_manage_global(actor):
@@ -218,7 +218,7 @@ async def complete_antigravity_login(
 async def logout_antigravity(
     request: Request,
     body: Optional[AntigravityScopeRequest] = None,
-    actor: dict = Depends(get_platform_user),
+    actor: dict = Depends(require_platform_permission("platform.configuration.crud.update", "platform.ai.crud.update")),
 ):
     sc = _ensure_scope_write_allowed(actor, body.scope if body else "private")
     uid = str(actor.get("id") or "") if sc == "private" else None
@@ -237,7 +237,7 @@ async def logout_antigravity(
 @router.post("/test")
 async def test_antigravity_prompt(
     body: AntigravityTestPromptRequest,
-    actor: dict = Depends(get_platform_user),
+    actor: dict = Depends(require_platform_permission("platform.ai.crud.create", "platform.ai.use", "platform.configuration.read")),
 ):
     prompt = (body.prompt or "").strip()
     if not prompt:

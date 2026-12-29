@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../services/api_service.dart';
 import '../../providers/auth_provider.dart';
+import '../../providers/permission_provider.dart';
 import '../../providers/role_provider.dart';
 import '../../utils/js_helper.dart';
 import 'package:shamiit_core/utils/tab_url_sync.dart';
@@ -459,11 +460,52 @@ class _WorkManagementScreenState extends ConsumerState<WorkManagementScreen> {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final authRole = ref.watch(authProvider).role;
+    final perm = ref.watch(permissionProvider);
     final isRestricted =
         authRole == UserRole.student || authRole == UserRole.parent;
-    final effectiveTabIndex = isRestricted
-        ? _activeTabIndex.clamp(0, 1)
-        : _activeTabIndex.clamp(0, 4);
+    const workTabKeys = [
+      'platform.work.tab.board.view',
+      'platform.work.tab.list.view',
+      'platform.work.tab.backlog.view',
+      'platform.work.tab.sprints.view',
+      'platform.work.tab.team.view',
+    ];
+    final maxIdx = isRestricted ? 1 : 4;
+    final visibleWorkTabs = <int>[
+      for (int i = 0; i <= maxIdx; i++)
+        if (!ApiService.isPlatformMode || perm.hasPermission(workTabKeys[i])) i,
+    ];
+    var effectiveTabIndex = _activeTabIndex.clamp(0, maxIdx);
+    if (visibleWorkTabs.isNotEmpty && !visibleWorkTabs.contains(effectiveTabIndex)) {
+      effectiveTabIndex = visibleWorkTabs.first;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        setState(() {
+          _activeTabIndex = effectiveTabIndex;
+          _loadedTabs.add(effectiveTabIndex);
+        });
+        updateTabUrl(_resolveBasePath(), effectiveTabIndex);
+        if (ApiService.isPlatformMode) {
+          const platformRoutes = [
+            '/platform/work/board',
+            '/platform/work/list',
+            '/platform/work/backlog',
+            '/platform/work/sprints',
+            '/platform/work/team',
+          ];
+          final router = GoRouter.maybeOf(context);
+          final target = platformRoutes[effectiveTabIndex];
+          if (router != null &&
+              GoRouterState.of(context).uri.toString() != target) {
+            router.go(target);
+          }
+        }
+        _refreshTabOnSwitch(effectiveTabIndex);
+      });
+    }
+    final canCreateWork = !isRestricted &&
+        (!ApiService.isPlatformMode ||
+            perm.hasPermission('platform.work.crud.create'));
 
     return Scaffold(
       backgroundColor:
@@ -474,13 +516,13 @@ class _WorkManagementScreenState extends ConsumerState<WorkManagementScreen> {
             children: [
               // 1. Universal Top Header
               WorkHeaderBar(
-                canCreate: !isRestricted,
+                canCreate: canCreateWork,
                 titleOverride: isRestricted ? 'My Work Assignments' : null,
                 subtitleOverride: isRestricted
                     ? 'View and track homework, assignments, and tasks assigned to you.'
                     : null,
                 onCreateWorkItem: () {
-                  if (isRestricted) return;
+                  if (!canCreateWork) return;
                   String? defaultParentId;
                   if (_activeTabIndex == 2) {
                     final selEpic = ref.read(workBacklogProvider).selectedEpic;
@@ -494,7 +536,7 @@ class _WorkManagementScreenState extends ConsumerState<WorkManagementScreen> {
                   );
                 },
                 onCreateSpecificType: (type) {
-                  if (isRestricted) return;
+                  if (!canCreateWork) return;
                   String? defaultParentId;
                   if (_activeTabIndex == 2 && type.toUpperCase() == 'STORY') {
                     final selEpic = ref.read(workBacklogProvider).selectedEpic;
@@ -513,6 +555,7 @@ class _WorkManagementScreenState extends ConsumerState<WorkManagementScreen> {
                 tabs: isRestricted
                     ? const ['Board', 'List']
                     : WorkTabsBar.tabTitles,
+                visibleIndices: visibleWorkTabs,
                 onTabSelected: (idx) {
                   final clampedIdx =
                       isRestricted ? idx.clamp(0, 1) : idx.clamp(0, 4);
@@ -521,6 +564,7 @@ class _WorkManagementScreenState extends ConsumerState<WorkManagementScreen> {
                     _loadedTabs.add(clampedIdx);
                     _activeBoardDrawerItem = null;
                   });
+                  updateTabUrl(_resolveBasePath(), clampedIdx);
                   if (ApiService.isPlatformMode) {
                     const platformRoutes = [
                       '/platform/work/board',
@@ -530,8 +574,6 @@ class _WorkManagementScreenState extends ConsumerState<WorkManagementScreen> {
                       '/platform/work/team',
                     ];
                     GoRouter.maybeOf(context)?.go(platformRoutes[clampedIdx]);
-                  } else {
-                    updateTabUrl(_resolveBasePath(), clampedIdx);
                   }
                   _refreshTabOnSwitch(clampedIdx);
                 },

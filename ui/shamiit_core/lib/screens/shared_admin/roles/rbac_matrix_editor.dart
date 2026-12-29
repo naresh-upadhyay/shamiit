@@ -30,13 +30,18 @@ class RbacMatrixEditor extends ConsumerStatefulWidget {
 }
 
 class _RbacMatrixEditorState extends ConsumerState<RbacMatrixEditor> {
-  static const List<String> _scopeOptions = [
-    'ALL_INSTITUTES',
-    'INSTITUTE',
-    'DEPARTMENT',
-    'ASSIGNED',
-    'SELF',
-  ];
+  static List<String> get _scopeOptions => ApiService.isPlatformMode
+      ? const ['PLATFORM', 'OWN']
+      : const [
+          'ALL_INSTITUTES',
+          'INSTITUTE',
+          'DEPARTMENT',
+          'ASSIGNED',
+          'SELF',
+        ];
+
+  static String get _defaultPlatformOrInstituteScope =>
+      ApiService.isPlatformMode ? 'PLATFORM' : 'INSTITUTE';
 
   bool get _isDark => Theme.of(context).brightness == Brightness.dark;
   Color get _scaffoldBg =>
@@ -147,7 +152,50 @@ class _RbacMatrixEditorState extends ConsumerState<RbacMatrixEditor> {
     return isGlobalTemplate && !perm.hasCrossInstitutionAccess;
   }
 
-  bool get _isReadOnly => _isRootRole || _isLockedTemplate;
+  bool get _canEditMatrix {
+    final perm = ref.watch(permissionProvider);
+    if (perm.isSystemRoot) return true;
+    if (ApiService.isPlatformMode) {
+      return perm.hasPermission('platform.roles.crud.update') ||
+          perm.hasPermission('platform.roles.manage');
+    }
+    return perm.canUpdate('roles_permissions.screen.main') ||
+        perm.hasPermission('roles_permissions.screen.main.update');
+  }
+
+  bool get _canPublishMatrix {
+    final perm = ref.watch(permissionProvider);
+    if (perm.isSystemRoot) return true;
+    if (ApiService.isPlatformMode) {
+      return perm.hasPermission('platform.roles.feature.publish') ||
+          perm.hasPermission('platform.roles.manage');
+    }
+    return perm.canUpdate('roles_permissions.screen.main') ||
+        perm.hasPermission('roles_permissions.feature.publish');
+  }
+
+  bool get _canSimulateRole {
+    final perm = ref.watch(permissionProvider);
+    if (perm.isSystemRoot) return true;
+    if (ApiService.isPlatformMode) {
+      return perm.hasPermission('platform.roles.feature.simulate') ||
+          perm.hasPermission('platform.roles.manage');
+    }
+    return true;
+  }
+
+  bool get _canViewVersions {
+    final perm = ref.watch(permissionProvider);
+    if (perm.isSystemRoot) return true;
+    if (ApiService.isPlatformMode) {
+      return perm.hasPermission('platform.roles.feature.rollback') ||
+          perm.hasPermission('platform.roles.tab.assign_permissions.view') ||
+          perm.hasPermission('platform.roles.manage');
+    }
+    return true;
+  }
+
+  bool get _isReadOnly => _isRootRole || _isLockedTemplate || !_canEditMatrix;
 
   String _effectiveEffect(Map<String, dynamic> item) {
     final key = item['permission_key'].toString();
@@ -177,14 +225,19 @@ class _RbacMatrixEditorState extends ConsumerState<RbacMatrixEditor> {
   String _directScope(Map<String, dynamic> item) {
     final key = item['permission_key'].toString();
     if (_localEdits.containsKey(key)) {
-      return _localEdits[key]!['scope_level'] ?? 'INSTITUTE';
+      return _localEdits[key]!['scope_level'] ?? _defaultPlatformOrInstituteScope;
     }
-    return (item['draft_scope'] ??
+    final fallbackScope = _defaultPlatformOrInstituteScope;
+    final resolved = (item['draft_scope'] ??
             item['published_scope'] ??
             item['effective_scope'] ??
             widget.role['default_scope'] ??
-            'INSTITUTE')
+            fallbackScope)
         .toString();
+    if (ApiService.isPlatformMode && !_scopeOptions.contains(resolved)) {
+      return 'PLATFORM';
+    }
+    return resolved;
   }
 
   void _setEntry(Map<String, dynamic> item, String effect, {String? scope}) {
@@ -201,6 +254,8 @@ class _RbacMatrixEditorState extends ConsumerState<RbacMatrixEditor> {
 
   void _applyModulePreset(String modId, String preset) {
     if (_isReadOnly) return;
+    final baseScope = _defaultPlatformOrInstituteScope;
+    final scopedPreset = ApiService.isPlatformMode ? 'OWN' : 'DEPARTMENT';
     final modItems =
         _matrixItems.where((i) => i['module_id']?.toString() == modId).toList();
     setState(() {
@@ -209,7 +264,7 @@ class _RbacMatrixEditorState extends ConsumerState<RbacMatrixEditor> {
         final rType = (item['resource_type'] ?? '').toString();
         final action = (item['action'] ?? '').toString();
         if (preset == 'full') {
-          _localEdits[key] = {'effect': 'allow', 'scope_level': 'INSTITUTE'};
+          _localEdits[key] = {'effect': 'allow', 'scope_level': baseScope};
         } else if (preset == 'readonly') {
           final isRead = rType == 'MODULE' ||
               rType == 'SCREEN' ||
@@ -218,16 +273,16 @@ class _RbacMatrixEditorState extends ConsumerState<RbacMatrixEditor> {
               action == 'read';
           _localEdits[key] = {
             'effect': isRead ? 'allow' : 'inherit',
-            'scope_level': 'INSTITUTE',
+            'scope_level': baseScope,
           };
         } else if (preset == 'department') {
           final allowIt = action != 'delete';
           _localEdits[key] = {
             'effect': allowIt ? 'allow' : 'deny',
-            'scope_level': 'DEPARTMENT',
+            'scope_level': scopedPreset,
           };
         } else if (preset == 'clear') {
-          _localEdits[key] = {'effect': 'inherit', 'scope_level': 'INSTITUTE'};
+          _localEdits[key] = {'effect': 'inherit', 'scope_level': baseScope};
         }
       }
     });
@@ -538,16 +593,18 @@ class _RbacMatrixEditorState extends ConsumerState<RbacMatrixEditor> {
                           spacing: 8,
                           runSpacing: 6,
                           children: [
-                            OutlinedButton.icon(
-                              onPressed: widget.onSimulateRequested,
-                              icon: const Icon(Icons.visibility_outlined, size: 14),
-                              label: const Text('Simulate', style: TextStyle(fontSize: 11)),
-                            ),
-                            OutlinedButton.icon(
-                              onPressed: widget.onVersionsRequested,
-                              icon: const Icon(Icons.history_rounded, size: 14),
-                              label: const Text('Versions', style: TextStyle(fontSize: 11)),
-                            ),
+                            if (_canSimulateRole)
+                              OutlinedButton.icon(
+                                onPressed: widget.onSimulateRequested,
+                                icon: const Icon(Icons.visibility_outlined, size: 14),
+                                label: const Text('Simulate', style: TextStyle(fontSize: 11)),
+                              ),
+                            if (_canViewVersions)
+                              OutlinedButton.icon(
+                                onPressed: widget.onVersionsRequested,
+                                icon: const Icon(Icons.history_rounded, size: 14),
+                                label: const Text('Versions', style: TextStyle(fontSize: 11)),
+                              ),
                             OutlinedButton.icon(
                               onPressed: widget.onBack,
                               icon: const Icon(Icons.arrow_back, size: 13),
@@ -625,20 +682,24 @@ class _RbacMatrixEditorState extends ConsumerState<RbacMatrixEditor> {
                             ],
                           ),
                         ),
-                        const SizedBox(width: 10),
-                        OutlinedButton.icon(
-                          onPressed: widget.onSimulateRequested,
-                          icon: const Icon(Icons.visibility_outlined, size: 14),
-                          label: const Text('Simulate',
-                              style: TextStyle(fontSize: 11.5)),
-                        ),
-                        const SizedBox(width: 8),
-                        OutlinedButton.icon(
-                          onPressed: widget.onVersionsRequested,
-                          icon: const Icon(Icons.history_rounded, size: 14),
-                          label: const Text('Versions',
-                              style: TextStyle(fontSize: 11.5)),
-                        ),
+                        if (_canSimulateRole) ...[
+                          const SizedBox(width: 10),
+                          OutlinedButton.icon(
+                            onPressed: widget.onSimulateRequested,
+                            icon: const Icon(Icons.visibility_outlined, size: 14),
+                            label: const Text('Simulate',
+                                style: TextStyle(fontSize: 11.5)),
+                          ),
+                        ],
+                        if (_canViewVersions) ...[
+                          const SizedBox(width: 8),
+                          OutlinedButton.icon(
+                            onPressed: widget.onVersionsRequested,
+                            icon: const Icon(Icons.history_rounded, size: 14),
+                            label: const Text('Versions',
+                                style: TextStyle(fontSize: 11.5)),
+                          ),
+                        ],
                         const SizedBox(width: 8),
                         OutlinedButton.icon(
                           onPressed: widget.onBack,
@@ -1178,20 +1239,21 @@ class _RbacMatrixEditorState extends ConsumerState<RbacMatrixEditor> {
                           label: const Text('Save Draft',
                               style: TextStyle(fontSize: 12)),
                         ),
-                        ElevatedButton.icon(
-                          onPressed: _isSaving ? null : _publishWithNote,
-                          icon: const Icon(Icons.publish_rounded, size: 15),
-                          label: Text(
-                            _isSaving ? 'Saving...' : 'Save & Publish Live',
-                            style: const TextStyle(
-                                fontSize: 12, fontWeight: FontWeight.bold),
+                        if (_canPublishMatrix)
+                          ElevatedButton.icon(
+                            onPressed: _isSaving ? null : _publishWithNote,
+                            icon: const Icon(Icons.publish_rounded, size: 15),
+                            label: Text(
+                              _isSaving ? 'Saving...' : 'Save & Publish Live',
+                              style: const TextStyle(
+                                  fontSize: 12, fontWeight: FontWeight.bold),
+                            ),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor:
+                                  Theme.of(context).colorScheme.primary,
+                              foregroundColor: Colors.white,
+                            ),
                           ),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor:
-                                Theme.of(context).colorScheme.primary,
-                            foregroundColor: Colors.white,
-                          ),
-                        ),
                       ],
                     ],
                   ),
@@ -1296,7 +1358,9 @@ class _RbacMatrixEditorState extends ConsumerState<RbacMatrixEditor> {
                     () => _applyModulePreset(modId, 'full')),
                 _presetChip('Read Only', const Color(0xFF3B82F6),
                     () => _applyModulePreset(modId, 'readonly')),
-                _presetChip('Department Scope', const Color(0xFF8B5CF6),
+                _presetChip(
+                    ApiService.isPlatformMode ? 'Own Scope' : 'Department Scope',
+                    const Color(0xFF8B5CF6),
                     () => _applyModulePreset(modId, 'department')),
                 _presetChip('Clear', const Color(0xFFEF4444),
                     () => _applyModulePreset(modId, 'clear')),
@@ -1761,10 +1825,16 @@ class _RbacMatrixEditorState extends ConsumerState<RbacMatrixEditor> {
   }
 
   Widget _scopeDropdown(Map<String, dynamic> item) {
-    final current = _directScope(item);
     final rawAvail = item['available_scopes'] as List<dynamic>? ?? _scopeOptions;
-    final options = rawAvail.map((e) => e.toString()).toSet().toList();
-    if (!options.contains(current)) options.add(current);
+    var options = rawAvail.map((e) => e.toString()).toSet().toList();
+    if (ApiService.isPlatformMode) {
+      options = options.where((s) => _scopeOptions.contains(s)).toList();
+      if (options.isEmpty) options = List<String>.from(_scopeOptions);
+    }
+    var current = _directScope(item);
+    if (!options.contains(current)) {
+      current = ApiService.isPlatformMode ? 'PLATFORM' : options.first;
+    }
 
     return SizedBox(
       width: 132,

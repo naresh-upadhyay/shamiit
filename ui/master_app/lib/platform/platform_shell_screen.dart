@@ -82,6 +82,7 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
       route: '/platform/approvals',
       icon: Icons.approval_rounded,
       section: 'COMPANY COMMAND',
+      permission: 'platform.approvals.read',
       keywords: 'approvals pending inbox decisions support module leave voucher',
     ),
     _PlatformNavItem(
@@ -89,6 +90,7 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
       route: '/platform/ai-chat',
       icon: Icons.smart_toy_rounded,
       section: 'COMPANY COMMAND',
+      permission: 'platform.ai.use',
       keywords: 'assistant copilot insights ai prompt',
     ),
     _PlatformNavItem(
@@ -96,6 +98,7 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
       route: '/platform/work/board',
       icon: Icons.view_kanban_rounded,
       section: 'COMPANY COMMAND',
+      permission: 'platform.work.read',
       keywords: 'tasks jira sprint board kanban issues xp',
       children: [
         _PlatformSubNavItem(label: 'Board', route: '/platform/work/board'),
@@ -110,6 +113,7 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
       route: '/platform/calendar',
       icon: Icons.calendar_month_rounded,
       section: 'COMPANY COMMAND',
+      permission: 'platform.calendar.read',
       keywords: 'events schedule reminders dates',
     ),
     _PlatformNavItem(
@@ -117,6 +121,7 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
       route: '/platform/messages',
       icon: Icons.chat_bubble_outline_rounded,
       section: 'COMPANY COMMAND',
+      permission: 'platform.messages.read',
       keywords: 'chat direct messaging inbox',
     ),
     _PlatformNavItem(
@@ -124,6 +129,7 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
       route: '/platform/meetings',
       icon: Icons.video_call_rounded,
       section: 'COMPANY COMMAND',
+      permission: 'platform.meetings.read',
       keywords: 'meetings video syncs calls whiteboards recordings townhalls',
     ),
     _PlatformNavItem(
@@ -131,6 +137,7 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
       route: '/platform/lms',
       icon: Icons.workspace_premium_rounded,
       section: 'COMPANY COMMAND',
+      permission: 'platform.lms.read',
       keywords: 'lms training courses upskilling certification onboarding academy',
       children: [
         _PlatformSubNavItem(label: 'Course Catalog', route: '/platform/lms'),
@@ -142,6 +149,7 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
       route: '/platform/leaderboard',
       icon: Icons.emoji_events_rounded,
       section: 'COMPANY COMMAND',
+      permission: 'platform.leaderboard.read',
       keywords: 'xp points rankings badges achievements leaderboard increment appraisal',
       children: [
         _PlatformSubNavItem(label: 'Performance Overview', route: '/platform/leaderboard?tab=0'),
@@ -154,6 +162,7 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
       route: '/platform/documents',
       icon: Icons.folder_copy_rounded,
       section: 'COMPANY COMMAND',
+      permission: 'platform.documents.read',
       keywords: 'files vault collaborative docs templates pdf',
     ),
 
@@ -163,6 +172,7 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
       route: '/platform/contact-queries',
       icon: Icons.contact_mail_rounded,
       section: 'CRM & PEOPLE',
+      permission: 'platform.contact_queries.read',
       keywords: 'contact inquiries leads partner website queries',
     ),
     _PlatformNavItem(
@@ -170,6 +180,7 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
       route: '/platform/live-chat',
       icon: Icons.forum_rounded,
       section: 'CRM & PEOPLE',
+      permission: 'platform.live_chat.read',
       keywords: 'live chat visitor concierge handoff support',
     ),
     _PlatformNavItem(
@@ -177,6 +188,7 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
       route: '/platform/hr/overview',
       icon: Icons.groups_rounded,
       section: 'CRM & PEOPLE',
+      permission: 'platform.hr.read',
       keywords: 'hr employees recruitment onboarding training policies attendance payroll salary increment',
       children: [
         _PlatformSubNavItem(label: 'HR Overview', route: '/platform/hr/overview'),
@@ -194,6 +206,7 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
       route: '/platform/finance',
       icon: Icons.account_balance_rounded,
       section: 'CRM & PEOPLE',
+      permission: 'platform.finance.read',
       keywords: 'finance ledger pnl budgets expenses vouchers revenue payroll accounts',
     ),
     _PlatformNavItem(
@@ -201,6 +214,7 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
       route: '/platform/offices?tab=0',
       icon: Icons.apartment_rounded,
       section: 'CRM & PEOPLE',
+      permission: 'platform.offices.read',
       keywords: 'offices branches buildings rooms desk booking maintenance safety devices utilities',
       children: [
         _PlatformSubNavItem(label: 'Offices & Workspaces', route: '/platform/offices?tab=0'),
@@ -218,7 +232,7 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
       route: '/platform/partners/hub',
       icon: Icons.hub_rounded,
       section: 'PARTNERS & ECOSYSTEM',
-      permission: 'platform.institutes.read',
+      permission: 'platform.partners_hub.read',
       keywords: 'partner onboarding kyc loan reviews zones plans activation hub',
     ),
     _PlatformNavItem(
@@ -270,6 +284,7 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
         _PlatformSubNavItem(label: 'Partner Licensing Plans', route: '/platform/subscriptions/plans'),
         _PlatformSubNavItem(label: 'Partner Subscriptions', route: '/platform/subscriptions'),
         _PlatformSubNavItem(label: 'Billing & Invoices', route: '/platform/billing'),
+        _PlatformSubNavItem(label: 'Coupons & Discounts', route: '/platform/subscriptions?tab=3'),
       ],
     ),
     _PlatformNavItem(
@@ -355,7 +370,7 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
       route: '/platform/vault',
       icon: Icons.vpn_key_rounded,
       section: 'INFRASTRUCTURE & GOVERNANCE',
-      permission: 'platform.security.read',
+      permission: 'platform.vault.read',
       keywords: 'keys credentials secrets encryption',
     ),
     _PlatformNavItem(
@@ -363,7 +378,7 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
       route: '/platform/identity',
       icon: Icons.verified_user_rounded,
       section: 'INFRASTRUCTURE & GOVERNANCE',
-      permission: 'platform.security.read',
+      permission: 'platform.identity.read',
       keywords: 'identity oidc jwks sso organizations sessions webhooks',
     ),
     _PlatformNavItem(
@@ -371,7 +386,7 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
       route: '/platform/payment-bridge',
       icon: Icons.account_balance_wallet_rounded,
       section: 'INFRASTRUCTURE & GOVERNANCE',
-      permission: 'platform.configuration.read',
+      permission: 'platform.payment_bridge.read',
       keywords: 'payment bridge upi intent webhooks devices transactions',
     ),
     _PlatformNavItem(
@@ -379,7 +394,7 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
       route: '/platform/sms-gateway',
       icon: Icons.sms_rounded,
       section: 'INFRASTRUCTURE & GOVERNANCE',
-      permission: 'platform.configuration.read',
+      permission: 'platform.sms_gateway.read',
       keywords: 'sms gateway android relay queue sim delivery webhooks',
     ),
     _PlatformNavItem(
@@ -387,7 +402,7 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
       route: '/platform/infra',
       icon: Icons.dns_rounded,
       section: 'INFRASTRUCTURE & GOVERNANCE',
-      permission: 'platform.dashboard.read',
+      permission: 'platform.infra.read',
       keywords: 'docker containers cpu ram server health logs',
     ),
     _PlatformNavItem(
@@ -395,7 +410,7 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
       route: '/platform/apis',
       icon: Icons.hub_rounded,
       section: 'INFRASTRUCTURE & GOVERNANCE',
-      permission: 'platform.configuration.read',
+      permission: 'platform.apis.read',
       keywords: 'endpoints webhooks rate limit telemetry',
     ),
     _PlatformNavItem(
@@ -403,7 +418,7 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
       route: '/platform/lookups',
       icon: Icons.tune_rounded,
       section: 'INFRASTRUCTURE & GOVERNANCE',
-      permission: 'platform.configuration.read',
+      permission: 'platform.lookups.read',
       keywords: 'enums master values dropdowns config',
     ),
     _PlatformNavItem(
@@ -419,7 +434,7 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
       route: '/platform/website',
       icon: Icons.web_rounded,
       section: 'INFRASTRUCTURE & GOVERNANCE',
-      permission: 'platform.configuration.read',
+      permission: 'platform.website.read',
       keywords: 'website cms pages footer header store seo redirects products bookings enquiries careers jobs',
       children: [
         _PlatformSubNavItem(label: 'Header & Footer', route: '/platform/website?tab=0'),
@@ -439,7 +454,7 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
       route: '/platform/announcements',
       icon: Icons.campaign_rounded,
       section: 'INFRASTRUCTURE & GOVERNANCE',
-      permission: 'platform.notifications.read',
+      permission: 'platform.announcements.read',
       keywords: 'broadcast circulars updates notices partners',
     ),
     _PlatformNavItem(
@@ -627,6 +642,9 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
     }
     if (targetRoute == '/platform/work/board' && location == '/platform/work') {
       return (Uri.parse(fullUri).queryParameters['tab'] ?? '0') == '0';
+    }
+    if (targetRoute == '/platform/subscriptions' && location == '/platform/subscriptions') {
+      return (Uri.parse(fullUri).queryParameters['tab'] ?? '1') != '3';
     }
     if (location == targetRoute) return true;
     if (targetRoute == '/platform/analytics' && location.startsWith('/platform/analytics')) {
@@ -895,6 +913,58 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
     return 'Platform Owner Console';
   }
 
+  bool _canAccessSubRoute(PlatformAuthState pAuth, String rawRoute) {
+    final parsed = Uri.tryParse(rawRoute);
+    if (parsed == null) return true;
+    return pAuth.canAccessPlatformRoute(
+      parsed.path,
+      queryParams: parsed.queryParameters,
+    );
+  }
+
+  List<_PlatformNavItem> _buildVisibleItems(PlatformAuthState pAuth) {
+    final result = <_PlatformNavItem>[];
+    final q = _search.trim().toLowerCase();
+    for (final it in _items) {
+      if (it.children.isNotEmpty) {
+        final permittedChildren =
+            it.children.where((c) => _canAccessSubRoute(pAuth, c.route)).toList();
+        if (permittedChildren.isEmpty) continue;
+        final filtered = _PlatformNavItem(
+          label: it.label,
+          route: permittedChildren.any((c) => c.route == it.route)
+              ? it.route
+              : permittedChildren.first.route,
+          icon: it.icon,
+          section: it.section,
+          permission: it.permission,
+          keywords: it.keywords,
+          children: permittedChildren,
+        );
+        if (q.isNotEmpty) {
+          final parentHit = filtered.label.toLowerCase().contains(q) ||
+              filtered.section.toLowerCase().contains(q) ||
+              filtered.keywords.toLowerCase().contains(q);
+          final childHit = filtered.children.any((c) => c.label.toLowerCase().contains(q));
+          if (!parentHit && !childHit) continue;
+        }
+        result.add(filtered);
+      } else {
+        final baseAllowed = (it.permission == null || pAuth.hasPermission(it.permission!)) &&
+            _canAccessSubRoute(pAuth, it.route);
+        if (!baseAllowed) continue;
+        if (q.isNotEmpty) {
+          final hit = it.label.toLowerCase().contains(q) ||
+              it.section.toLowerCase().contains(q) ||
+              it.keywords.toLowerCase().contains(q);
+          if (!hit) continue;
+        }
+        result.add(it);
+      }
+    }
+    return result;
+  }
+
   @override
   Widget build(BuildContext context) {
     final pAuth = ref.watch(platformAuthProvider);
@@ -915,6 +985,11 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
     }
     if (_lastFullUri != fullUri) {
       _lastFullUri = fullUri;
+      // Keep tab-sync store aligned whenever GoRouter navigates to a ?tab=N URL
+      final qTab = int.tryParse(uri.queryParameters['tab'] ?? '');
+      if (qTab != null && getLastSyncedTab(location) != qTab) {
+        updateTabUrl(location, qTab);
+      }
       for (final it in _items) {
         if (it.children.isNotEmpty && _groupHasMatch(it, fullUri, location)) {
           _manuallyCollapsedGroups.remove(it.label);
@@ -922,18 +997,7 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
       }
     }
 
-    final visibleItems = _items.where((it) {
-      if (it.permission != null && !pAuth.hasPermission(it.permission!)) return false;
-      if (_search.isNotEmpty) {
-        final q = _search.toLowerCase();
-        final parentHit = it.label.toLowerCase().contains(q) ||
-            it.section.toLowerCase().contains(q) ||
-            it.keywords.toLowerCase().contains(q);
-        final childHit = it.children.any((c) => c.label.toLowerCase().contains(q));
-        if (!parentHit && !childHit) return false;
-      }
-      return true;
-    }).toList();
+    final visibleItems = _buildVisibleItems(pAuth);
 
     final visibleGroupLabels = visibleItems
         .where((i) => i.children.isNotEmpty)
@@ -1707,26 +1771,28 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
                   const SizedBox(width: 10),
                 ],
                 if (showQuickChatBtns) ...[
-                  ShamiitRouteLink(
-                    route: '/platform/ai-chat',
-                    child: IconButton(
-                      tooltip: 'AI Intelligence Assistant',
-                      onPressed: () => shamiitSmartNavigate(context, '/platform/ai-chat'),
-                      icon: Icon(Icons.smart_toy_outlined, size: 20, color: primary),
-                    ),
-                  ),
-                  ShamiitRouteLink(
-                    route: '/platform/messages',
-                    child: IconButton(
-                      tooltip: 'Team Messages',
-                      onPressed: () => shamiitSmartNavigate(context, '/platform/messages'),
-                      icon: Icon(
-                        Icons.chat_bubble_outline_rounded,
-                        size: 19,
-                        color: isDark ? const Color(0xFFCBD5E1) : const Color(0xFF475569),
+                  if (pAuth.canAccessPlatformRoute('/platform/ai-chat'))
+                    ShamiitRouteLink(
+                      route: '/platform/ai-chat',
+                      child: IconButton(
+                        tooltip: 'AI Intelligence Assistant',
+                        onPressed: () => shamiitSmartNavigate(context, '/platform/ai-chat'),
+                        icon: Icon(Icons.smart_toy_outlined, size: 20, color: primary),
                       ),
                     ),
-                  ),
+                  if (pAuth.canAccessPlatformRoute('/platform/messages'))
+                    ShamiitRouteLink(
+                      route: '/platform/messages',
+                      child: IconButton(
+                        tooltip: 'Team Messages',
+                        onPressed: () => shamiitSmartNavigate(context, '/platform/messages'),
+                        icon: Icon(
+                          Icons.chat_bubble_outline_rounded,
+                          size: 19,
+                          color: isDark ? const Color(0xFFCBD5E1) : const Color(0xFF475569),
+                        ),
+                      ),
+                    ),
                 ],
                 if (showShortcutBtn)
                   IconButton(

@@ -63,7 +63,7 @@ async def get_platform_infra_overview(
     ep_sort_dir: str = Query("DESC"),
     inst_sort_by: Optional[str] = Query(None),
     inst_sort_dir: str = Query("DESC"),
-    _: dict = Depends(require_platform_permission("platform.dashboard.read")),
+    _: dict = Depends(require_platform_permission("platform.infra.read", "platform.infra.crud.read")),
 ):
     return await build_infra_payload(
         search=search,
@@ -84,7 +84,7 @@ async def get_platform_infra_overview(
 async def get_platform_container_logs(
     container_name: str,
     tail: int = Query(120, ge=10, le=500),
-    _: dict = Depends(require_platform_permission("platform.dashboard.read")),
+    _: dict = Depends(require_platform_permission("platform.infra.read", "platform.infra.crud.read", "platform.infra.tab.containers.view")),
 ):
     res = await fetch_docker_container_logs(container_name, tail=tail)
     if not res.get("success"):
@@ -95,7 +95,7 @@ async def get_platform_container_logs(
 @router.get("/infra/containers/{container_name}/config")
 async def get_platform_container_config(
     container_name: str,
-    _: dict = Depends(require_platform_permission("platform.dashboard.read")),
+    _: dict = Depends(require_platform_permission("platform.infra.read", "platform.infra.crud.read", "platform.infra.tab.containers.view")),
 ):
     res = await inspect_docker_container_config(container_name)
     if not res.get("success"):
@@ -109,7 +109,7 @@ async def update_platform_container_config(
     container_name: str,
     body: DockerContainerConfigRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+    actor: dict = Depends(require_platform_permission("platform.infra.crud.update")),
 ):
     payload = body.model_dump(exclude_unset=True)
     save_profile = bool(payload.pop("save_profile", True))
@@ -131,7 +131,7 @@ async def update_platform_container_config(
 async def delete_platform_container_config(
     container_name: str,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+    actor: dict = Depends(require_platform_permission("platform.infra.crud.delete")),
 ):
     res = await delete_saved_container_config(container_name)
     await record_platform_audit(actor, "INFRA_CONTAINER_CONFIG_DELETED", "docker_containers", container_name, request=request)
@@ -142,7 +142,7 @@ async def delete_platform_container_config(
 async def reapply_platform_container_configs(
     request: Request,
     container_name: Optional[str] = Query(None),
-    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+    actor: dict = Depends(require_platform_permission("platform.infra.crud.update")),
 ):
     res = await reapply_saved_container_configs(container_name=container_name, actor=actor)
     await record_platform_audit(
@@ -161,7 +161,7 @@ async def control_platform_container(
     container_name: str,
     action: str,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+    actor: dict = Depends(require_platform_permission("platform.infra.crud.update")),
 ):
     res = await control_docker_container(container_name, action)
     if not res.get("success"):
@@ -174,7 +174,7 @@ async def control_platform_container(
 async def run_platform_infra_terminal(
     payload: dict,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+    actor: dict = Depends(require_platform_permission("platform.infra.crud.create")),
 ):
     cmd = str(payload.get("command") or "").strip()
     server_name = payload.get("server_name")
@@ -188,7 +188,7 @@ async def run_platform_infra_terminal(
 async def acknowledge_platform_infra_alert(
     alert_id: str,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+    actor: dict = Depends(require_platform_permission("platform.infra.crud.update")),
 ):
     res = await call_sp("fn_platform_acknowledge_infra_alert", "%s::UUID", (alert_id,))
     if not isinstance(res, dict) or not res.get("success"):
@@ -211,7 +211,7 @@ async def get_platform_api_gateway_overview(
     sort_by: str = Query("requests"),
     sort_dir: Optional[str] = Query(None),
     sort_order: str = Query("DESC"),
-    _: dict = Depends(require_platform_permission("platform.configuration.read")),
+    _: dict = Depends(require_platform_permission("platform.apis.read", "platform.apis.crud.read")),
 ):
     global _PLATFORM_PREFIXES_SYNCED
     sd = "ASC" if (sort_dir or sort_order or "DESC").upper() == "ASC" else "DESC"
@@ -251,7 +251,7 @@ async def get_platform_api_gateway_overview(
 async def upsert_platform_api_config(
     body: ApiConfigUpsertRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+    actor: dict = Depends(require_platform_permission("platform.apis.crud.update", "platform.apis.crud.create")),
 ):
     res = await call_sp(
         "fn_platform_upsert_api_config",
@@ -266,7 +266,7 @@ async def upsert_platform_api_config(
 async def delete_platform_api_config(
     path_prefix: str = Query(...),
     request: Request = None,
-    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+    actor: dict = Depends(require_platform_permission("platform.apis.crud.delete")),
 ):
     await exec_sql("DELETE FROM public.api_gateway_configs WHERE path_prefix = %s", (path_prefix,), fetch=False)
     await record_platform_audit(actor, "API_GATEWAY_DELETED", "api_gateway_configs", path_prefix, request=request)
@@ -282,7 +282,7 @@ class ApiGatewayBulkRequest(BaseModel):
 async def bulk_action_api_gateway(
     body: ApiGatewayBulkRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+    actor: dict = Depends(require_platform_permission("platform.apis.crud.update", "platform.apis.crud.delete")),
 ):
     if not body.path_prefixes:
         raise HTTPException(status_code=400, detail="Select at least one API route")

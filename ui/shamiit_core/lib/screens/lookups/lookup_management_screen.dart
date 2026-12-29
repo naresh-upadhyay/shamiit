@@ -2,6 +2,8 @@ import 'package:shamiit_core/widgets/dropdowns/dropdowns.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'providers/lookup_provider.dart';
+import '../../providers/permission_provider.dart';
+import '../../services/api_service.dart';
 import 'widgets/dialogs/create_edit_lookup_key_dialog.dart';
 import 'widgets/lookup_detail_view.dart';
 import 'widgets/lookup_filter_bar.dart';
@@ -295,21 +297,24 @@ class _LookupManagementScreenState extends ConsumerState<LookupManagementScreen>
               ),
               textAlign: TextAlign.center,
             ),
-            const SizedBox(height: 16),
-            ElevatedButton.icon(
-              onPressed: () {
-                showDialog(
-                  context: context,
-                  builder: (ctx) => const CreateEditLookupKeyDialog(),
-                );
-              },
-              icon: const Icon(Icons.add_rounded, size: 16),
-              label: const Text('Create Lookup Key'),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: Theme.of(context).colorScheme.primary,
-                foregroundColor: Colors.white,
+            if (!ApiService.isPlatformMode ||
+                ref.watch(permissionProvider).hasPermission('platform.lookups.crud.create')) ...[
+              const SizedBox(height: 16),
+              ElevatedButton.icon(
+                onPressed: () {
+                  showDialog(
+                    context: context,
+                    builder: (ctx) => const CreateEditLookupKeyDialog(),
+                  );
+                },
+                icon: const Icon(Icons.add_rounded, size: 16),
+                label: const Text('Create Lookup Key'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Theme.of(context).colorScheme.primary,
+                  foregroundColor: Colors.white,
+                ),
               ),
-            ),
+            ],
           ],
         ),
       ),

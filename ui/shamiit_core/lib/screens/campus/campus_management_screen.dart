@@ -1,8 +1,10 @@
 import 'package:shamiit_core/widgets/dropdowns/dropdowns.dart';
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:image_cropper/image_cropper.dart';
 import 'package:image_picker/image_picker.dart';
 import 'models/campus_models.dart';
@@ -47,6 +49,8 @@ import 'widgets/utilities/dialogs/log_utility_reading_dialog.dart';
 import 'providers/safety_compliance_provider.dart';
 import '../../utils/tab_url_sync.dart';
 import '../../widgets/bulk_data_transfer_dialog.dart';
+import '../../providers/permission_provider.dart';
+import '../../services/api_service.dart';
 
 class CampusManagementScreen extends ConsumerStatefulWidget {
   final int initialTab;
@@ -74,10 +78,50 @@ class _CampusManagementScreenState extends ConsumerState<CampusManagementScreen>
     '/platform/offices?tab=7',
   ];
 
+  StreamSubscription<TabSyncEvent>? _tabSyncSub;
+
+  static const List<String> _officeTabPermKeys = [
+    'platform.offices.tab.offices.view',
+    'platform.offices.tab.offices.view',
+    'platform.offices.tab.booking.view',
+    'platform.offices.tab.maintenance.view',
+    'platform.offices.tab.safety.view',
+    'platform.offices.tab.devices.view',
+    'platform.offices.tab.utilities.view',
+    'platform.offices.crud.read',
+  ];
+
+  bool _canViewOfficeTab(int idx) {
+    if (!ApiService.isPlatformMode) return true;
+    if (idx < 0 || idx >= _officeTabPermKeys.length) return false;
+    return ref.read(permissionProvider).hasPermission(_officeTabPermKeys[idx]);
+  }
+
+  List<int> _visibleOfficeTabs() => [
+        for (int i = 0; i < _officeTabPermKeys.length; i++)
+          if (_canViewOfficeTab(i)) i,
+      ];
+
+  int _resolveOfficeTab(int preferred) {
+    final clamped = preferred.clamp(0, _officeTabPermKeys.length - 1);
+    if (_canViewOfficeTab(clamped)) return clamped;
+    final visible = _visibleOfficeTabs();
+    return visible.isNotEmpty ? visible.first : clamped;
+  }
+
   void _navigateToTab(int idx) {
+    if (!_canViewOfficeTab(idx)) return;
     ref.read(campusProvider.notifier).setActiveCampusTab(idx);
     if (idx >= 0 && idx < _campusTabRoutes.length) {
       updateTabUrl('/platform/offices', idx);
+      if (ApiService.isPlatformMode && mounted) {
+        final router = GoRouter.maybeOf(context);
+        final target = '/platform/offices?tab=$idx';
+        if (router != null &&
+            GoRouterState.of(context).uri.toString() != target) {
+          router.go(target);
+        }
+      }
     }
     dispatchTabChanged();
   }
@@ -85,10 +129,19 @@ class _CampusManagementScreenState extends ConsumerState<CampusManagementScreen>
   @override
   void initState() {
     super.initState();
+    _tabSyncSub = listenTabSyncForPath('/platform/offices', (tab) {
+      if (!mounted) return;
+      final resolved = _resolveOfficeTab(tab);
+      if (ref.read(campusProvider).activeCampusTab != resolved) {
+        ref.read(campusProvider.notifier).setActiveCampusTab(resolved);
+      }
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
-        if (widget.initialTab != 0) {
-          ref.read(campusProvider.notifier).setActiveCampusTab(widget.initialTab);
+        final resolved = _resolveOfficeTab(widget.initialTab);
+        ref.read(campusProvider.notifier).setActiveCampusTab(resolved);
+        if (resolved != widget.initialTab) {
+          updateTabUrl('/platform/offices', resolved);
         }
         ref.read(campusProvider.notifier).loadAll();
       }
@@ -96,13 +149,20 @@ class _CampusManagementScreenState extends ConsumerState<CampusManagementScreen>
   }
 
   @override
+  void dispose() {
+    _tabSyncSub?.cancel();
+    super.dispose();
+  }
+
+  @override
   void didUpdateWidget(covariant CampusManagementScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final resolved = _resolveOfficeTab(widget.initialTab);
     if (oldWidget.initialTab != widget.initialTab ||
-        ref.read(campusProvider).activeCampusTab != widget.initialTab) {
+        ref.read(campusProvider).activeCampusTab != resolved) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
-          ref.read(campusProvider.notifier).setActiveCampusTab(widget.initialTab);
+          ref.read(campusProvider.notifier).setActiveCampusTab(resolved);
         }
       });
     }
@@ -951,6 +1011,7 @@ class _CampusManagementScreenState extends ConsumerState<CampusManagementScreen>
                   CampusTabsBar(
                     activeIndex: state.activeCampusTab,
                     isKpisVisible: _showKpis,
+                    visibleTabIndices: _visibleOfficeTabs(),
                     onToggleKpis: () => setState(() => _showKpis = !_showKpis),
                     onTabSelected: _navigateToTab,
                   ),

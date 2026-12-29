@@ -482,6 +482,11 @@ class _PlatformDashboardScreenState extends ConsumerState<PlatformDashboardScree
 
             // Partner Ecosystem Portfolio (CommonGrid + Bulk Actions + Filters)
             Builder(builder: (ctx) {
+              final pAuth = ref.watch(platformAuthProvider);
+              final canBulkPartner = pAuth.hasAnyPermission(const [
+                'platform.institutes.update',
+                'platform.institutes.suspend',
+              ]);
               final lookups = ref.watch(platformLookupsProvider);
               final statusOpts = lookups.optionsFor('INSTITUTE_STATUS').map((e) => e.code).toList();
               final tierOpts = instituteComparison
@@ -495,7 +500,7 @@ class _PlatformDashboardScreenState extends ConsumerState<PlatformDashboardScree
                   title: 'Partner Ecosystem Portfolio',
                   items: instituteComparison.map((e) => Map<String, dynamic>.from(e)).toList(),
                 itemKey: (s) => '${s['id'] ?? s['partner_code'] ?? s['institute_code']}',
-                enableSelection: true,
+                enableSelection: canBulkPartner,
                 loading: _loading,
                 onRefresh: _load,
                 hasActiveFilters: _sortBy != 'institutes_managed' || _sortOrder != 'DESC',
@@ -535,20 +540,22 @@ class _PlatformDashboardScreenState extends ConsumerState<PlatformDashboardScree
                           '${s['subscription_tier'] ?? ''}'.toLowerCase() == opt.toLowerCase(),
                     ),
                 ],
-                bulkActions: (bCtx, selected) => [
-                  PlatformPageHeader.secondaryButton(
-                    context: bCtx,
-                    onPressed: () => _bulkDashboardPartnerAction(selected, 'activate'),
-                    icon: Icons.check_circle_outline,
-                    label: 'Activate (${selected.length})',
-                  ),
-                  PlatformPageHeader.primaryButton(
-                    onPressed: () => _bulkDashboardPartnerAction(selected, 'suspend'),
-                    icon: Icons.pause_circle_outline,
-                    label: 'Suspend (${selected.length})',
-                    color: const Color(0xFFEF4444),
-                  ),
-                ],
+                bulkActions: canBulkPartner
+                    ? (bCtx, selected) => [
+                        PlatformPageHeader.secondaryButton(
+                          context: bCtx,
+                          onPressed: () => _bulkDashboardPartnerAction(selected, 'activate'),
+                          icon: Icons.check_circle_outline,
+                          label: 'Activate (${selected.length})',
+                        ),
+                        PlatformPageHeader.primaryButton(
+                          onPressed: () => _bulkDashboardPartnerAction(selected, 'suspend'),
+                          icon: Icons.pause_circle_outline,
+                          label: 'Suspend (${selected.length})',
+                          color: const Color(0xFFEF4444),
+                        ),
+                      ]
+                    : null,
                 columns: [
                   CommonGridColumn(
                     label: 'Partner Organization',

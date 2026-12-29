@@ -10,6 +10,8 @@ void main() {
       'id': '00000000-0000-0000-0000-000000000001',
       'full_name': 'Platform Owner',
       'email': 'owner@shamiit.test',
+      'is_platform_owner': true,
+      'permissions': ['*'],
     };
   });
 
@@ -19,7 +21,12 @@ void main() {
   });
 
   Widget buildSubject({double width = 1440, double height = 900}) {
-    return ProviderScope(
+    final container = ProviderContainer();
+    container
+        .read(permissionProvider.notifier)
+        .applyPlatformIdentity(ApiService.platformUser!);
+    return UncontrolledProviderScope(
+      container: container,
       child: MaterialApp(
         home: SizedBox(
           width: width,

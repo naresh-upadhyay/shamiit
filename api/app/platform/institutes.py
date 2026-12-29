@@ -1132,7 +1132,7 @@ async def extend_institute_trial_period(
     institute_id: str,
     body: TrialExtendRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.subscriptions.manage")),
+    actor: dict = Depends(require_platform_permission("platform.subscriptions.crud.update", "platform.institutes.update")),
 ):
     enforce_platform_institute_scope(actor, institute_id)
     res = await call_sp(
@@ -1324,7 +1324,7 @@ async def bulk_transition_institute_status(
 async def bulk_delete_partners(
     payload: Dict[str, Any],
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.institutes.suspend")),
+    actor: dict = Depends(require_platform_permission("platform.institutes.delete")),
 ):
     institute_ids = [str(s) for s in (payload.get("institute_ids") or payload.get("partner_ids") or []) if s]
     if not institute_ids:
@@ -1401,7 +1401,7 @@ async def bulk_restore_partners(
 async def bulk_assign_partner_plan(
     payload: Dict[str, Any],
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.subscriptions.manage")),
+    actor: dict = Depends(require_platform_permission("platform.subscriptions.crud.update")),
 ):
     institute_ids = [str(s) for s in (payload.get("institute_ids") or payload.get("partner_ids") or []) if s]
     plan_code = str(payload.get("plan_code") or "").strip()
@@ -1427,7 +1427,7 @@ async def bulk_assign_partner_plan(
 async def soft_delete_partner(
     institute_id: str,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.institutes.suspend")),
+    actor: dict = Depends(require_platform_permission("platform.institutes.delete")),
 ):
     enforce_platform_institute_scope(actor, institute_id)
     res = await call_sp("fn_platform_soft_delete_institute", "%s::UUID, %s::UUID", (institute_id, actor["id"])) or {}

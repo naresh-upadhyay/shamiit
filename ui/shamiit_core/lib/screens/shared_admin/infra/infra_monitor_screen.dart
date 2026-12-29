@@ -2,22 +2,24 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fl_chart/fl_chart.dart';
+import 'package:go_router/go_router.dart';
 import 'package:shamiit_core/shamiit_core.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'docker_container_config_dialog.dart';
 
 
-class AdminInfraMonitorScreen extends StatefulWidget {
+class AdminInfraMonitorScreen extends ConsumerStatefulWidget {
   final int initialTab;
   const AdminInfraMonitorScreen({super.key, this.initialTab = 0});
 
   @override
-  State<AdminInfraMonitorScreen> createState() =>
+  ConsumerState<AdminInfraMonitorScreen> createState() =>
       _AdminInfraMonitorScreenState();
 }
 
-class _AdminInfraMonitorScreenState extends State<AdminInfraMonitorScreen>
+class _AdminInfraMonitorScreenState extends ConsumerState<AdminInfraMonitorScreen>
     with SingleTickerProviderStateMixin {
   final ScrollController _scrollController = ScrollController();
   final ScrollController _terminalScrollController = ScrollController();
@@ -50,6 +52,61 @@ class _AdminInfraMonitorScreenState extends State<AdminInfraMonitorScreen>
   // UI & Filter State
   late int _activeTab;
   late final TabController _tabController;
+  StreamSubscription<TabSyncEvent>? _tabSyncSub;
+  static const List<String> _tabPermKeys = [
+    'platform.infra.tab.overview.view',
+    'platform.infra.tab.containers.view',
+    'platform.infra.tab.db_redis_red.view',
+    'platform.infra.tab.institutions.view',
+  ];
+
+  bool _canViewInfraTab(int idx) {
+    if (!ApiService.isPlatformMode) return true;
+    if (idx < 0 || idx >= _tabPermKeys.length) return false;
+    return ref.read(permissionProvider).hasPermission(_tabPermKeys[idx]);
+  }
+
+  List<int> _visibleInfraTabs() => [
+        for (int i = 0; i < _tabPermKeys.length; i++)
+          if (_canViewInfraTab(i)) i,
+      ];
+
+  int _resolveInfraTab(int preferred) {
+    final clamped = preferred.clamp(0, 3);
+    if (_canViewInfraTab(clamped)) return clamped;
+    final visible = _visibleInfraTabs();
+    return visible.isNotEmpty ? visible.first : clamped;
+  }
+
+  void _selectInfraTab(int idx) {
+    if (!_canViewInfraTab(idx)) return;
+    setState(() => _activeTab = idx);
+    _tabController.animateTo(idx);
+    syncAdminTabUrl('/platform/infra', idx);
+    if (ApiService.isPlatformMode && mounted) {
+      final router = GoRouter.maybeOf(context);
+      final target = '/platform/infra?tab=$idx';
+      if (router != null &&
+          GoRouterState.of(context).uri.toString() != target) {
+        router.go(target);
+      }
+    }
+  }
+
+  bool get _canUpdateInfra =>
+      !ApiService.isPlatformMode ||
+      ref.read(permissionProvider).hasAnyPermission(const [
+        'platform.infra.crud.update',
+        'platform.infra.crud.create',
+      ]);
+
+  bool get _canRunTerminal =>
+      !ApiService.isPlatformMode ||
+      ref.read(permissionProvider).hasAnyPermission(const [
+        'platform.infra.feature.terminal',
+        'platform.infra.crud.update',
+        'platform.infra.crud.create',
+      ]);
   bool _showHourlyChart = false;
   String _selectedStack = 'All Stacks';
   String _containerSearch = '';
@@ -141,8 +198,21 @@ class _AdminInfraMonitorScreenState extends State<AdminInfraMonitorScreen>
   @override
   void initState() {
     super.initState();
-    _activeTab = widget.initialTab.clamp(0, 3);
+    _activeTab = _resolveInfraTab(widget.initialTab);
     _tabController = TabController(length: 4, vsync: this, initialIndex: _activeTab);
+    if (_activeTab != widget.initialTab) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) syncAdminTabUrl('/platform/infra', _activeTab);
+      });
+    }
+    _tabSyncSub = listenTabSyncForPath('/platform/infra', (tab) {
+      if (!mounted) return;
+      final resolved = _resolveInfraTab(tab);
+      if (_activeTab != resolved) {
+        setState(() => _activeTab = resolved);
+        _tabController.animateTo(resolved);
+      }
+    });
     _fetchStats(showLoading: true);
     _refreshTimer = Timer.periodic(const Duration(seconds: 5), (_) {
       if (mounted && _livePolling && !_isRefreshing) {
@@ -155,7 +225,7 @@ class _AdminInfraMonitorScreenState extends State<AdminInfraMonitorScreen>
   void didUpdateWidget(covariant AdminInfraMonitorScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.initialTab != widget.initialTab) {
-      final target = widget.initialTab.clamp(0, 3);
+      final target = _resolveInfraTab(widget.initialTab);
       if (_activeTab != target) {
         setState(() => _activeTab = target);
         _tabController.animateTo(target);
@@ -165,6 +235,7 @@ class _AdminInfraMonitorScreenState extends State<AdminInfraMonitorScreen>
 
   @override
   void dispose() {
+    _tabSyncSub?.cancel();
     _refreshTimer?.cancel();
     _tabController.dispose();
     _scrollController.dispose();
@@ -925,27 +996,77 @@ class _AdminInfraMonitorScreenState extends State<AdminInfraMonitorScreen>
               else ...[
                 _buildKpiGrid(isDark, theme, cs),
                 const SizedBox(height: 16),
-                PlatformTabBar(
-                  controller: _tabController,
-                  onTap: (i) => setState(() => _activeTab = i),
-                  tabs: [
-                    const PlatformTabItem('Overview & Topology', icon: Icons.hub_outlined),
-                    PlatformTabItem(
-                      'Docker & Services (${_containers.isNotEmpty ? _containers.length : _services.length})',
-                      icon: Icons.layers_outlined,
-                    ),
-                    const PlatformTabItem('DB, Redis & API RED', icon: Icons.speed_rounded),
-                    PlatformTabItem(
-                      'Institutions (${_institutions.length}) & Console',
-                      icon: Icons.terminal_rounded,
-                    ),
-                  ],
+                Builder(
+                  builder: (context) {
+                    ref.watch(permissionProvider);
+                    final visibleTabs = _visibleInfraTabs();
+                    if (visibleTabs.isNotEmpty && !visibleTabs.contains(_activeTab)) {
+                      final fallback = visibleTabs.first;
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        if (mounted) _selectInfraTab(fallback);
+                      });
+                    }
+                    final tabDefs = [
+                      (0, 'Overview & Topology', Icons.hub_outlined),
+                      (1, 'Docker & Services (${_containers.isNotEmpty ? _containers.length : _services.length})', Icons.layers_outlined),
+                      (2, 'DB, Redis & API RED', Icons.speed_rounded),
+                      (3, 'Institutions (${_institutions.length}) & Console', Icons.terminal_rounded),
+                    ];
+                    final filtered = tabDefs.where((t) => visibleTabs.contains(t.$1)).toList();
+                    final primary = Theme.of(context).colorScheme.primary;
+                    final dividerColor = isDark ? const Color(0xFF1E293B) : const Color(0xFFE2E8F0);
+                    final inactiveColor = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+                    return Container(
+                      decoration: BoxDecoration(
+                        border: Border(bottom: BorderSide(color: dividerColor)),
+                      ),
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: filtered.map((t) {
+                            final active = _activeTab == t.$1;
+                            return InkWell(
+                              onTap: () => _selectInfraTab(t.$1),
+                              borderRadius: const BorderRadius.vertical(top: Radius.circular(8)),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                                decoration: BoxDecoration(
+                                  border: Border(
+                                    bottom: BorderSide(
+                                      color: active ? primary : Colors.transparent,
+                                      width: 2.5,
+                                    ),
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(t.$3, size: 17, color: active ? primary : inactiveColor),
+                                    const SizedBox(width: 7),
+                                    Text(
+                                      t.$2,
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                                        color: active ? primary : inactiveColor,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                      ),
+                    );
+                  },
                 ),
                 const SizedBox(height: 16),
-                if (_activeTab == 0) _buildOverviewTab(isDark, theme, cs),
-                if (_activeTab == 1) _buildDockerServicesTab(isDark, theme, cs),
-                if (_activeTab == 2) _buildDeepObservabilityTab(isDark, theme, cs),
-                if (_activeTab == 3) _buildInstitutionsAndConsoleTab(isDark, theme, cs),
+                if (_activeTab == 0 && _canViewInfraTab(0)) _buildOverviewTab(isDark, theme, cs),
+                if (_activeTab == 1 && _canViewInfraTab(1)) _buildDockerServicesTab(isDark, theme, cs),
+                if (_activeTab == 2 && _canViewInfraTab(2)) _buildDeepObservabilityTab(isDark, theme, cs),
+                if (_activeTab == 3 && _canViewInfraTab(3)) _buildInstitutionsAndConsoleTab(isDark, theme, cs),
               ],
             ],
           ),
@@ -1528,30 +1649,32 @@ class _AdminInfraMonitorScreenState extends State<AdminInfraMonitorScreen>
               spacing: 8,
               runSpacing: 8,
               children: [
-                ElevatedButton.icon(
-                  onPressed: isBusy ? null : () => _controlContainer(name, 'restart'),
-                  icon: isBusy
-                      ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
-                      : const Icon(Icons.restart_alt_rounded, size: 16),
-                  label: const Text('Restart'),
-                ),
-                if (isStopped)
-                  OutlinedButton.icon(
-                    onPressed: isBusy ? null : () => _controlContainer(name, 'start'),
-                    icon: const Icon(Icons.play_arrow_rounded, size: 16, color: Color(0xFF10B981)),
-                    label: const Text('Start'),
-                  )
-                else
-                  OutlinedButton.icon(
-                    onPressed: isBusy ? null : () => _controlContainer(name, 'stop'),
-                    icon: const Icon(Icons.stop_circle_outlined, size: 16, color: Color(0xFFEF4444)),
-                    label: const Text('Stop'),
+                if (_canUpdateInfra) ...[
+                  ElevatedButton.icon(
+                    onPressed: isBusy ? null : () => _controlContainer(name, 'restart'),
+                    icon: isBusy
+                        ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.restart_alt_rounded, size: 16),
+                    label: const Text('Restart'),
                   ),
-                OutlinedButton.icon(
-                  onPressed: () => _openContainerConfig(node),
-                  icon: const Icon(Icons.tune_rounded, size: 16),
-                  label: const Text('Resources'),
-                ),
+                  if (isStopped)
+                    OutlinedButton.icon(
+                      onPressed: isBusy ? null : () => _controlContainer(name, 'start'),
+                      icon: const Icon(Icons.play_arrow_rounded, size: 16, color: Color(0xFF10B981)),
+                      label: const Text('Start'),
+                    )
+                  else
+                    OutlinedButton.icon(
+                      onPressed: isBusy ? null : () => _controlContainer(name, 'stop'),
+                      icon: const Icon(Icons.stop_circle_outlined, size: 16, color: Color(0xFFEF4444)),
+                      label: const Text('Stop'),
+                    ),
+                  OutlinedButton.icon(
+                    onPressed: () => _openContainerConfig(node),
+                    icon: const Icon(Icons.tune_rounded, size: 16),
+                    label: const Text('Resources'),
+                  ),
+                ],
                 OutlinedButton.icon(
                   onPressed: () => _showLogsModal(name),
                   icon: const Icon(Icons.article_outlined, size: 16),
@@ -1816,13 +1939,13 @@ class _AdminInfraMonitorScreenState extends State<AdminInfraMonitorScreen>
                         ),
                       ),
                       const SizedBox(width: 8),
-                      if (canAck)
+                      if (canAck && _canUpdateInfra)
                         TextButton.icon(
                           onPressed: () => _acknowledgeAlert('${a['id']}'),
                           icon: const Icon(Icons.check_circle_outline, size: 15),
                           label: const Text('Ack'),
                         )
-                      else if (cname != null && cname.isNotEmpty)
+                      else if (cname != null && cname.isNotEmpty && _canUpdateInfra)
                         TextButton.icon(
                           onPressed: _busyContainers.contains(cname) ? null : () => _controlContainer(cname, 'restart'),
                           icon: const Icon(Icons.restart_alt_rounded, size: 15),
@@ -1884,7 +2007,7 @@ class _AdminInfraMonitorScreenState extends State<AdminInfraMonitorScreen>
                 },
               ),
             ),
-            if (_containers.any((c) => c['has_saved_config'] == true))
+            if (_canUpdateInfra && _containers.any((c) => c['has_saved_config'] == true))
               OutlinedButton.icon(
                 onPressed: _isRefreshing ? null : _reapplySavedConfigs,
                 icon: const Icon(Icons.sync_rounded, size: 16),
@@ -1939,27 +2062,30 @@ class _AdminInfraMonitorScreenState extends State<AdminInfraMonitorScreen>
                                     spacing: 8,
                                     runSpacing: 6,
                                     children: [
-                                      OutlinedButton.icon(
-                                        onPressed: () => _openContainerConfig(ct),
-                                        icon: const Icon(Icons.tune_rounded, size: 14),
-                                        label: const Text('Config'),
-                                      ),
+                                      if (_canUpdateInfra)
+                                        OutlinedButton.icon(
+                                          onPressed: () => _openContainerConfig(ct),
+                                          icon: const Icon(Icons.tune_rounded, size: 14),
+                                          label: const Text('Config'),
+                                        ),
                                       OutlinedButton.icon(
                                         onPressed: () => _showLogsModal(name),
                                         icon: const Icon(Icons.article_outlined, size: 14),
                                         label: const Text('Logs'),
                                       ),
-                                      OutlinedButton.icon(
-                                        onPressed: isBusy ? null : () => _controlContainer(name, 'restart'),
-                                        icon: const Icon(Icons.restart_alt_rounded, size: 14),
-                                        label: const Text('Restart'),
-                                      ),
-                                      if (stopped)
+                                      if (_canUpdateInfra) ...[
                                         OutlinedButton.icon(
-                                          onPressed: isBusy ? null : () => _controlContainer(name, 'start'),
-                                          icon: const Icon(Icons.play_arrow_rounded, size: 14),
-                                          label: const Text('Start'),
+                                          onPressed: isBusy ? null : () => _controlContainer(name, 'restart'),
+                                          icon: const Icon(Icons.restart_alt_rounded, size: 14),
+                                          label: const Text('Restart'),
                                         ),
+                                        if (stopped)
+                                          OutlinedButton.icon(
+                                            onPressed: isBusy ? null : () => _controlContainer(name, 'start'),
+                                            icon: const Icon(Icons.play_arrow_rounded, size: 14),
+                                            label: const Text('Start'),
+                                          ),
+                                      ],
                                     ],
                                   ),
                                 ],
@@ -2086,35 +2212,38 @@ class _AdminInfraMonitorScreenState extends State<AdminInfraMonitorScreen>
                                   Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      IconButton(
-                                        tooltip: 'Configure CPU / RAM / Limits',
-                                        icon: const Icon(Icons.tune_rounded, size: 17),
-                                        onPressed: () => _openContainerConfig(ct),
-                                      ),
+                                      if (_canUpdateInfra)
+                                        IconButton(
+                                          tooltip: 'Configure CPU / RAM / Limits',
+                                          icon: const Icon(Icons.tune_rounded, size: 17),
+                                          onPressed: () => _openContainerConfig(ct),
+                                        ),
                                       IconButton(
                                         tooltip: 'View Live Logs',
                                         icon: const Icon(Icons.article_outlined, size: 17),
                                         onPressed: () => _showLogsModal(name),
                                       ),
-                                      IconButton(
-                                        tooltip: 'Restart Container',
-                                        icon: isBusy
-                                            ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
-                                            : const Icon(Icons.restart_alt_rounded, size: 17),
-                                        onPressed: isBusy ? null : () => _controlContainer(name, 'restart'),
-                                      ),
-                                      if (stopped)
+                                      if (_canUpdateInfra) ...[
                                         IconButton(
-                                          tooltip: 'Start Container',
-                                          icon: const Icon(Icons.play_arrow_rounded, size: 18, color: Color(0xFF10B981)),
-                                          onPressed: isBusy ? null : () => _controlContainer(name, 'start'),
-                                        )
-                                      else
-                                        IconButton(
-                                          tooltip: 'Stop Container',
-                                          icon: const Icon(Icons.stop_circle_outlined, size: 17, color: Color(0xFFEF4444)),
-                                          onPressed: isBusy ? null : () => _controlContainer(name, 'stop'),
+                                          tooltip: 'Restart Container',
+                                          icon: isBusy
+                                              ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                                              : const Icon(Icons.restart_alt_rounded, size: 17),
+                                          onPressed: isBusy ? null : () => _controlContainer(name, 'restart'),
                                         ),
+                                        if (stopped)
+                                          IconButton(
+                                            tooltip: 'Start Container',
+                                            icon: const Icon(Icons.play_arrow_rounded, size: 18, color: Color(0xFF10B981)),
+                                            onPressed: isBusy ? null : () => _controlContainer(name, 'start'),
+                                          )
+                                        else
+                                          IconButton(
+                                            tooltip: 'Stop Container',
+                                            icon: const Icon(Icons.stop_circle_outlined, size: 17, color: Color(0xFFEF4444)),
+                                            onPressed: isBusy ? null : () => _controlContainer(name, 'stop'),
+                                          ),
+                                      ],
                                     ],
                                   ),
                                 ),
@@ -2544,8 +2673,9 @@ class _AdminInfraMonitorScreenState extends State<AdminInfraMonitorScreen>
                   ),
                 ),
         ),
-        const SizedBox(height: 16),
-        PlatformSectionCard(
+        if (_canRunTerminal) ...[
+          const SizedBox(height: 16),
+          PlatformSectionCard(
           title: 'Live SRE Diagnostic Console',
           subtitle: 'Audited, allowlisted real diagnostics over Docker Engine, PostgreSQL, Redis & HTTP stats',
           trailing: [
@@ -2632,6 +2762,7 @@ class _AdminInfraMonitorScreenState extends State<AdminInfraMonitorScreen>
             ],
           ),
         ),
+        ],
       ],
     );
   }

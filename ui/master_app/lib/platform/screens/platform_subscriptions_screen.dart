@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -71,10 +72,51 @@ class _PlatformSubscriptionsScreenState
   String _paySortBy = 'created_at';
   String _paySortDir = 'DESC';
 
+  static const _subsTabKeys = [
+    'platform.subscriptions.tab.plans.view',
+    'platform.subscriptions.tab.subscriptions.view',
+    'platform.subscriptions.tab.billing.view',
+    'platform.subscriptions.tab.coupons.view',
+  ];
+
+  static const _subsRoutes = [
+    '/platform/subscriptions/plans',
+    '/platform/subscriptions',
+    '/platform/billing',
+    '/platform/subscriptions?tab=3',
+  ];
+
+  StreamSubscription<TabSyncEvent>? _tabSyncSub;
+
+  bool _canViewSubsTab(int idx) {
+    if (idx < 0 || idx >= _subsTabKeys.length) return false;
+    return ref.read(platformAuthProvider).canViewTab(_subsTabKeys[idx]);
+  }
+
+  List<int> _visibleSubsTabs() => [
+        for (int i = 0; i < _subsTabKeys.length; i++)
+          if (_canViewSubsTab(i)) i,
+      ];
+
+  int _resolveSubsTab(int preferred) {
+    final clamped = preferred.clamp(0, 3);
+    if (_canViewSubsTab(clamped)) return clamped;
+    final visible = _visibleSubsTabs();
+    return visible.isNotEmpty ? visible.first : clamped;
+  }
+
+  bool get _canCreateSubs =>
+      ref.read(platformAuthProvider).canCreateModule('subscriptions');
+  bool get _canUpdateSubs =>
+      ref.read(platformAuthProvider).canUpdateModule('subscriptions');
+  bool get _canDeleteSubs =>
+      ref.read(platformAuthProvider).canDeleteModule('subscriptions');
+
   @override
   void initState() {
     super.initState();
-    _tabCtrl = TabController(length: 4, vsync: this, initialIndex: widget.initialTab.clamp(0, 3));
+    final startTab = _resolveSubsTab(widget.initialTab);
+    _tabCtrl = TabController(length: 4, vsync: this, initialIndex: startTab);
     _instituteFilterId = widget.initialInstituteId;
     _planFilterCode = widget.initialPlanCode;
     if (widget.initialPlansView != null && const {'grid', 'cards', 'matrix', 'tiers', 'versions'}.contains(widget.initialPlansView)) {
@@ -83,6 +125,17 @@ class _PlatformSubscriptionsScreenState
     if (widget.initialBillingSubView != null) {
       _billingSubView = widget.initialBillingSubView!.clamp(0, 2);
     }
+    if (startTab != widget.initialTab) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        context.go(_subsRoutes[startTab]);
+      });
+    }
+    _tabSyncSub = listenTabSyncForPath('/platform/subscriptions', (tab) {
+      if (!mounted) return;
+      final target = _resolveSubsTab(tab);
+      if (_tabCtrl.index != target) _tabCtrl.animateTo(target);
+    });
     _load();
   }
 
@@ -90,7 +143,7 @@ class _PlatformSubscriptionsScreenState
   void didUpdateWidget(PlatformSubscriptionsScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.initialTab != widget.initialTab) {
-      _tabCtrl.animateTo(widget.initialTab.clamp(0, 3));
+      _tabCtrl.animateTo(_resolveSubsTab(widget.initialTab));
     }
     if (oldWidget.initialInstituteId != widget.initialInstituteId ||
         oldWidget.initialPlanCode != widget.initialPlanCode ||
@@ -111,6 +164,7 @@ class _PlatformSubscriptionsScreenState
 
   @override
   void dispose() {
+    _tabSyncSub?.cancel();
     _tabCtrl.dispose();
     super.dispose();
   }
@@ -2013,29 +2067,32 @@ class _PlatformSubscriptionsScreenState
                   isLoading: _loading,
                   onRefresh: _load,
                   actions: [
-                    PlatformPageHeader.secondaryButton(
-                      context: context,
-                      onPressed: () => context.go('/platform/institutes'),
-                      icon: Icons.apartment_rounded,
-                      label: 'Partner Directory',
-                    ),
+                    if (ref.read(platformAuthProvider).canReadModule('institutes'))
+                      PlatformPageHeader.secondaryButton(
+                        context: context,
+                        onPressed: () => context.go('/platform/institutes'),
+                        icon: Icons.apartment_rounded,
+                        label: 'Partner Directory',
+                      ),
                     PlatformPageHeader.secondaryButton(
                       context: context,
                       onPressed: _exportBillingCsv,
                       icon: Icons.download_rounded,
                       label: 'Export Billing CSV',
                     ),
-                    PlatformPageHeader.secondaryButton(
-                      context: context,
-                      onPressed: () => _openCreateInvoiceDialog(),
-                      icon: Icons.receipt_long_outlined,
-                      label: 'Issue Invoice',
-                    ),
-                    PlatformPageHeader.primaryButton(
-                      onPressed: () => _openPlanDialog(),
-                      icon: Icons.add_rounded,
-                      label: 'New Plan',
-                    ),
+                    if (_canCreateSubs) ...[
+                      PlatformPageHeader.secondaryButton(
+                        context: context,
+                        onPressed: () => _openCreateInvoiceDialog(),
+                        icon: Icons.receipt_long_outlined,
+                        label: 'Issue Invoice',
+                      ),
+                      PlatformPageHeader.primaryButton(
+                        onPressed: () => _openPlanDialog(),
+                        icon: Icons.add_rounded,
+                        label: 'New Plan',
+                      ),
+                    ],
                   ],
                 ),
                 const SizedBox(height: 14),
@@ -2081,28 +2138,35 @@ class _PlatformSubscriptionsScreenState
                 ],
                 const SizedBox(height: 12),
       ],
-      tabBar: PlatformTabBar(
-        controller: _tabCtrl,
-        onTap: (idx) {
-          const routes = [
-            '/platform/subscriptions/plans',
-            '/platform/subscriptions',
-            '/platform/billing',
-            '/platform/subscriptions?tab=3',
-          ];
-          if (idx >= 0 && idx < 3) {
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted) context.go(routes[idx]);
-            });
-          }
-        },
-        tabs: [
-          const PlatformTabItem('Yearly Plans & Tiers'),
-          const PlatformTabItem('Partner Subscriptions'),
-          const PlatformTabItem('Invoices & Ledger'),
-          PlatformTabItem('Coupons (${_coupons.length})'),
-        ],
-      ),
+      tabBar: Builder(builder: (context) {
+        final visibleTabs = _visibleSubsTabs();
+        if (visibleTabs.isNotEmpty && !visibleTabs.contains(_tabCtrl.index)) {
+          final fallback = visibleTabs.first;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && _tabCtrl.index != fallback) {
+              context.go(_subsRoutes[fallback]);
+            }
+          });
+        }
+        return PlatformTabBar(
+          controller: _tabCtrl,
+          visibleIndices: visibleTabs,
+          onTap: (idx) {
+            if (idx >= 0 && idx < _subsRoutes.length) {
+              syncAdminTabUrl('/platform/subscriptions', idx);
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted) context.go(_subsRoutes[idx]);
+              });
+            }
+          },
+          tabs: [
+            const PlatformTabItem('Yearly Plans & Tiers'),
+            const PlatformTabItem('Partner Subscriptions'),
+            const PlatformTabItem('Invoices & Ledger'),
+            PlatformTabItem('Coupons (${_coupons.length})'),
+          ],
+        );
+      }),
       body: TabBarView(
         physics: const NeverScrollableScrollPhysics(),
         controller: _tabCtrl,
@@ -2213,11 +2277,12 @@ class _PlatformSubscriptionsScreenState
                   onRefresh: _load,
                   searchMatcher: (t) => '${t['plan_name']} ${t['plan_code']} ${t['tier_label']} ${t['tier_code']}',
                   extraCommandActions: [
-                    PlatformPageHeader.primaryButton(
-                      onPressed: () => _openStudentTierDialog(),
-                      icon: Icons.add_rounded,
-                      label: 'Add Student Tier',
-                    ),
+                    if (_canCreateSubs)
+                      PlatformPageHeader.primaryButton(
+                        onPressed: () => _openStudentTierDialog(),
+                        icon: Icons.add_rounded,
+                        label: 'Add Student Tier',
+                      ),
                   ],
                   columns: [
                     CommonGridColumn(
@@ -2285,8 +2350,10 @@ class _PlatformSubscriptionsScreenState
                       label: 'Actions',
                       width: 120,
                       cellBuilder: (t) => Row(mainAxisSize: MainAxisSize.min, children: [
-                        IconButton(tooltip: 'Edit Tier', icon: const Icon(Icons.edit_outlined, size: 17), onPressed: () => _openStudentTierDialog(existing: t)),
-                        IconButton(tooltip: 'Delete Tier', icon: const Icon(Icons.delete_outline, size: 17, color: Color(0xFFEF4444)), onPressed: () => _deleteStudentTier(t)),
+                        if (_canUpdateSubs)
+                          IconButton(tooltip: 'Edit Tier', icon: const Icon(Icons.edit_outlined, size: 17), onPressed: () => _openStudentTierDialog(existing: t)),
+                        if (_canDeleteSubs)
+                          IconButton(tooltip: 'Delete Tier', icon: const Icon(Icons.delete_outline, size: 17, color: Color(0xFFEF4444)), onPressed: () => _deleteStudentTier(t)),
                       ]),
                     ),
                   ],
@@ -2295,8 +2362,10 @@ class _PlatformSubscriptionsScreenState
                     subtitle: 'INR ${formatInr(t['current_price_inr'] as num?)} | USD ${_formatUsd(t['current_price_usd'] as num?)} / yr',
                     trailing: [PlatformStatusBadge(t['is_active'] != false ? 'active' : 'suspended')],
                     child: Wrap(spacing: 8, children: [
-                      PlatformPageHeader.secondaryButton(context: ctx, onPressed: () => _openStudentTierDialog(existing: t), icon: Icons.edit_outlined, label: 'Edit'),
-                      PlatformPageHeader.secondaryButton(context: ctx, onPressed: () => _deleteStudentTier(t), icon: Icons.delete_outline, label: 'Delete'),
+                      if (_canUpdateSubs)
+                        PlatformPageHeader.secondaryButton(context: ctx, onPressed: () => _openStudentTierDialog(existing: t), icon: Icons.edit_outlined, label: 'Edit'),
+                      if (_canDeleteSubs)
+                        PlatformPageHeader.secondaryButton(context: ctx, onPressed: () => _deleteStudentTier(t), icon: Icons.delete_outline, label: 'Delete'),
                     ]),
                   ),
                 )
@@ -2312,20 +2381,23 @@ class _PlatformSubscriptionsScreenState
                         CommonGridColumn(label: 'Version', width: 100, cellBuilder: (v) => _tag('v${v['version_number']}', primary)),
                         CommonGridColumn(label: 'Change Summary', width: 340, cellBuilder: (v) => Text('${v['change_summary'] ?? 'Updated configuration'}')),
                         CommonGridColumn(label: 'Recorded At', width: 200, cellBuilder: (v) => Text('${v['created_at'] ?? '-'}'.split('.').first)),
-                        CommonGridColumn(
-                          label: 'Action',
-                          width: 90,
-                          cellBuilder: (v) => IconButton(
-                            tooltip: 'Delete Version Entry',
-                            icon: const Icon(Icons.delete_outline, size: 17, color: Color(0xFFEF4444)),
-                            onPressed: () => _deletePlanVersion(v),
+                        if (_canDeleteSubs)
+                          CommonGridColumn(
+                            label: 'Action',
+                            width: 90,
+                            cellBuilder: (v) => IconButton(
+                              tooltip: 'Delete Version Entry',
+                              icon: const Icon(Icons.delete_outline, size: 17, color: Color(0xFFEF4444)),
+                              onPressed: () => _deletePlanVersion(v),
+                            ),
                           ),
-                        ),
                       ],
                       mobileCardBuilder: (ctx, v) => ListTile(
                         title: Text('${v['plan_code']} • v${v['version_number']}'),
                         subtitle: Text('${v['change_summary'] ?? ''} • ${v['created_at'] ?? ''}'),
-                        trailing: IconButton(icon: const Icon(Icons.delete_outline, color: Color(0xFFEF4444)), onPressed: () => _deletePlanVersion(v)),
+                        trailing: _canDeleteSubs
+                            ? IconButton(icon: const Icon(Icons.delete_outline, color: Color(0xFFEF4444)), onPressed: () => _deletePlanVersion(v))
+                            : null,
                       ),
                     )
                   : _plansViewMode == 'grid'
@@ -2338,31 +2410,35 @@ class _PlatformSubscriptionsScreenState
                           onRefresh: _load,
                           searchMatcher: (p) => '${p['name']} ${p['code']} ${p['plan_type']} ${p['description']}',
                           extraCommandActions: [
-                            PlatformPageHeader.primaryButton(
-                              onPressed: () => _openPlanDialog(),
-                              icon: Icons.add_rounded,
-                              label: 'Create Yearly Plan',
-                            ),
+                            if (_canCreateSubs)
+                              PlatformPageHeader.primaryButton(
+                                onPressed: () => _openPlanDialog(),
+                                icon: Icons.add_rounded,
+                                label: 'Create Yearly Plan',
+                              ),
                           ],
                           bulkActions: (bCtx, selected) => [
-                            PlatformPageHeader.secondaryButton(
-                              context: bCtx,
-                              onPressed: () => _bulkPlansAction(selected, 'activate'),
-                              icon: Icons.check_circle_outline,
-                              label: 'Activate (${selected.length})',
-                            ),
-                            PlatformPageHeader.secondaryButton(
-                              context: bCtx,
-                              onPressed: () => _bulkPlansAction(selected, 'deactivate'),
-                              icon: Icons.pause_circle_outline,
-                              label: 'Pause (${selected.length})',
-                            ),
-                            PlatformPageHeader.primaryButton(
-                              onPressed: () => _bulkPlansAction(selected, 'delete'),
-                              icon: Icons.delete_outline,
-                              label: 'Delete (${selected.length})',
-                              color: const Color(0xFFEF4444),
-                            ),
+                            if (_canUpdateSubs) ...[
+                              PlatformPageHeader.secondaryButton(
+                                context: bCtx,
+                                onPressed: () => _bulkPlansAction(selected, 'activate'),
+                                icon: Icons.check_circle_outline,
+                                label: 'Activate (${selected.length})',
+                              ),
+                              PlatformPageHeader.secondaryButton(
+                                context: bCtx,
+                                onPressed: () => _bulkPlansAction(selected, 'deactivate'),
+                                icon: Icons.pause_circle_outline,
+                                label: 'Pause (${selected.length})',
+                              ),
+                            ],
+                            if (_canDeleteSubs)
+                              PlatformPageHeader.primaryButton(
+                                onPressed: () => _bulkPlansAction(selected, 'delete'),
+                                icon: Icons.delete_outline,
+                                label: 'Delete (${selected.length})',
+                                color: const Color(0xFFEF4444),
+                              ),
                           ],
                           columns: [
                             CommonGridColumn(
@@ -2477,11 +2553,16 @@ class _PlatformSubscriptionsScreenState
                                 return Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    IconButton(tooltip: 'Edit Yearly Plan & Tiers', icon: const Icon(Icons.edit_outlined, size: 17), onPressed: () => _openPlanDialog(existing: p)),
-                                    IconButton(tooltip: 'Add Student Tier', icon: const Icon(Icons.groups_outlined, size: 17, color: Color(0xFF3B82F6)), onPressed: () => _openStudentTierDialog(preselectedPlanId: '${p['id']}')),
-                                    IconButton(tooltip: 'Clone Plan', icon: const Icon(Icons.copy_rounded, size: 17), onPressed: () => _clonePlan(p)),
-                                    IconButton(tooltip: active ? 'Pause Plan' : 'Activate Plan', icon: Icon(active ? Icons.pause_circle_outline : Icons.play_circle_outline, size: 17), onPressed: () => _togglePlanStatus(p)),
-                                    IconButton(tooltip: 'Delete Unused Plan', icon: const Icon(Icons.delete_outline, size: 17, color: Color(0xFFEF4444)), onPressed: () => _deletePlan(p)),
+                                    if (_canUpdateSubs)
+                                      IconButton(tooltip: 'Edit Yearly Plan & Tiers', icon: const Icon(Icons.edit_outlined, size: 17), onPressed: () => _openPlanDialog(existing: p)),
+                                    if (_canCreateSubs) ...[
+                                      IconButton(tooltip: 'Add Student Tier', icon: const Icon(Icons.groups_outlined, size: 17, color: Color(0xFF3B82F6)), onPressed: () => _openStudentTierDialog(preselectedPlanId: '${p['id']}')),
+                                      IconButton(tooltip: 'Clone Plan', icon: const Icon(Icons.copy_rounded, size: 17), onPressed: () => _clonePlan(p)),
+                                    ],
+                                    if (_canUpdateSubs)
+                                      IconButton(tooltip: active ? 'Pause Plan' : 'Activate Plan', icon: Icon(active ? Icons.pause_circle_outline : Icons.play_circle_outline, size: 17), onPressed: () => _togglePlanStatus(p)),
+                                    if (_canDeleteSubs)
+                                      IconButton(tooltip: 'Delete Unused Plan', icon: const Icon(Icons.delete_outline, size: 17, color: Color(0xFFEF4444)), onPressed: () => _deletePlan(p)),
                                   ],
                                 );
                               },
@@ -2662,18 +2743,22 @@ class _PlatformSubscriptionsScreenState
             spacing: 8,
             runSpacing: 8,
             children: [
-              PlatformPageHeader.secondaryButton(context: context, onPressed: () => _openPlanDialog(existing: p), icon: Icons.edit_outlined, label: 'Edit'),
-              PlatformPageHeader.secondaryButton(context: context, onPressed: () => _clonePlan(p), icon: Icons.copy_rounded, label: 'Clone'),
-              IconButton(
-                tooltip: active ? 'Archive / Pause Plan' : 'Activate Plan',
-                icon: Icon(active ? Icons.pause_circle_outline : Icons.play_circle_outline, size: 20),
-                onPressed: () => _togglePlanStatus(p),
-              ),
-              IconButton(
-                tooltip: 'Delete Unused Plan',
-                icon: const Icon(Icons.delete_outline, size: 20, color: Color(0xFFEF4444)),
-                onPressed: () => _deletePlan(p),
-              ),
+              if (_canUpdateSubs)
+                PlatformPageHeader.secondaryButton(context: context, onPressed: () => _openPlanDialog(existing: p), icon: Icons.edit_outlined, label: 'Edit'),
+              if (_canCreateSubs)
+                PlatformPageHeader.secondaryButton(context: context, onPressed: () => _clonePlan(p), icon: Icons.copy_rounded, label: 'Clone'),
+              if (_canUpdateSubs)
+                IconButton(
+                  tooltip: active ? 'Archive / Pause Plan' : 'Activate Plan',
+                  icon: Icon(active ? Icons.pause_circle_outline : Icons.play_circle_outline, size: 20),
+                  onPressed: () => _togglePlanStatus(p),
+                ),
+              if (_canDeleteSubs)
+                IconButton(
+                  tooltip: 'Delete Unused Plan',
+                  icon: const Icon(Icons.delete_outline, size: 20, color: Color(0xFFEF4444)),
+                  onPressed: () => _deletePlan(p),
+                ),
             ],
           ),
         ],
@@ -2895,24 +2980,26 @@ class _PlatformSubscriptionsScreenState
         ),
       ],
       bulkActions: (bCtx, selected) => [
-        PlatformPageHeader.secondaryButton(
-          context: bCtx,
-          onPressed: () => _bulkSubsAction(selected, 'activate'),
-          icon: Icons.check_circle_outline,
-          label: 'Activate (${selected.length})',
-        ),
-        PlatformPageHeader.secondaryButton(
-          context: bCtx,
-          onPressed: () => _bulkSubsAction(selected, 'extend_trial'),
-          icon: Icons.more_time_rounded,
-          label: 'Extend Trial +14d',
-        ),
-        PlatformPageHeader.primaryButton(
-          onPressed: () => _bulkSubsAction(selected, 'suspend'),
-          icon: Icons.pause_circle_outline,
-          label: 'Suspend (${selected.length})',
-          color: const Color(0xFFEF4444),
-        ),
+        if (_canUpdateSubs) ...[
+          PlatformPageHeader.secondaryButton(
+            context: bCtx,
+            onPressed: () => _bulkSubsAction(selected, 'activate'),
+            icon: Icons.check_circle_outline,
+            label: 'Activate (${selected.length})',
+          ),
+          PlatformPageHeader.secondaryButton(
+            context: bCtx,
+            onPressed: () => _bulkSubsAction(selected, 'extend_trial'),
+            icon: Icons.more_time_rounded,
+            label: 'Extend Trial +14d',
+          ),
+          PlatformPageHeader.primaryButton(
+            onPressed: () => _bulkSubsAction(selected, 'suspend'),
+            icon: Icons.pause_circle_outline,
+            label: 'Suspend (${selected.length})',
+            color: const Color(0xFFEF4444),
+          ),
+        ],
       ],
       columns: [
         CommonGridColumn(
@@ -2962,42 +3049,46 @@ class _PlatformSubscriptionsScreenState
             runSpacing: 2,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              TextButton.icon(
-                onPressed: () => _transitionSub(s),
-                style: TextButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                  minimumSize: const Size(0, 32),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              if (_canUpdateSubs) ...[
+                TextButton.icon(
+                  onPressed: () => _transitionSub(s),
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                    minimumSize: const Size(0, 32),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  icon: const Icon(Icons.sync_alt, size: 15),
+                  label: const Text('Change'),
                 ),
-                icon: const Icon(Icons.sync_alt, size: 15),
-                label: const Text('Change'),
-              ),
-              IconButton(
-                tooltip: 'Extend Trial / Period',
-                icon: const Icon(Icons.more_time_rounded, size: 18),
-                constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-                padding: const EdgeInsets.all(6),
-                onPressed: () async {
-                  if (await showExtendTrialDialog(context, instituteId: '${s['institute_id']}', instituteName: '${s['institute_name']}')) await _load();
-                },
-              ),
-              IconButton(
-                tooltip: 'View Institute Invoices',
-                icon: const Icon(Icons.receipt_long_outlined, size: 18, color: Color(0xFF3B82F6)),
-                constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-                padding: const EdgeInsets.all(6),
-                onPressed: () {
-                  setState(() => _instituteFilterId = '${s['institute_id']}');
-                  _tabCtrl.animateTo(2);
-                },
-              ),
-              IconButton(
-                tooltip: 'Open Institute Tenant 360',
-                icon: Icon(Icons.open_in_new_rounded, size: 17, color: primary),
-                constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-                padding: const EdgeInsets.all(6),
-                onPressed: () => context.go('/platform/institutes/${s['institute_id']}'),
-              ),
+                IconButton(
+                  tooltip: 'Extend Trial / Period',
+                  icon: const Icon(Icons.more_time_rounded, size: 18),
+                  constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                  padding: const EdgeInsets.all(6),
+                  onPressed: () async {
+                    if (await showExtendTrialDialog(context, instituteId: '${s['institute_id']}', instituteName: '${s['institute_name']}')) await _load();
+                  },
+                ),
+              ],
+              if (_canViewSubsTab(2))
+                IconButton(
+                  tooltip: 'View Institute Invoices',
+                  icon: const Icon(Icons.receipt_long_outlined, size: 18, color: Color(0xFF3B82F6)),
+                  constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                  padding: const EdgeInsets.all(6),
+                  onPressed: () {
+                    setState(() => _instituteFilterId = '${s['institute_id']}');
+                    _tabCtrl.animateTo(2);
+                  },
+                ),
+              if (ref.read(platformAuthProvider).canReadModule('institutes'))
+                IconButton(
+                  tooltip: 'Open Institute Tenant 360',
+                  icon: Icon(Icons.open_in_new_rounded, size: 17, color: primary),
+                  constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                  padding: const EdgeInsets.all(6),
+                  onPressed: () => context.go('/platform/institutes/${s['institute_id']}'),
+                ),
             ],
           ),
         ),
@@ -3009,8 +3100,10 @@ class _PlatformSubscriptionsScreenState
         child: Wrap(
           spacing: 8,
           children: [
-            PlatformPageHeader.secondaryButton(context: ctx, onPressed: () => _transitionSub(s), icon: Icons.sync_alt, label: 'Manage'),
-            PlatformPageHeader.primaryButton(onPressed: () => context.go('/platform/institutes/${s['institute_id']}'), icon: Icons.open_in_new, label: 'Open 360'),
+            if (_canUpdateSubs)
+              PlatformPageHeader.secondaryButton(context: ctx, onPressed: () => _transitionSub(s), icon: Icons.sync_alt, label: 'Manage'),
+            if (ref.read(platformAuthProvider).canReadModule('institutes'))
+              PlatformPageHeader.primaryButton(onPressed: () => context.go('/platform/institutes/${s['institute_id']}'), icon: Icons.open_in_new, label: 'Open 360'),
           ],
         ),
       ),
@@ -3064,37 +3157,41 @@ class _PlatformSubscriptionsScreenState
                     ),
                   ],
                   bulkActions: (bCtx, selected) => [
-                    PlatformPageHeader.secondaryButton(
-                      context: bCtx,
-                      onPressed: () => _bulkInvoicesAction(selected, 'mark_paid'),
-                      icon: Icons.payments_outlined,
-                      label: 'Mark Paid (${selected.length})',
-                    ),
-                    PlatformPageHeader.secondaryButton(
-                      context: bCtx,
-                      onPressed: () => _bulkInvoicesAction(selected, 'remind'),
-                      icon: Icons.notifications_active_outlined,
-                      label: 'Remind',
-                    ),
-                    PlatformPageHeader.secondaryButton(
-                      context: bCtx,
-                      onPressed: () => _bulkInvoicesAction(selected, 'void'),
-                      icon: Icons.block_rounded,
-                      label: 'Void',
-                    ),
-                    PlatformPageHeader.primaryButton(
-                      onPressed: () => _bulkInvoicesAction(selected, 'delete'),
-                      icon: Icons.delete_outline,
-                      label: 'Delete (${selected.length})',
-                      color: const Color(0xFFEF4444),
-                    ),
+                    if (_canUpdateSubs) ...[
+                      PlatformPageHeader.secondaryButton(
+                        context: bCtx,
+                        onPressed: () => _bulkInvoicesAction(selected, 'mark_paid'),
+                        icon: Icons.payments_outlined,
+                        label: 'Mark Paid (${selected.length})',
+                      ),
+                      PlatformPageHeader.secondaryButton(
+                        context: bCtx,
+                        onPressed: () => _bulkInvoicesAction(selected, 'remind'),
+                        icon: Icons.notifications_active_outlined,
+                        label: 'Remind',
+                      ),
+                      PlatformPageHeader.secondaryButton(
+                        context: bCtx,
+                        onPressed: () => _bulkInvoicesAction(selected, 'void'),
+                        icon: Icons.block_rounded,
+                        label: 'Void',
+                      ),
+                    ],
+                    if (_canDeleteSubs)
+                      PlatformPageHeader.primaryButton(
+                        onPressed: () => _bulkInvoicesAction(selected, 'delete'),
+                        icon: Icons.delete_outline,
+                        label: 'Delete (${selected.length})',
+                        color: const Color(0xFFEF4444),
+                      ),
                   ],
                   extraCommandActions: [
-                    PlatformPageHeader.primaryButton(
-                      onPressed: () => _openCreateInvoiceDialog(),
-                      icon: Icons.add_rounded,
-                      label: 'Create Invoice',
-                    ),
+                    if (_canCreateSubs)
+                      PlatformPageHeader.primaryButton(
+                        onPressed: () => _openCreateInvoiceDialog(),
+                        icon: Icons.add_rounded,
+                        label: 'Create Invoice',
+                      ),
                   ],
                   columns: [
                     CommonGridColumn(label: 'Invoice #', sortKey: 'invoice_number', width: 145, cellBuilder: (i) => Text('${i['invoice_number']}', style: GoogleFonts.jetBrainsMono(fontWeight: FontWeight.w700, fontSize: 12))),
@@ -3119,52 +3216,55 @@ class _PlatformSubscriptionsScreenState
                         return Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            if (st != 'paid' && st != 'void') ...[
-                              FilledButton.tonalIcon(
-                                onPressed: () => _payOnlineWithGateway(i),
-                                icon: const Icon(Icons.lock_outline_rounded, size: 14),
-                                label: const Text('Pay Online', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
-                                style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4), minimumSize: Size.zero, tapTargetSize: MaterialTapTargetSize.shrinkWrap),
-                              ),
-                              IconButton(
-                                tooltip: 'RTGS / NEFT Virtual Account (Smart Collect)',
-                                icon: const Icon(Icons.account_balance_rounded, size: 17),
-                                onPressed: () => _showSmartCollectBankDialog(i),
-                              ),
-                              TextButton(
-                                onPressed: () => _recordManualPayment(i),
-                                child: const Text('Record'),
-                              ),
+                            if (_canUpdateSubs) ...[
+                              if (st != 'paid' && st != 'void') ...[
+                                FilledButton.tonalIcon(
+                                  onPressed: () => _payOnlineWithGateway(i),
+                                  icon: const Icon(Icons.lock_outline_rounded, size: 14),
+                                  label: const Text('Pay Online', style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                                  style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4), minimumSize: Size.zero, tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                                ),
+                                IconButton(
+                                  tooltip: 'RTGS / NEFT Virtual Account (Smart Collect)',
+                                  icon: const Icon(Icons.account_balance_rounded, size: 17),
+                                  onPressed: () => _showSmartCollectBankDialog(i),
+                                ),
+                                TextButton(
+                                  onPressed: () => _recordManualPayment(i),
+                                  child: const Text('Record'),
+                                ),
+                              ],
+                              if (st == 'issued' || st == 'overdue')
+                                IconButton(
+                                  tooltip: 'Send Dunning Reminder',
+                                  icon: const Icon(Icons.notifications_active_outlined, size: 18, color: Color(0xFFF59E0B)),
+                                  onPressed: () => _sendDunningReminder(i),
+                                ),
+                              if (st == 'issued')
+                                IconButton(
+                                  tooltip: 'Mark Overdue',
+                                  icon: const Icon(Icons.schedule_outlined, size: 18, color: Color(0xFFEF4444)),
+                                  onPressed: () => _setInvoiceStatus(i, 'overdue'),
+                                ),
+                              if (st == 'paid')
+                                IconButton(
+                                  tooltip: 'Issue Refund',
+                                  icon: const Icon(Icons.replay_circle_filled_outlined, size: 18, color: Color(0xFFEF4444)),
+                                  onPressed: () => _refundInvoice(i),
+                                ),
+                              if (st != 'void' && st != 'paid')
+                                IconButton(
+                                  tooltip: 'Void Invoice',
+                                  icon: const Icon(Icons.block_rounded, size: 18, color: Colors.grey),
+                                  onPressed: () => _setInvoiceStatus(i, 'void'),
+                                ),
                             ],
-                            if (st == 'issued' || st == 'overdue')
+                            if (_canDeleteSubs)
                               IconButton(
-                                tooltip: 'Send Dunning Reminder',
-                                icon: const Icon(Icons.notifications_active_outlined, size: 18, color: Color(0xFFF59E0B)),
-                                onPressed: () => _sendDunningReminder(i),
+                                tooltip: 'Delete Invoice',
+                                icon: const Icon(Icons.delete_outline, size: 18, color: Color(0xFFEF4444)),
+                                onPressed: () => _deleteInvoice(i),
                               ),
-                            if (st == 'issued')
-                              IconButton(
-                                tooltip: 'Mark Overdue',
-                                icon: const Icon(Icons.schedule_outlined, size: 18, color: Color(0xFFEF4444)),
-                                onPressed: () => _setInvoiceStatus(i, 'overdue'),
-                              ),
-                            if (st == 'paid')
-                              IconButton(
-                                tooltip: 'Issue Refund',
-                                icon: const Icon(Icons.replay_circle_filled_outlined, size: 18, color: Color(0xFFEF4444)),
-                                onPressed: () => _refundInvoice(i),
-                              ),
-                            if (st != 'void' && st != 'paid')
-                              IconButton(
-                                tooltip: 'Void Invoice',
-                                icon: const Icon(Icons.block_rounded, size: 18, color: Colors.grey),
-                                onPressed: () => _setInvoiceStatus(i, 'void'),
-                              ),
-                            IconButton(
-                              tooltip: 'Delete Invoice',
-                              icon: const Icon(Icons.delete_outline, size: 18, color: Color(0xFFEF4444)),
-                              onPressed: () => _deleteInvoice(i),
-                            ),
                           ],
                         );
                       },
@@ -3174,7 +3274,7 @@ class _PlatformSubscriptionsScreenState
                     title: '${i['invoice_number']} • ${i['institute_name']}',
                     subtitle: '${formatInr(i['total_amount'] as num?)} • Due: ${'${i['due_date'] ?? ''}'.split('T').first}',
                     trailing: [PlatformStatusBadge('${i['status']}')],
-                    child: i['status'] != 'paid'
+                    child: (i['status'] != 'paid' && _canUpdateSubs)
                         ? Wrap(
                             spacing: 8,
                             runSpacing: 8,
@@ -3255,11 +3355,12 @@ class _PlatformSubscriptionsScreenState
       searchMatcher: (p) =>
           '${p['transaction_ref']} ${p['application_code']} ${p['applicant_name']} ${p['coupon_code']} ${p['gateway_payment_id']} ${p['payment_method']} ${p['status']}',
       extraCommandActions: [
-        PlatformPageHeader.primaryButton(
-          onPressed: () => _openPartnerPaymentUpsertDialog(),
-          icon: Icons.add_rounded,
-          label: 'Add Payment Entry',
-        ),
+        if (_canCreateSubs)
+          PlatformPageHeader.primaryButton(
+            onPressed: () => _openPartnerPaymentUpsertDialog(),
+            icon: Icons.add_rounded,
+            label: 'Add Payment Entry',
+          ),
       ],
       extraCommandFilters: [
         SizedBox(
@@ -3350,18 +3451,21 @@ class _PlatformSubscriptionsScreenState
               spacing: 4,
               runSpacing: 4,
               children: [
-                if (status != 'successful' && status != 'refunded') ...[
-                  FilledButton.tonalIcon(
-                    onPressed: () => _openPartnerPaymentReconcileDialog(p, 'verify'),
-                    icon: const Icon(Icons.verified_rounded, size: 14),
-                    label: const Text('Verify', style: TextStyle(fontSize: 11)),
-                    style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4), minimumSize: Size.zero, tapTargetSize: MaterialTapTargetSize.shrinkWrap),
-                  ),
-                  IconButton(tooltip: 'Mark Failed', icon: const Icon(Icons.close_rounded, size: 17, color: Color(0xFFEF4444)), onPressed: () => _openPartnerPaymentReconcileDialog(p, 'fail')),
-                ] else if (status == 'successful')
-                  IconButton(tooltip: 'Record Refund', icon: const Icon(Icons.replay_rounded, size: 17, color: Color(0xFFF59E0B)), onPressed: () => _openPartnerPaymentReconcileDialog(p, 'refund')),
-                IconButton(tooltip: 'Edit Entry', icon: const Icon(Icons.edit_outlined, size: 17), onPressed: () => _openPartnerPaymentUpsertDialog(existing: p)),
-                IconButton(tooltip: 'Delete Entry', icon: const Icon(Icons.delete_outline, size: 17, color: Color(0xFFEF4444)), onPressed: () => _deletePartnerPayment(p)),
+                if (_canUpdateSubs) ...[
+                  if (status != 'successful' && status != 'refunded') ...[
+                    FilledButton.tonalIcon(
+                      onPressed: () => _openPartnerPaymentReconcileDialog(p, 'verify'),
+                      icon: const Icon(Icons.verified_rounded, size: 14),
+                      label: const Text('Verify', style: TextStyle(fontSize: 11)),
+                      style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4), minimumSize: Size.zero, tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                    ),
+                    IconButton(tooltip: 'Mark Failed', icon: const Icon(Icons.close_rounded, size: 17, color: Color(0xFFEF4444)), onPressed: () => _openPartnerPaymentReconcileDialog(p, 'fail')),
+                  ] else if (status == 'successful')
+                    IconButton(tooltip: 'Record Refund', icon: const Icon(Icons.replay_rounded, size: 17, color: Color(0xFFF59E0B)), onPressed: () => _openPartnerPaymentReconcileDialog(p, 'refund')),
+                  IconButton(tooltip: 'Edit Entry', icon: const Icon(Icons.edit_outlined, size: 17), onPressed: () => _openPartnerPaymentUpsertDialog(existing: p)),
+                ],
+                if (_canDeleteSubs)
+                  IconButton(tooltip: 'Delete Entry', icon: const Icon(Icons.delete_outline, size: 17, color: Color(0xFFEF4444)), onPressed: () => _deletePartnerPayment(p)),
               ],
             );
           },
@@ -3372,9 +3476,10 @@ class _PlatformSubscriptionsScreenState
         subtitle: '${p['application_code']} (${p['applicant_name'] ?? ''}) • ${p['payment_method']}',
         trailing: [PlatformStatusBadge('${p['status'] ?? 'pending'}')],
         child: Wrap(spacing: 8, children: [
-          if ('${p['status']}'.toLowerCase() != 'successful')
+          if ('${p['status']}'.toLowerCase() != 'successful' && _canUpdateSubs)
             PlatformPageHeader.primaryButton(onPressed: () => _openPartnerPaymentReconcileDialog(p, 'verify'), icon: Icons.verified_rounded, label: 'Verify'),
-          PlatformPageHeader.secondaryButton(context: ctx, onPressed: () => _openPartnerPaymentUpsertDialog(existing: p), icon: Icons.edit_outlined, label: 'Edit'),
+          if (_canUpdateSubs)
+            PlatformPageHeader.secondaryButton(context: ctx, onPressed: () => _openPartnerPaymentUpsertDialog(existing: p), icon: Icons.edit_outlined, label: 'Edit'),
         ]),
       ),
     );
@@ -3408,11 +3513,12 @@ class _PlatformSubscriptionsScreenState
             onRefresh: _load,
             searchMatcher: (c) => '${c['code']} ${c['title']} ${c['description']} ${c['applicable_region']}',
             extraCommandActions: [
-              PlatformPageHeader.primaryButton(
-                onPressed: () => _openCouponDialog(),
-                icon: Icons.add_rounded,
-                label: 'Create Coupon',
-              ),
+              if (_canCreateSubs)
+                PlatformPageHeader.primaryButton(
+                  onPressed: () => _openCouponDialog(),
+                  icon: Icons.add_rounded,
+                  label: 'Create Coupon',
+                ),
             ],
             columns: [
               CommonGridColumn(
@@ -3482,9 +3588,12 @@ class _PlatformSubscriptionsScreenState
                 cellBuilder: (c) {
                   final on = c['is_active'] != false;
                   return Row(mainAxisSize: MainAxisSize.min, children: [
-                    IconButton(tooltip: 'Edit Coupon', icon: const Icon(Icons.edit_outlined, size: 17), onPressed: () => _openCouponDialog(existing: c)),
-                    IconButton(tooltip: on ? 'Pause Coupon' : 'Activate Coupon', icon: Icon(on ? Icons.pause_circle_outline : Icons.play_circle_outline, size: 17), onPressed: () => _toggleCoupon(c)),
-                    IconButton(tooltip: 'Delete Coupon', icon: const Icon(Icons.delete_outline, size: 17, color: Color(0xFFEF4444)), onPressed: () => _deleteCoupon(c)),
+                    if (_canUpdateSubs) ...[
+                      IconButton(tooltip: 'Edit Coupon', icon: const Icon(Icons.edit_outlined, size: 17), onPressed: () => _openCouponDialog(existing: c)),
+                      IconButton(tooltip: on ? 'Pause Coupon' : 'Activate Coupon', icon: Icon(on ? Icons.pause_circle_outline : Icons.play_circle_outline, size: 17), onPressed: () => _toggleCoupon(c)),
+                    ],
+                    if (_canDeleteSubs)
+                      IconButton(tooltip: 'Delete Coupon', icon: const Icon(Icons.delete_outline, size: 17, color: Color(0xFFEF4444)), onPressed: () => _deleteCoupon(c)),
                   ]);
                 },
               ),
@@ -3494,8 +3603,10 @@ class _PlatformSubscriptionsScreenState
               subtitle: '${c['discount_type'] == 'percent' ? '${c['discount_value']}% Off' : formatInr(c['discount_value'] as num?)} • Used: ${c['redeemed_count'] ?? 0}',
               trailing: [PlatformStatusBadge(c['is_active'] != false ? 'active' : 'suspended')],
               child: Wrap(spacing: 8, children: [
-                PlatformPageHeader.secondaryButton(context: ctx, onPressed: () => _openCouponDialog(existing: c), icon: Icons.edit_outlined, label: 'Edit'),
-                PlatformPageHeader.secondaryButton(context: ctx, onPressed: () => _deleteCoupon(c), icon: Icons.delete_outline, label: 'Delete'),
+                if (_canUpdateSubs)
+                  PlatformPageHeader.secondaryButton(context: ctx, onPressed: () => _openCouponDialog(existing: c), icon: Icons.edit_outlined, label: 'Edit'),
+                if (_canDeleteSubs)
+                  PlatformPageHeader.secondaryButton(context: ctx, onPressed: () => _deleteCoupon(c), icon: Icons.delete_outline, label: 'Delete'),
               ]),
             ),
           ),

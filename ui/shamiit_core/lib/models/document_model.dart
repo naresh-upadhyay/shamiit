@@ -13,8 +13,11 @@ enum DocumentCategory {
   humanResources('human_resources', '👥 Human Resources', 'HR'),
   admissions('admissions', '🎓 Admissions', 'Admissions'),
   compliance('compliance', '⚖️ Compliance', 'Compliance'),
+  policies('policies', '📜 Policies', 'Policies'),
+  general('general', '📄 General', 'General'),
   templates('templates', '📑 Templates', 'Templates'),
-  archive('archive', '🗄️ Archive', 'Archive');
+  archive('archive', '🗄️ Archive', 'Archive'),
+  others('others', '📁 Others', 'Others');
 
   final String value;
   final String label;

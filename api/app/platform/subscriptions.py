@@ -369,7 +369,7 @@ async def list_subscriptions_and_plans(
     sort_by: str = Query("current_period_end"),
     sort_dir: Optional[str] = Query(None),
     sort_order: str = Query("ASC"),
-    _: dict = Depends(require_platform_permission("platform.subscriptions.read")),
+    _: dict = Depends(require_platform_permission("platform.subscriptions.tab.subscriptions.view", "platform.subscriptions.read")),
 ):
     sd = "DESC" if (sort_dir or sort_order or "ASC").upper() == "DESC" else "ASC"
     data = await call_sp("fn_platform_list_subscriptions_v2", "%s, %s, %s, %s, %s, %s", (search, status, plan_code, cycle, sort_by or "current_period_end", sd))
@@ -379,7 +379,7 @@ async def list_subscriptions_and_plans(
 @router.get("/subscriptions/plans")
 async def list_consolidated_plans(
     include_inactive: bool = Query(True),
-    _: dict = Depends(require_platform_permission("platform.subscriptions.read")),
+    _: dict = Depends(require_platform_permission("platform.subscriptions.tab.plans.view", "platform.subscriptions.read")),
 ):
     data = await call_sp("fn_platform_list_plans", "%s::BOOLEAN", (bool(include_inactive),))
     return {"success": True, "data": data or {"plans": [], "versions": [], "features_catalog": []}}
@@ -389,7 +389,7 @@ async def list_consolidated_plans(
 async def create_or_update_plan(
     body: PlanUpsertRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.subscriptions.manage")),
+    actor: dict = Depends(require_platform_permission("platform.subscriptions.crud.create", "platform.subscriptions.crud.update")),
 ):
     payload = body.model_dump()
     if payload.get("current_price_inr", 0) == 0 and payload.get("price_per_year"):
@@ -418,7 +418,7 @@ async def create_or_update_plan(
 async def upsert_plan_student_tier(
     body: StudentTierUpsertRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.subscriptions.manage")),
+    actor: dict = Depends(require_platform_permission("platform.subscriptions.crud.create", "platform.subscriptions.crud.update")),
 ):
     res = await call_sp(
         "fn_platform_upsert_student_tier",
@@ -440,7 +440,7 @@ async def upsert_plan_student_tier(
 async def delete_plan_student_tier(
     tier_id: str,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.subscriptions.manage")),
+    actor: dict = Depends(require_platform_permission("platform.subscriptions.crud.delete")),
 ):
     res = await call_sp("fn_platform_delete_student_tier", "%s::UUID", (tier_id,))
     if not isinstance(res, dict) or not res.get("success"):
@@ -458,7 +458,7 @@ async def delete_plan_student_tier(
 async def delete_plan_version_entry(
     version_id: str,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.subscriptions.manage")),
+    actor: dict = Depends(require_platform_permission("platform.subscriptions.crud.delete")),
 ):
     res = await call_sp("fn_partner_admin_delete_plan_version", "%s::UUID", (version_id,))
     if not isinstance(res, dict) or not res.get("success"):
@@ -472,7 +472,7 @@ async def list_coupons(
     search: Optional[str] = Query(None),
     region: Optional[str] = Query(None),
     active_only: bool = Query(False),
-    _: dict = Depends(require_platform_permission("platform.subscriptions.read")),
+    _: dict = Depends(require_platform_permission("platform.subscriptions.tab.coupons.view", "platform.subscriptions.read")),
 ):
     rows = await call_sp("fn_platform_list_coupons", "%s, %s, %s::BOOLEAN", (search, region, bool(active_only)))
     return {"success": True, "data": rows if isinstance(rows, list) else []}
@@ -484,7 +484,7 @@ async def upsert_coupon(
     body: CouponUpsertRequest,
     request: Request,
     coupon_id: Optional[str] = None,
-    actor: dict = Depends(require_platform_permission("platform.subscriptions.manage")),
+    actor: dict = Depends(require_platform_permission("platform.subscriptions.crud.create", "platform.subscriptions.crud.update")),
 ):
     payload = body.model_dump()
     if coupon_id:
@@ -501,7 +501,7 @@ async def toggle_coupon_status(
     coupon_id: str,
     body: PlanStatusToggleRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.subscriptions.manage")),
+    actor: dict = Depends(require_platform_permission("platform.subscriptions.crud.update")),
 ):
     res = await call_sp("fn_platform_toggle_coupon_status", "%s::UUID, %s::BOOLEAN", (coupon_id, body.is_active))
     if not isinstance(res, dict) or not res.get("success"):
@@ -514,7 +514,7 @@ async def toggle_coupon_status(
 async def delete_coupon(
     coupon_id: str,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.subscriptions.manage")),
+    actor: dict = Depends(require_platform_permission("platform.subscriptions.crud.delete")),
 ):
     res = await call_sp("fn_platform_delete_coupon", "%s::UUID", (coupon_id,))
     if not isinstance(res, dict) or not res.get("success"):
@@ -557,7 +557,7 @@ async def get_fx_exchange_rate(
 async def update_fx_rates(
     body: FxRatesUpdateRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.subscriptions.manage")),
+    actor: dict = Depends(require_platform_permission("platform.subscriptions.crud.update")),
 ):
     res = await call_sp("fn_platform_upsert_fx_rates", "%s::JSONB, %s", (json.dumps(body.rates), body.source or "manual")) or {}
     if not res.get("success"):
@@ -582,7 +582,7 @@ async def upsert_plan_custom_feature(
     body: PlanCustomFeatureRequest,
     request: Request,
     feature_id: Optional[str] = None,
-    actor: dict = Depends(require_platform_permission("platform.subscriptions.manage")),
+    actor: dict = Depends(require_platform_permission("platform.subscriptions.crud.create", "platform.subscriptions.crud.update")),
 ):
     payload = body.model_dump()
     payload["plan_id"] = plan_id
@@ -605,7 +605,7 @@ async def delete_plan_custom_feature(
     plan_id: str,
     feature_id: str,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.subscriptions.manage")),
+    actor: dict = Depends(require_platform_permission("platform.subscriptions.crud.delete")),
 ):
     res = await call_sp("fn_platform_delete_plan_feature", "%s::UUID", (feature_id,)) or {}
     if not res.get("success"):
@@ -624,7 +624,7 @@ async def clone_subscription_plan(
     plan_id: str,
     body: PlanCloneRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.subscriptions.manage")),
+    actor: dict = Depends(require_platform_permission("platform.subscriptions.crud.create")),
 ):
     res = await call_sp(
         "fn_platform_clone_plan",
@@ -647,7 +647,7 @@ async def toggle_subscription_plan_status(
     plan_id: str,
     body: PlanStatusToggleRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.subscriptions.manage")),
+    actor: dict = Depends(require_platform_permission("platform.subscriptions.crud.update")),
 ):
     res = await call_sp("fn_platform_toggle_plan_status", "%s::UUID, %s::BOOLEAN", (plan_id, body.is_active))
     if not isinstance(res, dict) or not res.get("success"):
@@ -667,7 +667,7 @@ async def delete_subscription_plan(
     request: Request,
     force: bool = Query(False),
     reassign_plan_id: Optional[str] = Query(None),
-    actor: dict = Depends(require_platform_permission("platform.subscriptions.manage")),
+    actor: dict = Depends(require_platform_permission("platform.subscriptions.crud.delete")),
 ):
     res = await call_sp("fn_platform_delete_plan", "%s::UUID, %s::BOOLEAN, %s::UUID", (plan_id, bool(force), reassign_plan_id))
     if not isinstance(res, dict) or not res.get("success"):
@@ -685,7 +685,7 @@ async def delete_subscription_plan(
 async def bulk_action_plans(
     payload: Dict[str, Any],
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.subscriptions.manage")),
+    actor: dict = Depends(require_platform_permission("platform.subscriptions.crud.update", "platform.subscriptions.crud.delete")),
 ):
     plan_ids = [str(p) for p in (payload.get("plan_ids") or []) if p]
     action = str(payload.get("action") or "").strip().lower()
@@ -701,7 +701,7 @@ async def bulk_action_plans(
 async def bulk_action_subscriptions(
     payload: Dict[str, Any],
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.subscriptions.manage")),
+    actor: dict = Depends(require_platform_permission("platform.subscriptions.crud.update")),
 ):
     institute_ids = [str(s) for s in (payload.get("institute_ids") or []) if s]
     action = str(payload.get("action") or "").strip().lower()
@@ -721,7 +721,7 @@ async def transition_institute_subscription(
     institute_id: str,
     body: SubscriptionTransitionRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.subscriptions.manage")),
+    actor: dict = Depends(require_platform_permission("platform.subscriptions.crud.update")),
 ):
     enforce_platform_institute_scope(actor, institute_id)
     res = await call_sp(
@@ -750,7 +750,7 @@ async def upsert_institute_feature_override(
     institute_id: str,
     body: FeatureOverrideRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.subscriptions.manage")),
+    actor: dict = Depends(require_platform_permission("platform.subscriptions.crud.update")),
 ):
     enforce_platform_institute_scope(actor, institute_id)
     res = await call_sp(
@@ -775,7 +775,7 @@ async def revert_institute_feature_override(
     institute_id: str,
     feature_key: str,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.subscriptions.manage")),
+    actor: dict = Depends(require_platform_permission("platform.subscriptions.crud.delete")),
 ):
     enforce_platform_institute_scope(actor, institute_id)
     res = await call_sp("fn_platform_revert_feature_override", "%s::UUID, %s", (institute_id, feature_key))
@@ -808,7 +808,7 @@ async def list_billing_invoices_and_payments(
     inv_sort_dir: str = Query("DESC"),
     pay_sort_by: str = Query("created_at"),
     pay_sort_dir: str = Query("DESC"),
-    actor: dict = Depends(require_platform_permission("platform.subscriptions.read")),
+    actor: dict = Depends(require_platform_permission("platform.subscriptions.tab.billing.view", "platform.subscriptions.read")),
 ):
     if institute_id:
         enforce_platform_institute_scope(actor, institute_id)
@@ -822,7 +822,7 @@ async def list_billing_invoices_and_payments(
 async def create_subscription_invoice(
     body: InvoiceCreateRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.billing.manage")),
+    actor: dict = Depends(require_platform_permission("platform.subscriptions.crud.create", "platform.billing.manage")),
 ):
     enforce_platform_institute_scope(actor, body.institute_id)
     res = await call_sp(
@@ -862,7 +862,7 @@ async def update_invoice_status(
     invoice_id: str,
     body: InvoiceStatusUpdateRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.billing.manage")),
+    actor: dict = Depends(require_platform_permission("platform.subscriptions.crud.update", "platform.billing.manage")),
 ):
     res = await call_sp("fn_platform_update_invoice_status", "%s::UUID, %s, %s", (invoice_id, body.status, body.notes))
     if not isinstance(res, dict) or not res.get("success"):
@@ -892,7 +892,7 @@ async def update_invoice_status(
 async def send_invoice_dunning_reminder(
     invoice_id: str,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.billing.manage")),
+    actor: dict = Depends(require_platform_permission("platform.subscriptions.crud.update", "platform.billing.manage")),
 ):
     res = await call_sp("fn_platform_send_invoice_dunning_reminder", "%s::UUID, %s::UUID", (invoice_id, actor["id"]))
     if not isinstance(res, dict) or not res.get("success"):
@@ -922,7 +922,7 @@ async def send_invoice_dunning_reminder(
 async def delete_void_invoice(
     invoice_id: str,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.billing.manage")),
+    actor: dict = Depends(require_platform_permission("platform.subscriptions.crud.delete", "platform.billing.manage")),
 ):
     await exec_sql("DELETE FROM public.subscription_invoices WHERE id = %s::UUID; DELETE FROM public.partner_invoices WHERE id = %s::UUID;", (invoice_id, invoice_id), fetch=False)
     await record_platform_audit(actor, "INVOICE_DELETED", "subscription_invoices", invoice_id, request=request)
@@ -933,7 +933,7 @@ async def delete_void_invoice(
 async def bulk_action_invoices(
     payload: Dict[str, Any],
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.billing.manage")),
+    actor: dict = Depends(require_platform_permission("platform.subscriptions.crud.update", "platform.billing.manage")),
 ):
     invoice_ids = [str(i) for i in (payload.get("invoice_ids") or []) if i]
     action = str(payload.get("action") or "").strip().lower()
@@ -980,7 +980,7 @@ async def export_billing_csv(
 async def record_manual_subscription_payment(
     body: ManualPaymentRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.billing.manage")),
+    actor: dict = Depends(require_platform_permission("platform.subscriptions.crud.create", "platform.billing.manage")),
 ):
     enforce_platform_institute_scope(actor, body.institute_id)
     idem_key = f"manual:{body.gateway}:{body.reference_id.strip()}"
@@ -1016,7 +1016,7 @@ async def record_manual_subscription_payment(
 
 @router.get("/billing/gateway-config")
 async def get_billing_gateway_config(
-    _: dict = Depends(require_platform_permission("platform.subscriptions.read")),
+    _: dict = Depends(require_platform_permission("platform.subscriptions.tab.billing.view", "platform.subscriptions.read")),
 ):
     from app.services.payment_gateway_orchestrator import get_gateway_runtime_overview
     overview = await get_gateway_runtime_overview(refresh_vault=True)
@@ -1038,7 +1038,7 @@ async def get_billing_gateway_config(
 async def create_prioritized_subscription_checkout(
     body: UnifiedCheckoutSessionRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.billing.manage")),
+    actor: dict = Depends(require_platform_permission("platform.subscriptions.crud.create", "platform.billing.manage")),
 ):
     from app.services.payment_gateway_orchestrator import create_prioritized_checkout_session
 
@@ -1114,7 +1114,7 @@ async def create_prioritized_subscription_checkout(
 async def verify_prioritized_subscription_payment(
     body: UnifiedCheckoutVerifyRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.billing.manage")),
+    actor: dict = Depends(require_platform_permission("platform.subscriptions.crud.update", "platform.billing.manage")),
 ):
     from app.services.payment_gateway_orchestrator import (
         normalize_provider_code,
@@ -1200,7 +1200,7 @@ async def verify_prioritized_subscription_payment(
 async def create_razorpay_subscription_order(
     body: RazorpayOrderCreateRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.billing.manage")),
+    actor: dict = Depends(require_platform_permission("platform.subscriptions.crud.create", "platform.billing.manage")),
 ):
     creds = _resolve_razorpay_credentials()
     if not creds["key_id"] or not creds["key_secret"]:
@@ -1295,7 +1295,7 @@ async def create_razorpay_subscription_order(
 async def verify_razorpay_subscription_payment(
     body: RazorpayVerifyPaymentRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.billing.manage")),
+    actor: dict = Depends(require_platform_permission("platform.subscriptions.crud.update", "platform.billing.manage")),
 ):
     enforce_platform_institute_scope(actor, body.institute_id)
     creds = _resolve_razorpay_credentials()
@@ -1361,7 +1361,7 @@ async def verify_razorpay_subscription_payment(
 async def create_razorpay_invoice_virtual_account(
     body: RazorpayVirtualAccountRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.billing.manage")),
+    actor: dict = Depends(require_platform_permission("platform.subscriptions.crud.create", "platform.billing.manage")),
 ):
     eff_inst = (body.institute_id or "").strip() or None
     if eff_inst:

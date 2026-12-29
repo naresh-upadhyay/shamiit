@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
@@ -29,6 +30,7 @@ class _PlatformAnalyticsScreenState
     extends ConsumerState<PlatformAnalyticsScreen>
     with SingleTickerProviderStateMixin {
   late final TabController _tabCtrl;
+  StreamSubscription<TabSyncEvent>? _tabSyncSub;
   bool _loading = true;
   String? _error;
   Map<String, dynamic> _data = {};
@@ -38,20 +40,74 @@ class _PlatformAnalyticsScreenState
   String _moduleCategory = 'all';
   int _touchedPieIndex = -1;
 
+  static const _analyticsTabKeys = [
+    'platform.analytics.tab.overview.view',
+    'platform.analytics.tab.usage.view',
+    'platform.analytics.tab.cohorts.view',
+    'platform.analytics.tab.partners_risk.view',
+  ];
+
+  bool _canViewAnalyticsTab(int idx) {
+    if (idx < 0 || idx >= _analyticsTabKeys.length) return false;
+    return ref.read(platformAuthProvider).canViewTab(_analyticsTabKeys[idx]);
+  }
+
+  List<int> _visibleAnalyticsTabs() => [
+        for (int i = 0; i < _analyticsTabKeys.length; i++)
+          if (_canViewAnalyticsTab(i)) i,
+      ];
+
+  int _resolveAnalyticsTab(int preferred) {
+    final clamped = preferred.clamp(0, 3);
+    if (_canViewAnalyticsTab(clamped)) return clamped;
+    final visible = _visibleAnalyticsTabs();
+    return visible.isNotEmpty ? visible.first : clamped;
+  }
+
   int get _resolvedInitialTab =>
       (widget.initialTab ?? (widget.mode == 'usage' ? 1 : 0)).clamp(0, 3);
 
   @override
   void initState() {
     super.initState();
+    final startTab = _resolveAnalyticsTab(_resolvedInitialTab);
     _tabCtrl = TabController(
       length: 4,
       vsync: this,
-      initialIndex: _resolvedInitialTab,
+      initialIndex: startTab,
     );
+    if (startTab != _resolvedInitialTab) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        syncAdminTabUrl('/platform/analytics', startTab);
+        final router = GoRouter.maybeOf(context);
+        final target = '/platform/analytics?tab=$startTab';
+        if (router != null &&
+            GoRouterState.of(context).uri.toString() != target) {
+          router.go(target);
+        }
+      });
+    }
     _tabCtrl.addListener(() {
       if (!_tabCtrl.indexIsChanging) {
-        syncAdminTabUrl('/platform/analytics', _tabCtrl.index);
+        final idx = _tabCtrl.index;
+        syncAdminTabUrl('/platform/analytics', idx);
+        if (mounted) {
+          final router = GoRouter.maybeOf(context);
+          final target = '/platform/analytics?tab=$idx';
+          if (router != null &&
+              GoRouterState.of(context).uri.toString() != target) {
+            router.go(target);
+          }
+        }
+      }
+    });
+    _tabSyncSub = listenTabSyncForPath('/platform/analytics', (tab) {
+      if (!mounted) return;
+      final target = _resolveAnalyticsTab(tab);
+      if (_tabCtrl.index != target) {
+        _tabCtrl.animateTo(target);
+        setState(() {});
       }
     });
     _chartMetric = widget.mode == 'usage' ? 'students' : 'mrr_run_rate';
@@ -64,7 +120,7 @@ class _PlatformAnalyticsScreenState
     final oldTarget =
         (oldWidget.initialTab ?? (oldWidget.mode == 'usage' ? 1 : 0))
             .clamp(0, 3);
-    final newTarget = _resolvedInitialTab;
+    final newTarget = _resolveAnalyticsTab(_resolvedInitialTab);
     if (oldTarget != newTarget && _tabCtrl.index != newTarget) {
       _tabCtrl.animateTo(newTarget);
     }
@@ -72,6 +128,7 @@ class _PlatformAnalyticsScreenState
 
   @override
   void dispose() {
+    _tabSyncSub?.cancel();
     _tabCtrl.dispose();
     super.dispose();
   }
@@ -206,30 +263,44 @@ class _PlatformAnalyticsScreenState
                   ),
                 );
               }),
-              PlatformPageHeader.primaryButton(
-                onPressed: _exportCsv,
-                icon: Icons.download_rounded,
-                label: 'Export CSV',
-              ),
+              if (ref.watch(platformAuthProvider).hasPermission('platform.analytics.export'))
+                PlatformPageHeader.primaryButton(
+                  onPressed: _exportCsv,
+                  icon: Icons.download_rounded,
+                  label: 'Export CSV',
+                ),
             ],
           ),
           const SizedBox(height: 12),
-          PlatformTabBar(
-            controller: _tabCtrl,
-            onTap: (_) => setState(() {}),
-            tabs: [
-              const PlatformTabItem('Overview & Revenue',
-                  icon: Icons.currency_rupee_rounded),
-              const PlatformTabItem('Usage & Adoption',
-                  icon: Icons.data_usage_rounded),
-              const PlatformTabItem('Cohorts & Retention',
-                  icon: Icons.grid_view_rounded),
-              PlatformTabItem(
-                'Partners & Billing Risk (${topInstitutes.length})',
-                icon: Icons.apartment_rounded,
-              ),
-            ],
-          ),
+          Builder(builder: (context) {
+            final visibleTabs = _visibleAnalyticsTabs();
+            if (visibleTabs.isNotEmpty && !visibleTabs.contains(_tabCtrl.index)) {
+              final fallback = visibleTabs.first;
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted && _tabCtrl.index != fallback) {
+                  _tabCtrl.animateTo(fallback);
+                  setState(() {});
+                }
+              });
+            }
+            return PlatformTabBar(
+              controller: _tabCtrl,
+              visibleIndices: visibleTabs,
+              onTap: (_) => setState(() {}),
+              tabs: [
+                const PlatformTabItem('Overview & Revenue',
+                    icon: Icons.currency_rupee_rounded),
+                const PlatformTabItem('Usage & Adoption',
+                    icon: Icons.data_usage_rounded),
+                const PlatformTabItem('Cohorts & Retention',
+                    icon: Icons.grid_view_rounded),
+                PlatformTabItem(
+                  'Partners & Billing Risk (${topInstitutes.length})',
+                  icon: Icons.apartment_rounded,
+                ),
+              ],
+            );
+          }),
           const SizedBox(height: 16),
           if (_loading && _data.isEmpty)
             const Center(

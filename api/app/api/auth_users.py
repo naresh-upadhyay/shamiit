@@ -2626,8 +2626,19 @@ async def get_my_permissions(
     institute_id: Optional[str] = Query(None),
     user=Depends(get_current_user),
 ):
-    """Return complete resolved effective permissions for the authenticated user (used by Admin/Academic/Driver apps)."""
+    """Return complete resolved effective permissions for the authenticated user (used by Platform/Admin/Academic/Driver apps)."""
+    from app.services.db_pool import call_sp
     from app.services.rbac_service import get_effective_permissions
+
+    # Check platform/master user resolution first so Platform Console users get their platform RBAC matrix
+    if user.get("is_platform_user") or user.get("is_company_owner") or user.get("platform_user_id"):
+        plat_eff = await call_sp(
+            "fn_platform_get_effective_permissions",
+            "%s::UUID, %s",
+            (user.get("platform_user_id") or user.get("id"), user.get("email")),
+        )
+        if isinstance(plat_eff, dict) and (plat_eff.get("permission_keys") or plat_eff.get("is_system_root")):
+            return {"success": True, "data": plat_eff}
 
     target_institute = user.get("effective_institute_id") or user.get("institute_id")
     if institute_id and is_cross_institution_caller(user):

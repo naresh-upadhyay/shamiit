@@ -4,6 +4,8 @@ import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shamiit_core/shamiit_core.dart';
 
+import '../platform_providers.dart';
+
 /// Unified "My Approvals" Operational Inbox pooling pending decisions across
 /// Support Sessions, Module Requests, DPDP Erasure Requests, HR Leave,
 /// Finance Vouchers, HR Policies, Work Item Reviews, and Notices.
@@ -407,21 +409,23 @@ class _PlatformApprovalsScreenState
                               onPressed: () => context.go(route),
                               child: const Text('Inspect'),
                             ),
-                            OutlinedButton(
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: const Color(0xFFEF4444),
-                                side: const BorderSide(color: Color(0xFFEF4444)),
+                            if (ref.watch(platformAuthProvider).canUpdateModule('approvals')) ...[
+                              OutlinedButton(
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: const Color(0xFFEF4444),
+                                  side: const BorderSide(color: Color(0xFFEF4444)),
+                                ),
+                                onPressed: _busy ? null : () => _decideItem(item, false),
+                                child: const Text('Reject'),
                               ),
-                              onPressed: _busy ? null : () => _decideItem(item, false),
-                              child: const Text('Reject'),
-                            ),
-                            FilledButton(
-                              style: FilledButton.styleFrom(
-                                backgroundColor: const Color(0xFF10B981),
+                              FilledButton(
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: const Color(0xFF10B981),
+                                ),
+                                onPressed: _busy ? null : () => _decideItem(item, true),
+                                child: const Text('Approve'),
                               ),
-                              onPressed: _busy ? null : () => _decideItem(item, true),
-                              child: const Text('Approve'),
-                            ),
+                            ],
                           ],
                         ),
                       ],

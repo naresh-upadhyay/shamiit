@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:shamiit_core/providers/permission_provider.dart';
 import '../../utils/download_helper.dart';
 import '../../utils/tab_url_sync.dart';
@@ -90,15 +91,53 @@ class _LeaderboardXpScreenState extends ConsumerState<LeaderboardXpScreen> {
     'hr',
   };
 
+  bool _canViewTab(int idx) {
+    if (!ApiService.isPlatformMode) return true;
+    final perm = ref.read(permissionProvider);
+    if (idx == 0) {
+      return perm.hasAnyPermission(const [
+        'platform.leaderboard.tab.overview.view',
+        'platform.leaderboard.read',
+      ]);
+    }
+    if (idx == 8) {
+      return perm.hasPermission('platform.leaderboard.tab.salary_increment.view');
+    }
+    if (idx == 7) {
+      return perm.hasAnyPermission(const [
+        'platform.leaderboard.crud.update',
+        'platform.leaderboard.tab.salary_increment.view',
+        'platform.leaderboard.tab.rankings.view',
+      ]);
+    }
+    return perm.hasAnyPermission(const [
+      'platform.leaderboard.tab.rankings.view',
+      'platform.leaderboard.tab.overview.view',
+    ]);
+  }
+
+  int _resolvePermittedTab(int preferred) {
+    final clamped = preferred.clamp(0, 8);
+    if (_canViewTab(clamped)) return clamped;
+    for (int i = 0; i <= 8; i++) {
+      if (_canViewTab(i)) return i;
+    }
+    return clamped;
+  }
+
   @override
   void initState() {
     super.initState();
     Future.microtask(() {
+      final resolvedTab = _resolvePermittedTab(widget.initialTabIndex);
       if (widget.routeBasePath != null) {
-        updateTabUrl(widget.routeBasePath!, widget.initialTabIndex);
+        updateTabUrl(widget.routeBasePath!, resolvedTab);
+        if (resolvedTab != widget.initialTabIndex && mounted) {
+          GoRouter.maybeOf(context)?.go('${widget.routeBasePath}?tab=$resolvedTab');
+        }
       }
       ref.read(leaderboardXpProvider.notifier).initialize(
-            initialTab: widget.initialTabIndex,
+            initialTab: resolvedTab,
             initialRecipient: widget.initialRecipientType,
             userId: widget.currentUserId,
           );
@@ -106,9 +145,10 @@ class _LeaderboardXpScreenState extends ConsumerState<LeaderboardXpScreen> {
     if (widget.routeBasePath != null) {
       _tabSyncSub = listenTabSyncForPath(widget.routeBasePath!, (tab) {
         if (!mounted) return;
-        if (ref.read(leaderboardXpProvider).activeTab != tab) {
+        final resolvedTab = _resolvePermittedTab(tab);
+        if (ref.read(leaderboardXpProvider).activeTab != resolvedTab) {
           ref.read(leaderboardXpProvider.notifier).setTab(
-                tab,
+                resolvedTab,
                 userId: widget.currentUserId,
               );
         }
@@ -122,9 +162,10 @@ class _LeaderboardXpScreenState extends ConsumerState<LeaderboardXpScreen> {
     if (oldWidget.initialTabIndex != widget.initialTabIndex) {
       Future.microtask(() {
         if (!mounted) return;
-        if (ref.read(leaderboardXpProvider).activeTab != widget.initialTabIndex) {
+        final resolvedTab = _resolvePermittedTab(widget.initialTabIndex);
+        if (ref.read(leaderboardXpProvider).activeTab != resolvedTab) {
           ref.read(leaderboardXpProvider.notifier).setTab(
-                widget.initialTabIndex,
+                resolvedTab,
                 userId: widget.currentUserId,
               );
         }
@@ -139,13 +180,19 @@ class _LeaderboardXpScreenState extends ConsumerState<LeaderboardXpScreen> {
   }
 
   bool get _canManage {
-    if (ApiService.isPlatformMode) return true;
+    final perm = ref.watch(permissionProvider);
+    if (ApiService.isPlatformMode) {
+      return perm.hasAnyPermission(const [
+        'platform.leaderboard.crud.create',
+        'platform.leaderboard.crud.update',
+        'platform.leaderboard.crud.delete',
+      ]);
+    }
     final effectiveRole = (widget.currentUserRole ??
             ApiService.platformUser?['role']?.toString() ??
             '')
         .toLowerCase();
     if (_adminRoles.contains(effectiveRole)) return true;
-    final perm = ref.watch(permissionProvider);
     if (perm.isLoaded) {
       return perm.isSystemRoot ||
           perm.hasAnyPermission(const [
@@ -153,28 +200,30 @@ class _LeaderboardXpScreenState extends ConsumerState<LeaderboardXpScreen> {
             'leaderboard_xp.screen.main.create',
             'leaderboard_xp.screen.main.update',
             'academic_teacher_portal.feature.award_xp',
-            'platform.configuration.read',
-            'platform.analytics.read',
           ]);
     }
     return effectiveRole == 'teacher';
   }
 
   bool get _canManageSettings {
-    if (ApiService.isPlatformMode) return true;
+    final perm = ref.watch(permissionProvider);
+    if (ApiService.isPlatformMode) {
+      return perm.hasAnyPermission(const [
+        'platform.leaderboard.crud.update',
+        'platform.leaderboard.crud.create',
+      ]);
+    }
     final effectiveRole = (widget.currentUserRole ??
             ApiService.platformUser?['role']?.toString() ??
             '')
         .toLowerCase();
     if (_adminRoles.contains(effectiveRole)) return true;
-    final perm = ref.watch(permissionProvider);
     if (perm.isLoaded) {
       return perm.isSystemRoot ||
           perm.hasAnyPermission(const [
             'leaderboard_xp.feature.manage_rules',
             'leaderboard_xp.feature.approve_rewards',
             'leaderboard_xp.screen.main.tab.settings.view',
-            'platform.configuration.read',
           ]);
     }
     return false;
@@ -205,15 +254,33 @@ class _LeaderboardXpScreenState extends ConsumerState<LeaderboardXpScreen> {
   }
 
   void _onTabChanged(int idx) {
+    if (!_canViewTab(idx)) return;
     ref.read(leaderboardXpProvider.notifier).setTab(idx, userId: widget.currentUserId);
     if (widget.routeBasePath != null) {
       updateTabUrl(widget.routeBasePath!, idx);
+      if (ApiService.isPlatformMode) {
+        final router = GoRouter.maybeOf(context);
+        final target = '${widget.routeBasePath}?tab=$idx';
+        if (router != null &&
+            GoRouterState.of(context).uri.toString() != target) {
+          router.go(target);
+        }
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    ref.watch(permissionProvider);
     final state = ref.watch(leaderboardXpProvider);
+    if (!_canViewTab(state.activeTab)) {
+      final fallback = _resolvePermittedTab(state.activeTab);
+      if (fallback != state.activeTab) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _onTabChanged(fallback);
+        });
+      }
+    }
     final notifier = ref.read(leaderboardXpProvider.notifier);
 
     final c = XpThemeColors.of(context);
@@ -227,6 +294,10 @@ class _LeaderboardXpScreenState extends ConsumerState<LeaderboardXpScreen> {
             options: state.options,
             financialYear: state.financialYear,
             canManage: _canManage,
+            visibleTabs: [
+              for (int i = 0; i <= 8; i++)
+                if (_canViewTab(i)) i,
+            ],
             onTabChanged: _onTabChanged,
             onRecipientChanged: (sub) => notifier.setRecipientSubTab(sub, userId: widget.currentUserId),
             onFinancialYearChanged: (fy) => notifier.updateFilters(financialYear: fy, userId: widget.currentUserId),

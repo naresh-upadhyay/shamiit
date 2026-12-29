@@ -526,11 +526,12 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
             isLoading: _loading,
             onRefresh: _load,
             actions: [
-              PlatformPageHeader.primaryButton(
-                onPressed: () => _showBindDialog(),
-                icon: Icons.add_link_rounded,
-                label: 'Bind Partner Domain',
-              ),
+              if (ref.watch(platformAuthProvider).canCreateModule('domains'))
+                PlatformPageHeader.primaryButton(
+                  onPressed: () => _showBindDialog(),
+                  icon: Icons.add_link_rounded,
+                  label: 'Bind Partner Domain',
+                ),
             ],
           ),
           const SizedBox(height: 16),
@@ -867,48 +868,56 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
           ),
         ),
       ],
-      bulkActions: (bCtx, selected) => [
-        PlatformPageHeader.secondaryButton(
-          context: bCtx,
-          onPressed: _verifyingId || _provisioningSsl
-              ? null
-              : () => _bulkDomainsAction(selected, 'verify'),
-          icon: Icons.verified_outlined,
-          label: 'Verify DNS (${selected.length})',
-        ),
-        PlatformPageHeader.secondaryButton(
-          context: bCtx,
-          onPressed: _verifyingId || _provisioningSsl
-              ? null
-              : () => _bulkDomainsAction(selected, 'apply_ssl'),
-          icon: Icons.https_rounded,
-          label: "Apply Let's Encrypt SSL (${selected.length})",
-        ),
-        PlatformPageHeader.secondaryButton(
-          context: bCtx,
-          onPressed: _verifyingId || _provisioningSsl
-              ? null
-              : () => _bulkDomainsAction(selected, 'enable_https'),
-          icon: Icons.lock_rounded,
-          label: 'Enable HTTPS',
-        ),
-        PlatformPageHeader.secondaryButton(
-          context: bCtx,
-          onPressed: _verifyingId || _provisioningSsl
-              ? null
-              : () => _bulkDomainsAction(selected, 'disable_https'),
-          icon: Icons.lock_open_rounded,
-          label: 'Disable HTTPS',
-        ),
-        PlatformPageHeader.primaryButton(
-          onPressed: _verifyingId || _provisioningSsl
-              ? null
-              : () => _bulkDomainsAction(selected, 'delete'),
-          icon: Icons.delete_outline,
-          label: 'Delete (${selected.length})',
-          color: const Color(0xFFEF4444),
-        ),
-      ],
+      bulkActions: (bCtx, selected) {
+        final pAuth = ref.read(platformAuthProvider);
+        final canUpdateDom = pAuth.canUpdateModule('domains');
+        final canDeleteDom = pAuth.canDeleteModule('domains');
+        return [
+          if (canUpdateDom) ...[
+            PlatformPageHeader.secondaryButton(
+              context: bCtx,
+              onPressed: _verifyingId || _provisioningSsl
+                  ? null
+                  : () => _bulkDomainsAction(selected, 'verify'),
+              icon: Icons.verified_outlined,
+              label: 'Verify DNS (${selected.length})',
+            ),
+            PlatformPageHeader.secondaryButton(
+              context: bCtx,
+              onPressed: _verifyingId || _provisioningSsl
+                  ? null
+                  : () => _bulkDomainsAction(selected, 'apply_ssl'),
+              icon: Icons.https_rounded,
+              label: "Apply Let's Encrypt SSL (${selected.length})",
+            ),
+            PlatformPageHeader.secondaryButton(
+              context: bCtx,
+              onPressed: _verifyingId || _provisioningSsl
+                  ? null
+                  : () => _bulkDomainsAction(selected, 'enable_https'),
+              icon: Icons.lock_rounded,
+              label: 'Enable HTTPS',
+            ),
+            PlatformPageHeader.secondaryButton(
+              context: bCtx,
+              onPressed: _verifyingId || _provisioningSsl
+                  ? null
+                  : () => _bulkDomainsAction(selected, 'disable_https'),
+              icon: Icons.lock_open_rounded,
+              label: 'Disable HTTPS',
+            ),
+          ],
+          if (canDeleteDom)
+            PlatformPageHeader.primaryButton(
+              onPressed: _verifyingId || _provisioningSsl
+                  ? null
+                  : () => _bulkDomainsAction(selected, 'delete'),
+              icon: Icons.delete_outline,
+              label: 'Delete (${selected.length})',
+              color: const Color(0xFFEF4444),
+            ),
+        ];
+      },
       columns: [
         CommonGridColumn(
           label: 'Domain Hostname',
@@ -996,38 +1005,46 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
         CommonGridColumn(
           label: 'Actions',
           width: 185,
-          cellBuilder: (item) => Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              IconButton(
-                tooltip: 'Inspect DNS',
-                icon: Icon(Icons.dns_outlined, size: 17, color: primary),
-                onPressed: () => setState(() => _selected = item),
-              ),
-              IconButton(
-                tooltip: 'Verify DNS Now',
-                icon: const Icon(Icons.verified_outlined, size: 17, color: Color(0xFF10B981)),
-                onPressed: _verifyingId || _provisioningSsl ? null : () => _verifyDomain(item),
-              ),
-              IconButton(
-                tooltip: "Apply Let's Encrypt SSL",
-                icon: const Icon(Icons.https_rounded, size: 17, color: Color(0xFF0EA5E9)),
-                onPressed: _verifyingId || _provisioningSsl
-                    ? null
-                    : () => _provisionSsl(item, force: item['tls_status']?.toString() == 'active'),
-              ),
-              IconButton(
-                tooltip: 'Edit Domain',
-                icon: const Icon(Icons.edit_outlined, size: 17),
-                onPressed: () => _showBindDialog(existing: item),
-              ),
-              IconButton(
-                tooltip: 'Remove Domain',
-                icon: const Icon(Icons.delete_outline_rounded, size: 17, color: Color(0xFFEF4444)),
-                onPressed: () => _deleteDomain(item),
-              ),
-            ],
-          ),
+          cellBuilder: (item) {
+            final pAuth = ref.read(platformAuthProvider);
+            final canUpdateDom = pAuth.canUpdateModule('domains');
+            final canDeleteDom = pAuth.canDeleteModule('domains');
+            return Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  tooltip: 'Inspect DNS',
+                  icon: Icon(Icons.dns_outlined, size: 17, color: primary),
+                  onPressed: () => setState(() => _selected = item),
+                ),
+                if (canUpdateDom) ...[
+                  IconButton(
+                    tooltip: 'Verify DNS Now',
+                    icon: const Icon(Icons.verified_outlined, size: 17, color: Color(0xFF10B981)),
+                    onPressed: _verifyingId || _provisioningSsl ? null : () => _verifyDomain(item),
+                  ),
+                  IconButton(
+                    tooltip: "Apply Let's Encrypt SSL",
+                    icon: const Icon(Icons.https_rounded, size: 17, color: Color(0xFF0EA5E9)),
+                    onPressed: _verifyingId || _provisioningSsl
+                        ? null
+                        : () => _provisionSsl(item, force: item['tls_status']?.toString() == 'active'),
+                  ),
+                  IconButton(
+                    tooltip: 'Edit Domain',
+                    icon: const Icon(Icons.edit_outlined, size: 17),
+                    onPressed: () => _showBindDialog(existing: item),
+                  ),
+                ],
+                if (canDeleteDom)
+                  IconButton(
+                    tooltip: 'Remove Domain',
+                    icon: const Icon(Icons.delete_outline_rounded, size: 17, color: Color(0xFFEF4444)),
+                    onPressed: () => _deleteDomain(item),
+                  ),
+              ],
+            );
+          },
         ),
       ],
       mobileCardBuilder: (mCtx, item) {
@@ -1185,29 +1202,31 @@ class _PlatformDomainsScreenState extends ConsumerState<PlatformDomainsScreen> {
             spacing: 8,
             runSpacing: 8,
             children: [
-              PlatformPageHeader.primaryButton(
-                onPressed: _verifyingId || _provisioningSsl ? null : () => _verifyDomain(sel),
-                icon: _verifyingId
-                    ? Icons.sync_rounded
-                    : Icons.verified_user_rounded,
-                label: _verifyingId
-                    ? 'Checking DNS & TLS...'
-                    : 'Check DNS & Activate HTTPS',
-              ),
-              PlatformPageHeader.secondaryButton(
-                context: context,
-                onPressed: _verifyingId || _provisioningSsl
-                    ? null
-                    : () => _provisionSsl(sel, force: tlsStatus == 'active'),
-                icon: _provisioningSsl
-                    ? Icons.sync_rounded
-                    : Icons.https_rounded,
-                label: _provisioningSsl
-                    ? "Issuing Let's Encrypt SSL..."
-                    : (tlsStatus == 'active'
-                        ? "Renew / Re-apply Let's Encrypt SSL"
-                        : "Apply Let's Encrypt SSL"),
-              ),
+              if (ref.watch(platformAuthProvider).canUpdateModule('domains')) ...[
+                PlatformPageHeader.primaryButton(
+                  onPressed: _verifyingId || _provisioningSsl ? null : () => _verifyDomain(sel),
+                  icon: _verifyingId
+                      ? Icons.sync_rounded
+                      : Icons.verified_user_rounded,
+                  label: _verifyingId
+                      ? 'Checking DNS & TLS...'
+                      : 'Check DNS & Activate HTTPS',
+                ),
+                PlatformPageHeader.secondaryButton(
+                  context: context,
+                  onPressed: _verifyingId || _provisioningSsl
+                      ? null
+                      : () => _provisionSsl(sel, force: tlsStatus == 'active'),
+                  icon: _provisioningSsl
+                      ? Icons.sync_rounded
+                      : Icons.https_rounded,
+                  label: _provisioningSsl
+                      ? "Issuing Let's Encrypt SSL..."
+                      : (tlsStatus == 'active'
+                          ? "Renew / Re-apply Let's Encrypt SSL"
+                          : "Apply Let's Encrypt SSL"),
+                ),
+              ],
               OutlinedButton.icon(
                 onPressed: () async {
                   final url = Uri.parse(

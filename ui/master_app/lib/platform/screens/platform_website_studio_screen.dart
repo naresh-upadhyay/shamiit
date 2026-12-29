@@ -6,6 +6,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:shamiit_core/shamiit_core.dart';
 
 import '../../screens/public/public_website_provider.dart';
+import '../platform_providers.dart';
 import 'platform_blog_studio_panel.dart';
 import 'platform_website_cms_editors.dart';
 
@@ -50,22 +51,81 @@ class _PlatformWebsiteStudioScreenState
   List<Map<String, dynamic>> _shopOrders = [];
   Map<String, dynamic> _careersSummary = {};
 
+  static const _websiteTabKeys = [
+    'platform.website.tab.header_footer.view',
+    'platform.website.tab.pages.view',
+    'platform.website.tab.products.view',
+    'platform.website.tab.store.view',
+    'platform.website.tab.services.view',
+    'platform.website.tab.blogs_legal_faqs.view',
+    'platform.website.tab.bookings.view',
+    'platform.website.tab.enquiries.view',
+    'platform.website.tab.careers.view',
+    'platform.website.tab.seo_redirects.view',
+  ];
+
+  bool _canViewWebsiteTab(int idx) {
+    if (idx < 0 || idx >= _websiteTabKeys.length) return false;
+    return ref.read(platformAuthProvider).canViewTab(_websiteTabKeys[idx]);
+  }
+
+  List<int> _visibleWebsiteTabs() => [
+        for (int i = 0; i < _websiteTabKeys.length; i++)
+          if (_canViewWebsiteTab(i)) i,
+      ];
+
+  int _resolveWebsiteTab(int preferred) {
+    final clamped = preferred.clamp(0, 9);
+    if (_canViewWebsiteTab(clamped)) return clamped;
+    final visible = _visibleWebsiteTabs();
+    return visible.isNotEmpty ? visible.first : clamped;
+  }
+
+  bool get _canCreateWebsite =>
+      ref.read(platformAuthProvider).canCreateModule('website');
+  bool get _canUpdateWebsite =>
+      ref.read(platformAuthProvider).canUpdateModule('website');
+  bool get _canDeleteWebsite =>
+      ref.read(platformAuthProvider).canDeleteModule('website');
+
   @override
   void initState() {
     super.initState();
+    final startTab = _resolveWebsiteTab(widget.initialTab);
     _tabCtrl = TabController(
       length: 10,
       vsync: this,
-      initialIndex: widget.initialTab.clamp(0, 9),
+      initialIndex: startTab,
     );
+    if (startTab != widget.initialTab) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        syncAdminTabUrl('/platform/website', startTab);
+        final router = GoRouter.maybeOf(context);
+        final target = '/platform/website?tab=$startTab';
+        if (router != null &&
+            GoRouterState.of(context).uri.toString() != target) {
+          router.go(target);
+        }
+      });
+    }
     _tabCtrl.addListener(() {
       if (!_tabCtrl.indexIsChanging) {
-        syncAdminTabUrl('/platform/website', _tabCtrl.index);
+        final idx = _tabCtrl.index;
+        syncAdminTabUrl('/platform/website', idx);
+        if (mounted) {
+          final router = GoRouter.maybeOf(context);
+          final target = '/platform/website?tab=$idx';
+          if (router != null &&
+              GoRouterState.of(context).uri.toString() != target) {
+            router.go(target);
+          }
+        }
       }
     });
     _tabSyncSub = listenTabSyncForPath('/platform/website', (tab) {
       if (!mounted) return;
-      final target = tab.clamp(0, 9);
+      final target = _resolveWebsiteTab(tab);
       if (_tabCtrl.index != target) {
         _tabCtrl.animateTo(target);
       }
@@ -77,7 +137,7 @@ class _PlatformWebsiteStudioScreenState
   void didUpdateWidget(covariant PlatformWebsiteStudioScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.initialTab != widget.initialTab) {
-      final target = widget.initialTab.clamp(0, 9);
+      final target = _resolveWebsiteTab(widget.initialTab);
       if (_tabCtrl.index != target) {
         _tabCtrl.animateTo(target);
       }
@@ -1652,17 +1712,19 @@ class _PlatformWebsiteStudioScreenState
               icon: Icons.public_rounded,
               label: 'View Live Site',
             ),
-            PlatformPageHeader.secondaryButton(
-              context: context,
-              onPressed: () => context.go('/platform/hr/recruitment'),
-              icon: Icons.work_outline_rounded,
-              label: 'Manage Jobs',
-            ),
-            PlatformPageHeader.primaryButton(
-              onPressed: _addRedirectDialog,
-              icon: Icons.alt_route_rounded,
-              label: 'Add Redirect',
-            ),
+            if (ref.read(platformAuthProvider).canReadModule('hr'))
+              PlatformPageHeader.secondaryButton(
+                context: context,
+                onPressed: () => context.go('/platform/hr/recruitment'),
+                icon: Icons.work_outline_rounded,
+                label: 'Manage Jobs',
+              ),
+            if (_canCreateWebsite)
+              PlatformPageHeader.primaryButton(
+                onPressed: _addRedirectDialog,
+                icon: Icons.alt_route_rounded,
+                label: 'Add Redirect',
+              ),
           ],
         ),
         const SizedBox(height: 12),
@@ -1720,22 +1782,45 @@ class _PlatformWebsiteStudioScreenState
         ),
         const SizedBox(height: 12),
       ],
-      tabBar: PlatformTabBar(
-        controller: _tabCtrl,
-        onTap: (idx) => syncAdminTabUrl('/platform/website', idx),
-        tabs: [
-          const PlatformTabItem('Header & Footer', icon: Icons.view_quilt_rounded),
-          PlatformTabItem('Pages (${_pages.length})', icon: Icons.web_asset_rounded),
-          const PlatformTabItem('Products & External', icon: Icons.view_in_ar_rounded),
-          const PlatformTabItem('Store SKUs & Orders', icon: Icons.storefront_outlined),
-          const PlatformTabItem('Services & Sectors', icon: Icons.design_services_rounded),
-          const PlatformTabItem('Blogs, Legal & FAQs', icon: Icons.article_outlined),
-          const PlatformTabItem('Meeting Bookings', icon: Icons.calendar_month_rounded),
-          const PlatformTabItem('Project Enquiries', icon: Icons.assignment_rounded),
-          const PlatformTabItem('Careers Control', icon: Icons.work_history_rounded),
-          const PlatformTabItem('SEO & Redirects', icon: Icons.alt_route_rounded),
-        ],
-      ),
+      tabBar: Builder(builder: (context) {
+        final visibleTabs = _visibleWebsiteTabs();
+        if (visibleTabs.isNotEmpty && !visibleTabs.contains(_tabCtrl.index)) {
+          final fallback = visibleTabs.first;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && _tabCtrl.index != fallback) {
+              _tabCtrl.animateTo(fallback);
+              setState(() {});
+            }
+          });
+        }
+        return PlatformTabBar(
+          controller: _tabCtrl,
+          visibleIndices: visibleTabs,
+          onTap: (idx) => syncAdminTabUrl('/platform/website', idx),
+          tabs: [
+            const PlatformTabItem('Header & Footer',
+                icon: Icons.view_quilt_rounded),
+            PlatformTabItem('Pages (${_pages.length})',
+                icon: Icons.web_asset_rounded),
+            const PlatformTabItem('Products & External',
+                icon: Icons.view_in_ar_rounded),
+            const PlatformTabItem('Store SKUs & Orders',
+                icon: Icons.storefront_outlined),
+            const PlatformTabItem('Services & Sectors',
+                icon: Icons.design_services_rounded),
+            const PlatformTabItem('Blogs, Legal & FAQs',
+                icon: Icons.article_outlined),
+            const PlatformTabItem('Meeting Bookings',
+                icon: Icons.calendar_month_rounded),
+            const PlatformTabItem('Project Enquiries',
+                icon: Icons.assignment_rounded),
+            const PlatformTabItem('Careers Control',
+                icon: Icons.work_history_rounded),
+            const PlatformTabItem('SEO & Redirects',
+                icon: Icons.alt_route_rounded),
+          ],
+        );
+      }),
       body: TabBarView(
         physics: const NeverScrollableScrollPhysics(),
         controller: _tabCtrl,
@@ -1746,6 +1831,7 @@ class _PlatformWebsiteStudioScreenState
             globalSettings: _settingMap('global'),
             onSaveSetting: _saveSetting,
             onPreviewPublic: () => context.go('/'),
+            canUpdate: _canUpdateWebsite,
           ),
           _buildPagesTab(),
           _buildProductsTab(),
@@ -1795,17 +1881,19 @@ class _PlatformWebsiteStudioScreenState
                   onPressed: () => context.go(clean),
                   icon: const Icon(Icons.open_in_new_rounded, size: 18),
                 ),
-                if ('${p['page_key'] ?? ''}' == 'announcements')
+                if ('${p['page_key'] ?? ''}' == 'announcements' &&
+                    ref.read(platformAuthProvider).canReadModule('announcements'))
                   FilledButton.tonalIcon(
                     onPressed: () => context.go('/platform/announcements?tab=2'),
                     icon: const Icon(Icons.campaign_outlined, size: 16),
                     label: const Text('CMS & Subscribers'),
                   ),
-                FilledButton.tonalIcon(
-                  onPressed: () => _editPageDialog(p),
-                  icon: const Icon(Icons.edit_outlined, size: 16),
-                  label: const Text('Configure'),
-                ),
+                if (_canUpdateWebsite)
+                  FilledButton.tonalIcon(
+                    onPressed: () => _editPageDialog(p),
+                    icon: const Icon(Icons.edit_outlined, size: 16),
+                    label: const Text('Configure'),
+                  ),
               ],
             ),
           ),
@@ -1862,10 +1950,11 @@ class _PlatformWebsiteStudioScreenState
                   ),
                 ],
               ),
-              FilledButton.icon(
-                  onPressed: () => _editProductDialog(),
-                  icon: const Icon(Icons.add, size: 17),
-                  label: const Text('Add Product / Platform')),
+              if (_canCreateWebsite)
+                FilledButton.icon(
+                    onPressed: () => _editProductDialog(),
+                    icon: const Icon(Icons.add, size: 17),
+                    label: const Text('Add Product / Platform')),
             ],
           ),
         ),
@@ -1899,17 +1988,19 @@ class _PlatformWebsiteStudioScreenState
                     children: [
                       Chip(label: Text(groupLabel)),
                       Chip(label: Text('${p['status']}')),
-                      IconButton(
-                          tooltip: 'Edit',
-                          icon: const Icon(Icons.edit_outlined),
-                          onPressed: () => _editProductDialog(p)),
-                      IconButton(
-                          tooltip: 'Delete',
-                          icon: const Icon(Icons.delete_outline,
-                              color: Colors.redAccent),
-                          onPressed: () => _deleteEndpoint(
-                              '/platform/website/products/${p['product_key']}',
-                              '${p['name']}')),
+                      if (_canUpdateWebsite)
+                        IconButton(
+                            tooltip: 'Edit',
+                            icon: const Icon(Icons.edit_outlined),
+                            onPressed: () => _editProductDialog(p)),
+                      if (_canDeleteWebsite)
+                        IconButton(
+                            tooltip: 'Delete',
+                            icon: const Icon(Icons.delete_outline,
+                                color: Colors.redAccent),
+                            onPressed: () => _deleteEndpoint(
+                                '/platform/website/products/${p['product_key']}',
+                                '${p['name']}')),
                     ],
                   ),
                 ),
@@ -1933,11 +2024,12 @@ class _PlatformWebsiteStudioScreenState
                   style: GoogleFonts.outfit(
                       fontSize: 18, fontWeight: FontWeight.w800)),
             ),
-            FilledButton.icon(
-              onPressed: () => _editShopItemDialog(),
-              icon: const Icon(Icons.add_rounded, size: 17),
-              label: const Text('Add Store SKU'),
-            ),
+            if (_canCreateWebsite)
+              FilledButton.icon(
+                onPressed: () => _editShopItemDialog(),
+                icon: const Icon(Icons.add_rounded, size: 17),
+                label: const Text('Add Store SKU'),
+              ),
           ],
         ),
         const SizedBox(height: 8),
@@ -1952,19 +2044,21 @@ class _PlatformWebsiteStudioScreenState
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     Chip(label: Text('${s['badge_text'] ?? 'Active'}')),
-                    IconButton(
-                      tooltip: 'Edit SKU',
-                      icon: const Icon(Icons.edit_outlined),
-                      onPressed: () => _editShopItemDialog(s),
-                    ),
-                    IconButton(
-                      tooltip: 'Delete SKU',
-                      icon: const Icon(Icons.delete_outline,
-                          color: Colors.redAccent),
-                      onPressed: () => _deleteEndpoint(
-                          '/platform/website/shop/${s['sku']}',
-                          '${s['title']} (${s['sku']})'),
-                    ),
+                    if (_canUpdateWebsite)
+                      IconButton(
+                        tooltip: 'Edit SKU',
+                        icon: const Icon(Icons.edit_outlined),
+                        onPressed: () => _editShopItemDialog(s),
+                      ),
+                    if (_canDeleteWebsite)
+                      IconButton(
+                        tooltip: 'Delete SKU',
+                        icon: const Icon(Icons.delete_outline,
+                            color: Colors.redAccent),
+                        onPressed: () => _deleteEndpoint(
+                            '/platform/website/shop/${s['sku']}',
+                            '${s['title']} (${s['sku']})'),
+                      ),
                   ],
                 ),
               ),
@@ -2008,38 +2102,42 @@ class _PlatformWebsiteStudioScreenState
                     if ((o['refund_status'] ?? '').toString().isNotEmpty) 'Refund: ${o['refund_status']} (₹${o['refund_amount'] ?? o['subtotal_inr'] ?? 0})',
                   ].join(' • '),
                 ),
-                trailing: Wrap(
-                  spacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    OutlinedButton.icon(
-                      icon: const Icon(Icons.vpn_key_outlined, size: 15),
-                      label: const Text('Manage'),
-                      onPressed: () => _openOrderManageDialog(o),
-                    ),
-                    AppSearchableDropdown<String>.fromMenuItems(
-                      value: curStatus,
-                      compact: true,
-                      hint: 'Order Status',
-                      items: SystemLookupService.instance
-                          .cachedCodes(
-                            'ORDER_STATUS',
-                            platformMode: true,
-                          )
-                          .map((st) =>
-                              DropdownMenuItem(value: st, child: Text(st)))
-                          .toList(),
-                      onChanged: (v) {
-                        if (v == 'refunded') {
-                          _openOrderManageDialog(o, presetStatus: 'refunded');
-                        } else if (v != null) {
-                          _updateStatus(
-                              '/platform/website/shop-orders/${o['id']}', v);
-                        }
-                      },
-                    ),
-                  ],
-                ),
+                trailing: _canUpdateWebsite
+                    ? Wrap(
+                        spacing: 8,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          OutlinedButton.icon(
+                            icon: const Icon(Icons.vpn_key_outlined, size: 15),
+                            label: const Text('Manage'),
+                            onPressed: () => _openOrderManageDialog(o),
+                          ),
+                          AppSearchableDropdown<String>.fromMenuItems(
+                            value: curStatus,
+                            compact: true,
+                            hint: 'Order Status',
+                            items: SystemLookupService.instance
+                                .cachedCodes(
+                                  'ORDER_STATUS',
+                                  platformMode: true,
+                                )
+                                .map((st) =>
+                                    DropdownMenuItem(value: st, child: Text(st)))
+                                .toList(),
+                            onChanged: (v) {
+                              if (v == 'refunded') {
+                                _openOrderManageDialog(o,
+                                    presetStatus: 'refunded');
+                              } else if (v != null) {
+                                _updateStatus(
+                                    '/platform/website/shop-orders/${o['id']}',
+                                    v);
+                              }
+                            },
+                          ),
+                        ],
+                      )
+                    : Chip(label: Text(curStatus)),
               ),
             );
           }),
@@ -2057,11 +2155,12 @@ class _PlatformWebsiteStudioScreenState
             Text('Services (${_services.length})',
                 style: GoogleFonts.outfit(
                     fontSize: 18, fontWeight: FontWeight.w800)),
-            FilledButton.icon(
-              onPressed: () => _editServiceDialog(),
-              icon: const Icon(Icons.add_rounded, size: 17),
-              label: const Text('Add Service'),
-            ),
+            if (_canCreateWebsite)
+              FilledButton.icon(
+                onPressed: () => _editServiceDialog(),
+                icon: const Icon(Icons.add_rounded, size: 17),
+                label: const Text('Add Service'),
+              ),
           ],
         ),
         const SizedBox(height: 8),
@@ -2073,19 +2172,21 @@ class _PlatformWebsiteStudioScreenState
                 trailing: Wrap(
                   spacing: 4,
                   children: [
-                    IconButton(
-                      tooltip: 'Edit Service',
-                      icon: const Icon(Icons.edit_outlined, size: 19),
-                      onPressed: () => _editServiceDialog(s),
-                    ),
-                    IconButton(
-                      tooltip: 'Delete Service',
-                      icon: const Icon(Icons.delete_outline,
-                          size: 19, color: Colors.redAccent),
-                      onPressed: () => _deleteEndpoint(
-                          '/platform/website/services/${s['service_key']}',
-                          '${s['name']}'),
-                    ),
+                    if (_canUpdateWebsite)
+                      IconButton(
+                        tooltip: 'Edit Service',
+                        icon: const Icon(Icons.edit_outlined, size: 19),
+                        onPressed: () => _editServiceDialog(s),
+                      ),
+                    if (_canDeleteWebsite)
+                      IconButton(
+                        tooltip: 'Delete Service',
+                        icon: const Icon(Icons.delete_outline,
+                            size: 19, color: Colors.redAccent),
+                        onPressed: () => _deleteEndpoint(
+                            '/platform/website/services/${s['service_key']}',
+                            '${s['name']}'),
+                      ),
                   ],
                 ),
               ),
@@ -2097,11 +2198,12 @@ class _PlatformWebsiteStudioScreenState
             Text('Industries (${_industries.length})',
                 style: GoogleFonts.outfit(
                     fontSize: 18, fontWeight: FontWeight.w800)),
-            OutlinedButton.icon(
-              onPressed: () => _editIndustryDialog(),
-              icon: const Icon(Icons.add_rounded, size: 17),
-              label: const Text('Add Industry'),
-            ),
+            if (_canCreateWebsite)
+              OutlinedButton.icon(
+                onPressed: () => _editIndustryDialog(),
+                icon: const Icon(Icons.add_rounded, size: 17),
+                label: const Text('Add Industry'),
+              ),
           ],
         ),
         const SizedBox(height: 8),
@@ -2113,19 +2215,21 @@ class _PlatformWebsiteStudioScreenState
                 trailing: Wrap(
                   spacing: 4,
                   children: [
-                    IconButton(
-                      tooltip: 'Edit Industry',
-                      icon: const Icon(Icons.edit_outlined, size: 19),
-                      onPressed: () => _editIndustryDialog(ind),
-                    ),
-                    IconButton(
-                      tooltip: 'Delete Industry',
-                      icon: const Icon(Icons.delete_outline,
-                          size: 19, color: Colors.redAccent),
-                      onPressed: () => _deleteEndpoint(
-                          '/platform/website/industries/${ind['industry_key']}',
-                          '${ind['title']}'),
-                    ),
+                    if (_canUpdateWebsite)
+                      IconButton(
+                        tooltip: 'Edit Industry',
+                        icon: const Icon(Icons.edit_outlined, size: 19),
+                        onPressed: () => _editIndustryDialog(ind),
+                      ),
+                    if (_canDeleteWebsite)
+                      IconButton(
+                        tooltip: 'Delete Industry',
+                        icon: const Icon(Icons.delete_outline,
+                            size: 19, color: Colors.redAccent),
+                        onPressed: () => _deleteEndpoint(
+                            '/platform/website/industries/${ind['industry_key']}',
+                            '${ind['title']}'),
+                      ),
                   ],
                 ),
               ),
@@ -2137,11 +2241,12 @@ class _PlatformWebsiteStudioScreenState
             Text('Portfolio Projects (${_portfolio.length})',
                 style: GoogleFonts.outfit(
                     fontSize: 18, fontWeight: FontWeight.w800)),
-            OutlinedButton.icon(
-              onPressed: () => _editPortfolioDialog(),
-              icon: const Icon(Icons.add_rounded, size: 17),
-              label: const Text('Add Project'),
-            ),
+            if (_canCreateWebsite)
+              OutlinedButton.icon(
+                onPressed: () => _editPortfolioDialog(),
+                icon: const Icon(Icons.add_rounded, size: 17),
+                label: const Text('Add Project'),
+              ),
           ],
         ),
         const SizedBox(height: 8),
@@ -2153,19 +2258,21 @@ class _PlatformWebsiteStudioScreenState
                 trailing: Wrap(
                   spacing: 4,
                   children: [
-                    IconButton(
-                      tooltip: 'Edit Project',
-                      icon: const Icon(Icons.edit_outlined, size: 19),
-                      onPressed: () => _editPortfolioDialog(p),
-                    ),
-                    IconButton(
-                      tooltip: 'Delete Project',
-                      icon: const Icon(Icons.delete_outline,
-                          size: 19, color: Colors.redAccent),
-                      onPressed: () => _deleteEndpoint(
-                          '/platform/website/portfolio/${p['project_key']}',
-                          '${p['title']}'),
-                    ),
+                    if (_canUpdateWebsite)
+                      IconButton(
+                        tooltip: 'Edit Project',
+                        icon: const Icon(Icons.edit_outlined, size: 19),
+                        onPressed: () => _editPortfolioDialog(p),
+                      ),
+                    if (_canDeleteWebsite)
+                      IconButton(
+                        tooltip: 'Delete Project',
+                        icon: const Icon(Icons.delete_outline,
+                            size: 19, color: Colors.redAccent),
+                        onPressed: () => _deleteEndpoint(
+                            '/platform/website/portfolio/${p['project_key']}',
+                            '${p['title']}'),
+                      ),
                   ],
                 ),
               ),
@@ -2186,6 +2293,9 @@ class _PlatformWebsiteStudioScreenState
             await _deleteEndpoint(endpoint, label);
             return true;
           },
+          canCreate: _canCreateWebsite,
+          canUpdate: _canUpdateWebsite,
+          canDelete: _canDeleteWebsite,
         ),
         const SizedBox(height: 24),
         const Divider(),
@@ -2200,11 +2310,13 @@ class _PlatformWebsiteStudioScreenState
                     style: const TextStyle(fontWeight: FontWeight.w700)),
                 subtitle: Text(
                     '/${d['slug'] ?? ''} • ${d['badge'] ?? ''} • Effective ${d['effective_date'] ?? '2026'}'),
-                trailing: FilledButton.tonalIcon(
-                  onPressed: () => _editLegalDocDialog(d),
-                  icon: const Icon(Icons.edit_outlined, size: 16),
-                  label: const Text('Edit Policy'),
-                ),
+                trailing: _canUpdateWebsite
+                    ? FilledButton.tonalIcon(
+                        onPressed: () => _editLegalDocDialog(d),
+                        icon: const Icon(Icons.edit_outlined, size: 16),
+                        label: const Text('Edit Policy'),
+                      )
+                    : null,
               ),
             )),
         const SizedBox(height: 22),
@@ -2214,11 +2326,12 @@ class _PlatformWebsiteStudioScreenState
             Text('Frequently Asked Questions (${_faqs.length})',
                 style: GoogleFonts.outfit(
                     fontSize: 18, fontWeight: FontWeight.w800)),
-            OutlinedButton.icon(
-              onPressed: () => _editFaqDialog(),
-              icon: const Icon(Icons.add_rounded, size: 17),
-              label: const Text('Add FAQ'),
-            ),
+            if (_canCreateWebsite)
+              OutlinedButton.icon(
+                onPressed: () => _editFaqDialog(),
+                icon: const Icon(Icons.add_rounded, size: 17),
+                label: const Text('Add FAQ'),
+              ),
           ],
         ),
         const SizedBox(height: 8),
@@ -2231,19 +2344,21 @@ class _PlatformWebsiteStudioScreenState
                 trailing: Wrap(
                   spacing: 4,
                   children: [
-                    IconButton(
-                      tooltip: 'Edit FAQ',
-                      icon: const Icon(Icons.edit_outlined, size: 19),
-                      onPressed: () => _editFaqDialog(f),
-                    ),
-                    IconButton(
-                      tooltip: 'Delete FAQ',
-                      icon: const Icon(Icons.delete_outline,
-                          size: 19, color: Colors.redAccent),
-                      onPressed: () => _deleteEndpoint(
-                          '/platform/website/faqs/${f['faq_key']}',
-                          '${f['question']}'),
-                    ),
+                    if (_canUpdateWebsite)
+                      IconButton(
+                        tooltip: 'Edit FAQ',
+                        icon: const Icon(Icons.edit_outlined, size: 19),
+                        onPressed: () => _editFaqDialog(f),
+                      ),
+                    if (_canDeleteWebsite)
+                      IconButton(
+                        tooltip: 'Delete FAQ',
+                        icon: const Icon(Icons.delete_outline,
+                            size: 19, color: Colors.redAccent),
+                        onPressed: () => _deleteEndpoint(
+                            '/platform/website/faqs/${f['faq_key']}',
+                            '${f['question']}'),
+                      ),
                   ],
                 ),
               ),
@@ -2255,11 +2370,12 @@ class _PlatformWebsiteStudioScreenState
             Text('Client Testimonials (${_testimonials.length})',
                 style: GoogleFonts.outfit(
                     fontSize: 18, fontWeight: FontWeight.w800)),
-            OutlinedButton.icon(
-              onPressed: () => _editTestimonialDialog(),
-              icon: const Icon(Icons.add_rounded, size: 17),
-              label: const Text('Add Testimonial'),
-            ),
+            if (_canCreateWebsite)
+              OutlinedButton.icon(
+                onPressed: () => _editTestimonialDialog(),
+                icon: const Icon(Icons.add_rounded, size: 17),
+                label: const Text('Add Testimonial'),
+              ),
           ],
         ),
         const SizedBox(height: 8),
@@ -2273,19 +2389,21 @@ class _PlatformWebsiteStudioScreenState
                 trailing: Wrap(
                   spacing: 4,
                   children: [
-                    IconButton(
-                      tooltip: 'Edit Testimonial',
-                      icon: const Icon(Icons.edit_outlined, size: 19),
-                      onPressed: () => _editTestimonialDialog(t),
-                    ),
-                    IconButton(
-                      tooltip: 'Delete Testimonial',
-                      icon: const Icon(Icons.delete_outline,
-                          size: 19, color: Colors.redAccent),
-                      onPressed: () => _deleteEndpoint(
-                          '/platform/website/testimonials/${t['testimonial_key']}',
-                          '${t['author_name']}'),
-                    ),
+                    if (_canUpdateWebsite)
+                      IconButton(
+                        tooltip: 'Edit Testimonial',
+                        icon: const Icon(Icons.edit_outlined, size: 19),
+                        onPressed: () => _editTestimonialDialog(t),
+                      ),
+                    if (_canDeleteWebsite)
+                      IconButton(
+                        tooltip: 'Delete Testimonial',
+                        icon: const Icon(Icons.delete_outline,
+                            size: 19, color: Colors.redAccent),
+                        onPressed: () => _deleteEndpoint(
+                            '/platform/website/testimonials/${t['testimonial_key']}',
+                            '${t['author_name']}'),
+                      ),
                   ],
                 ),
               ),
@@ -2402,11 +2520,12 @@ class _PlatformWebsiteStudioScreenState
                     ],
                   ),
                 ),
-                FilledButton.tonalIcon(
-                  onPressed: () => _editBookingRulesDialog(cfg),
-                  icon: const Icon(Icons.edit_calendar_rounded, size: 17),
-                  label: const Text('Edit Slots & Rules'),
-                ),
+                if (_canUpdateWebsite)
+                  FilledButton.tonalIcon(
+                    onPressed: () => _editBookingRulesDialog(cfg),
+                    icon: const Icon(Icons.edit_calendar_rounded, size: 17),
+                    label: const Text('Edit Slots & Rules'),
+                  ),
               ],
             ),
           ),
@@ -2427,25 +2546,27 @@ class _PlatformWebsiteStudioScreenState
                   subtitle: Text(
                       '${b['reference_number']} • ${b['meeting_purpose']} • ${b['email']}\n${b['discussion_notes']}'),
                   isThreeLine: true,
-                  trailing: AppSearchableDropdown<String>.fromMenuItems(
-                    value: '${b['status'] ?? 'confirmed'}',
-                    compact: true,
-                    hint: 'Booking Status',
-                    items: SystemLookupService.instance
-                        .cachedCodes(
-                          'DEMO_BOOKING_STATUS',
-                          platformMode: true,
+                  trailing: _canUpdateWebsite
+                      ? AppSearchableDropdown<String>.fromMenuItems(
+                          value: '${b['status'] ?? 'confirmed'}',
+                          compact: true,
+                          hint: 'Booking Status',
+                          items: SystemLookupService.instance
+                              .cachedCodes(
+                                'DEMO_BOOKING_STATUS',
+                                platformMode: true,
+                              )
+                              .map((st) =>
+                                  DropdownMenuItem(value: st, child: Text(st)))
+                              .toList(),
+                          onChanged: (v) {
+                            if (v != null) {
+                              _updateStatus(
+                                  '/platform/website/bookings/${b['id']}', v);
+                            }
+                          },
                         )
-                        .map((st) =>
-                            DropdownMenuItem(value: st, child: Text(st)))
-                        .toList(),
-                    onChanged: (v) {
-                      if (v != null) {
-                        _updateStatus(
-                            '/platform/website/bookings/${b['id']}', v);
-                      }
-                    },
-                  ),
+                      : Chip(label: Text('${b['status'] ?? 'confirmed'}')),
                 ),
               )),
       ],
@@ -2472,23 +2593,27 @@ class _PlatformWebsiteStudioScreenState
             subtitle: Text(
                 '${e['reference_number']} • ${e['email']} • Timeline: ${e['estimated_timeline'] ?? 'TBD'}\n${e['project_details']}'),
             isThreeLine: true,
-            trailing: AppSearchableDropdown<String>.fromMenuItems(
-              value: '${e['status'] ?? 'new'}',
-              compact: true,
-              hint: 'Enquiry Status',
-              items: SystemLookupService.instance
-                  .cachedCodes(
-                    'ENQUIRY_STATUS',
-                    platformMode: true,
+            trailing: _canUpdateWebsite
+                ? AppSearchableDropdown<String>.fromMenuItems(
+                    value: '${e['status'] ?? 'new'}',
+                    compact: true,
+                    hint: 'Enquiry Status',
+                    items: SystemLookupService.instance
+                        .cachedCodes(
+                          'ENQUIRY_STATUS',
+                          platformMode: true,
+                        )
+                        .map(
+                            (st) => DropdownMenuItem(value: st, child: Text(st)))
+                        .toList(),
+                    onChanged: (v) {
+                      if (v != null) {
+                        _updateStatus(
+                            '/platform/website/enquiries/${e['id']}', v);
+                      }
+                    },
                   )
-                  .map((st) => DropdownMenuItem(value: st, child: Text(st)))
-                  .toList(),
-              onChanged: (v) {
-                if (v != null) {
-                  _updateStatus('/platform/website/enquiries/${e['id']}', v);
-                }
-              },
-            ),
+                : Chip(label: Text('${e['status'] ?? 'new'}')),
           ),
         );
       },
@@ -2579,26 +2704,31 @@ class _PlatformWebsiteStudioScreenState
                   spacing: 12,
                   runSpacing: 10,
                   children: [
-                    FilledButton.icon(
-                      onPressed: () => context.go('/platform/hr/recruitment'),
-                      icon: const Icon(Icons.work_rounded, size: 17),
-                      label: const Text('Open Full Recruitment Console'),
-                    ),
-                    FilledButton.tonalIcon(
-                      onPressed: () => _editCareersSettingsDialog(cs),
-                      icon: const Icon(Icons.edit_outlined, size: 17),
-                      label: const Text('Edit Culture & Departments'),
-                    ),
-                    OutlinedButton.icon(
-                      onPressed: () => context.go('/platform/hr/overview'),
-                      icon: const Icon(Icons.groups_rounded, size: 17),
-                      label: const Text('HR Overview'),
-                    ),
-                    OutlinedButton.icon(
-                      onPressed: () => context.go('/platform/hr/onboarding'),
-                      icon: const Icon(Icons.how_to_reg_rounded, size: 17),
-                      label: const Text('Onboarding'),
-                    ),
+                    if (ref.read(platformAuthProvider).canViewTab('platform.hr.recruitment.read'))
+                      FilledButton.icon(
+                        onPressed: () =>
+                            context.go('/platform/hr/recruitment'),
+                        icon: const Icon(Icons.work_rounded, size: 17),
+                        label: const Text('Open Full Recruitment Console'),
+                      ),
+                    if (_canUpdateWebsite)
+                      FilledButton.tonalIcon(
+                        onPressed: () => _editCareersSettingsDialog(cs),
+                        icon: const Icon(Icons.edit_outlined, size: 17),
+                        label: const Text('Edit Culture & Departments'),
+                      ),
+                    if (ref.read(platformAuthProvider).canReadModule('hr'))
+                      OutlinedButton.icon(
+                        onPressed: () => context.go('/platform/hr/overview'),
+                        icon: const Icon(Icons.groups_rounded, size: 17),
+                        label: const Text('HR Overview'),
+                      ),
+                    if (ref.read(platformAuthProvider).canViewTab('platform.hr.onboarding.read'))
+                      OutlinedButton.icon(
+                        onPressed: () => context.go('/platform/hr/onboarding'),
+                        icon: const Icon(Icons.how_to_reg_rounded, size: 17),
+                        label: const Text('Onboarding'),
+                      ),
                   ],
                 ),
               ],
@@ -2755,11 +2885,12 @@ class _PlatformWebsiteStudioScreenState
                       ],
                     ),
                   ),
-                  FilledButton.tonalIcon(
-                    onPressed: () => _editSeoCompanyDialog(sc),
-                    icon: const Icon(Icons.travel_explore_rounded, size: 17),
-                    label: const Text('Configure Company SEO'),
-                  ),
+                  if (_canUpdateWebsite)
+                    FilledButton.tonalIcon(
+                      onPressed: () => _editSeoCompanyDialog(sc),
+                      icon: const Icon(Icons.travel_explore_rounded, size: 17),
+                      label: const Text('Configure Company SEO'),
+                    ),
                 ],
               ),
             ),
@@ -2774,10 +2905,11 @@ class _PlatformWebsiteStudioScreenState
                     'Active 301 Redirect Mappings (Synced with SEO Sitemap & SSR)',
                     style: TextStyle(fontWeight: FontWeight.w700)),
               ),
-              FilledButton.icon(
-                  onPressed: _addRedirectDialog,
-                  icon: const Icon(Icons.add, size: 17),
-                  label: const Text('Add Redirect')),
+              if (_canCreateWebsite)
+                FilledButton.icon(
+                    onPressed: _addRedirectDialog,
+                    icon: const Icon(Icons.add, size: 17),
+                    label: const Text('Add Redirect')),
             ],
           ),
         ),
@@ -2794,14 +2926,16 @@ class _PlatformWebsiteStudioScreenState
                   title: Text('${r['source_path']}  →  ${r['target_path']}',
                       style: const TextStyle(fontWeight: FontWeight.w600)),
                   subtitle: Text('${r['rationale'] ?? ''}'),
-                  trailing: IconButton(
-                    tooltip: 'Delete Redirect',
-                    icon: const Icon(Icons.delete_outline,
-                        color: Colors.redAccent),
-                    onPressed: () => _deleteEndpoint(
-                        '/platform/website/redirects/${r['id']}',
-                        '${r['source_path']}'),
-                  ),
+                  trailing: _canDeleteWebsite
+                      ? IconButton(
+                          tooltip: 'Delete Redirect',
+                          icon: const Icon(Icons.delete_outline,
+                              color: Colors.redAccent),
+                          onPressed: () => _deleteEndpoint(
+                              '/platform/website/redirects/${r['id']}',
+                              '${r['source_path']}'),
+                        )
+                      : null,
                 ),
               );
             },

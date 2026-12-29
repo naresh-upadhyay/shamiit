@@ -164,8 +164,10 @@ def is_cross_institution_caller(user: Any) -> bool:
         return False
     if user.get("is_company_owner") or user.get("is_platform_owner") or user.get("is_system_root"):
         return True
+    from app.services.db_pool import get_dynamic_hq_institute_id_sync
     home_institute = user.get("home_institute_id") or user.get("institute_id")
-    if home_institute is not None and str(home_institute).strip() not in ("", settings.SHAMIIT_HQ_INSTITUTE_ID):
+    hq_id = get_dynamic_hq_institute_id_sync()
+    if home_institute is not None and str(home_institute).strip() not in ("", hq_id):
         return False
     from app.services.rbac_service import has_permission
 
@@ -280,7 +282,8 @@ async def _enrich_user_profile_context(user: dict, *, raise_on_inactive: bool = 
             user["email"] = user.get("email") or mu.get("email")
             user["full_name"] = user.get("full_name") or mu.get("full_name")
             if not user.get("institute_id"):
-                user["institute_id"] = settings.SHAMIIT_HQ_INSTITUTE_ID
+                from app.services.db_pool import get_dynamic_hq_institute_id
+                user["institute_id"] = await get_dynamic_hq_institute_id()
             if str(user.get("role") or "").lower() in ("", "authenticated"):
                 user["role"] = "super_admin" if mu.get("is_company_owner") else mu.get("role_code", "admin")
 
@@ -303,7 +306,9 @@ async def _enrich_user_profile_context(user: dict, *, raise_on_inactive: bool = 
     except Exception:
         pass
     if not user.get("institute_id"):
-        user["institute_id"] = settings.SHAMIIT_HQ_INSTITUTE_ID
+        if user.get("is_company_owner") or user.get("is_platform_owner") or user.get("master_user_id"):
+            from app.services.db_pool import get_dynamic_hq_institute_id
+            user["institute_id"] = await get_dynamic_hq_institute_id()
     return user
 
 
@@ -413,6 +418,22 @@ async def _hydrate_user_rbac(user: dict, request: Request) -> dict:
                 user["denied_permissions"] = list(dict.fromkeys([*user["denied_permissions"], *m_denied]))
         except Exception:
             pass
+    elif user.get("id"):
+        try:
+            p_res = await call_sp("fn_platform_resolve_identity", "%s::UUID", (str(user["id"]),))
+            if isinstance(p_res, dict) and p_res.get("is_platform_user") and str(p_res.get("status") or "").lower() == "active":
+                p_allowed = list(p_res.get("permissions") or [])
+                p_denied = list(p_res.get("denied_permissions") or [])
+                if p_res.get("is_platform_owner") is True:
+                    user["is_system_root"] = True
+                user["permissions"] = list(dict.fromkeys([*user["permissions"], *p_allowed]))
+                user["denied_permissions"] = list(dict.fromkeys([*user["denied_permissions"], *p_denied]))
+        except Exception:
+            pass
+    # Ensure explicit deny always supersedes allowed entries across merged RBAC layers
+    if user.get("denied_permissions"):
+        d_set = set(user["denied_permissions"])
+        user["permissions"] = [p for p in (user.get("permissions") or []) if p not in d_set]
     user = _apply_institute_header_to_user(request, user)
     # If platform admin switched X-Institute-Id, re-evaluate institute module toggles for that institute
     if header_institute and user.get("effective_institute_id") and str(user.get("effective_institute_id")) != str(user.get("home_institute_id") or ""):
@@ -585,7 +606,7 @@ async def get_current_user(request: Request) -> dict:
 
 async def require_institute_id(request: Request, user: dict = Depends(get_current_user)) -> str:
     """Dependency to extract and validate institute_id / org_id from headers or JWT."""
-    from app.config import settings
+    from app.services.db_pool import get_dynamic_hq_institute_id
     header_institute = (
         request.headers.get("x-org-id")
         or request.headers.get("X-Org-ID")
@@ -593,10 +614,11 @@ async def require_institute_id(request: Request, user: dict = Depends(get_curren
         or request.headers.get("X-Institute-Id")
         or ""
     ).strip() or None
+    fallback = await get_dynamic_hq_institute_id() if is_cross_institution_caller(user) else None
     return resolve_institute_id(
         user,
         explicit_institute_id=header_institute,
-        fallback_default=settings.SHAMIIT_HQ_INSTITUTE_ID,
+        fallback_default=fallback,
     )
 
 

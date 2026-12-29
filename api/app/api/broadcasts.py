@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field
 
 from app.config import settings
 from app.middleware.auth import get_current_user, require_institute_id
-from app.api.live_classes import resolve_browser_livekit_url
+from app.api.live_meetings import resolve_browser_livekit_url
 
 logger = logging.getLogger("broadcasts_api")
 router = APIRouter()

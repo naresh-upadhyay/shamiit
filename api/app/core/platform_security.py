@@ -76,29 +76,19 @@ async def get_platform_user(request: Request) -> Dict[str, Any]:
     if payload.get("mfa_pending") is True:
         raise HTTPException(status_code=403, detail="MFA verification required before accessing platform APIs")
 
-    from app.services.db_pool import exec_one
     from datetime import datetime, timezone
 
     resolved_platform_uid = payload.get("auth_user_id") or raw_sub
     master_session_valid = False
 
-    # If signed in via SHAMIIT Master Company Portal (/api/auth/login), verify master_sessions & resolve platform_users UUID
+    # If signed in via SHAMIIT Master Company Portal (/api/auth/login), verify master_sessions & resolve platform_users UUID via SP
     if sid and _is_valid_uuid(str(sid)):
-        ms = await exec_one(
-            """
-            SELECT s.is_revoked, s.expires_at,
-                   COALESCE(u.auth_user_id, pu.id, au.id)::text AS platform_uid,
-                   u.id::text AS master_user_id
-            FROM public.master_sessions s
-            JOIN public.master_users u ON u.id = s.user_id
-            LEFT JOIN auth.users au ON LOWER(au.email) = LOWER(u.email) AND au.deleted_at IS NULL
-            LEFT JOIN public.platform_users pu ON LOWER(pu.email) = LOWER(u.email)
-            WHERE s.id = %s::uuid AND (s.user_id = %s::uuid OR u.auth_user_id = %s::uuid)
-              AND u.deleted_at IS NULL AND u.status = 'active';
-            """,
-            (str(sid), raw_sub, raw_sub),
+        ms = await call_sp(
+            "fn_platform_verify_master_session",
+            "%s::UUID, %s::UUID",
+            (str(sid), raw_sub),
         )
-        if not ms or ms["is_revoked"] or ms["expires_at"] < datetime.now(timezone.utc):
+        if not isinstance(ms, dict) or not ms.get("found") or ms.get("is_revoked") or ms.get("expired"):
             raise HTTPException(status_code=401, detail="Session expired or revoked")
         if ms.get("platform_uid"):
             resolved_platform_uid = str(ms["platform_uid"])
@@ -121,6 +111,48 @@ async def get_platform_user(request: Request) -> Dict[str, Any]:
     if str(identity.get("status") or "").lower() != "active":
         raise HTTPException(status_code=403, detail="Platform user account is disabled or suspended")
 
+    # Resolve and strictly validate active tenant/organization context (dynamic HQ only for HQ owners)
+    from app.services.db_pool import get_dynamic_hq_institute_id
+    raw_hdr_org = (request.headers.get("X-Institute-Id") or request.headers.get("X-Org-ID") or "").strip()
+    req_org: Optional[str] = None
+    if raw_hdr_org:
+        try:
+            req_org = str(uuid.UUID(raw_hdr_org))
+        except Exception:
+            raise HTTPException(status_code=400, detail="Invalid organization identifier header")
+
+    token_org = None
+    raw_token_org = str(payload.get("institute_id") or payload.get("org_id") or "").strip()
+    if raw_token_org:
+        try:
+            token_org = str(uuid.UUID(raw_token_org))
+        except Exception:
+            token_org = None
+
+    scoped_ids = [str(x).strip() for x in (identity.get("scoped_institute_ids") or []) if x]
+    can_switch_org = bool(
+        identity.get("is_platform_owner")
+        or identity.get("is_company_owner")
+        or identity.get("all_institutes_scope")
+        or ("platform.feature.switch_institution" in (identity.get("permissions") or []))
+    )
+
+    if req_org:
+        if not can_switch_org and req_org != token_org and req_org not in scoped_ids:
+            raise HTTPException(status_code=403, detail="Access denied to requested organization context")
+        active_org = req_org
+    elif token_org:
+        active_org = token_org
+    elif can_switch_org:
+        active_org = await get_dynamic_hq_institute_id()
+    elif scoped_ids:
+        active_org = scoped_ids[0]
+    else:
+        raise HTTPException(status_code=403, detail="No organization context bound to this account")
+
+    identity["institute_id"] = active_org
+    identity["org_id"] = active_org
+
     # Enforce strict HQ-only access on Master Company Portal (immediately blocks any
     # already-issued Partner/Institute session trying to access shamiit.com/platform/*).
     from app.services.domain_service import assert_master_hq_portal_access
@@ -137,13 +169,122 @@ async def get_platform_user(request: Request) -> Dict[str, Any]:
     return identity
 
 
+_LEGACY_MANAGE_GROUPS: Dict[str, str] = {
+    "users": "platform.users.manage",
+    "roles": "platform.roles.manage",
+    "institutes": "platform.institutes.update",
+    "domains": "platform.domains.manage",
+    "modules": "platform.modules.manage",
+    "subscriptions": "platform.subscriptions.manage",
+    "billing": "platform.billing.manage",
+    "support": "platform.support.approve",
+    "tickets": "platform.tickets.manage",
+    "compliance": "platform.compliance.manage",
+    "data": "platform.data.manage",
+    "vault": "platform.vault.manage",
+    "lookups": "platform.lookups.manage",
+    "configuration": "platform.configuration.manage",
+    "notifications": "platform.notifications.manage",
+    "security": "platform.security.manage",
+    "work": "platform.work.manage",
+    "calendar": "platform.calendar.manage",
+    "infra": "platform.configuration.manage",
+    "apis": "platform.configuration.manage",
+    "website": "platform.configuration.manage",
+    "analytics": "platform.analytics.read",
+}
+
+_MODULE_TAB_READ_PREFIXES: Dict[str, tuple] = {
+    "roles": ("platform.roles.tab.",),
+    "work": ("platform.work.tab.",),
+    "modules": ("platform.modules.tab.",),
+    "subscriptions": ("platform.subscriptions.tab.",),
+    "compliance": ("platform.compliance.tab.",),
+    "data": ("platform.data.tab.",),
+    "data_storage": ("platform.data.tab.",),
+    "identity": ("platform.identity.tab.",),
+    "payment_bridge": ("platform.payment_bridge.tab.",),
+    "sms_gateway": ("platform.sms_gateway.tab.",),
+    "infra": ("platform.infra.tab.",),
+    "configuration": ("platform.configuration.tab.",),
+    "website": ("platform.website.tab.",),
+    "analytics": ("platform.analytics.tab.",),
+    "leaderboard": ("platform.leaderboard.tab.",),
+    "offices": ("platform.offices.tab.",),
+    "partners_onboarding": ("platform.partners_hub.tab.",),
+    "partners_hub": ("platform.partners_hub.tab.",),
+}
+
+
+def _match_platform_key(key: str, perms: set, denied: set) -> bool:
+    if not key or key in denied:
+        return False
+    if "*" in perms or key in perms:
+        return True
+
+    # If a granular CRUD or feature key is checked, check if its module's legacy .manage key is granted
+    # (while respecting explicit deny on the granular key already checked above).
+    parts = key.split(".")
+    if len(parts) >= 3 and parts[0] == "platform":
+        mod = parts[1]
+        if len(parts) == 3 and parts[2] == "read":
+            # Read-level access is also satisfied by explicit crud.read or any visible tab of that module
+            if f"platform.{mod}.crud.read" in perms and f"platform.{mod}.crud.read" not in denied:
+                return True
+            if mod == "data" and "platform.data.crud.read" in perms and "platform.data.crud.read" not in denied:
+                return True
+            prefixes = _MODULE_TAB_READ_PREFIXES.get(mod, (f"platform.{mod}.tab.",))
+            if any(any(p.startswith(pref) for pref in prefixes) and p not in denied for p in perms):
+                return True
+            return False
+        if len(parts) == 4 and parts[2] == "crud":
+            action = parts[3]
+            if action == "read":
+                if f"platform.{mod}.read" in perms and f"platform.{mod}.read" not in denied:
+                    return True
+                prefixes = _MODULE_TAB_READ_PREFIXES.get(mod, (f"platform.{mod}.tab.",))
+                if any(any(p.startswith(pref) for pref in prefixes) and p not in denied for p in perms):
+                    return True
+            else:
+                legacy_mgr = _LEGACY_MANAGE_GROUPS.get(mod)
+                if legacy_mgr and legacy_mgr in perms and legacy_mgr not in denied:
+                    return True
+                if action in ("create", "update", "delete") and f"platform.{mod}.{action}" in perms and f"platform.{mod}.{action}" not in denied:
+                    return True
+                if f"platform.{mod}.manage" in perms and f"platform.{mod}.manage" not in denied:
+                    return True
+        elif parts[2] == "feature":
+            legacy_mgr = _LEGACY_MANAGE_GROUPS.get(mod)
+            if legacy_mgr and legacy_mgr in perms and legacy_mgr not in denied:
+                return True
+            if f"platform.{mod}.manage" in perms and f"platform.{mod}.manage" not in denied:
+                return True
+        elif parts[2] == "tab" and len(parts) >= 4:
+            # Explicit tab view check: do NOT widen to .read, only allow explicit legacy .manage when tab isn't denied.
+            legacy_mgr = _LEGACY_MANAGE_GROUPS.get(mod)
+            if legacy_mgr and legacy_mgr in perms and legacy_mgr not in denied:
+                return True
+            if f"platform.{mod}.manage" in perms and f"platform.{mod}.manage" not in denied:
+                return True
+        elif parts[2] == "manage":
+            # Coarse .manage endpoints only match legacy .manage unless caller passed explicit crud keys too.
+            return False
+    return False
+
+
 def has_platform_permission(platform_user: Dict[str, Any], *keys: str) -> bool:
     if not isinstance(platform_user, dict):
         return False
     if platform_user.get("is_platform_owner") is True:
         return True
     perms = set(platform_user.get("permissions") or [])
-    return any(k in perms for k in keys)
+    denied = set(platform_user.get("denied_permissions") or [])
+    # Explicit deny on any granular platform.* key passed by the endpoint takes priority over legacy aliases
+    if keys and all(k in denied for k in keys if k.startswith("platform.")):
+        granular_only = [k for k in keys if k.startswith("platform.") and not k.endswith(".manage")]
+        if granular_only and all(k in denied for k in granular_only):
+            return False
+    return any(_match_platform_key(k, perms, denied) for k in keys)
 
 
 def require_platform_permission(*keys: str) -> Callable:

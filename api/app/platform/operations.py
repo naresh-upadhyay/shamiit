@@ -359,7 +359,7 @@ async def upload_global_config_asset(
     request: Request,
     file: UploadFile = File(...),
     file_type: str = Query("logo"),
-    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+    actor: dict = Depends(require_platform_permission("platform.configuration.crud.update", "platform.configuration.crud.create")),
 ):
     from app.api.system_config import upload_system_file
     return await upload_system_file(file=file, file_type=file_type, user={"id": actor["id"], "role": "super_admin"})
@@ -377,7 +377,7 @@ async def get_payment_gateway_overview(
 async def save_payment_gateway_credentials(
     body: PaymentGatewayCredentialsRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+    actor: dict = Depends(require_platform_permission("platform.configuration.crud.update")),
 ):
     from app.services.payment_gateway_orchestrator import save_gateway_vault_credentials
     out = await save_gateway_vault_credentials(
@@ -402,7 +402,7 @@ async def save_global_config(
     setting_key: str,
     body: SettingSaveRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+    actor: dict = Depends(require_platform_permission("platform.configuration.crud.update")),
 ):
     val_to_save = dict(body.value_json or {})
     if setting_key == "payment_gateway":
@@ -461,7 +461,7 @@ async def rollback_global_config(
     setting_key: str,
     version: int,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+    actor: dict = Depends(require_platform_permission("platform.configuration.crud.update")),
 ):
     res = await call_sp(
         "fn_platform_rollback_setting",
@@ -620,7 +620,7 @@ async def get_data_and_storage(
 async def create_backup_snapshot(
     body: BackupCreateRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.data.manage")),
+    actor: dict = Depends(require_platform_permission("platform.data.crud.create")),
 ):
     res = await call_sp(
         "fn_platform_create_backup",
@@ -643,7 +643,7 @@ async def create_backup_snapshot(
 async def create_deletion_request(
     body: DeletionRequestCreate,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.data.manage")),
+    actor: dict = Depends(require_platform_permission("platform.data.crud.create")),
 ):
     res = await call_sp(
         "fn_platform_create_deletion_request",
@@ -686,7 +686,7 @@ async def process_deletion_request(
     request_id: str,
     body: DeletionProcessRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.data.manage")),
+    actor: dict = Depends(require_platform_permission("platform.data.crud.update")),
 ):
     act = (body.action or "").strip().lower()
     if act == "reject" and not (body.legal_hold_reason or "").strip():
@@ -747,7 +747,7 @@ async def process_deletion_request(
 @router.post("/data-storage/recalculate")
 async def recalculate_institute_storage(
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.data.manage")),
+    actor: dict = Depends(require_platform_permission("platform.data.crud.update")),
 ):
     res = await call_sp("fn_platform_recalculate_storage", "%s::UUID", (actor["id"],))
     await record_platform_audit(
@@ -766,7 +766,7 @@ async def update_institute_storage_quota(
     institute_id: str,
     body: StorageQuotaUpdateRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.data.manage")),
+    actor: dict = Depends(require_platform_permission("platform.data.crud.update")),
 ):
     res = await call_sp(
         "fn_platform_update_institute_storage_quota",
@@ -791,7 +791,7 @@ async def update_institute_storage_quota(
 async def save_backup_dr_policy(
     body: BackupPolicySaveRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.data.manage")),
+    actor: dict = Depends(require_platform_permission("platform.data.crud.update")),
 ):
     res = await call_sp(
         "fn_platform_save_backup_policy",
@@ -813,7 +813,7 @@ async def save_backup_dr_policy(
 async def verify_backup_snapshot(
     backup_id: str,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.data.manage")),
+    actor: dict = Depends(require_platform_permission("platform.data.crud.update")),
 ):
     res = await call_sp(
         "fn_platform_verify_or_drill_backup",
@@ -837,7 +837,7 @@ async def verify_backup_snapshot(
 async def run_backup_restore_drill(
     backup_id: str,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.data.manage")),
+    actor: dict = Depends(require_platform_permission("platform.data.crud.update")),
 ):
     res = await call_sp(
         "fn_platform_verify_or_drill_backup",
@@ -878,7 +878,7 @@ async def trigger_tenant_integrity_scan(
 async def delete_backup_record(
     backup_id: str,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.data.manage")),
+    actor: dict = Depends(require_platform_permission("platform.data.crud.delete")),
 ):
     await exec_sql("DELETE FROM public.backup_records WHERE id = %s::UUID", (backup_id,), fetch=False)
     await record_platform_audit(actor, "BACKUP_DELETED", "backup_records", backup_id, request=request)
@@ -889,7 +889,7 @@ async def delete_backup_record(
 async def bulk_data_storage_action(
     payload: Dict[str, Any],
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.data.manage")),
+    actor: dict = Depends(require_platform_permission("platform.data.crud.update", "platform.data.crud.delete")),
 ):
     action = str(payload.get("action") or "").strip().lower()
     ids = [str(i) for i in (payload.get("ids") or payload.get("institute_ids") or []) if i]
@@ -1000,7 +1000,7 @@ def _validate_ticket_uuid(raw_id: str, label: str = "ticket_id") -> str:
 async def create_platform_ticket(
     body: TicketCreateRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.tickets.manage")),
+    actor: dict = Depends(require_platform_permission("platform.tickets.crud.create")),
 ):
     if not (body.subject or "").strip():
         raise HTTPException(status_code=400, detail="Ticket subject is required")
@@ -1074,7 +1074,7 @@ async def update_platform_ticket(
     ticket_id: str,
     body: TicketUpdateRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.tickets.manage")),
+    actor: dict = Depends(require_platform_permission("platform.tickets.crud.update")),
 ):
     ticket_id = _validate_ticket_uuid(ticket_id, "ticket_id")
     clear_assignee = body.assigned_to_id == ""
@@ -1162,7 +1162,7 @@ async def update_platform_ticket(
 async def delete_platform_ticket(
     ticket_id: str,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.tickets.manage")),
+    actor: dict = Depends(require_platform_permission("platform.tickets.crud.delete")),
 ):
     ticket_id = _validate_ticket_uuid(ticket_id, "ticket_id")
     res = await call_sp("fn_platform_delete_ticket", "%s::UUID, %s::UUID", (ticket_id, actor["id"])) or {}
@@ -1176,7 +1176,7 @@ async def delete_platform_ticket(
 async def bulk_action_platform_tickets(
     payload: Dict[str, Any],
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.tickets.manage")),
+    actor: dict = Depends(require_platform_permission("platform.tickets.crud.update", "platform.tickets.crud.delete")),
 ):
     raw_ids = [str(i) for i in (payload.get("ticket_ids") or payload.get("ids") or []) if i]
     action = str(payload.get("action") or "").strip().lower()
@@ -1284,7 +1284,7 @@ async def upload_platform_ticket_attachment(
     ticket_id: str,
     request: Request,
     file: UploadFile = File(...),
-    actor: dict = Depends(require_platform_permission("platform.tickets.manage")),
+    actor: dict = Depends(require_platform_permission("platform.tickets.crud.create", "platform.tickets.crud.update")),
 ):
     ticket_id = _validate_ticket_uuid(ticket_id, "ticket_id")
     file_bytes = await file.read()
@@ -1358,7 +1358,7 @@ async def delete_platform_ticket_attachment(
     ticket_id: str,
     attachment_id: str,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.tickets.manage")),
+    actor: dict = Depends(require_platform_permission("platform.tickets.crud.delete")),
 ):
     ticket_id = _validate_ticket_uuid(ticket_id, "ticket_id")
     attachment_id = _validate_ticket_uuid(attachment_id, "attachment_id")
@@ -1377,7 +1377,7 @@ async def add_platform_ticket_internal_note(
     ticket_id: str,
     body: TicketNoteRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.tickets.manage")),
+    actor: dict = Depends(require_platform_permission("platform.tickets.crud.update", "platform.tickets.crud.create")),
 ):
     ticket_id = _validate_ticket_uuid(ticket_id, "ticket_id")
     if not (body.note or "").strip():
@@ -1396,7 +1396,7 @@ async def reply_platform_ticket(
     ticket_id: str,
     body: TicketReplyRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.tickets.manage")),
+    actor: dict = Depends(require_platform_permission("platform.tickets.crud.update", "platform.tickets.crud.create")),
 ):
     ticket_id = _validate_ticket_uuid(ticket_id, "ticket_id")
     if not (body.message or "").strip():
@@ -1449,7 +1449,7 @@ async def get_compliance_overview(
 async def upsert_legal_agreement(
     body: AgreementUpsertRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.compliance.manage")),
+    actor: dict = Depends(require_platform_permission("platform.compliance.crud.create", "platform.compliance.crud.update")),
 ):
     res = await call_sp(
         "fn_platform_upsert_agreement",
@@ -1464,7 +1464,7 @@ async def upsert_legal_agreement(
 async def delete_legal_agreement(
     agreement_id: str,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.compliance.manage")),
+    actor: dict = Depends(require_platform_permission("platform.compliance.crud.delete")),
 ):
     res = await call_sp("fn_platform_delete_agreement", "%s::UUID", (agreement_id,))
     if not isinstance(res, dict) or not res.get("success"):
@@ -1478,7 +1478,7 @@ async def publish_agreement_version(
     agreement_id: str,
     body: AgreementVersionPublishRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.compliance.manage")),
+    actor: dict = Depends(require_platform_permission("platform.compliance.crud.create", "platform.compliance.crud.update")),
 ):
     res = await call_sp(
         "fn_platform_publish_agreement_version",
@@ -1495,7 +1495,7 @@ async def publish_agreement_version(
 async def record_institute_agreement_acceptance(
     body: AgreementAcceptRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.compliance.manage")),
+    actor: dict = Depends(require_platform_permission("platform.compliance.crud.update")),
 ):
     ip = request.headers.get("x-forwarded-for") or (request.client.host if request.client else None)
     res = await call_sp(
@@ -1511,7 +1511,7 @@ async def record_institute_agreement_acceptance(
 async def remind_institute_agreement_acceptance(
     body: AgreementRemindRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.compliance.manage")),
+    actor: dict = Depends(require_platform_permission("platform.compliance.crud.update")),
 ):
     res = await call_sp(
         "fn_platform_remind_institute_acceptance",
@@ -1535,7 +1535,7 @@ async def remind_institute_agreement_acceptance(
 async def upsert_dpdp_data_request(
     body: DpdpRequestUpsert,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.compliance.manage")),
+    actor: dict = Depends(require_platform_permission("platform.compliance.crud.create", "platform.compliance.crud.update")),
 ):
     res = await call_sp(
         "fn_platform_upsert_dpdp_request",
@@ -1562,7 +1562,7 @@ async def upsert_dpdp_data_request(
 async def delete_dpdp_data_request(
     request_id: str,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.compliance.manage")),
+    actor: dict = Depends(require_platform_permission("platform.compliance.crud.delete")),
 ):
     res = await call_sp("fn_platform_delete_dpdp_request", "%s::UUID", (request_id,))
     if not isinstance(res, dict) or not res.get("success"):
@@ -1575,7 +1575,7 @@ async def delete_dpdp_data_request(
 async def upsert_breach_incident(
     body: BreachIncidentUpsert,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.compliance.manage")),
+    actor: dict = Depends(require_platform_permission("platform.compliance.crud.create", "platform.compliance.crud.update")),
 ):
     res = await call_sp(
         "fn_platform_upsert_breach_incident",
@@ -1621,7 +1621,7 @@ async def upsert_breach_incident(
 async def delete_breach_incident(
     incident_id: str,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.compliance.manage")),
+    actor: dict = Depends(require_platform_permission("platform.compliance.crud.delete")),
 ):
     res = await call_sp("fn_platform_delete_breach_incident", "%s::UUID", (incident_id,))
     if not isinstance(res, dict) or not res.get("success"):
@@ -1634,7 +1634,7 @@ async def delete_breach_incident(
 async def upsert_retention_policy(
     body: RetentionPolicyUpsert,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.compliance.manage")),
+    actor: dict = Depends(require_platform_permission("platform.compliance.crud.create", "platform.compliance.crud.update")),
 ):
     res = await call_sp(
         "fn_platform_upsert_retention_policy",
@@ -1659,7 +1659,7 @@ async def upsert_retention_policy(
 async def delete_retention_policy(
     policy_id: str,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.compliance.manage")),
+    actor: dict = Depends(require_platform_permission("platform.compliance.crud.delete")),
 ):
     res = await call_sp("fn_platform_delete_retention_policy", "%s::UUID", (policy_id,))
     if not isinstance(res, dict) or not res.get("success"):
@@ -1673,7 +1673,7 @@ async def execute_retention_policy(
     policy_id: str,
     body: RetentionExecuteRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.compliance.manage")),
+    actor: dict = Depends(require_platform_permission("platform.compliance.crud.update")),
 ):
     res = await call_sp(
         "fn_platform_execute_retention_policy",
@@ -1697,7 +1697,7 @@ async def execute_retention_policy(
 async def upsert_subprocessor(
     body: SubprocessorUpsert,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.compliance.manage")),
+    actor: dict = Depends(require_platform_permission("platform.compliance.crud.create", "platform.compliance.crud.update")),
 ):
     res = await call_sp(
         "fn_platform_upsert_subprocessor",
@@ -1725,7 +1725,7 @@ async def upsert_subprocessor(
 async def delete_subprocessor(
     subprocessor_id: str,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.compliance.manage")),
+    actor: dict = Depends(require_platform_permission("platform.compliance.crud.delete")),
 ):
     res = await call_sp("fn_platform_delete_subprocessor", "%s::UUID", (subprocessor_id,))
     if not isinstance(res, dict) or not res.get("success"):
@@ -1738,7 +1738,7 @@ async def delete_subprocessor(
 async def notify_subprocessor_change(
     subprocessor_id: str,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.compliance.manage")),
+    actor: dict = Depends(require_platform_permission("platform.compliance.crud.update")),
 ):
     res = await call_sp("fn_platform_notify_subprocessor_change", "%s::UUID, %s::UUID", (subprocessor_id, actor["id"]))
     if not isinstance(res, dict) or not res.get("success"):
@@ -1751,7 +1751,7 @@ async def notify_subprocessor_change(
 async def bulk_action_compliance(
     payload: Dict[str, Any],
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.compliance.manage")),
+    actor: dict = Depends(require_platform_permission("platform.compliance.crud.update", "platform.compliance.crud.delete")),
 ):
     entity = str(payload.get("entity") or "").strip().lower()
     action = str(payload.get("action") or "").strip().lower()
@@ -1778,7 +1778,7 @@ async def bulk_action_compliance(
 async def upsert_ropa_entry(
     body: RopaUpsert,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.compliance.manage")),
+    actor: dict = Depends(require_platform_permission("platform.compliance.crud.create", "platform.compliance.crud.update")),
 ):
     res = await call_sp(
         "fn_platform_upsert_ropa",
@@ -1809,7 +1809,7 @@ async def upsert_ropa_entry(
 async def delete_ropa_entry(
     ropa_id: str,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.compliance.manage")),
+    actor: dict = Depends(require_platform_permission("platform.compliance.crud.delete")),
 ):
     res = await call_sp("fn_platform_delete_ropa", "%s::UUID", (ropa_id,))
     if not isinstance(res, dict) or not res.get("success"):
@@ -1822,7 +1822,7 @@ async def delete_ropa_entry(
 async def save_grievance_officer_config(
     body: GrievanceOfficerUpsert,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.compliance.manage")),
+    actor: dict = Depends(require_platform_permission("platform.compliance.crud.update")),
 ):
     res = await call_sp(
         "fn_platform_upsert_grievance_officer",
@@ -1973,9 +1973,8 @@ async def get_platform_notification_inbox(
 @router.post("/notifications/inbox")
 async def create_platform_inbox_notification(
     body: Dict[str, Any],
-    actor: dict = Depends(require_platform_permission("platform.notifications.manage")),
+    actor: dict = Depends(require_platform_permission("platform.notifications.crud.create")),
 ):
-    from app.services.db_pool import exec_sql
     from app.services.notification_hub import resolve_action_url
     title = str(body.get("title") or "").strip()
     if not title:
@@ -1983,30 +1982,20 @@ async def create_platform_inbox_notification(
     desc = str(body.get("description") or body.get("message") or title).strip()
     category = str(body.get("category") or "Platform").strip() or "Platform"
     prio = str(body.get("priority") or "normal").strip().lower()
-    if prio not in ("critical", "high", "warning"):
-        prio = "normal"
     status_val = str(body.get("status") or "New").strip() or "New"
-    is_read_val = status_val.lower() == "resolved"
     explicit_url = str(body.get("action_url") or "").strip() or resolve_action_url(
         notif_type=category,
         category=category,
         portal_scope="platform",
     )
-    rows = await exec_sql(
-        """
-        INSERT INTO public.notifications (
-            user_id, title, message, body, type, category, priority,
-            status, is_read, action_url, portal_scope, created_by, created_at
-        )
-        VALUES (
-            NULL, %s, %s, %s, %s, %s, %s,
-            %s, %s, %s, 'platform', %s::uuid, NOW()
-        )
-        RETURNING *, id::text AS id;
-        """,
-        (title, desc, desc, category, category, prio, status_val, is_read_val, explicit_url, actor["id"]),
-    )
-    return {"success": True, "data": rows[0] if rows else {}}
+    res = await call_sp(
+        "fn_platform_inbox_create",
+        "%s::UUID, %s, %s, %s, %s, %s, %s",
+        (actor["id"], title, desc, category, prio, status_val, explicit_url),
+    ) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Failed to create notification")
+    return {"success": True, "data": res.get("data") or {}}
 
 
 @router.put("/notifications/inbox/{notification_id}")
@@ -2016,61 +2005,19 @@ async def mark_platform_inbox_notification_read(
     body: Optional[Dict[str, Any]] = None,
     actor: dict = Depends(get_platform_user),
 ):
-    from app.services.db_pool import exec_sql
-    from app.services.notification_hub import mark_notification_read_for_user
+    from app.core.platform_security import has_platform_permission
     payload = body or {}
-    has_content_edit = any(
-        k in payload and payload.get(k) is not None
-        for k in ("title", "description", "priority", "category", "action_url")
-    )
-    if has_content_edit:
-        perms = actor.get("permissions") or []
-        is_mgr = bool(actor.get("is_platform_owner") or "platform.notifications.manage" in perms or "*" in perms)
-        if not is_mgr:
-            raise HTTPException(status_code=403, detail="Platform notification manage permission required")
-        sets = ["updated_at = NOW()", "updated_by = %s::uuid"]
-        params: List[Any] = [str(actor["id"])]
-        if payload.get("title") is not None:
-            sets.append("title = %s")
-            params.append(str(payload["title"]).strip())
-        if payload.get("description") is not None:
-            d_val = str(payload["description"]).strip()
-            sets.extend(["message = %s", "body = %s"])
-            params.extend([d_val, d_val])
-        if payload.get("category") is not None:
-            sets.append("category = %s")
-            params.append(str(payload["category"]).strip())
-        if payload.get("priority") is not None:
-            pv = str(payload["priority"]).strip().lower()
-            sets.append("priority = %s")
-            params.append(pv if pv in ("critical", "high", "warning") else "normal")
-        if payload.get("action_url") is not None:
-            sets.append("action_url = %s")
-            params.append(str(payload["action_url"]).strip() or None)
-        if payload.get("status") is not None:
-            sv = str(payload["status"]).strip()
-            sets.append("status = %s")
-            params.append(sv)
-            if sv.lower() == "resolved":
-                sets.append("is_read = TRUE")
-            elif sv.lower() == "new":
-                sets.append("is_read = FALSE")
-        if payload.get("is_read") is not None:
-            sets.append("is_read = %s")
-            params.append(bool(payload["is_read"]))
-        params.append(notification_id)
-        updated = await exec_sql(
-            f"UPDATE public.notifications SET {', '.join(sets)} WHERE id = %s::uuid RETURNING *, id::text AS id;",
-            tuple(params),
-        )
-        if not updated:
-            raise HTTPException(status_code=404, detail="Notification not found")
-        return {"success": True, "data": updated[0]}
-
-    is_read = bool(payload.get("is_read", True))
-    status_val = payload.get("status")
-    ok = await mark_notification_read_for_user(notification_id, str(actor["id"]), is_read, status_val)
-    return {"success": True, "updated": ok}
+    can_manage = has_platform_permission(actor, "platform.notifications.crud.update")
+    res = await call_sp(
+        "fn_platform_inbox_update",
+        "%s::UUID, %s::UUID, %s::JSONB, %s::BOOLEAN",
+        (actor["id"], notification_id, json.dumps(payload), can_manage),
+    ) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Notification update failed")
+    if "data" in res:
+        return {"success": True, "data": res["data"]}
+    return {"success": True, "updated": bool(res.get("updated", True))}
 
 
 @router.post("/notifications/inbox/bulk-update")
@@ -2078,59 +2025,15 @@ async def bulk_update_platform_inbox_notifications(
     body: Dict[str, Any],
     actor: dict = Depends(get_platform_user),
 ):
-    from app.services.db_pool import exec_sql
     ids = [str(x) for x in (body.get("ids") or []) if x]
     action = str(body.get("action") or "read").strip().lower()
-    uid = str(actor["id"])
     if not ids:
         return {"success": True}
-    if action == "delete":
-        await exec_sql(
-            "DELETE FROM public.notifications WHERE id = ANY(%s::uuid[]) AND user_id = %s::uuid;",
-            (ids, uid),
-            fetch=False,
-        )
-        await exec_sql(
-            """
-            INSERT INTO public.notification_read_receipts (notification_id, user_id, is_read, is_dismissed, read_at)
-            SELECT n.id, %s::UUID, TRUE, TRUE, NOW()
-            FROM public.notifications n
-            WHERE n.id = ANY(%s::uuid[]) AND n.user_id IS NULL
-            ON CONFLICT (notification_id, user_id) DO UPDATE SET is_dismissed = TRUE, is_read = TRUE, updated_at = NOW();
-            """,
-            (uid, ids),
-            fetch=False,
-        )
-    elif action in ("read", "resolve"):
-        status_sql = ", status = 'Resolved'" if action == "resolve" else ""
-        receipt_status = "'Resolved'" if action == "resolve" else "NULL"
-        await exec_sql(
-            f"UPDATE public.notifications SET is_read = TRUE, read_at = COALESCE(read_at, NOW()){status_sql}, updated_at = NOW() WHERE id = ANY(%s::uuid[]) AND user_id = %s::uuid;",
-            (ids, uid),
-            fetch=False,
-        )
-        await exec_sql(
-            f"""
-            INSERT INTO public.notification_read_receipts (notification_id, user_id, is_read, status, read_at)
-            SELECT n.id, %s::UUID, TRUE, {receipt_status}, NOW()
-            FROM public.notifications n
-            WHERE n.id = ANY(%s::uuid[]) AND n.user_id IS NULL
-            ON CONFLICT (notification_id, user_id) DO UPDATE SET is_read = TRUE, status = COALESCE(EXCLUDED.status, public.notification_read_receipts.status), read_at = COALESCE(public.notification_read_receipts.read_at, NOW()), updated_at = NOW();
-            """,
-            (uid, ids),
-            fetch=False,
-        )
-    elif action == "unread":
-        await exec_sql(
-            "UPDATE public.notifications SET is_read = FALSE, updated_at = NOW() WHERE id = ANY(%s::uuid[]) AND user_id = %s::uuid;",
-            (ids, uid),
-            fetch=False,
-        )
-        await exec_sql(
-            "DELETE FROM public.notification_read_receipts WHERE notification_id = ANY(%s::uuid[]) AND user_id = %s::uuid;",
-            (ids, uid),
-            fetch=False,
-        )
+    await call_sp(
+        "fn_platform_inbox_bulk_update",
+        "%s::UUID, %s::UUID[], %s",
+        (actor["id"], ids, action),
+    )
     return {"success": True}
 
 
@@ -2139,21 +2042,11 @@ async def dismiss_platform_inbox_notification(
     notification_id: str,
     actor: dict = Depends(get_platform_user),
 ):
-    from app.services.db_pool import exec_sql
-    uid = str(actor["id"])
-    rows = await exec_sql("SELECT user_id FROM public.notifications WHERE id = %s::uuid LIMIT 1;", (notification_id,))
-    if rows and rows[0].get("user_id") is None:
-        await exec_sql(
-            """
-            INSERT INTO public.notification_read_receipts (notification_id, user_id, is_read, is_dismissed, read_at)
-            VALUES (%s::UUID, %s::UUID, TRUE, TRUE, NOW())
-            ON CONFLICT (notification_id, user_id) DO UPDATE SET is_dismissed = TRUE, is_read = TRUE, updated_at = NOW();
-            """,
-            (notification_id, uid),
-            fetch=False,
-        )
-    else:
-        await exec_sql("DELETE FROM public.notifications WHERE id = %s::uuid AND user_id = %s::uuid;", (notification_id, uid), fetch=False)
+    await call_sp(
+        "fn_platform_inbox_dismiss",
+        "%s::UUID, %s::UUID",
+        (actor["id"], notification_id),
+    )
     return {"success": True}
 
 
@@ -2161,58 +2054,15 @@ async def dismiss_platform_inbox_notification(
 async def mark_all_platform_notifications_read(
     actor: dict = Depends(get_platform_user),
 ):
-    from app.services.db_pool import exec_sql
-
-    uid = str(actor.get("id") or "").strip()
-    marked = 0
-    try:
-        rows = await exec_sql(
-            """
-            UPDATE public.platform_notification_deliveries
-            SET delivery_status = 'read',
-                read_at = COALESCE(read_at, NOW())
-            WHERE delivery_status IN ('queued', 'sent', 'delivered')
-            RETURNING id::text;
-            """
-        )
-        marked += len(rows or [])
-    except Exception:
-        pass
-    try:
-        if uid:
-            urows = await exec_sql(
-                """
-                UPDATE public.notifications
-                SET is_read = TRUE, read_at = COALESCE(read_at, NOW()), updated_at = NOW()
-                WHERE user_id = %s::uuid AND COALESCE(is_read, FALSE) = FALSE
-                RETURNING id::text;
-                """,
-                (uid,),
-            )
-            marked += len(urows or [])
-            rrows = await exec_sql(
-                """
-                INSERT INTO public.notification_read_receipts (notification_id, user_id, is_read, read_at)
-                SELECT n.id, %s::UUID, TRUE, NOW()
-                FROM public.notifications n
-                WHERE n.user_id IS NULL
-                  AND COALESCE(n.portal_scope, 'all') IN ('all', 'platform')
-                ON CONFLICT (notification_id, user_id) DO UPDATE SET is_read = TRUE, read_at = COALESCE(public.notification_read_receipts.read_at, NOW()), updated_at = NOW()
-                RETURNING notification_id::text;
-                """,
-                (uid,),
-            )
-            marked += len(rrows or [])
-    except Exception:
-        pass
-    return {"success": True, "marked_read": marked}
+    res = await call_sp("fn_platform_inbox_mark_all_read", "%s::UUID", (actor.get("id"),)) or {}
+    return {"success": True, "marked_read": int(res.get("marked") or 0)}
 
 
 @router.post("/notifications")
 async def send_platform_notification(
     body: NotificationSendRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.notifications.manage")),
+    actor: dict = Depends(require_platform_permission("platform.notifications.crud.create")),
 ):
     res = await call_sp(
         "fn_platform_send_notification",
@@ -2264,7 +2114,7 @@ async def get_platform_security_overview(
 async def revoke_platform_session(
     session_id: str,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.security.manage")),
+    actor: dict = Depends(require_platform_permission("platform.security.crud.update")),
 ):
     res = await call_sp("fn_platform_revoke_session", "%s::UUID, %s::UUID, %s", (session_id, actor["id"], "Revoked via Security Center"))
     await record_platform_audit(actor, "PLATFORM_SESSION_REVOKED", "platform_admin_sessions", session_id, request=request)
@@ -2340,7 +2190,7 @@ class MfaDisableRequest(BaseModel):
 
 @router.get("/approvals/pending")
 async def list_platform_pending_approvals(
-    actor: dict = Depends(get_platform_user),
+    actor: dict = Depends(require_platform_permission("platform.approvals.read", "platform.approvals.crud.read")),
 ):
     """Unified Pending Approvals inbox across Support Sessions, Module Requests, DPDP Erasure, Leaves, Vouchers, Work Reviews & Notices."""
     data = await call_sp("fn_get_pending_approvals_inbox", "%s::UUID, %s", (actor["id"], "platform")) or {}

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -85,18 +86,78 @@ class _PlatformIdentityHubScreenState
   String _simAppCode = 'master';
   Map<String, dynamic>? _simResult;
 
+  static const _identityTabKeys = [
+    'platform.identity.tab.organizations.view',
+    'platform.identity.tab.identities.view',
+    'platform.identity.tab.claim_simulator.view',
+    'platform.identity.tab.service_clients.view',
+  ];
+
+  StreamSubscription<TabSyncEvent>? _tabSyncSub;
+
+  bool _canViewIdentityTab(int idx) {
+    if (idx < 0 || idx >= _identityTabKeys.length) return false;
+    return ref.read(platformAuthProvider).canViewTab(_identityTabKeys[idx]);
+  }
+
+  List<int> _visibleIdentityTabs() => [
+        for (int i = 0; i < _identityTabKeys.length; i++)
+          if (_canViewIdentityTab(i)) i,
+      ];
+
+  int _resolveIdentityTab(int preferred) {
+    final clamped = preferred.clamp(0, 3);
+    if (_canViewIdentityTab(clamped)) return clamped;
+    final visible = _visibleIdentityTabs();
+    return visible.isNotEmpty ? visible.first : clamped;
+  }
+
+  bool get _canCreateIdentity =>
+      ref.read(platformAuthProvider).canCreateModule('identity');
+  bool get _canUpdateIdentity =>
+      ref.read(platformAuthProvider).canUpdateModule('identity');
+
   @override
   void initState() {
     super.initState();
-    _tabIndex = widget.initialTab.clamp(0, 3);
+    _tabIndex = _resolveIdentityTab(widget.initialTab);
     _tabController =
         TabController(length: 4, vsync: this, initialIndex: _tabIndex);
+    if (_tabIndex != widget.initialTab) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        syncAdminTabUrl('/platform/identity', _tabIndex);
+        final router = GoRouter.maybeOf(context);
+        final target = '/platform/identity?tab=$_tabIndex';
+        if (router != null &&
+            GoRouterState.of(context).uri.toString() != target) {
+          router.go(target);
+        }
+      });
+    }
     _tabController.addListener(() {
       if (mounted && _tabIndex != _tabController.index) {
         setState(() => _tabIndex = _tabController.index);
       }
       if (!_tabController.indexIsChanging) {
-        syncAdminTabUrl('/platform/identity', _tabController.index);
+        final idx = _tabController.index;
+        syncAdminTabUrl('/platform/identity', idx);
+        if (mounted) {
+          final router = GoRouter.maybeOf(context);
+          final target = '/platform/identity?tab=$idx';
+          if (router != null &&
+              GoRouterState.of(context).uri.toString() != target) {
+            router.go(target);
+          }
+        }
+      }
+    });
+    _tabSyncSub = listenTabSyncForPath('/platform/identity', (tab) {
+      if (!mounted) return;
+      final target = _resolveIdentityTab(tab);
+      if (_tabController.index != target) {
+        setState(() => _tabIndex = target);
+        _tabController.animateTo(target);
       }
     });
     _load();
@@ -106,7 +167,7 @@ class _PlatformIdentityHubScreenState
   void didUpdateWidget(covariant PlatformIdentityHubScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.initialTab != widget.initialTab) {
-      final target = widget.initialTab.clamp(0, 3);
+      final target = _resolveIdentityTab(widget.initialTab);
       _tabIndex = target;
       if (_tabController.index != target) {
         _tabController.animateTo(target);
@@ -116,6 +177,7 @@ class _PlatformIdentityHubScreenState
 
   @override
   void dispose() {
+    _tabSyncSub?.cancel();
     _tabController.dispose();
     _simDomainCtrl.dispose();
     _simEmailCtrl.dispose();
@@ -610,12 +672,14 @@ class _PlatformIdentityHubScreenState
                 icon: const Icon(Icons.key_rounded, size: 16),
                 label: const Text('Copy JWKS URL'),
               ),
-              const SizedBox(width: 8),
-              PlatformPageHeader.primaryButton(
-                onPressed: () => _openCreateOrgDialog(),
-                icon: Icons.add_business_rounded,
-                label: 'Register Organization',
-              ),
+              if (_canCreateIdentity) ...[
+                const SizedBox(width: 8),
+                PlatformPageHeader.primaryButton(
+                  onPressed: () => _openCreateOrgDialog(),
+                  icon: Icons.add_business_rounded,
+                  label: 'Register Organization',
+                ),
+              ],
             ],
           ),
           const SizedBox(height: 16),
@@ -670,20 +734,33 @@ class _PlatformIdentityHubScreenState
             },
           ),
           const SizedBox(height: 16),
-          PlatformTabBar(
-            controller: _tabController,
-            onTap: (i) => setState(() => _tabIndex = i),
-            tabs: const [
-              PlatformTabItem('Organizations & Hierarchy',
-                  icon: Icons.account_tree_rounded),
-              PlatformTabItem('Central Identities & SSO',
-                  icon: Icons.people_alt_rounded),
-              PlatformTabItem('Context & Claim Simulator',
-                  icon: Icons.radar_rounded),
-              PlatformTabItem('Service Clients & Outbox',
-                  icon: Icons.webhook_rounded),
-            ],
-          ),
+          Builder(builder: (context) {
+            final visibleTabs = _visibleIdentityTabs();
+            if (visibleTabs.isNotEmpty && !visibleTabs.contains(_tabIndex)) {
+              final fallback = visibleTabs.first;
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted && _tabController.index != fallback) {
+                  setState(() => _tabIndex = fallback);
+                  _tabController.animateTo(fallback);
+                }
+              });
+            }
+            return PlatformTabBar(
+              controller: _tabController,
+              visibleIndices: visibleTabs,
+              onTap: (i) => setState(() => _tabIndex = i),
+              tabs: const [
+                PlatformTabItem('Organizations & Hierarchy',
+                    icon: Icons.account_tree_rounded),
+                PlatformTabItem('Central Identities & SSO',
+                    icon: Icons.people_alt_rounded),
+                PlatformTabItem('Context & Claim Simulator',
+                    icon: Icons.radar_rounded),
+                PlatformTabItem('Service Clients & Outbox',
+                    icon: Icons.webhook_rounded),
+              ],
+            );
+          }),
           const SizedBox(height: 16),
           if (_tabIndex == 0)
             SizedBox(
@@ -897,17 +974,19 @@ class _PlatformIdentityHubScreenState
                     cellBuilder: (o) => Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        IconButton(
-                          tooltip: 'Edit Org & Webhook',
-                          icon: const Icon(Icons.edit_outlined, size: 18),
-                          onPressed: () => _openCreateOrgDialog(o),
-                        ),
-                        IconButton(
-                          tooltip: 'Open Payment Terminals',
-                          icon: const Icon(Icons.qr_code_2_rounded, size: 18),
-                          onPressed: () =>
-                              context.go('/platform/payment-bridge?org_id=${o['id']}'),
-                        ),
+                        if (_canUpdateIdentity)
+                          IconButton(
+                            tooltip: 'Edit Org & Webhook',
+                            icon: const Icon(Icons.edit_outlined, size: 18),
+                            onPressed: () => _openCreateOrgDialog(o),
+                          ),
+                        if (ref.read(platformAuthProvider).canReadModule('payment_bridge'))
+                          IconButton(
+                            tooltip: 'Open Payment Terminals',
+                            icon: const Icon(Icons.qr_code_2_rounded, size: 18),
+                            onPressed: () =>
+                                context.go('/platform/payment-bridge?org_id=${o['id']}'),
+                          ),
                       ],
                     ),
                   ),
@@ -1484,9 +1563,11 @@ class _PlatformIdentityHubScreenState
                           style: const TextStyle(fontWeight: FontWeight.w700)),
                       subtitle: Text(
                           '${w['status']} (${w['attempts']}/${w['max_attempts']}) • ${w['target_url']}'),
-                      trailing: IconButton(
-                          icon: const Icon(Icons.replay_rounded),
-                          onPressed: () => _replayWebhook('${w['id']}')),
+                      trailing: _canUpdateIdentity
+                          ? IconButton(
+                              icon: const Icon(Icons.replay_rounded),
+                              onPressed: () => _replayWebhook('${w['id']}'))
+                          : null,
                     ),
                     onRefresh: _reloadOutbox,
                     filters: [

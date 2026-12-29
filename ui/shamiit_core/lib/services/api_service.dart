@@ -119,7 +119,7 @@ class ApiService {
         : ((prefs.getString('auth_token') ?? prefs.getString('shamiit_master_token')) ?? platformToken);
     final supportSessionId = prefs.getString('active_support_session_id');
     final instituteId = isPlatformMode
-        ? null
+        ? prefs.getString('platform_selected_org_id')
         : (prefs.getString('institute_id') ??
             prefs.getString('current_institute_id') ??
             prefs.getString('selected_institute_id'));
@@ -501,15 +501,11 @@ class ApiService {
       String endpoint, File file, String fieldName, {Map<String, String>? fields}) async {
     try {
       final uri = Uri.parse('${AppConfig.apiBaseUrl}${rewriteEndpoint(endpoint)}');
-      final prefs = await SharedPreferences.getInstance();
-      final token = isPlatformMode
-          ? ((prefs.getString('platform_auth_token') ?? prefs.getString('shamiit_master_token')) ?? (prefs.getString('auth_token') ?? prefs.getString('shamiit_master_token')))
-          : ((prefs.getString('auth_token') ?? prefs.getString('shamiit_master_token')) ?? (prefs.getString('platform_auth_token') ?? prefs.getString('shamiit_master_token')));
+      final baseHeaders = await _headers;
+      baseHeaders.remove('Content-Type');
 
       final request = http.MultipartRequest('POST', uri);
-      if (token != null) {
-        request.headers['Authorization'] = 'Bearer $token';
-      }
+      request.headers.addAll(baseHeaders);
       if (fields != null) {
         request.fields.addAll(fields);
       }
@@ -522,6 +518,7 @@ class ApiService {
       clearCache();
       return res;
     } catch (e) {
+      if (e is ApiException) rethrow;
       throw ApiException('Multipart POST failed: $e');
     }
   }
@@ -532,15 +529,11 @@ class ApiService {
       {Map<String, String>? fields, Map<String, String>? extraHeaders, Duration? timeout}) async {
     try {
       final uri = Uri.parse('${AppConfig.apiBaseUrl}${rewriteEndpoint(endpoint)}');
-      final prefs = await SharedPreferences.getInstance();
-      final token = isPlatformMode
-          ? ((prefs.getString('platform_auth_token') ?? prefs.getString('shamiit_master_token')) ?? (prefs.getString('auth_token') ?? prefs.getString('shamiit_master_token')))
-          : ((prefs.getString('auth_token') ?? prefs.getString('shamiit_master_token')) ?? (prefs.getString('platform_auth_token') ?? prefs.getString('shamiit_master_token')));
+      final baseHeaders = await _headers;
+      baseHeaders.remove('Content-Type');
 
       final request = http.MultipartRequest('POST', uri);
-      if (token != null) {
-        request.headers['Authorization'] = 'Bearer $token';
-      }
+      request.headers.addAll(baseHeaders);
       if (extraHeaders != null) {
         request.headers.addAll(extraHeaders);
       }

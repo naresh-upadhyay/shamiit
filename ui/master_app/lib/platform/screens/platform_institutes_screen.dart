@@ -621,23 +621,25 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
             isLoading: _loading,
             onRefresh: _load,
             actions: [
-              PlatformPageHeader.secondaryButton(
-                context: context,
-                onPressed: () => context.go('/platform/domains'),
-                icon: Icons.language_outlined,
-                label: 'Custom Domains',
-              ),
+              if (ref.watch(platformAuthProvider).canReadModule('domains'))
+                PlatformPageHeader.secondaryButton(
+                  context: context,
+                  onPressed: () => context.go('/platform/domains'),
+                  icon: Icons.language_outlined,
+                  label: 'Custom Domains',
+                ),
               PlatformPageHeader.secondaryButton(
                 context: context,
                 onPressed: _exportCsv,
                 icon: Icons.download_rounded,
                 label: 'Export CSV',
               ),
-              PlatformPageHeader.primaryButton(
-                onPressed: () => context.go('/platform/institutes/register'),
-                icon: Icons.add_business_rounded,
-                label: 'Onboard Partner',
-              ),
+              if (ref.watch(platformAuthProvider).hasPermission('platform.institutes.create'))
+                PlatformPageHeader.primaryButton(
+                  onPressed: () => context.go('/platform/institutes/register'),
+                  icon: Icons.add_business_rounded,
+                  label: 'Onboard Partner',
+                ),
             ],
           ),
           const SizedBox(height: 16),
@@ -765,36 +767,43 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
                 ),
               ],
               bulkActions: (ctx, selected) {
+                final pAuth = ref.read(platformAuthProvider);
+                final canUpdateInst = pAuth.hasAnyPermission(const ['platform.institutes.update', 'platform.institutes.suspend']);
+                final canDeleteInst = pAuth.hasPermission('platform.institutes.delete');
                 final hasArchived = selected.any((s) => s['is_archived'] == true || '${s['status']}'.toLowerCase() == 'archived');
                 if (hasArchived || _statusFilter.toLowerCase() == 'archived') {
                   return [
-                    PlatformPageHeader.primaryButton(
-                      onPressed: () => _bulkRestore(selected),
-                      icon: Icons.restore_from_trash_rounded,
-                      label: 'Restore (${selected.length})',
-                      color: const Color(0xFF10B981),
-                    ),
+                    if (canDeleteInst || canUpdateInst)
+                      PlatformPageHeader.primaryButton(
+                        onPressed: () => _bulkRestore(selected),
+                        icon: Icons.restore_from_trash_rounded,
+                        label: 'Restore (${selected.length})',
+                        color: const Color(0xFF10B981),
+                      ),
                   ];
                 }
                 return [
-                  PlatformPageHeader.secondaryButton(
-                    context: ctx,
-                    onPressed: () => _bulkChangeStatusDialog(selected),
-                    icon: Icons.published_with_changes_rounded,
-                    label: 'Change Status (${selected.length})',
-                  ),
-                  PlatformPageHeader.secondaryButton(
-                    context: ctx,
-                    onPressed: () => _bulkAssignPlan(selected),
-                    icon: Icons.workspace_premium_outlined,
-                    label: 'Assign Plan',
-                  ),
-                  PlatformPageHeader.primaryButton(
-                    onPressed: () => _bulkDelete(selected),
-                    icon: Icons.archive_outlined,
-                    label: 'Archive (${selected.length})',
-                    color: const Color(0xFFEF4444),
-                  ),
+                  if (canUpdateInst) ...[
+                    PlatformPageHeader.secondaryButton(
+                      context: ctx,
+                      onPressed: () => _bulkChangeStatusDialog(selected),
+                      icon: Icons.published_with_changes_rounded,
+                      label: 'Change Status (${selected.length})',
+                    ),
+                    PlatformPageHeader.secondaryButton(
+                      context: ctx,
+                      onPressed: () => _bulkAssignPlan(selected),
+                      icon: Icons.workspace_premium_outlined,
+                      label: 'Assign Plan',
+                    ),
+                  ],
+                  if (canDeleteInst)
+                    PlatformPageHeader.primaryButton(
+                      onPressed: () => _bulkDelete(selected),
+                      icon: Icons.archive_outlined,
+                      label: 'Archive (${selected.length})',
+                      color: const Color(0xFFEF4444),
+                    ),
                 ];
               },
               columns: [
@@ -884,6 +893,11 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
                   label: 'Actions',
                   width: 162,
                   cellBuilder: (s) {
+                    final pAuth = ref.read(platformAuthProvider);
+                    final canUpdateInst = pAuth.hasAnyPermission(const ['platform.institutes.update', 'platform.institutes.suspend']);
+                    final canDeleteInst = pAuth.hasPermission('platform.institutes.delete');
+                    final canDomain = pAuth.canReadModule('domains');
+                    final canSupport = pAuth.canReadModule('support');
                     final isArchived = s['is_archived'] == true || '${s['status']}'.toLowerCase() == 'archived';
                     return Row(
                       mainAxisSize: MainAxisSize.min,
@@ -896,7 +910,7 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
                           icon: const Icon(Icons.visibility_outlined, size: 17),
                           onPressed: () => context.go('/platform/institutes/${s['id']}'),
                         ),
-                        if (isArchived)
+                        if (isArchived && (canDeleteInst || canUpdateInst))
                           IconButton(
                             tooltip: 'Restore Archived Partner',
                             visualDensity: VisualDensity.compact,
@@ -905,64 +919,73 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
                             icon: const Icon(Icons.restore_from_trash_rounded, size: 18, color: Color(0xFF10B981)),
                             onPressed: () => _restorePartner(s),
                           )
-                        else ...[
-                          IconButton(
-                            tooltip: 'Quick Edit Partner',
-                            visualDensity: VisualDensity.compact,
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                            icon: const Icon(Icons.edit_outlined, size: 17),
-                            onPressed: () => _quickEditPartner(s),
-                          ),
-                          IconButton(
-                            tooltip: 'Change Status',
-                            visualDensity: VisualDensity.compact,
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                            icon: const Icon(Icons.published_with_changes_rounded, size: 17, color: Color(0xFF3B82F6)),
-                            onPressed: () => _changeStatusDialog(s),
-                          ),
-                          IconButton(
-                            tooltip: 'Archive Partner',
-                            visualDensity: VisualDensity.compact,
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                            icon: const Icon(Icons.archive_outlined, size: 17, color: Color(0xFFEF4444)),
-                            onPressed: () => _deletePartner(s),
-                          ),
-                          PopupMenuButton<String>(
-                            tooltip: 'More Actions',
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
-                            icon: const Icon(Icons.more_vert_rounded, size: 17),
-                            onSelected: (choice) async {
-                              if (choice == 'status') {
-                                await _changeStatusDialog(s);
-                              } else if (choice == 'plan') {
-                                if (await showChangeSubscriptionPlanDialog(
-                                  context,
-                                  instituteId: '${s['id']}',
-                                  currentPlanCode: '${s['plan_code'] ?? 'growth_partner'}',
-                                  currentCycle: '${s['billing_cycle'] ?? 'monthly'}',
-                                )) {
-                                  await _load();
+                        else if (!isArchived) ...[
+                          if (canUpdateInst) ...[
+                            IconButton(
+                              tooltip: 'Quick Edit Partner',
+                              visualDensity: VisualDensity.compact,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                              icon: const Icon(Icons.edit_outlined, size: 17),
+                              onPressed: () => _quickEditPartner(s),
+                            ),
+                            IconButton(
+                              tooltip: 'Change Status',
+                              visualDensity: VisualDensity.compact,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                              icon: const Icon(Icons.published_with_changes_rounded, size: 17, color: Color(0xFF3B82F6)),
+                              onPressed: () => _changeStatusDialog(s),
+                            ),
+                          ],
+                          if (canDeleteInst)
+                            IconButton(
+                              tooltip: 'Archive Partner',
+                              visualDensity: VisualDensity.compact,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                              icon: const Icon(Icons.archive_outlined, size: 17, color: Color(0xFFEF4444)),
+                              onPressed: () => _deletePartner(s),
+                            ),
+                          if (canUpdateInst || canDomain || canSupport || canDeleteInst)
+                            PopupMenuButton<String>(
+                              tooltip: 'More Actions',
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
+                              icon: const Icon(Icons.more_vert_rounded, size: 17),
+                              onSelected: (choice) async {
+                                if (choice == 'status') {
+                                  await _changeStatusDialog(s);
+                                } else if (choice == 'plan') {
+                                  if (await showChangeSubscriptionPlanDialog(
+                                    context,
+                                    instituteId: '${s['id']}',
+                                    currentPlanCode: '${s['plan_code'] ?? 'growth_partner'}',
+                                    currentCycle: '${s['billing_cycle'] ?? 'monthly'}',
+                                  )) {
+                                    await _load();
+                                  }
+                                } else if (choice == 'domain') {
+                                  if (mounted) context.go('/platform/domains?institute_id=${s['id']}');
+                                } else if (choice == 'support') {
+                                  if (mounted) context.go('/platform/support-sessions?institute_id=${s['id']}');
+                                } else if (choice == 'archive') {
+                                  await _deletePartner(s);
                                 }
-                              } else if (choice == 'domain') {
-                                if (mounted) context.go('/platform/domains?institute_id=${s['id']}');
-                              } else if (choice == 'support') {
-                                if (mounted) context.go('/platform/support-sessions?institute_id=${s['id']}');
-                              } else if (choice == 'archive') {
-                                await _deletePartner(s);
-                              }
-                            },
-                            itemBuilder: (ctx) => [
-                              const PopupMenuItem(value: 'status', child: Row(children: [Icon(Icons.published_with_changes_rounded, size: 16, color: Color(0xFF3B82F6)), SizedBox(width: 8), Text('Change Status')])),
-                              PopupMenuItem(value: 'plan', child: Row(children: [Icon(Icons.workspace_premium_outlined, size: 16, color: Theme.of(ctx).colorScheme.primary), const SizedBox(width: 8), const Text('Change License')])),
-                              const PopupMenuItem(value: 'domain', child: Row(children: [Icon(Icons.language_rounded, size: 16, color: Color(0xFF06B6D4)), SizedBox(width: 8), Text('Custom Domain Setup')])),
-                              const PopupMenuItem(value: 'support', child: Row(children: [Icon(Icons.admin_panel_settings_outlined, size: 16, color: Color(0xFFF59E0B)), SizedBox(width: 8), Text('Start Support Session')])),
-                              const PopupMenuItem(value: 'archive', child: Row(children: [Icon(Icons.archive_outlined, size: 16, color: Color(0xFFEF4444)), SizedBox(width: 8), Text('Archive Partner', style: TextStyle(color: Color(0xFFEF4444)))])),
-                            ],
-                          ),
+                              },
+                              itemBuilder: (ctx) => [
+                                if (canUpdateInst) ...[
+                                  const PopupMenuItem(value: 'status', child: Row(children: [Icon(Icons.published_with_changes_rounded, size: 16, color: Color(0xFF3B82F6)), SizedBox(width: 8), Text('Change Status')])),
+                                  PopupMenuItem(value: 'plan', child: Row(children: [Icon(Icons.workspace_premium_outlined, size: 16, color: Theme.of(ctx).colorScheme.primary), const SizedBox(width: 8), const Text('Change License')])),
+                                ],
+                                if (canDomain)
+                                  const PopupMenuItem(value: 'domain', child: Row(children: [Icon(Icons.language_rounded, size: 16, color: Color(0xFF06B6D4)), SizedBox(width: 8), Text('Custom Domain Setup')])),
+                                if (canSupport)
+                                  const PopupMenuItem(value: 'support', child: Row(children: [Icon(Icons.admin_panel_settings_outlined, size: 16, color: Color(0xFFF59E0B)), SizedBox(width: 8), Text('Start Support Session')])),
+                                if (canDeleteInst)
+                                  const PopupMenuItem(value: 'archive', child: Row(children: [Icon(Icons.archive_outlined, size: 16, color: Color(0xFFEF4444)), SizedBox(width: 8), Text('Archive Partner', style: TextStyle(color: Color(0xFFEF4444)))])),
+                              ],
+                            ),
                         ],
                       ],
                     );

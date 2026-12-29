@@ -206,6 +206,16 @@ class _SupportTabState extends ConsumerState<SupportTab> {
     _fetchTickets();
   }
 
+  bool get _canCreateTickets =>
+      !ApiService.isPlatformMode ||
+      ref.read(permissionProvider).hasPermission('platform.tickets.crud.create');
+  bool get _canUpdateTickets =>
+      !ApiService.isPlatformMode ||
+      ref.read(permissionProvider).hasPermission('platform.tickets.crud.update');
+  bool get _canDeleteTickets =>
+      !ApiService.isPlatformMode ||
+      ref.read(permissionProvider).hasPermission('platform.tickets.crud.delete');
+
   void _openCreateDrawer() {
     setState(() {
       _drawerMode = 'create';
@@ -1128,24 +1138,25 @@ class _SupportTabState extends ConsumerState<SupportTab> {
                     const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
               ),
             ),
-            ElevatedButton.icon(
-              key: const Key('support_new_ticket_btn'),
-              onPressed: _openCreateDrawer,
-              icon: const Icon(Icons.add_rounded, size: 18, color: Colors.white),
-              label: const Text(
-                'New Ticket',
-                style:
-                    TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12),
+            if (_canCreateTickets)
+              ElevatedButton.icon(
+                key: const Key('support_new_ticket_btn'),
+                onPressed: _openCreateDrawer,
+                icon: const Icon(Icons.add_rounded, size: 18, color: Colors.white),
+                label: const Text(
+                  'New Ticket',
+                  style:
+                      TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: theme.colorScheme.primary,
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8)),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                  elevation: 0,
+                ),
               ),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: theme.colorScheme.primary,
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8)),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-                elevation: 0,
-              ),
-            ),
           ],
         ),
       ],
@@ -1488,34 +1499,38 @@ class _SupportTabState extends ConsumerState<SupportTab> {
             spacing: 8,
             runSpacing: 6,
             children: [
-              OutlinedButton.icon(
-                onPressed: _isBulkRunning
-                    ? null
-                    : () => _bulkTicketAction('status', status: 'In Progress'),
-                icon: const Icon(Icons.loop_rounded, size: 14),
-                label: const Text('In Progress', style: TextStyle(fontSize: 11)),
-              ),
-              OutlinedButton.icon(
-                onPressed: _isBulkRunning
-                    ? null
-                    : () => _bulkTicketAction('status', status: 'Resolved'),
-                icon: const Icon(Icons.check_circle_outline_rounded, size: 14),
-                label: const Text('Resolve', style: TextStyle(fontSize: 11)),
-              ),
-              OutlinedButton.icon(
-                onPressed: _isBulkRunning
-                    ? null
-                    : () => _bulkTicketAction('status', status: 'Closed'),
-                icon: const Icon(Icons.task_alt_rounded, size: 14),
-                label: const Text('Close', style: TextStyle(fontSize: 11)),
-              ),
-              OutlinedButton.icon(
-                onPressed: _isBulkRunning ? null : _showConfirmBulkDeleteDialog,
-                icon: const Icon(Icons.delete_outline_rounded,
-                    size: 14, color: Colors.redAccent),
-                label: const Text('Delete',
-                    style: TextStyle(fontSize: 11, color: Colors.redAccent)),
-              ),
+              if (_canUpdateTickets) ...[
+                OutlinedButton.icon(
+                  onPressed: _isBulkRunning
+                      ? null
+                      : () => _bulkTicketAction('status', status: 'In Progress'),
+                  icon: const Icon(Icons.loop_rounded, size: 14),
+                  label:
+                      const Text('In Progress', style: TextStyle(fontSize: 11)),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _isBulkRunning
+                      ? null
+                      : () => _bulkTicketAction('status', status: 'Resolved'),
+                  icon: const Icon(Icons.check_circle_outline_rounded, size: 14),
+                  label: const Text('Resolve', style: TextStyle(fontSize: 11)),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _isBulkRunning
+                      ? null
+                      : () => _bulkTicketAction('status', status: 'Closed'),
+                  icon: const Icon(Icons.task_alt_rounded, size: 14),
+                  label: const Text('Close', style: TextStyle(fontSize: 11)),
+                ),
+              ],
+              if (_canDeleteTickets)
+                OutlinedButton.icon(
+                  onPressed: _isBulkRunning ? null : _showConfirmBulkDeleteDialog,
+                  icon: const Icon(Icons.delete_outline_rounded,
+                      size: 14, color: Colors.redAccent),
+                  label: const Text('Delete',
+                      style: TextStyle(fontSize: 11, color: Colors.redAccent)),
+                ),
               TextButton(
                 onPressed: () => setState(() => _selectedTicketIds.clear()),
                 child: const Text('Clear', style: TextStyle(fontSize: 11)),
@@ -1677,17 +1692,18 @@ class _SupportTabState extends ConsumerState<SupportTab> {
                     icon: const Icon(Icons.filter_alt_off_rounded, size: 16),
                     label: const Text('Clear Filters'),
                   ),
-                ElevatedButton.icon(
-                  onPressed: _openCreateDrawer,
-                  icon: const Icon(Icons.add_rounded,
-                      size: 16, color: Colors.white),
-                  label: const Text('Create Ticket',
-                      style: TextStyle(color: Colors.white)),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: theme.colorScheme.primary,
-                    elevation: 0,
+                if (_canCreateTickets)
+                  ElevatedButton.icon(
+                    onPressed: _openCreateDrawer,
+                    icon: const Icon(Icons.add_rounded,
+                        size: 16, color: Colors.white),
+                    label: const Text('Create Ticket',
+                        style: TextStyle(color: Colors.white)),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: theme.colorScheme.primary,
+                      elevation: 0,
+                    ),
                   ),
-                ),
               ],
             ),
           ],
@@ -2066,18 +2082,19 @@ class _SupportTabState extends ConsumerState<SupportTab> {
                                             _openTicketDetails(ticket),
                                       ),
                                     ),
-                                    Tooltip(
-                                      message: 'Delete Ticket',
-                                      child: IconButton(
-                                        icon: const Icon(
-                                          Icons.delete_outline_rounded,
-                                          color: Colors.redAccent,
-                                          size: 17,
+                                    if (_canDeleteTickets)
+                                      Tooltip(
+                                        message: 'Delete Ticket',
+                                        child: IconButton(
+                                          icon: const Icon(
+                                            Icons.delete_outline_rounded,
+                                            color: Colors.redAccent,
+                                            size: 17,
+                                          ),
+                                          onPressed: () =>
+                                              _showConfirmDeleteDialog(tid),
                                         ),
-                                        onPressed: () =>
-                                            _showConfirmDeleteDialog(tid),
                                       ),
-                                    ),
                                   ],
                                 ),
                               ),
@@ -2335,42 +2352,44 @@ class _SupportTabState extends ConsumerState<SupportTab> {
                   ],
                 ),
               ),
-              TextButton.icon(
-                onPressed: () => _updateTicketField(
-                  {'status': isResolvedOrClosed ? 'In Progress' : 'Resolved'},
-                  isResolvedOrClosed
-                      ? 'Ticket reopened to In Progress.'
-                      : 'Ticket marked Resolved.',
-                ),
-                icon: Icon(
-                  isResolvedOrClosed
-                      ? Icons.replay_rounded
-                      : Icons.check_circle_outline_rounded,
-                  size: 15,
-                  color: isResolvedOrClosed
-                      ? const Color(0xFFF59E0B)
-                      : const Color(0xFF10B981),
-                ),
-                label: Text(
-                  isResolvedOrClosed ? 'Reopen' : 'Resolve',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.bold,
+              if (_canUpdateTickets)
+                TextButton.icon(
+                  onPressed: () => _updateTicketField(
+                    {'status': isResolvedOrClosed ? 'In Progress' : 'Resolved'},
+                    isResolvedOrClosed
+                        ? 'Ticket reopened to In Progress.'
+                        : 'Ticket marked Resolved.',
+                  ),
+                  icon: Icon(
+                    isResolvedOrClosed
+                        ? Icons.replay_rounded
+                        : Icons.check_circle_outline_rounded,
+                    size: 15,
                     color: isResolvedOrClosed
                         ? const Color(0xFFF59E0B)
                         : const Color(0xFF10B981),
                   ),
+                  label: Text(
+                    isResolvedOrClosed ? 'Reopen' : 'Resolve',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold,
+                      color: isResolvedOrClosed
+                          ? const Color(0xFFF59E0B)
+                          : const Color(0xFF10B981),
+                    ),
+                  ),
                 ),
-              ),
-              Tooltip(
-                message: 'Delete ticket',
-                child: IconButton(
-                  icon: const Icon(Icons.delete_outline_rounded,
-                      color: Colors.redAccent, size: 19),
-                  onPressed: () => _showConfirmDeleteDialog(
-                      _selectedTicket['id'].toString()),
+              if (_canDeleteTickets)
+                Tooltip(
+                  message: 'Delete ticket',
+                  child: IconButton(
+                    icon: const Icon(Icons.delete_outline_rounded,
+                        color: Colors.redAccent, size: 19),
+                    onPressed: () => _showConfirmDeleteDialog(
+                        _selectedTicket['id'].toString()),
+                  ),
                 ),
-              ),
               Tooltip(
                 message: 'Close (Esc)',
                 child: IconButton(
@@ -2908,30 +2927,31 @@ class _SupportTabState extends ConsumerState<SupportTab> {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    ElevatedButton(
-                      onPressed: _isSendingMessage ? null : _postMessage,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: _messageType == 'note'
-                            ? Colors.amber.shade700
-                            : theme.colorScheme.primary,
-                        foregroundColor: Colors.white,
-                        minimumSize: const Size(44, 42),
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(8)),
-                        elevation: 0,
+                    if (_canUpdateTickets)
+                      ElevatedButton(
+                        onPressed: _isSendingMessage ? null : _postMessage,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: _messageType == 'note'
+                              ? Colors.amber.shade700
+                              : theme.colorScheme.primary,
+                          foregroundColor: Colors.white,
+                          minimumSize: const Size(44, 42),
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(8)),
+                          elevation: 0,
+                        ),
+                        child: _isSendingMessage
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Icon(Icons.send_rounded, size: 17),
                       ),
-                      child: _isSendingMessage
-                          ? const SizedBox(
-                              width: 16,
-                              height: 16,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: Colors.white,
-                              ),
-                            )
-                          : const Icon(Icons.send_rounded, size: 17),
-                    ),
                   ],
                 ),
               ],
@@ -3138,20 +3158,22 @@ class _SupportTabState extends ConsumerState<SupportTab> {
                   fontWeight: FontWeight.bold,
                 ),
               ),
-              ElevatedButton.icon(
-                onPressed: _uploadAttachment,
-                icon: const Icon(Icons.upload_file_rounded, size: 15),
-                label: const Text('Upload File', style: TextStyle(fontSize: 11)),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: theme.colorScheme.primary,
-                  foregroundColor: Colors.white,
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8)),
-                  elevation: 0,
+              if (_canUpdateTickets)
+                ElevatedButton.icon(
+                  onPressed: _uploadAttachment,
+                  icon: const Icon(Icons.upload_file_rounded, size: 15),
+                  label:
+                      const Text('Upload File', style: TextStyle(fontSize: 11)),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: theme.colorScheme.primary,
+                    foregroundColor: Colors.white,
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(8)),
+                    elevation: 0,
+                  ),
                 ),
-              ),
             ],
           ),
           const SizedBox(height: 14),

@@ -89,6 +89,10 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
       builder: (ctx) => DocumentUploadDialog(
         folders: state.allFoldersFlat,
         initialFolderId: state.activeFolderId,
+        availableCategories: state.availableCategories,
+        availableDepartments: state.availableDepartments,
+        isCorporate: state.isCorporate,
+        onGetLastError: () => ref.read(documentsProvider).error,
         onUpload: ref.read(documentsProvider.notifier).uploadDocument,
       ),
     );
@@ -113,6 +117,11 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
       builder: (ctx) => ShareDocumentDialog(
         document: doc,
         currentShares: state.shares,
+        availableRoles: state.availableRoles,
+        availableDepartments: state.availableDepartments,
+        allowClassShare: state.allowClassShare,
+        isCorporate: state.isCorporate,
+        onGetLastError: () => ref.read(documentsProvider).error,
         onLoadShares: () async {
           await ref
               .read(documentsProvider.notifier)
@@ -127,11 +136,17 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
   }
 
   void _showShareFolderDialog(BuildContext context, FolderModel folder) {
+    final docState = ref.read(documentsProvider);
     showDialog(
       context: context,
       builder: (ctx) => ShareDocumentDialog(
         folder: folder,
         currentShares: const [],
+        availableRoles: docState.availableRoles,
+        availableDepartments: docState.availableDepartments,
+        allowClassShare: docState.allowClassShare,
+        isCorporate: docState.isCorporate,
+        onGetLastError: () => ref.read(documentsProvider).error,
         onLoadShares: () =>
             ref.read(documentsProvider.notifier).listFolderShares(folder.id),
         onSearchUsers: ref.read(documentsProvider.notifier).searchUsers,
@@ -178,9 +193,12 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
   }
 
   void _showRequestDialog(BuildContext context) {
+    final docState = ref.read(documentsProvider);
     showDialog(
       context: context,
       builder: (ctx) => DocumentRequestDialog(
+        availableCategories: docState.availableCategories,
+        isCorporate: docState.isCorporate,
         onSubmit: ref.read(documentsProvider.notifier).createDocumentRequest,
       ),
     );
@@ -1489,12 +1507,39 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
           ),
         );
 
+        final deptOptions = state.availableDepartments.isNotEmpty
+            ? state.availableDepartments
+            : (state.isCorporate
+                ? const [
+                    'Platform Operations',
+                    'Executive Leadership',
+                    'Partner Success',
+                    'Engineering',
+                    'Finance & Billing',
+                    'Legal & Compliance',
+                    'HR & People',
+                    'Administration',
+                  ]
+                : const [
+                    'Academics',
+                    'Administration',
+                    'Finance',
+                    'Examination',
+                    'HR Management',
+                    'Hostel',
+                    'Transport',
+                  ]);
+        final safeDeptInitial =
+            (state.selectedDepartment == 'All' || deptOptions.contains(state.selectedDepartment))
+                ? state.selectedDepartment
+                : 'All';
+
         final deptDropdown = SizedBox(
           height: 38,
-          width: 135,
+          width: 150,
           child: AppSearchableDropdownFormField<String>.fromMenuItems(
             isExpanded: true,
-            initialValue: state.selectedDepartment,
+            initialValue: safeDeptInitial,
             isDense: true,
             dropdownColor: cardBg,
             decoration: InputDecoration(
@@ -1509,34 +1554,17 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
             ),
             style: TextStyle(
                 fontFamily: AppFonts.body, fontSize: 12, color: textPrimary),
-            items: const [
-              DropdownMenuItem(
+            items: [
+              const DropdownMenuItem(
                   value: 'All',
                   child:
                       Text('All Departments', overflow: TextOverflow.ellipsis)),
-              DropdownMenuItem(
-                  value: 'Academics',
-                  child: Text('Academics', overflow: TextOverflow.ellipsis)),
-              DropdownMenuItem(
-                  value: 'Administration',
-                  child:
-                      Text('Administration', overflow: TextOverflow.ellipsis)),
-              DropdownMenuItem(
-                  value: 'Finance',
-                  child: Text('Finance', overflow: TextOverflow.ellipsis)),
-              DropdownMenuItem(
-                  value: 'Examination',
-                  child: Text('Examination', overflow: TextOverflow.ellipsis)),
-              DropdownMenuItem(
-                  value: 'HR Management',
-                  child:
-                      Text('HR Management', overflow: TextOverflow.ellipsis)),
-              DropdownMenuItem(
-                  value: 'Hostel',
-                  child: Text('Hostel', overflow: TextOverflow.ellipsis)),
-              DropdownMenuItem(
-                  value: 'Transport',
-                  child: Text('Transport', overflow: TextOverflow.ellipsis)),
+              ...deptOptions.map(
+                (d) => DropdownMenuItem(
+                  value: d,
+                  child: Text(d, overflow: TextOverflow.ellipsis),
+                ),
+              ),
             ],
             onChanged: (val) => ref
                 .read(documentsProvider.notifier)

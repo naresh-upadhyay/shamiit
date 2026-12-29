@@ -26,7 +26,7 @@ router = APIRouter(prefix="/modules", tags=["Platform Modules Management"])
 async def list_module_institutes(
     sort_by: str = Query("name"),
     sort_dir: str = Query("ASC"),
-    actor: dict = Depends(require_platform_permission("platform.modules.read")),
+    actor: dict = Depends(require_platform_permission("platform.modules.tab.assign_modules.view", "platform.modules.read")),
 ):
     sd = "DESC" if (sort_dir or "ASC").upper() == "DESC" else "ASC"
     institutes = await call_sp("fn_platform_modules_institutes_list", "%s::UUID, %s, %s", (actor["id"], sort_by or "name", sd)) or []
@@ -38,7 +38,7 @@ async def update_institute_module_toggles(
     institute_id: str,
     payload: Dict[str, Any],
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.modules.manage")),
+    actor: dict = Depends(require_platform_permission("platform.modules.crud.update")),
 ):
     enforce_platform_institute_scope(actor, institute_id)
     toggles = payload.get("module_toggles")
@@ -67,7 +67,7 @@ async def update_institute_module_toggles(
 async def list_modules_catalog(
     sort_by: str = Query("name"),
     sort_dir: str = Query("ASC"),
-    _: dict = Depends(require_platform_permission("platform.modules.read")),
+    _: dict = Depends(require_platform_permission("platform.modules.tab.all_modules.view", "platform.modules.read")),
 ):
     sd = "DESC" if (sort_dir or "ASC").upper() == "DESC" else "ASC"
     items = await call_sp("fn_platform_modules_catalog_list", "%s, %s", (sort_by or "name", sd)) or []
@@ -78,7 +78,7 @@ async def list_modules_catalog(
 async def create_catalog_module(
     payload: Dict[str, Any],
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.modules.manage")),
+    actor: dict = Depends(require_platform_permission("platform.modules.crud.create")),
 ):
     res = await call_sp(
         "fn_platform_modules_upsert",
@@ -102,7 +102,7 @@ async def update_catalog_module(
     module_id: str,
     payload: Dict[str, Any],
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.modules.manage")),
+    actor: dict = Depends(require_platform_permission("platform.modules.crud.update")),
 ):
     res = await call_sp(
         "fn_platform_modules_upsert",
@@ -126,7 +126,7 @@ async def update_catalog_module(
 async def delete_catalog_module(
     module_id: str,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.modules.manage")),
+    actor: dict = Depends(require_platform_permission("platform.modules.crud.delete")),
 ):
     res = await call_sp(
         "fn_platform_modules_delete",
@@ -151,7 +151,7 @@ async def list_module_categories(
     sort_by: Optional[str] = Query(None),
     sort_dir: str = Query("ASC"),
     sort_order: Optional[str] = Query(None),
-    _: dict = Depends(require_platform_permission("platform.modules.read")),
+    _: dict = Depends(require_platform_permission("platform.modules.tab.categories.view", "platform.modules.read")),
 ):
     eff_dir = "DESC" if (sort_order or sort_dir or "ASC").strip().upper() == "DESC" else "ASC"
     eff_sort = (sort_by or "name").strip()
@@ -167,7 +167,7 @@ async def list_module_categories(
 async def create_module_category(
     payload: Dict[str, Any],
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.modules.manage")),
+    actor: dict = Depends(require_platform_permission("platform.modules.crud.create")),
 ):
     res = await call_sp(
         "fn_platform_module_categories_upsert",
@@ -192,7 +192,7 @@ async def update_module_category(
     name: str,
     payload: Dict[str, Any],
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.modules.manage")),
+    actor: dict = Depends(require_platform_permission("platform.modules.crud.update")),
 ):
     res = await call_sp(
         "fn_platform_module_categories_upsert",
@@ -216,7 +216,7 @@ async def update_module_category(
 async def delete_module_category(
     name: str,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.modules.manage")),
+    actor: dict = Depends(require_platform_permission("platform.modules.crud.delete")),
 ):
     res = await call_sp(
         "fn_platform_module_categories_delete",
@@ -240,7 +240,7 @@ async def delete_module_category(
 async def list_module_requests(
     sort_by: str = Query("created_at"),
     sort_dir: str = Query("DESC"),
-    actor: dict = Depends(require_platform_permission("platform.modules.read")),
+    actor: dict = Depends(require_platform_permission("platform.modules.tab.module_requests.view", "platform.modules.read")),
 ):
     sd = "ASC" if (sort_dir or "DESC").upper() == "ASC" else "DESC"
     items = await call_sp("fn_platform_module_requests_list", "%s, %s, %s::UUID", (sort_by or "created_at", sd, actor["id"])) or []
@@ -251,7 +251,7 @@ async def list_module_requests(
 async def create_module_request(
     payload: Dict[str, Any],
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.modules.read")),
+    actor: dict = Depends(require_platform_permission("platform.modules.crud.create")),
 ):
     module_id = str(payload.get("module_id") or "").strip()
     institute_id = str(payload.get("institute_id") or "").strip()
@@ -291,7 +291,7 @@ async def decide_module_request(
     request_id: str,
     payload: Dict[str, Any],
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.modules.manage")),
+    actor: dict = Depends(require_platform_permission("platform.modules.crud.update")),
 ):
     status = str(payload.get("status") or "").strip()
     reason = str(payload.get("rejection_reason") or payload.get("reason") or payload.get("note") or "").strip() or None
@@ -366,7 +366,7 @@ async def decide_module_request(
 async def bulk_action_modules(
     payload: Dict[str, Any],
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.modules.manage")),
+    actor: dict = Depends(require_platform_permission("platform.modules.crud.update", "platform.modules.crud.delete")),
 ):
     from app.services.db_pool import exec_sql
     ids = [str(m) for m in (payload.get("module_ids") or payload.get("ids") or []) if m]

@@ -6,6 +6,8 @@ import 'package:url_launcher/url_launcher.dart';
 import '../models/lookup_models.dart';
 import '../providers/lookup_provider.dart';
 import '../../../utils/date_formatter.dart';
+import '../../../providers/permission_provider.dart';
+import '../../../services/api_service.dart';
 import 'dialogs/create_edit_lookup_key_dialog.dart';
 import 'dialogs/delete_lookup_confirmation_dialog.dart';
 import 'dialogs/lookup_audit_log_drawer.dart';
@@ -320,10 +322,15 @@ class LookupDetailView extends ConsumerWidget {
                         ),
                       ],
                     );
+                    final perm = ref.watch(permissionProvider);
+                    final canUpdateLookup = !ApiService.isPlatformMode ||
+                        perm.hasPermission('platform.lookups.crud.update');
+                    final canDeleteLookup = !ApiService.isPlatformMode ||
+                        perm.hasPermission('platform.lookups.crud.delete');
                     final actionsRow = Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        if (lookupKey.isOwner) ...[
+                        if (lookupKey.isOwner && canUpdateLookup) ...[
                           OutlinedButton.icon(
                             onPressed: () {
                               showDialog(
@@ -426,7 +433,7 @@ class LookupDetailView extends ConsumerWidget {
                                 ],
                               ),
                             ),
-                            if (lookupKey.isOwner) ...[
+                            if (lookupKey.isOwner && canDeleteLookup) ...[
                               const PopupMenuDivider(),
                               const PopupMenuItem(
                                 value: 'delete',

@@ -12,6 +12,9 @@ class PlatformBlogStudioPanel extends StatefulWidget {
   final Map<String, dynamic> commentsSummary;
   final Future<void> Function(String toastMsg) onAfterMutation;
   final Future<bool> Function(String endpoint, String label) onDeleteBlog;
+  final bool canCreate;
+  final bool canUpdate;
+  final bool canDelete;
 
   const PlatformBlogStudioPanel({
     super.key,
@@ -19,6 +22,9 @@ class PlatformBlogStudioPanel extends StatefulWidget {
     required this.commentsSummary,
     required this.onAfterMutation,
     required this.onDeleteBlog,
+    this.canCreate = true,
+    this.canUpdate = true,
+    this.canDelete = true,
   });
 
   @override
@@ -428,11 +434,12 @@ class _PlatformBlogStudioPanelState extends State<PlatformBlogStudioPanel> {
               icon: const Icon(Icons.restart_alt_rounded, size: 17),
               label: const Text('Reset Filters'),
             ),
-            FilledButton.icon(
-              onPressed: () => _openBlogStudioDialog(),
-              icon: const Icon(Icons.add_rounded, size: 18),
-              label: const Text('Create SEO Article'),
-            ),
+            if (widget.canCreate)
+              FilledButton.icon(
+                onPressed: () => _openBlogStudioDialog(),
+                icon: const Icon(Icons.add_rounded, size: 18),
+                label: const Text('Create SEO Article'),
+              ),
           ],
         ),
         const SizedBox(height: 12),
@@ -547,7 +554,7 @@ class _PlatformBlogStudioPanelState extends State<PlatformBlogStudioPanel> {
                     Wrap(
                       spacing: 4,
                       children: [
-                        if (isPub)
+                        if (isPub && widget.canUpdate)
                           IconButton(
                             tooltip: 'Notify Bing & IndexNow',
                             icon: const Icon(Icons.bolt_rounded,
@@ -559,20 +566,22 @@ class _PlatformBlogStudioPanelState extends State<PlatformBlogStudioPanel> {
                           icon: const Icon(Icons.open_in_new_rounded, size: 19),
                           onPressed: () => context.go('/blog/$slug'),
                         ),
-                        IconButton(
-                          tooltip: 'Open in Blog Studio',
-                          icon: const Icon(Icons.edit_outlined, size: 19),
-                          onPressed: () => _openBlogStudioDialog(b),
-                        ),
-                        IconButton(
-                          tooltip: 'Delete Article',
-                          icon: const Icon(Icons.delete_outline,
-                              size: 19, color: Colors.redAccent),
-                          onPressed: () => widget.onDeleteBlog(
-                            '/platform/website/blogs/${b['post_key']}',
-                            '${b['title']}',
+                        if (widget.canUpdate)
+                          IconButton(
+                            tooltip: 'Open in Blog Studio',
+                            icon: const Icon(Icons.edit_outlined, size: 19),
+                            onPressed: () => _openBlogStudioDialog(b),
                           ),
-                        ),
+                        if (widget.canDelete)
+                          IconButton(
+                            tooltip: 'Delete Article',
+                            icon: const Icon(Icons.delete_outline,
+                                size: 19, color: Colors.redAccent),
+                            onPressed: () => widget.onDeleteBlog(
+                              '/platform/website/blogs/${b['post_key']}',
+                              '${b['title']}',
+                            ),
+                          ),
                       ],
                     ),
                   ],
@@ -705,23 +714,26 @@ class _PlatformBlogStudioPanelState extends State<PlatformBlogStudioPanel> {
               children: [
                 Text('${_selectedCommentIds.length} selected',
                     style: const TextStyle(fontWeight: FontWeight.w700)),
-                FilledButton.tonal(
-                  onPressed: () => _bulkCommentAction('approve'),
-                  child: const Text('Approve'),
-                ),
-                FilledButton.tonal(
-                  onPressed: () => _bulkCommentAction('hide'),
-                  child: const Text('Hide'),
-                ),
-                FilledButton.tonal(
-                  onPressed: () => _bulkCommentAction('spam'),
-                  child: const Text('Mark Spam'),
-                ),
-                TextButton(
-                  onPressed: () => _bulkCommentAction('delete'),
-                  style: TextButton.styleFrom(foregroundColor: Colors.red),
-                  child: const Text('Delete'),
-                ),
+                if (widget.canUpdate) ...[
+                  FilledButton.tonal(
+                    onPressed: () => _bulkCommentAction('approve'),
+                    child: const Text('Approve'),
+                  ),
+                  FilledButton.tonal(
+                    onPressed: () => _bulkCommentAction('hide'),
+                    child: const Text('Hide'),
+                  ),
+                  FilledButton.tonal(
+                    onPressed: () => _bulkCommentAction('spam'),
+                    child: const Text('Mark Spam'),
+                  ),
+                ],
+                if (widget.canDelete)
+                  TextButton(
+                    onPressed: () => _bulkCommentAction('delete'),
+                    style: TextButton.styleFrom(foregroundColor: Colors.red),
+                    child: const Text('Delete'),
+                  ),
               ],
             ),
           ),
@@ -826,44 +838,47 @@ class _PlatformBlogStudioPanelState extends State<PlatformBlogStudioPanel> {
                       spacing: 8,
                       runSpacing: 6,
                       children: [
-                        FilledButton.tonalIcon(
-                          onPressed: () => _staffReplyDialog(c),
-                          icon: const Icon(Icons.reply_rounded, size: 16),
-                          label: const Text('Reply as Official'),
-                        ),
-                        if (st != 'approved')
+                        if (widget.canUpdate) ...[
+                          FilledButton.tonalIcon(
+                            onPressed: () => _staffReplyDialog(c),
+                            icon: const Icon(Icons.reply_rounded, size: 16),
+                            label: const Text('Reply as Official'),
+                          ),
+                          if (st != 'approved')
+                            OutlinedButton(
+                              onPressed: () =>
+                                  _moderateComment(cid, status: 'approved'),
+                              child: const Text('Approve'),
+                            ),
+                          if (st != 'hidden')
+                            OutlinedButton(
+                              onPressed: () =>
+                                  _moderateComment(cid, status: 'hidden'),
+                              child: const Text('Hide'),
+                            ),
                           OutlinedButton(
                             onPressed: () =>
-                                _moderateComment(cid, status: 'approved'),
-                            child: const Text('Approve'),
+                                _moderateComment(cid, isPinned: !isPinned),
+                            child: Text(isPinned ? 'Unpin' : 'Pin'),
                           ),
-                        if (st != 'hidden')
                           OutlinedButton(
                             onPressed: () =>
-                                _moderateComment(cid, status: 'hidden'),
-                            child: const Text('Hide'),
+                                _moderateComment(cid, status: 'spam'),
+                            child: const Text('Spam'),
                           ),
-                        OutlinedButton(
-                          onPressed: () =>
-                              _moderateComment(cid, isPinned: !isPinned),
-                          child: Text(isPinned ? 'Unpin' : 'Pin'),
-                        ),
-                        OutlinedButton(
-                          onPressed: () =>
-                              _moderateComment(cid, status: 'spam'),
-                          child: const Text('Spam'),
-                        ),
-                        TextButton(
-                          onPressed: () async {
-                            await ApiService().delete(
-                                '/platform/website/blog-comments/$cid');
-                            await _loadComments();
-                            await widget.onAfterMutation('Comment deleted.');
-                          },
-                          style: TextButton.styleFrom(
-                              foregroundColor: Colors.redAccent),
-                          child: const Text('Delete'),
-                        ),
+                        ],
+                        if (widget.canDelete)
+                          TextButton(
+                            onPressed: () async {
+                              await ApiService().delete(
+                                  '/platform/website/blog-comments/$cid');
+                              await _loadComments();
+                              await widget.onAfterMutation('Comment deleted.');
+                            },
+                            style: TextButton.styleFrom(
+                                foregroundColor: Colors.redAccent),
+                            child: const Text('Delete'),
+                          ),
                       ],
                     ),
                   ],

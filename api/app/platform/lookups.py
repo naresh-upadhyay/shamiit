@@ -36,7 +36,7 @@ async def list_all_platform_lookups(
     include_inactive: bool = Query(False),
     sort_by: str = Query("sort_order"),
     sort_order: str = Query("ASC"),
-    _: dict = Depends(get_platform_user),
+    _: dict = Depends(require_platform_permission("platform.lookups.read", "platform.lookups.crud.read")),
 ):
     data = await call_sp("fn_platform_get_lookups", "%s, %s::BOOLEAN, %s, %s", (None, include_inactive, sort_by, sort_order))
     return {"success": True, "data": data or {"keys": []}}
@@ -45,7 +45,7 @@ async def list_all_platform_lookups(
 @router.post("/keys")
 async def upsert_platform_lookup_key(
     body: LookupKeyUpsertRequest,
-    _: dict = Depends(require_platform_permission("platform.configuration.manage")),
+    _: dict = Depends(require_platform_permission("platform.lookups.crud.create", "platform.lookups.crud.update")),
 ):
     res = await call_sp(
         "fn_platform_upsert_lookup_key",
@@ -73,7 +73,7 @@ async def get_platform_lookup_by_code(
 async def upsert_platform_lookup_value(
     key_code: str,
     body: LookupValueUpsertRequest,
-    _: dict = Depends(require_platform_permission("platform.configuration.manage")),
+    _: dict = Depends(require_platform_permission("platform.lookups.crud.create", "platform.lookups.crud.update")),
 ):
     res = await call_sp(
         "fn_platform_upsert_lookup_value",
@@ -88,7 +88,7 @@ async def upsert_platform_lookup_value(
 @router.delete("/values/{value_id}")
 async def delete_platform_lookup_value(
     value_id: str,
-    _: dict = Depends(require_platform_permission("platform.configuration.manage")),
+    _: dict = Depends(require_platform_permission("platform.lookups.crud.delete")),
 ):
     res = await call_sp("fn_platform_delete_lookup_value", "%s::UUID", (value_id,))
     if not isinstance(res, dict) or not res.get("success"):

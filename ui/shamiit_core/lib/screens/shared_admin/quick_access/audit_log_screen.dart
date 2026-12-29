@@ -1,20 +1,24 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:shamiit_core/shamiit_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-class AuditLogScreen extends StatefulWidget {
+class AuditLogScreen extends ConsumerStatefulWidget {
   final String? initialSearch;
   const AuditLogScreen({super.key, this.initialSearch});
 
   @override
-  State<AuditLogScreen> createState() => _AuditLogScreenState();
+  ConsumerState<AuditLogScreen> createState() => _AuditLogScreenState();
 }
 
-class _AuditLogScreenState extends State<AuditLogScreen> {
+class _AuditLogScreenState extends ConsumerState<AuditLogScreen> {
+  bool get _canExportAuditLogs =>
+      !ApiService.isPlatformMode ||
+      ref.watch(permissionProvider).hasPermission('platform.audit.export');
   bool get _isDark => Theme.of(context).brightness == Brightness.dark;
   Color get _scaffoldBg => _isDark ? const Color(0xFF090B15) : const Color(0xFFF8FAFC);
   Color get _cardBg => _isDark ? const Color(0xFF13182C) : Colors.white;
@@ -771,8 +775,10 @@ class _AuditLogScreenState extends State<AuditLogScreen> {
               Row(
                 children: [
                   Expanded(child: searchField),
-                  const SizedBox(width: 8),
-                  exportButton,
+                  if (_canExportAuditLogs) ...[
+                    const SizedBox(width: 8),
+                    exportButton,
+                  ],
                 ],
               ),
               const SizedBox(height: 10),
@@ -801,8 +807,10 @@ class _AuditLogScreenState extends State<AuditLogScreen> {
             moduleDropdown,
             const SizedBox(width: 12),
             statusDropdown,
-            const SizedBox(width: 12),
-            exportButton,
+            if (_canExportAuditLogs) ...[
+              const SizedBox(width: 12),
+              exportButton,
+            ],
           ],
         );
       },

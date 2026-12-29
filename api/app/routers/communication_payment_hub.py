@@ -97,7 +97,7 @@ class MasterSendTestSmsRequest(BaseModel):
 @router.get("/api/master/payment-bridge/overview")
 async def master_payment_bridge_overview(
     org_id: Optional[str] = None,
-    user: dict = Depends(require_permission("master.payment_bridge.manage")),
+    user: dict = Depends(require_permission("platform.payment_bridge.read", "platform.payment_bridge.crud.read")),
 ):
     clean_org = None if (not org_id or org_id.lower() == "all") else org_id
     data = await call_sp("fn_master_pb_overview", "%s::uuid", (clean_org,))
@@ -114,7 +114,7 @@ async def master_list_payment_devices(
     sort_dir: str = Query("DESC"),
     limit: int = Query(25, ge=1, le=500),
     offset: int = Query(0, ge=0),
-    user: dict = Depends(require_permission("master.payment_bridge.manage")),
+    user: dict = Depends(require_permission("platform.payment_bridge.tab.terminals.view", "platform.payment_bridge.read")),
 ):
     clean_org = None if (not org_id or org_id.lower() == "all") else org_id
     data = await call_sp(
@@ -135,7 +135,7 @@ async def master_list_payment_notifications(
     sort_dir: str = Query("DESC"),
     limit: int = Query(25, ge=1, le=500),
     offset: int = Query(0, ge=0),
-    user: dict = Depends(require_permission("master.payment_bridge.manage")),
+    user: dict = Depends(require_permission("platform.payment_bridge.tab.notifications.view", "platform.payment_bridge.read")),
 ):
     clean_org = None if (not org_id or org_id.lower() == "all") else org_id
     data = await call_sp(
@@ -157,7 +157,7 @@ async def master_list_payment_intents(
     sort_dir: str = Query("DESC"),
     limit: int = Query(25, ge=1, le=500),
     offset: int = Query(0, ge=0),
-    user: dict = Depends(require_permission("master.payment_bridge.manage")),
+    user: dict = Depends(require_permission("platform.payment_bridge.tab.intents.view", "platform.payment_bridge.read")),
 ):
     clean_org = None if (not org_id or org_id.lower() == "all") else org_id
     data = await call_sp(
@@ -171,7 +171,7 @@ async def master_list_payment_intents(
 @router.post("/api/master/payment-bridge/intents")
 async def master_create_generic_intent(
     body: MasterGenericIntentCreateRequest,
-    user: dict = Depends(require_permission("master.payment_bridge.manage")),
+    user: dict = Depends(require_permission("platform.payment_bridge.crud.create")),
 ):
     if body.amount_inr <= 0:
         raise HTTPException(status_code=400, detail="amount_inr must be positive")
@@ -244,7 +244,7 @@ async def master_list_payment_webhooks(
     sort_dir: str = Query("DESC"),
     limit: int = Query(25, ge=1, le=500),
     offset: int = Query(0, ge=0),
-    user: dict = Depends(require_permission("master.payment_bridge.manage")),
+    user: dict = Depends(require_permission("platform.payment_bridge.tab.webhooks.view", "platform.payment_bridge.read")),
 ):
     clean_org = None if (not org_id or org_id.lower() == "all") else org_id
     data = await call_sp(
@@ -258,7 +258,7 @@ async def master_list_payment_webhooks(
 @router.post("/api/master/payment-bridge/webhooks/{delivery_id}/replay")
 async def master_replay_payment_webhook(
     delivery_id: str,
-    user: dict = Depends(require_permission("master.payment_bridge.manage")),
+    user: dict = Depends(require_permission("platform.payment_bridge.crud.update")),
 ):
     res = await replay_webhook_event(delivery_id)
     if not res.get("found"):
@@ -272,7 +272,7 @@ async def master_replay_payment_webhook(
 @router.get("/api/master/sms-gateway/overview")
 async def master_sms_gateway_overview(
     org_id: Optional[str] = None,
-    user: dict = Depends(require_permission("master.sms_gateway.manage")),
+    user: dict = Depends(require_permission("platform.sms_gateway.read", "platform.sms_gateway.crud.read")),
 ):
     clean_org = None if (not org_id or org_id.lower() == "all") else org_id
     data = await call_sp("fn_master_sms_overview", "%s::uuid", (clean_org,))
@@ -289,7 +289,7 @@ async def master_list_sms_devices(
     sort_dir: str = Query("DESC"),
     limit: int = Query(25, ge=1, le=500),
     offset: int = Query(0, ge=0),
-    user: dict = Depends(require_permission("master.sms_gateway.manage")),
+    user: dict = Depends(require_permission("platform.sms_gateway.tab.devices.view", "platform.sms_gateway.read")),
 ):
     clean_org = None if (not org_id or org_id.lower() == "all") else org_id
     data = await call_sp(
@@ -304,7 +304,7 @@ async def master_list_sms_devices(
 async def master_toggle_sms_shared_relay(
     device_id: str,
     allow_shared_relay: bool = Query(...),
-    user: dict = Depends(require_permission("master.sms_gateway.manage")),
+    user: dict = Depends(require_permission("platform.sms_gateway.crud.update")),
 ):
     row = await exec_one(
         """
@@ -330,7 +330,7 @@ async def master_list_sms_sims(
     sort_dir: str = Query("DESC"),
     limit: int = Query(25, ge=1, le=500),
     offset: int = Query(0, ge=0),
-    user: dict = Depends(require_permission("master.sms_gateway.manage")),
+    user: dict = Depends(require_permission("platform.sms_gateway.tab.sims.view", "platform.sms_gateway.read")),
 ):
     clean_org = None if (not org_id or org_id.lower() == "all") else org_id
     data = await call_sp(
@@ -352,7 +352,7 @@ async def master_list_sms_messages(
     sort_dir: str = Query("DESC"),
     limit: int = Query(25, ge=1, le=500),
     offset: int = Query(0, ge=0),
-    user: dict = Depends(require_permission("master.sms_gateway.manage")),
+    user: dict = Depends(require_permission("platform.sms_gateway.tab.queue.view", "platform.sms_gateway.read")),
 ):
     clean_org = None if (not org_id or org_id.lower() == "all") else org_id
     data = await call_sp(
@@ -366,7 +366,7 @@ async def master_list_sms_messages(
 @router.post("/api/master/sms-gateway/send-test")
 async def master_send_test_sms(
     body: MasterSendTestSmsRequest,
-    user: dict = Depends(require_permission("master.sms_gateway.manage")),
+    user: dict = Depends(require_permission("platform.sms_gateway.crud.create")),
 ):
     recipient = normalize_phone_number(body.recipient_number)
     enc = analyze_sms_encoding(body.message_body)
@@ -420,7 +420,7 @@ async def master_list_sms_webhooks(
     sort_dir: str = Query("DESC"),
     limit: int = Query(25, ge=1, le=500),
     offset: int = Query(0, ge=0),
-    user: dict = Depends(require_permission("master.sms_gateway.manage")),
+    user: dict = Depends(require_permission("platform.sms_gateway.tab.webhooks.view", "platform.sms_gateway.read")),
 ):
     clean_org = None if (not org_id or org_id.lower() == "all") else org_id
     data = await call_sp(
@@ -434,7 +434,7 @@ async def master_list_sms_webhooks(
 @router.post("/api/master/sms-gateway/webhooks/{delivery_id}/replay")
 async def master_replay_sms_webhook(
     delivery_id: str,
-    user: dict = Depends(require_permission("master.sms_gateway.manage")),
+    user: dict = Depends(require_permission("platform.sms_gateway.crud.update")),
 ):
     res = await replay_webhook_event(delivery_id)
     if not res.get("found"):

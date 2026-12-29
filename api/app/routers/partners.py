@@ -1009,7 +1009,7 @@ async def ingest_partner_telemetry(
 @router.get("/domains")
 async def list_partner_domains(
     partner_id: Optional[str] = None,
-    user: dict = Depends(require_permission("master.domains.manage")),
+    user: dict = Depends(require_permission("platform.domains.read", "platform.domains.crud.read")),
 ):
     where = "WHERE d.partner_id = %s::uuid" if partner_id else ""
     params = (partner_id,) if partner_id else ()
@@ -1035,7 +1035,7 @@ async def list_partner_domains(
 async def bind_partner_domain(
     body: PartnerDomainCreateRequest,
     request: Request,
-    user: dict = Depends(require_permission("master.domains.manage")),
+    user: dict = Depends(require_permission("platform.domains.crud.create")),
 ):
     import socket as _sock
     dom = _normalize_domain(body.domain)
@@ -1092,7 +1092,7 @@ async def bind_partner_domain(
 @router.post("/domains/{domain_id}/provision-ssl")
 async def provision_partner_domain_ssl(
     domain_id: str,
-    user: dict = Depends(require_permission("master.domains.manage")),
+    user: dict = Depends(require_permission("platform.domains.crud.update")),
 ):
     row = await exec_one("SELECT id::text, domain FROM public.partner_domains WHERE id = %s::uuid;", (domain_id,))
     if not row:
@@ -1379,7 +1379,7 @@ async def get_master_analytics(
 
 
 @router.get("/compliance")
-async def get_master_compliance(user: dict = Depends(require_permission("master.partners.read"))):
+async def get_master_compliance(user: dict = Depends(require_permission("platform.compliance.read", "platform.compliance.crud.read", "master.partners.read"))):
     agreements = await exec_sql(
         """
         SELECT a.id::text, a.partner_id::text, p.company_name AS partner_name, p.partner_code,
@@ -1420,7 +1420,7 @@ async def get_master_compliance(user: dict = Depends(require_permission("master.
 
 
 @router.get("/backups")
-async def get_master_backups(user: dict = Depends(require_permission("master.infra.read"))):
+async def get_master_backups(user: dict = Depends(require_permission("platform.data.read", "platform.data.crud.read", "platform.data.tab.backups.view", "master.infra.read"))):
     db_info = await exec_one(
         "SELECT pg_size_pretty(pg_database_size(current_database())) AS db_size, pg_database_size(current_database()) AS db_bytes;"
     )

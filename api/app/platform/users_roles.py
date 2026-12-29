@@ -16,6 +16,7 @@ from pydantic import BaseModel
 
 from app.core.platform_security import record_platform_audit, require_platform_permission
 from app.services.db_pool import call_sp, exec_one, exec_sql
+from app.services.rbac_service import invalidate_rbac_cache
 from app.services.supabase_client import get_supabase
 
 router = APIRouter(tags=["Platform Users & RBAC"])
@@ -62,7 +63,9 @@ class PlatformRoleMatrixSaveRequest(BaseModel):
     reason: Optional[str] = None
 
 
-_HQ_ORG_ID = "00000000-0000-0000-0000-000000000001"
+def _get_hq_org_id() -> str:
+    from app.services.db_pool import get_dynamic_hq_institute_id_sync
+    return get_dynamic_hq_institute_id_sync()
 
 
 def _map_master_role_code(role_codes: List[str], is_owner: bool) -> str:
@@ -247,7 +250,7 @@ async def _sync_platform_user_to_master_and_central(
                     status = EXCLUDED.status,
                     updated_at = NOW();
                 """,
-                (ident_id, _HQ_ORG_ID, mu_id or user_id, m_role_code, clean_dept, clean_desig, clean_status),
+                (ident_id, _get_hq_org_id(), mu_id or user_id, m_role_code, clean_dept, clean_desig, clean_status),
                 fetch=False,
             )
         else:
@@ -305,7 +308,7 @@ async def list_platform_users(
     sort_by: str = Query("created_at"),
     sort_dir: Optional[str] = Query(None),
     sort_order: str = Query("DESC"),
-    _: dict = Depends(require_platform_permission("platform.users.read")),
+    _: dict = Depends(require_platform_permission("platform.users.read", "platform.users.crud.read")),
 ):
     sd = "ASC" if (sort_dir or sort_order or "DESC").upper() == "ASC" else "DESC"
     items = await call_sp("fn_platform_list_users_v2", "%s, %s, %s, %s, %s, %s, %s", (search, status, role_code, mfa_filter, scope_filter, sort_by or "created_at", sd))
@@ -316,7 +319,7 @@ async def list_platform_users(
 async def create_platform_user(
     body: PlatformUserCreateRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.users.manage")),
+    actor: dict = Depends(require_platform_permission("platform.users.crud.create")),
 ):
     email = body.email.strip().lower()
     if not email or "@" not in email:
@@ -393,6 +396,7 @@ async def create_platform_user(
         import logging as _logging
         _logging.getLogger(__name__).warning("platform->master sync failed for %s: %s", email, sync_exc)
 
+    await invalidate_rbac_cache()
     await record_platform_audit(
         actor,
         "PLATFORM_USER_CREATED",
@@ -423,7 +427,7 @@ async def update_platform_user(
     user_id: str,
     body: PlatformUserUpdateRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.users.manage")),
+    actor: dict = Depends(require_platform_permission("platform.users.crud.update")),
 ):
     from app.services.db_pool import exec_sql
 
@@ -500,6 +504,7 @@ async def update_platform_user(
     except Exception:
         pass
 
+    await invalidate_rbac_cache()
     await record_platform_audit(
         actor,
         "PLATFORM_USER_UPDATED",
@@ -516,55 +521,15 @@ async def update_platform_user(
 async def delete_platform_user(
     user_id: str,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.users.manage")),
+    actor: dict = Depends(require_platform_permission("platform.users.crud.delete")),
 ):
-    if str(user_id) == str(actor.get("id")):
-        raise HTTPException(status_code=400, detail="Cannot delete your own platform account")
-
-    target = await exec_one(
-        "SELECT id::text, email, is_platform_owner FROM public.platform_users WHERE id = %s::UUID AND deleted_at IS NULL LIMIT 1;",
-        (user_id,),
-    )
-    if not target:
-        raise HTTPException(status_code=404, detail="Platform user not found")
-    if target.get("is_platform_owner"):
-        raise HTTPException(status_code=403, detail="Cannot delete Platform Owner account")
-
-    await exec_sql(
-        "UPDATE public.platform_admin_sessions SET is_active = FALSE, revoked_at = NOW(), revoke_reason = 'USER_DELETED' WHERE platform_user_id = %s::UUID;",
-        (user_id,),
-        fetch=False,
-    )
-    await exec_sql(
-        "DELETE FROM public.platform_user_roles WHERE platform_user_id = %s::UUID;",
-        (user_id,),
-        fetch=False,
-    )
-    await exec_sql(
-        "UPDATE public.platform_users SET deleted_at = NOW(), status = 'inactive', updated_by = %s::UUID, updated_at = NOW() WHERE id = %s::UUID;",
-        (actor["id"], user_id),
-        fetch=False,
-    )
-    try:
-        t_email = str(target.get("email") or "").strip().lower()
-        if t_email:
-            await exec_sql(
-                """
-                UPDATE public.master_sessions SET is_active = FALSE
-                WHERE user_id IN (SELECT id FROM public.master_users WHERE LOWER(email) = %s);
-                UPDATE public.master_users SET deleted_at = NOW(), status = 'inactive', updated_at = NOW()
-                WHERE LOWER(email) = %s AND is_company_owner = FALSE;
-                UPDATE public.central_sessions SET is_active = FALSE, revoked_at = NOW()
-                WHERE identity_id IN (SELECT id FROM public.central_identities WHERE LOWER(email) = %s);
-                UPDATE public.central_identity_memberships SET status = 'inactive', updated_at = NOW()
-                WHERE portal_scope = 'master'
-                  AND identity_id IN (SELECT id FROM public.central_identities WHERE LOWER(email) = %s);
-                """,
-                (t_email, t_email, t_email, t_email),
-                fetch=False,
-            )
-    except Exception:
-        pass
+    res = await call_sp("fn_platform_delete_user", "%s::UUID, %s::UUID", (user_id, actor["id"])) or {}
+    if not res.get("success"):
+        raise HTTPException(
+            status_code=int(res.get("status_code") or 400),
+            detail=res.get("error") or "Failed to remove platform user",
+        )
+    await invalidate_rbac_cache()
     await record_platform_audit(
         actor,
         "PLATFORM_USER_DELETED",
@@ -572,7 +537,7 @@ async def delete_platform_user(
         user_id,
         target_user_id=user_id,
         request=request,
-        metadata={"email": target.get("email")},
+        metadata={"email": res.get("email")},
     )
     return {"success": True, "message": "Platform staff user removed", "data": {"id": user_id}}
 
@@ -582,7 +547,7 @@ async def list_platform_roles(
     sort_by: str = Query("hierarchy_level"),
     sort_dir: Optional[str] = Query(None),
     sort_order: str = Query("ASC"),
-    _: dict = Depends(require_platform_permission("platform.roles.read")),
+    _: dict = Depends(require_platform_permission("platform.roles.read", "platform.roles.crud.read", "platform.roles.tab.roles.view")),
 ):
     sd = "DESC" if (sort_dir or sort_order or "ASC").upper() == "DESC" else "ASC"
     data = await call_sp("fn_platform_list_roles", "%s, %s", (sort_by or "hierarchy_level", sd))
@@ -593,7 +558,7 @@ async def list_platform_roles(
 async def create_platform_role(
     body: PlatformRoleUpsertRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.roles.manage")),
+    actor: dict = Depends(require_platform_permission("platform.roles.crud.create")),
 ):
     res = await call_sp(
         "fn_platform_upsert_role",
@@ -602,6 +567,7 @@ async def create_platform_role(
     )
     if not isinstance(res, dict) or not res.get("success"):
         raise HTTPException(status_code=400, detail=(res or {}).get("error", "Role creation failed"))
+    await invalidate_rbac_cache()
     await record_platform_audit(actor, "PLATFORM_ROLE_CREATED", "platform_roles", str(res.get("role_id")), request=request)
     return {"success": True, "data": res}
 
@@ -611,7 +577,7 @@ async def update_platform_role(
     role_id: str,
     body: PlatformRoleUpsertRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.roles.manage")),
+    actor: dict = Depends(require_platform_permission("platform.roles.crud.update")),
 ):
     res = await call_sp(
         "fn_platform_upsert_role",
@@ -620,6 +586,7 @@ async def update_platform_role(
     )
     if not isinstance(res, dict) or not res.get("success"):
         raise HTTPException(status_code=400, detail=(res or {}).get("error", "Role update failed"))
+    await invalidate_rbac_cache()
     await record_platform_audit(actor, "PLATFORM_ROLE_UPDATED", "platform_roles", role_id, request=request)
     return {"success": True, "data": res}
 
@@ -628,34 +595,23 @@ async def update_platform_role(
 async def delete_platform_role(
     role_id: str,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.roles.manage")),
+    actor: dict = Depends(require_platform_permission("platform.roles.crud.delete")),
 ):
-    role = await exec_one(
-        "SELECT id::text, code, display_name, is_system_owner, is_system_role FROM public.platform_roles WHERE id = %s::UUID LIMIT 1;",
-        (role_id,),
-    )
-    if not role:
-        raise HTTPException(status_code=404, detail="Platform role not found")
-    if role.get("is_system_owner") or role.get("is_system_role"):
-        raise HTTPException(status_code=403, detail="Cannot delete a protected system role")
-
-    assigned = await exec_one(
-        "SELECT COUNT(*) AS cnt FROM public.platform_user_roles WHERE role_id = %s::UUID AND is_active = TRUE;",
-        (role_id,),
-    )
-    if int((assigned or {}).get("cnt") or 0) > 0:
-        raise HTTPException(status_code=409, detail="Reassign active staff members before deleting this role")
-
+    res = await call_sp("fn_platform_delete_role", "%s::UUID, %s::UUID", (role_id, actor["id"])) or {}
+    if not res.get("success"):
+        raise HTTPException(
+            status_code=int(res.get("status_code") or 400),
+            detail=res.get("error") or "Cannot delete platform role",
+        )
+    await invalidate_rbac_cache()
     await record_platform_audit(
         actor,
         "PLATFORM_ROLE_DELETED",
         "platform_roles",
         role_id,
         request=request,
-        metadata={"code": role.get("code"), "display_name": role.get("display_name")},
+        metadata={"code": res.get("code"), "display_name": res.get("display_name")},
     )
-    await exec_sql("DELETE FROM public.platform_user_roles WHERE role_id = %s::UUID;", (role_id,), fetch=False)
-    await exec_sql("DELETE FROM public.platform_roles WHERE id = %s::UUID;", (role_id,), fetch=False)
     return {"success": True, "message": "Platform role deleted", "data": {"id": role_id}}
 
 
@@ -664,7 +620,7 @@ async def save_platform_role_matrix(
     role_id: str,
     body: PlatformRoleMatrixSaveRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.roles.manage")),
+    actor: dict = Depends(require_platform_permission("platform.roles.crud.update")),
 ):
     res = await call_sp(
         "fn_platform_save_role_matrix",
@@ -674,6 +630,7 @@ async def save_platform_role_matrix(
     if not isinstance(res, dict) or not res.get("success"):
         raise HTTPException(status_code=403, detail=(res or {}).get("error", "Failed to save role permissions"))
 
+    await invalidate_rbac_cache()
     await record_platform_audit(
         actor,
         "PLATFORM_ROLE_MATRIX_SAVED",
@@ -689,7 +646,7 @@ async def save_platform_role_matrix(
 @router.get("/roles/history")
 async def get_platform_role_history(
     role_id: Optional[str] = Query(None),
-    _: dict = Depends(require_platform_permission("platform.roles.read")),
+    _: dict = Depends(require_platform_permission("platform.roles.read", "platform.roles.tab.roles.view")),
 ):
     items = await call_sp("fn_platform_get_role_history", "%s::UUID", (role_id,))
     return {"success": True, "data": items if isinstance(items, list) else []}

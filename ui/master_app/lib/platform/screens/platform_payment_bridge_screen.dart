@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:shamiit_core/shamiit_core.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -80,17 +82,77 @@ class _PlatformPaymentBridgeScreenState
   String _whSortBy = 'created_at';
   String _whSortDir = 'DESC';
 
+  static const _pbTabKeys = [
+    'platform.payment_bridge.tab.terminals.view',
+    'platform.payment_bridge.tab.notifications.view',
+    'platform.payment_bridge.tab.intents.view',
+    'platform.payment_bridge.tab.webhooks.view',
+  ];
+
+  StreamSubscription<TabSyncEvent>? _tabSyncSub;
+
+  bool _canViewPbTab(int idx) {
+    if (idx < 0 || idx >= _pbTabKeys.length) return false;
+    return ref.read(platformAuthProvider).canViewTab(_pbTabKeys[idx]);
+  }
+
+  List<int> _visiblePbTabs() => [
+        for (int i = 0; i < _pbTabKeys.length; i++)
+          if (_canViewPbTab(i)) i,
+      ];
+
+  int _resolvePbTab(int preferred) {
+    final clamped = preferred.clamp(0, 3);
+    if (_canViewPbTab(clamped)) return clamped;
+    final visible = _visiblePbTabs();
+    return visible.isNotEmpty ? visible.first : clamped;
+  }
+
+  bool get _canCreatePb =>
+      ref.read(platformAuthProvider).canCreateModule('payment_bridge');
+  bool get _canUpdatePb =>
+      ref.read(platformAuthProvider).canUpdateModule('payment_bridge');
+
   @override
   void initState() {
     super.initState();
-    _tabIndex = widget.initialTab.clamp(0, 3);
+    _tabIndex = _resolvePbTab(widget.initialTab);
     _tabController = TabController(length: 4, vsync: this, initialIndex: _tabIndex);
+    if (_tabIndex != widget.initialTab) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        syncAdminTabUrl('/platform/payment-bridge', _tabIndex);
+        final router = GoRouter.maybeOf(context);
+        final target = '/platform/payment-bridge?tab=$_tabIndex';
+        if (router != null &&
+            GoRouterState.of(context).uri.toString() != target) {
+          router.go(target);
+        }
+      });
+    }
     _tabController.addListener(() {
       if (mounted && _tabIndex != _tabController.index) {
         setState(() => _tabIndex = _tabController.index);
       }
       if (!_tabController.indexIsChanging) {
-        syncAdminTabUrl('/platform/payment-bridge', _tabController.index);
+        final idx = _tabController.index;
+        syncAdminTabUrl('/platform/payment-bridge', idx);
+        if (mounted) {
+          final router = GoRouter.maybeOf(context);
+          final target = '/platform/payment-bridge?tab=$idx';
+          if (router != null &&
+              GoRouterState.of(context).uri.toString() != target) {
+            router.go(target);
+          }
+        }
+      }
+    });
+    _tabSyncSub = listenTabSyncForPath('/platform/payment-bridge', (tab) {
+      if (!mounted) return;
+      final target = _resolvePbTab(tab);
+      if (_tabController.index != target) {
+        setState(() => _tabIndex = target);
+        _tabController.animateTo(target);
       }
     });
     if (widget.preselectedOrgId != null &&
@@ -104,7 +166,7 @@ class _PlatformPaymentBridgeScreenState
   void didUpdateWidget(covariant PlatformPaymentBridgeScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.initialTab != widget.initialTab) {
-      final target = widget.initialTab.clamp(0, 3);
+      final target = _resolvePbTab(widget.initialTab);
       _tabIndex = target;
       if (_tabController.index != target) {
         _tabController.animateTo(target);
@@ -114,6 +176,7 @@ class _PlatformPaymentBridgeScreenState
 
   @override
   void dispose() {
+    _tabSyncSub?.cancel();
     _tabController.dispose();
     super.dispose();
   }
@@ -576,12 +639,14 @@ class _PlatformPaymentBridgeScreenState
                 icon: const Icon(Icons.android_rounded, size: 16),
                 label: const Text('Bridge APK'),
               ),
-              const SizedBox(width: 8),
-              PlatformPageHeader.primaryButton(
-                onPressed: _openCreateGenericIntentDialog,
-                icon: Icons.add_card_rounded,
-                label: 'New Payment QR',
-              ),
+              if (_canCreatePb) ...[
+                const SizedBox(width: 8),
+                PlatformPageHeader.primaryButton(
+                  onPressed: _openCreateGenericIntentDialog,
+                  icon: Icons.add_card_rounded,
+                  label: 'New Payment QR',
+                ),
+              ],
             ],
           ),
           const SizedBox(height: 16),
@@ -638,19 +703,32 @@ class _PlatformPaymentBridgeScreenState
             },
           ),
           const SizedBox(height: 16),
-          PlatformTabBar(
-            controller: _tabController,
-            onTap: (i) => setState(() => _tabIndex = i),
-            tabs: const [
-              PlatformTabItem('Enrolled Terminals',
-                  icon: Icons.smartphone_rounded),
-              PlatformTabItem('Live Notifications',
-                  icon: Icons.receipt_long_rounded),
-              PlatformTabItem('Payment Intents & QR',
-                  icon: Icons.qr_code_2_rounded),
-              PlatformTabItem('Webhook Outbox', icon: Icons.webhook_rounded),
-            ],
-          ),
+          Builder(builder: (context) {
+            final visibleTabs = _visiblePbTabs();
+            if (visibleTabs.isNotEmpty && !visibleTabs.contains(_tabIndex)) {
+              final fallback = visibleTabs.first;
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted && _tabController.index != fallback) {
+                  setState(() => _tabIndex = fallback);
+                  _tabController.animateTo(fallback);
+                }
+              });
+            }
+            return PlatformTabBar(
+              controller: _tabController,
+              visibleIndices: visibleTabs,
+              onTap: (i) => setState(() => _tabIndex = i),
+              tabs: const [
+                PlatformTabItem('Enrolled Terminals',
+                    icon: Icons.smartphone_rounded),
+                PlatformTabItem('Live Notifications',
+                    icon: Icons.receipt_long_rounded),
+                PlatformTabItem('Payment Intents & QR',
+                    icon: Icons.qr_code_2_rounded),
+                PlatformTabItem('Webhook Outbox', icon: Icons.webhook_rounded),
+              ],
+            );
+          }),
           const SizedBox(height: 16),
           if (_tabIndex == 0)
             SizedBox(
@@ -1188,9 +1266,11 @@ class _PlatformPaymentBridgeScreenState
                       style: const TextStyle(fontWeight: FontWeight.w700)),
                   subtitle: Text(
                       '${w['status']} (${w['attempts']}) • ${w['target_url']}'),
-                  trailing: IconButton(
-                      icon: const Icon(Icons.replay_rounded),
-                      onPressed: () => _replayWebhook('${w['id']}')),
+                  trailing: _canUpdatePb
+                      ? IconButton(
+                          icon: const Icon(Icons.replay_rounded),
+                          onPressed: () => _replayWebhook('${w['id']}'))
+                      : null,
                 ),
                 onRefresh: _reloadWebhooks,
                 filters: [

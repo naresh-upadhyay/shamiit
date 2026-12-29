@@ -171,13 +171,13 @@ async def reply_ticket(ticket_id: str, body: TicketReplyRequest, user: dict = De
 
 # ---------------- Announcements & Notifications ----------------
 @router.get("/announcements")
-async def list_announcements(user: dict = Depends(get_current_user)):
+async def list_announcements(user: dict = Depends(require_permission("platform.announcements.read", "platform.announcements.crud.read", "platform.notifications.read"))):
     rows = await exec_sql("SELECT id::text, title, body, category, priority, status, target_scope, published_at, created_at FROM public.platform_announcements ORDER BY created_at DESC;")
     return {"success": True, "data": rows}
 
 
 @router.post("/announcements")
-async def create_announcement(body: AnnouncementCreateRequest, user: dict = Depends(require_permission("master.config.manage"))):
+async def create_announcement(body: AnnouncementCreateRequest, user: dict = Depends(require_permission("platform.announcements.crud.create", "platform.notifications.manage"))):
     row = await exec_one(
         """
         INSERT INTO public.platform_announcements (title, body, category, priority, status, published_at, created_by)
@@ -211,7 +211,7 @@ async def mark_notification_read(notif_id: str, user: dict = Depends(get_current
 
 # ---------------- Roles, Users, Audit Logs ----------------
 @router.get("/roles")
-async def list_roles(user: dict = Depends(require_permission("master.roles.manage"))):
+async def list_roles(user: dict = Depends(require_permission("platform.roles.read", "platform.roles.crud.read", "platform.roles.tab.roles.view"))):
     roles = await exec_sql("SELECT id::text, name, code, description, hierarchy_level, is_system, is_active FROM public.master_roles ORDER BY hierarchy_level DESC;")
     perms = await exec_sql("SELECT key, module, label, description FROM public.master_permissions ORDER BY module, key;")
     grants = await exec_sql("SELECT role_id::text, permission_key FROM public.master_role_permissions;")
@@ -219,7 +219,7 @@ async def list_roles(user: dict = Depends(require_permission("master.roles.manag
 
 
 @router.put("/roles/{role_id}/permissions")
-async def set_role_permissions(role_id: str, body: RoleUpdatePermsRequest, user: dict = Depends(require_permission("master.roles.manage"))):
+async def set_role_permissions(role_id: str, body: RoleUpdatePermsRequest, user: dict = Depends(require_permission("platform.roles.crud.update"))):
     keys = [str(k).strip() for k in (body.permission_keys or []) if str(k).strip()]
     await exec_sql("DELETE FROM public.master_role_permissions WHERE role_id = %s::uuid;", (role_id,), fetch=False)
     if keys:
@@ -236,7 +236,7 @@ async def set_role_permissions(role_id: str, body: RoleUpdatePermsRequest, user:
 
 
 @router.get("/users")
-async def list_company_users(user: dict = Depends(require_permission("master.roles.manage"))):
+async def list_company_users(user: dict = Depends(require_permission("platform.users.read", "platform.users.crud.read"))):
     rows = await exec_sql(
         """
         SELECT u.id::text, u.employee_code, u.email, u.full_name, u.department, u.designation,
@@ -293,7 +293,7 @@ async def create_company_user(
 
 
 @router.get("/audit-logs")
-async def list_audit_logs(limit: int = Query(50, ge=1, le=200), user: dict = Depends(require_permission("master.roles.manage"))):
+async def list_audit_logs(limit: int = Query(50, ge=1, le=200), user: dict = Depends(require_permission("platform.audit.read", "platform.audit.crud.read"))):
     rows = await exec_sql(
         "SELECT id::text, actor_email, action, resource_type, resource_id, severity, ip_address, metadata, created_at FROM public.master_audit_logs ORDER BY created_at DESC LIMIT %s;",
         (limit,),
@@ -303,7 +303,7 @@ async def list_audit_logs(limit: int = Query(50, ge=1, le=200), user: dict = Dep
 
 # ---------------- Canonical Vault Secrets & Global Config ----------------
 @router.get("/vault")
-async def list_vault_secrets(user: dict = Depends(require_permission("master.vault.manage"))):
+async def list_vault_secrets(user: dict = Depends(require_permission("platform.vault.read", "platform.vault.crud.read"))):
     rows = await exec_sql(
         """
         SELECT DISTINCT ON (secret_name)
@@ -327,7 +327,7 @@ async def list_vault_secrets(user: dict = Depends(require_permission("master.vau
 
 
 @router.post("/vault")
-async def upsert_vault_secret(body: VaultSecretRequest, user: dict = Depends(require_permission("master.vault.manage"))):
+async def upsert_vault_secret(body: VaultSecretRequest, user: dict = Depends(require_permission("platform.vault.crud.create", "platform.vault.crud.update"))):
     val = body.secret_value.strip()
     masked = f"{val[:4]}••••{val[-3:]}" if len(val) >= 8 else "••••••••"
     sname = body.secret_name.strip()
@@ -528,7 +528,14 @@ async def get_public_overview(request: Request):
 
 
 @router.post("/public/contact")
-async def submit_public_contact(body: PublicContactRequest):
+async def submit_public_contact(body: PublicContactRequest, request: Request):
+    from app.services.domain_service import resolve_tenant_by_host
+    from app.services.db_pool import get_dynamic_hq_institute_id
+    host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(":")[0].strip().lower()
+    domain_tenant = await resolve_tenant_by_host(host) if host else None
+    target_inst = str((domain_tenant or {}).get("org_id") or "") if isinstance(domain_tenant, dict) else ""
+    if not target_inst:
+        target_inst = await get_dynamic_hq_institute_id()
     ref_no = f"SHM-ENQ-{secrets.randbelow(900000) + 100000}"
     subj = f"{body.inquiry_type.title()}: {body.company_name or body.full_name}".strip()
     meta = json.dumps({"company_name": body.company_name, "inquiry_type": body.inquiry_type})
@@ -538,10 +545,10 @@ async def submit_public_contact(body: PublicContactRequest):
             institute_id, reference_number, full_name, email, mobile_number,
             subject, message, form_type, category_code, source_channel, status, metadata
         )
-        VALUES ('00000000-0000-0000-0000-000000000001'::uuid, %s, %s, %s, %s, %s, %s, %s, %s, 'website', 'new', %s::jsonb)
+        VALUES (%s::uuid, %s, %s, %s, %s, %s, %s, %s, %s, 'website', 'new', %s::jsonb)
         RETURNING id::text, reference_number, full_name, email, status, created_at;
         """,
-        (ref_no, body.full_name.strip(), body.email.strip().lower(), body.phone, subj, body.message.strip(), body.inquiry_type, body.inquiry_type, meta),
+        (target_inst, ref_no, body.full_name.strip(), body.email.strip().lower(), body.phone, subj, body.message.strip(), body.inquiry_type, body.inquiry_type, meta),
     )
     try:
         import html as _html
@@ -557,7 +564,7 @@ async def submit_public_contact(body: PublicContactRequest):
             f"<p style='color:#64748b;font-size:12px'>Shami Innovation &amp; Technologies LLP</p></div>"
         )
         await _enqueue_contact_email(
-            institute_id="00000000-0000-0000-0000-000000000001",
+            institute_id=target_inst,
             actor_id=None,
             recipient_name=body.full_name.strip(),
             recipient_email=body.email.strip().lower(),
@@ -660,7 +667,8 @@ async def request_public_live_chat_handover(conversation_id: str, session_token:
     )
     if not conv:
         raise HTTPException(status_code=404, detail="Conversation not found")
-    hq_id = conv["institute_id"] or "00000000-0000-0000-0000-000000000001"
+    from app.services.db_pool import get_dynamic_hq_institute_id
+    hq_id = conv["institute_id"] or await get_dynamic_hq_institute_id()
     if str(conv.get("handover_status") or "").upper() != "AGENT_JOINED":
         await exec_sql(
             """
@@ -684,9 +692,15 @@ async def request_public_live_chat_handover(conversation_id: str, session_token:
 
 
 @router.post("/public/live-chat")
-async def public_live_chat(body: PublicLiveChatRequest):
+async def public_live_chat(body: PublicLiveChatRequest, request: Request):
+    from app.services.domain_service import resolve_tenant_by_host
+    from app.services.db_pool import get_dynamic_hq_institute_id
     cid = body.conversation_id
-    hq_id = "00000000-0000-0000-0000-000000000001"
+    host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(":")[0].strip().lower()
+    domain_tenant = await resolve_tenant_by_host(host) if host else None
+    hq_id = str((domain_tenant or {}).get("org_id") or "") if isinstance(domain_tenant, dict) else ""
+    if not hq_id:
+        hq_id = await get_dynamic_hq_institute_id()
     clean_name = (body.visitor_name or "Website Visitor").strip() or "Website Visitor"
     clean_email = (body.visitor_email or "").strip().lower() or None
     clean_phone = (body.visitor_phone or "").strip() or None

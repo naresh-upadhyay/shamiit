@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:shamiit_core/shamiit_core.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -78,17 +80,77 @@ class _PlatformSmsGatewayScreenState
   String _whSortBy = 'created_at';
   String _whSortDir = 'DESC';
 
+  static const _smsTabKeys = [
+    'platform.sms_gateway.tab.devices.view',
+    'platform.sms_gateway.tab.sims.view',
+    'platform.sms_gateway.tab.queue.view',
+    'platform.sms_gateway.tab.webhooks.view',
+  ];
+
+  StreamSubscription<TabSyncEvent>? _tabSyncSub;
+
+  bool _canViewSmsTab(int idx) {
+    if (idx < 0 || idx >= _smsTabKeys.length) return false;
+    return ref.read(platformAuthProvider).canViewTab(_smsTabKeys[idx]);
+  }
+
+  List<int> _visibleSmsTabs() => [
+        for (int i = 0; i < _smsTabKeys.length; i++)
+          if (_canViewSmsTab(i)) i,
+      ];
+
+  int _resolveSmsTab(int preferred) {
+    final clamped = preferred.clamp(0, 3);
+    if (_canViewSmsTab(clamped)) return clamped;
+    final visible = _visibleSmsTabs();
+    return visible.isNotEmpty ? visible.first : clamped;
+  }
+
+  bool get _canCreateSms =>
+      ref.read(platformAuthProvider).canCreateModule('sms_gateway');
+  bool get _canUpdateSms =>
+      ref.read(platformAuthProvider).canUpdateModule('sms_gateway');
+
   @override
   void initState() {
     super.initState();
-    _tabIndex = widget.initialTab.clamp(0, 3);
+    _tabIndex = _resolveSmsTab(widget.initialTab);
     _tabController = TabController(length: 4, vsync: this, initialIndex: _tabIndex);
+    if (_tabIndex != widget.initialTab) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        syncAdminTabUrl('/platform/sms-gateway', _tabIndex);
+        final router = GoRouter.maybeOf(context);
+        final target = '/platform/sms-gateway?tab=$_tabIndex';
+        if (router != null &&
+            GoRouterState.of(context).uri.toString() != target) {
+          router.go(target);
+        }
+      });
+    }
     _tabController.addListener(() {
       if (mounted && _tabIndex != _tabController.index) {
         setState(() => _tabIndex = _tabController.index);
       }
       if (!_tabController.indexIsChanging) {
-        syncAdminTabUrl('/platform/sms-gateway', _tabController.index);
+        final idx = _tabController.index;
+        syncAdminTabUrl('/platform/sms-gateway', idx);
+        if (mounted) {
+          final router = GoRouter.maybeOf(context);
+          final target = '/platform/sms-gateway?tab=$idx';
+          if (router != null &&
+              GoRouterState.of(context).uri.toString() != target) {
+            router.go(target);
+          }
+        }
+      }
+    });
+    _tabSyncSub = listenTabSyncForPath('/platform/sms-gateway', (tab) {
+      if (!mounted) return;
+      final target = _resolveSmsTab(tab);
+      if (_tabController.index != target) {
+        setState(() => _tabIndex = target);
+        _tabController.animateTo(target);
       }
     });
     if (widget.preselectedOrgId != null &&
@@ -102,7 +164,7 @@ class _PlatformSmsGatewayScreenState
   void didUpdateWidget(covariant PlatformSmsGatewayScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.initialTab != widget.initialTab) {
-      final target = widget.initialTab.clamp(0, 3);
+      final target = _resolveSmsTab(widget.initialTab);
       _tabIndex = target;
       if (_tabController.index != target) {
         _tabController.animateTo(target);
@@ -112,6 +174,7 @@ class _PlatformSmsGatewayScreenState
 
   @override
   void dispose() {
+    _tabSyncSub?.cancel();
     _tabController.dispose();
     super.dispose();
   }
@@ -521,12 +584,14 @@ class _PlatformSmsGatewayScreenState
                 icon: const Icon(Icons.android_rounded, size: 16),
                 label: const Text('Gateway APK'),
               ),
-              const SizedBox(width: 8),
-              PlatformPageHeader.primaryButton(
-                onPressed: _openSendTestSmsDialog,
-                icon: Icons.send_rounded,
-                label: 'Send Test SMS',
-              ),
+              if (_canCreateSms) ...[
+                const SizedBox(width: 8),
+                PlatformPageHeader.primaryButton(
+                  onPressed: _openSendTestSmsDialog,
+                  icon: Icons.send_rounded,
+                  label: 'Send Test SMS',
+                ),
+              ],
             ],
           ),
           const SizedBox(height: 16),
@@ -584,17 +649,30 @@ class _PlatformSmsGatewayScreenState
             },
           ),
           const SizedBox(height: 16),
-          PlatformTabBar(
-            controller: _tabController,
-            onTap: (i) => setState(() => _tabIndex = i),
-            tabs: const [
-              PlatformTabItem('Devices & Shared Relay',
-                  icon: Icons.phonelink_setup_rounded),
-              PlatformTabItem('SIM Inventory', icon: Icons.sim_card_rounded),
-              PlatformTabItem('SMS Queue & Logs', icon: Icons.sms_outlined),
-              PlatformTabItem('Callback Outbox', icon: Icons.webhook_rounded),
-            ],
-          ),
+          Builder(builder: (context) {
+            final visibleTabs = _visibleSmsTabs();
+            if (visibleTabs.isNotEmpty && !visibleTabs.contains(_tabIndex)) {
+              final fallback = visibleTabs.first;
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted && _tabController.index != fallback) {
+                  setState(() => _tabIndex = fallback);
+                  _tabController.animateTo(fallback);
+                }
+              });
+            }
+            return PlatformTabBar(
+              controller: _tabController,
+              visibleIndices: visibleTabs,
+              onTap: (i) => setState(() => _tabIndex = i),
+              tabs: const [
+                PlatformTabItem('Devices & Shared Relay',
+                    icon: Icons.phonelink_setup_rounded),
+                PlatformTabItem('SIM Inventory', icon: Icons.sim_card_rounded),
+                PlatformTabItem('SMS Queue & Logs', icon: Icons.sms_outlined),
+                PlatformTabItem('Callback Outbox', icon: Icons.webhook_rounded),
+              ],
+            );
+          }),
           const SizedBox(height: 16),
           if (_tabIndex == 0)
             SizedBox(
@@ -1126,9 +1204,11 @@ class _PlatformSmsGatewayScreenState
                       style: const TextStyle(fontWeight: FontWeight.w700)),
                   subtitle: Text(
                       '${w['status']} (${w['attempts']}) • ${w['target_url']}'),
-                  trailing: IconButton(
-                      icon: const Icon(Icons.replay_rounded),
-                      onPressed: () => _replayWebhook('${w['id']}')),
+                  trailing: _canUpdateSms
+                      ? IconButton(
+                          icon: const Icon(Icons.replay_rounded),
+                          onPressed: () => _replayWebhook('${w['id']}'))
+                      : null,
                 ),
                 onRefresh: _reloadWebhooks,
                 filters: [

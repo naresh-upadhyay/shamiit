@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/lookup_models.dart';
 import '../providers/lookup_provider.dart';
+import '../../../providers/permission_provider.dart';
+import '../../../services/api_service.dart';
 import 'dialogs/add_edit_lookup_value_dialog.dart';
 import 'dialogs/create_edit_lookup_key_dialog.dart';
 import 'dialogs/delete_lookup_confirmation_dialog.dart';
@@ -324,64 +326,97 @@ class LookupKeyCard extends ConsumerWidget {
                   );
                 }
               },
-              itemBuilder: (ctx) => [
+              itemBuilder: (ctx) {
+                final perm = ref.read(permissionProvider);
+                final canCreateLookup = !ApiService.isPlatformMode ||
+                    perm.hasPermission('platform.lookups.crud.create');
+                final canUpdateLookup = !ApiService.isPlatformMode ||
+                    perm.hasPermission('platform.lookups.crud.update');
+                final canDeleteLookup = !ApiService.isPlatformMode ||
+                    perm.hasPermission('platform.lookups.crud.delete');
+                if (lookupKey.isOwner &&
+                    !canCreateLookup &&
+                    !canUpdateLookup &&
+                    !canDeleteLookup) {
+                  return [
+                    const PopupMenuItem(
+                      enabled: false,
+                      child: Row(
+                        children: [
+                          Icon(Icons.lock_outline_rounded,
+                              size: 15, color: Color(0xFF94A3B8)),
+                          SizedBox(width: 8),
+                          Text('View Only',
+                              style: TextStyle(
+                                  fontSize: 12, color: Color(0xFF94A3B8))),
+                        ],
+                      ),
+                    ),
+                  ];
+                }
+                return [
                 if (lookupKey.isOwner) ...[
-                  PopupMenuItem(
-                    value: 'edit',
-                    child: Row(
-                      children: [
-                        Icon(Icons.edit_outlined,
-                            size: 15,
-                            color: Theme.of(context).colorScheme.primary),
-                        const SizedBox(width: 8),
-                        const Text('Edit Key', style: TextStyle(fontSize: 12)),
-                      ],
+                  if (canUpdateLookup)
+                    PopupMenuItem(
+                      value: 'edit',
+                      child: Row(
+                        children: [
+                          Icon(Icons.edit_outlined,
+                              size: 15,
+                              color: Theme.of(context).colorScheme.primary),
+                          const SizedBox(width: 8),
+                          const Text('Edit Key', style: TextStyle(fontSize: 12)),
+                        ],
+                      ),
                     ),
-                  ),
-                  const PopupMenuItem(
-                    value: 'add_value',
-                    child: Row(
-                      children: [
-                        Icon(Icons.add_circle_outline_rounded,
-                            size: 15, color: Color(0xFF10B981)),
-                        SizedBox(width: 8),
-                        Text('Add Value', style: TextStyle(fontSize: 12)),
-                      ],
+                  if (canCreateLookup)
+                    const PopupMenuItem(
+                      value: 'add_value',
+                      child: Row(
+                        children: [
+                          Icon(Icons.add_circle_outline_rounded,
+                              size: 15, color: Color(0xFF10B981)),
+                          SizedBox(width: 8),
+                          Text('Add Value', style: TextStyle(fontSize: 12)),
+                        ],
+                      ),
                     ),
-                  ),
-                  PopupMenuItem(
-                    value: 'toggle_status',
-                    child: Row(
-                      children: [
-                        Icon(
-                          lookupKey.isActive
-                              ? Icons.pause_circle_outline_rounded
-                              : Icons.play_circle_outline_rounded,
-                          size: 15,
-                          color: const Color(0xFFF59E0B),
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
+                  if (canUpdateLookup)
+                    PopupMenuItem(
+                      value: 'toggle_status',
+                      child: Row(
+                        children: [
+                          Icon(
                             lookupKey.isActive
-                                ? 'Deactivate Key'
-                                : 'Activate Key',
-                            style: const TextStyle(fontSize: 12)),
-                      ],
+                                ? Icons.pause_circle_outline_rounded
+                                : Icons.play_circle_outline_rounded,
+                            size: 15,
+                            color: const Color(0xFFF59E0B),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                              lookupKey.isActive
+                                  ? 'Deactivate Key'
+                                  : 'Activate Key',
+                              style: const TextStyle(fontSize: 12)),
+                        ],
+                      ),
                     ),
-                  ),
-                  const PopupMenuDivider(),
-                  const PopupMenuItem(
-                    value: 'delete',
-                    child: Row(
-                      children: [
-                        Icon(Icons.delete_outline_rounded,
-                            size: 15, color: Colors.red),
-                        SizedBox(width: 8),
-                        Text('Delete Key',
-                            style: TextStyle(fontSize: 12, color: Colors.red)),
-                      ],
+                  if (canDeleteLookup) ...[
+                    const PopupMenuDivider(),
+                    const PopupMenuItem(
+                      value: 'delete',
+                      child: Row(
+                        children: [
+                          Icon(Icons.delete_outline_rounded,
+                              size: 15, color: Colors.red),
+                          SizedBox(width: 8),
+                          Text('Delete Key',
+                              style: TextStyle(fontSize: 12, color: Colors.red)),
+                        ],
+                      ),
                     ),
-                  ),
+                  ],
                 ] else ...[
                   const PopupMenuItem(
                     enabled: false,
@@ -397,7 +432,8 @@ class LookupKeyCard extends ConsumerWidget {
                     ),
                   ),
                 ],
-              ],
+              ];
+              },
             ),
           ],
         ),

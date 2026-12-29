@@ -96,6 +96,18 @@ class _FakeHttpClientRequest implements HttpClientRequest {
     if (p.endsWith('/platform/auth/login') || p.endsWith('/api/auth/login')) {
       code = 401;
       payload = {'success': false, 'detail': 'Invalid platform credentials'};
+    } else if (p.endsWith('/platform/auth/me')) {
+      payload = {
+        'success': true,
+        'data': {
+          'id': 'u-owner-1',
+          'email': 'owner@shamiit.com',
+          'full_name': 'SHAMIIT Owner',
+          'role': 'company_owner',
+          'is_platform_owner': true,
+          'permissions': ['*'],
+        },
+      };
     } else if (p.endsWith('/api/auth/verify-otp')) {
       payload = {'success': true, 'message': 'OTP verified successfully'};
     } else if (p.endsWith('/api/auth/reset-password')) {
@@ -1651,10 +1663,25 @@ void main() {
   });
 
   testWidgets('PlatformShellScreen top bar renders visible high-contrast Keyboard Shortcuts icon button', (tester) async {
+    SharedPreferences.setMockInitialValues({
+      'platform_auth_token': 'e2e.jwt.token',
+      'platform_user_json': jsonEncode({
+        'id': 'u-owner-1',
+        'email': 'owner@shamiit.com',
+        'full_name': 'SHAMIIT Owner',
+        'role': 'company_owner',
+        'is_platform_owner': true,
+        'permissions': ['*'],
+      }),
+    });
     for (final brightness in [Brightness.light, Brightness.dark]) {
       tester.view.physicalSize = const Size(1440, 900);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
+
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      await container.read(platformAuthProvider.notifier).ensureRestored();
 
       final testRouter = GoRouter(
         initialLocation: '/platform/institutes/register',
@@ -1672,7 +1699,8 @@ void main() {
       );
 
       await tester.pumpWidget(
-        ProviderScope(
+        UncontrolledProviderScope(
+          container: container,
           child: MaterialApp.router(
             theme: getStudentTheme(brightness: Brightness.light),
             darkTheme: getStudentTheme(brightness: Brightness.dark),

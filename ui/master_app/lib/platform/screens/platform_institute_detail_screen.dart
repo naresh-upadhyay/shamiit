@@ -799,53 +799,59 @@ class _PlatformInstituteDetailScreenState
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               PlatformPageHeader.secondaryButton(context: ctx, onPressed: () => context.go('/platform/institutes'), icon: Icons.arrow_back_rounded, label: 'Partners'),
-              PlatformPageHeader.secondaryButton(
-                context: ctx,
-                onPressed: () => context.go('/platform/domains?institute_id=${widget.instituteId}'),
-                icon: Icons.language_rounded,
-                label: 'Custom Domain',
-              ),
-              PlatformPageHeader.secondaryButton(
-                context: ctx,
-                onPressed: () async {
-                  if (await showInviteInstituteAdminDialog(context, instituteId: widget.instituteId, instituteName: instituteName)) await _load();
-                },
-                icon: Icons.person_add_outlined,
-                label: 'Invite Partner Admin',
-              ),
-              PlatformPageHeader.secondaryButton(
-                context: ctx,
-                onPressed: () => context.go('/platform/support-sessions?institute_id=${widget.instituteId}'),
-                icon: Icons.admin_panel_settings_outlined,
-                label: 'Support Session',
-              ),
-              if (_detail['is_archived'] == true || status.toLowerCase() == 'archived')
-                PlatformPageHeader.primaryButton(
-                  onPressed: _restorePartner,
-                  icon: Icons.restore_from_trash_rounded,
-                  label: 'Restore Partner',
-                  color: const Color(0xFF10B981),
-                )
-              else ...[
+              if (ref.watch(platformAuthProvider).canReadModule('domains'))
                 PlatformPageHeader.secondaryButton(
                   context: ctx,
-                  onPressed: () => _changeStatusDialog(status),
-                  icon: Icons.published_with_changes_rounded,
-                  label: 'Change Status',
+                  onPressed: () => context.go('/platform/domains?institute_id=${widget.instituteId}'),
+                  icon: Icons.language_rounded,
+                  label: 'Custom Domain',
                 ),
-                if (isSuspended)
+              if (ref.watch(platformAuthProvider).hasPermission('platform.institutes.update'))
+                PlatformPageHeader.secondaryButton(
+                  context: ctx,
+                  onPressed: () async {
+                    if (await showInviteInstituteAdminDialog(context, instituteId: widget.instituteId, instituteName: instituteName)) await _load();
+                  },
+                  icon: Icons.person_add_outlined,
+                  label: 'Invite Partner Admin',
+                ),
+              if (ref.watch(platformAuthProvider).canReadModule('support'))
+                PlatformPageHeader.secondaryButton(
+                  context: ctx,
+                  onPressed: () => context.go('/platform/support-sessions?institute_id=${widget.instituteId}'),
+                  icon: Icons.admin_panel_settings_outlined,
+                  label: 'Support Session',
+                ),
+              if (_detail['is_archived'] == true || status.toLowerCase() == 'archived') ...[
+                if (ref.watch(platformAuthProvider).hasAnyPermission(const ['platform.institutes.delete', 'platform.institutes.update']))
+                  PlatformPageHeader.primaryButton(
+                    onPressed: _restorePartner,
+                    icon: Icons.restore_from_trash_rounded,
+                    label: 'Restore Partner',
+                    color: const Color(0xFF10B981),
+                  ),
+              ] else ...[
+                if (ref.watch(platformAuthProvider).hasAnyPermission(const ['platform.institutes.update', 'platform.institutes.suspend']))
+                  PlatformPageHeader.secondaryButton(
+                    context: ctx,
+                    onPressed: () => _changeStatusDialog(status),
+                    icon: Icons.published_with_changes_rounded,
+                    label: 'Change Status',
+                  ),
+                if (isSuspended && ref.watch(platformAuthProvider).hasAnyPermission(const ['platform.institutes.update', 'platform.institutes.suspend']))
                   PlatformPageHeader.primaryButton(
                     onPressed: () => _transitionStatus('reactivate'),
                     icon: Icons.play_arrow_rounded,
                     label: 'Reactivate',
                     color: const Color(0xFF10B981),
                   ),
-                PlatformPageHeader.primaryButton(
-                  onPressed: () => _archivePartner(instituteName),
-                  icon: Icons.archive_outlined,
-                  label: 'Archive Partner',
-                  color: const Color(0xFFEF4444),
-                ),
+                if (ref.watch(platformAuthProvider).hasPermission('platform.institutes.delete'))
+                  PlatformPageHeader.primaryButton(
+                    onPressed: () => _archivePartner(instituteName),
+                    icon: Icons.archive_outlined,
+                    label: 'Archive Partner',
+                    color: const Color(0xFFEF4444),
+                  ),
               ],
               IconButton(
                 tooltip: 'Refresh Partner 360',
@@ -955,55 +961,61 @@ class _PlatformInstituteDetailScreenState
                       spacing: 8,
                       runSpacing: 8,
                       children: [
-                        PlatformPageHeader.primaryButton(
-                          onPressed: () async {
-                            if (await showChangeSubscriptionPlanDialog(context, instituteId: widget.instituteId, currentPlanCode: '${plan['code'] ?? sub['plan_code'] ?? 'premium'}', currentCycle: '${sub['billing_cycle'] ?? 'yearly'}')) {
-                              await _load();
-                            }
-                          },
-                          icon: Icons.upgrade_rounded,
-                          label: 'Change Plan',
-                        ),
-                        PlatformPageHeader.secondaryButton(
-                          context: ctx,
-                          onPressed: () async {
-                            if (await showExtendTrialDialog(context, instituteId: widget.instituteId, instituteName: '${institute['name']}')) {
-                              await _load();
-                            }
-                          },
-                          icon: Icons.more_time_rounded,
-                          label: 'Extend Trial',
-                        ),
-                        PlatformPageHeader.secondaryButton(
-                          context: ctx,
-                          onPressed: _sendComplianceReminder,
-                          icon: Icons.gavel_rounded,
-                          label: 'Remind DPDP',
-                        ),
-                        PlatformPageHeader.secondaryButton(
-                          context: ctx,
-                          onPressed: () => _triggerInstituteBackup('${institute['name']}'),
-                          icon: Icons.backup_rounded,
-                          label: 'Backup Now',
-                        ),
+                        if (ref.watch(platformAuthProvider).canUpdateModule('subscriptions')) ...[
+                          PlatformPageHeader.primaryButton(
+                            onPressed: () async {
+                              if (await showChangeSubscriptionPlanDialog(context, instituteId: widget.instituteId, currentPlanCode: '${plan['code'] ?? sub['plan_code'] ?? 'premium'}', currentCycle: '${sub['billing_cycle'] ?? 'yearly'}')) {
+                                await _load();
+                              }
+                            },
+                            icon: Icons.upgrade_rounded,
+                            label: 'Change Plan',
+                          ),
+                          PlatformPageHeader.secondaryButton(
+                            context: ctx,
+                            onPressed: () async {
+                              if (await showExtendTrialDialog(context, instituteId: widget.instituteId, instituteName: '${institute['name']}')) {
+                                await _load();
+                              }
+                            },
+                            icon: Icons.more_time_rounded,
+                            label: 'Extend Trial',
+                          ),
+                        ],
+                        if (ref.watch(platformAuthProvider).canUpdateModule('compliance'))
+                          PlatformPageHeader.secondaryButton(
+                            context: ctx,
+                            onPressed: _sendComplianceReminder,
+                            icon: Icons.gavel_rounded,
+                            label: 'Remind DPDP',
+                          ),
+                        if (ref.watch(platformAuthProvider).canCreateModule('data'))
+                          PlatformPageHeader.secondaryButton(
+                            context: ctx,
+                            onPressed: () => _triggerInstituteBackup('${institute['name']}'),
+                            icon: Icons.backup_rounded,
+                            label: 'Backup Now',
+                          ),
                         PlatformPageHeader.secondaryButton(
                           context: ctx,
                           onPressed: () => _exportTenantReport(institute, usage, plan),
                           icon: Icons.download_rounded,
                           label: 'Export CSV',
                         ),
-                        PlatformPageHeader.secondaryButton(
-                          context: ctx,
-                          onPressed: () => context.go('/platform/payment-bridge?org_id=${widget.instituteId}'),
-                          icon: Icons.qr_code_2_rounded,
-                          label: 'Payment Hub',
-                        ),
-                        PlatformPageHeader.secondaryButton(
-                          context: ctx,
-                          onPressed: () => context.go('/platform/sms-gateway?org_id=${widget.instituteId}'),
-                          icon: Icons.sms_rounded,
-                          label: 'SMS Hub',
-                        ),
+                        if (ref.watch(platformAuthProvider).canReadModule('payment_bridge'))
+                          PlatformPageHeader.secondaryButton(
+                            context: ctx,
+                            onPressed: () => context.go('/platform/payment-bridge?org_id=${widget.instituteId}'),
+                            icon: Icons.qr_code_2_rounded,
+                            label: 'Payment Hub',
+                          ),
+                        if (ref.watch(platformAuthProvider).canReadModule('sms_gateway'))
+                          PlatformPageHeader.secondaryButton(
+                            context: ctx,
+                            onPressed: () => context.go('/platform/sms-gateway?org_id=${widget.instituteId}'),
+                            icon: Icons.sms_rounded,
+                            label: 'SMS Hub',
+                          ),
                       ],
                     ),
                     const Divider(height: 22),
@@ -1019,15 +1031,16 @@ class _PlatformInstituteDetailScreenState
                           ),
                         ),
                         const SizedBox(width: 6),
-                        TextButton.icon(
-                          onPressed: () async {
-                            if (await showInviteInstituteAdminDialog(context, instituteId: widget.instituteId, instituteName: '${institute['name']}', prefillEmail: '${institute['owner_email'] ?? ''}', prefillName: '${institute['owner_name'] ?? ''}')) {
-                              await _load();
-                            }
-                          },
-                          icon: const Icon(Icons.add_rounded, size: 16),
-                          label: const Text('Issue New'),
-                        ),
+                        if (ref.watch(platformAuthProvider).hasPermission('platform.institutes.update'))
+                          TextButton.icon(
+                            onPressed: () async {
+                              if (await showInviteInstituteAdminDialog(context, instituteId: widget.instituteId, instituteName: '${institute['name']}', prefillEmail: '${institute['owner_email'] ?? ''}', prefillName: '${institute['owner_name'] ?? ''}')) {
+                                await _load();
+                              }
+                            },
+                            icon: const Icon(Icons.add_rounded, size: 16),
+                            label: const Text('Issue New'),
+                          ),
                       ],
                     ),
                     if (invitations.isEmpty)
@@ -1045,7 +1058,8 @@ class _PlatformInstituteDetailScreenState
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 PlatformStatusBadge('${inv['status']}'),
-                                if ('${inv['status']}' == 'pending') ...[
+                                if ('${inv['status']}' == 'pending' &&
+                                    ref.watch(platformAuthProvider).hasPermission('platform.institutes.update')) ...[
                                   IconButton(
                                     tooltip: 'Resend Invite',
                                     icon: const Icon(Icons.refresh, size: 16),
@@ -1117,7 +1131,8 @@ class _PlatformInstituteDetailScreenState
         title: 'Partner Organization Profile, Region, Contacts & White-Label Branding',
         subtitle: 'Partner UUID: ${widget.instituteId} • Partner Code: ${institute['partner_code'] ?? institute['institute_code'] ?? '-'}',
         trailing: [
-          PlatformPageHeader.primaryButton(onPressed: _saveProfile, icon: Icons.save_rounded, label: 'Save Partner Profile'),
+          if (ref.watch(platformAuthProvider).hasPermission('platform.institutes.update'))
+            PlatformPageHeader.primaryButton(onPressed: _saveProfile, icon: Icons.save_rounded, label: 'Save Partner Profile'),
         ],
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1183,13 +1198,14 @@ class _PlatformInstituteDetailScreenState
       onRefresh: _load,
       searchMatcher: (u) => '${u['full_name']} ${u['email']} ${u['role']} ${u['status']}',
       extraCommandActions: [
-        PlatformPageHeader.primaryButton(
-          onPressed: () async {
-            if (await showInviteInstituteAdminDialog(context, instituteId: widget.instituteId, instituteName: instituteName)) await _load();
-          },
-          icon: Icons.person_add_rounded,
-          label: 'Invite Partner Admin',
-        ),
+        if (ref.watch(platformAuthProvider).hasPermission('platform.institutes.update'))
+          PlatformPageHeader.primaryButton(
+            onPressed: () async {
+              if (await showInviteInstituteAdminDialog(context, instituteId: widget.instituteId, instituteName: instituteName)) await _load();
+            },
+            icon: Icons.person_add_rounded,
+            label: 'Invite Partner Admin',
+          ),
       ],
       filters: [
         CommonGridFilter<Map<String, dynamic>>(
@@ -1261,29 +1277,32 @@ class _PlatformInstituteDetailScreenState
           subtitle: 'Cycle: ${'${sub['billing_cycle'] ?? '-'}'.toUpperCase()} • Unit Price: ${formatInr(sub['unit_price'] as num?)} • Grace Period: ${sub['grace_period_days'] ?? 7}d • Period End: ${'${sub['current_period_end'] ?? '-'}'.split('T').first}',
           trailing: [
             PlatformStatusBadge('${sub['status'] ?? institute['subscription_status'] ?? 'active'}'),
-            PlatformPageHeader.secondaryButton(
-              context: context,
-              onPressed: () async {
-                if (await showExtendTrialDialog(context, instituteId: widget.instituteId, instituteName: '${institute['name']}')) await _load();
-              },
-              icon: Icons.more_time_rounded,
-              label: 'Extend Period',
-            ),
-            PlatformPageHeader.secondaryButton(
-              context: context,
-              onPressed: () async {
-                if (await showIssueInstituteInvoiceDialog(context, instituteId: widget.instituteId, instituteName: '${institute['name']}', planId: plan['id']?.toString(), defaultSubtotal: ((plan['price_per_year'] as num?) ?? 9999).toDouble())) await _load();
-              },
-              icon: Icons.receipt_long_rounded,
-              label: 'Issue Invoice',
-            ),
-            PlatformPageHeader.primaryButton(
-              onPressed: () async {
-                if (await showChangeSubscriptionPlanDialog(context, instituteId: widget.instituteId, currentPlanCode: '${plan['code'] ?? sub['plan_code'] ?? 'premium'}', currentCycle: '${sub['billing_cycle'] ?? 'yearly'}')) await _load();
-              },
-              icon: Icons.upgrade_rounded,
-              label: 'Change / Renew Plan',
-            ),
+            if (ref.watch(platformAuthProvider).canUpdateModule('subscriptions'))
+              PlatformPageHeader.secondaryButton(
+                context: context,
+                onPressed: () async {
+                  if (await showExtendTrialDialog(context, instituteId: widget.instituteId, instituteName: '${institute['name']}')) await _load();
+                },
+                icon: Icons.more_time_rounded,
+                label: 'Extend Period',
+              ),
+            if (ref.watch(platformAuthProvider).canCreateModule('subscriptions'))
+              PlatformPageHeader.secondaryButton(
+                context: context,
+                onPressed: () async {
+                  if (await showIssueInstituteInvoiceDialog(context, instituteId: widget.instituteId, instituteName: '${institute['name']}', planId: plan['id']?.toString(), defaultSubtotal: ((plan['price_per_year'] as num?) ?? 9999).toDouble())) await _load();
+                },
+                icon: Icons.receipt_long_rounded,
+                label: 'Issue Invoice',
+              ),
+            if (ref.watch(platformAuthProvider).canUpdateModule('subscriptions'))
+              PlatformPageHeader.primaryButton(
+                onPressed: () async {
+                  if (await showChangeSubscriptionPlanDialog(context, instituteId: widget.instituteId, currentPlanCode: '${plan['code'] ?? sub['plan_code'] ?? 'premium'}', currentCycle: '${sub['billing_cycle'] ?? 'yearly'}')) await _load();
+                },
+                icon: Icons.upgrade_rounded,
+                label: 'Change / Renew Plan',
+              ),
           ],
           child: events.isEmpty
               ? const Text('No subscription lifecycle events recorded yet.')
@@ -1427,24 +1446,26 @@ class _PlatformInstituteDetailScreenState
                     ],
                   ),
                   subtitle: Text('Effective Limit: ${f['effective_limit'] ?? 'Unlimited'} ${f['override_reason'] != null ? '• Note: ${f['override_reason']}' : ''}', style: const TextStyle(fontSize: 12)),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (overridden)
-                        TextButton(
-                          onPressed: () => _revertFeatureOverride('${f['feature_key']}'),
-                          child: const Text('Revert'),
-                        ),
-                      IconButton(
-                        tooltip: 'Configure Limit & Reason',
-                        icon: const Icon(Icons.tune_rounded, size: 18),
-                        onPressed: () async {
-                          if (await showFeatureOverrideModal(context, instituteId: widget.instituteId, feature: f)) await _load();
-                        },
-                      ),
-                      AppGradientSwitch(value: eff, onChanged: (v) => _toggleFeatureOverride(f, v)),
-                    ],
-                  ),
+                  trailing: ref.watch(platformAuthProvider).hasPermission('platform.institutes.update')
+                      ? Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (overridden)
+                              TextButton(
+                                onPressed: () => _revertFeatureOverride('${f['feature_key']}'),
+                                child: const Text('Revert'),
+                              ),
+                            IconButton(
+                              tooltip: 'Configure Limit & Reason',
+                              icon: const Icon(Icons.tune_rounded, size: 18),
+                              onPressed: () async {
+                                if (await showFeatureOverrideModal(context, instituteId: widget.instituteId, feature: f)) await _load();
+                              },
+                            ),
+                            AppGradientSwitch(value: eff, onChanged: (v) => _toggleFeatureOverride(f, v)),
+                          ],
+                        )
+                      : PlatformStatusBadge(eff ? 'enabled' : 'disabled'),
                 ),
               );
             }),
@@ -1463,13 +1484,15 @@ class _PlatformInstituteDetailScreenState
         title: 'Tenant Environment, Custom Domain & Security Policy',
         subtitle: 'Overrides institute_id configuration in system_configurations & DNS mapping.',
         trailing: [
-          PlatformPageHeader.secondaryButton(
-            context: context,
-            onPressed: () => context.go('/platform/domains?institute_id=${widget.instituteId}'),
-            icon: Icons.language_rounded,
-            label: 'DNS & HTTPS Setup',
-          ),
-          PlatformPageHeader.primaryButton(onPressed: _saveConfiguration, icon: Icons.save_rounded, label: 'Save Configuration'),
+          if (ref.watch(platformAuthProvider).canReadModule('domains'))
+            PlatformPageHeader.secondaryButton(
+              context: context,
+              onPressed: () => context.go('/platform/domains?institute_id=${widget.instituteId}'),
+              icon: Icons.language_rounded,
+              label: 'DNS & HTTPS Setup',
+            ),
+          if (ref.watch(platformAuthProvider).hasPermission('platform.institutes.update'))
+            PlatformPageHeader.primaryButton(onPressed: _saveConfiguration, icon: Icons.save_rounded, label: 'Save Configuration'),
         ],
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1510,7 +1533,8 @@ class _PlatformInstituteDetailScreenState
       items: tickets,
       onRefresh: _load,
       extraCommandActions: [
-        PlatformPageHeader.secondaryButton(context: context, onPressed: () => context.go('/platform/tickets'), icon: Icons.open_in_new_rounded, label: 'Open Tickets Desk'),
+        if (ref.watch(platformAuthProvider).canReadModule('tickets'))
+          PlatformPageHeader.secondaryButton(context: context, onPressed: () => context.go('/platform/tickets'), icon: Icons.open_in_new_rounded, label: 'Open Tickets Desk'),
       ],
       searchMatcher: (t) => '${t['ticket_code'] ?? ''} ${t['subject'] ?? ''} ${t['category'] ?? ''} ${t['priority'] ?? ''} ${t['status'] ?? ''}',
       columns: [
@@ -1535,11 +1559,12 @@ class _PlatformInstituteDetailScreenState
       items: accessHistory,
       onRefresh: _load,
       extraCommandActions: [
-        PlatformPageHeader.primaryButton(
-          onPressed: () => context.go('/platform/support-sessions?institute_id=${widget.instituteId}'),
-          icon: Icons.admin_panel_settings_outlined,
-          label: 'Request Support Session',
-        ),
+        if (ref.watch(platformAuthProvider).hasPermission('platform.support.create'))
+          PlatformPageHeader.primaryButton(
+            onPressed: () => context.go('/platform/support-sessions?institute_id=${widget.instituteId}'),
+            icon: Icons.admin_panel_settings_outlined,
+            label: 'Request Support Session',
+          ),
       ],
       searchMatcher: (h) => '${h['session_code'] ?? ''} ${h['actor_name'] ?? ''} ${h['actor_email'] ?? ''} ${h['reason'] ?? ''} ${h['status'] ?? ''}',
       columns: [
@@ -1567,8 +1592,10 @@ class _PlatformInstituteDetailScreenState
       items: agreements,
       onRefresh: _load,
       extraCommandActions: [
-        PlatformPageHeader.secondaryButton(context: context, onPressed: _sendComplianceReminder, icon: Icons.send_rounded, label: 'Send Compliance Reminder'),
-        PlatformPageHeader.primaryButton(onPressed: () => context.go('/platform/compliance/agreements'), icon: Icons.gavel_rounded, label: 'Open DPDP Console'),
+        if (ref.watch(platformAuthProvider).canUpdateModule('compliance'))
+          PlatformPageHeader.secondaryButton(context: context, onPressed: _sendComplianceReminder, icon: Icons.send_rounded, label: 'Send Compliance Reminder'),
+        if (ref.watch(platformAuthProvider).canReadModule('compliance'))
+          PlatformPageHeader.primaryButton(onPressed: () => context.go('/platform/compliance/agreements'), icon: Icons.gavel_rounded, label: 'Open DPDP Console'),
       ],
       searchMatcher: (a) => '${a['title'] ?? ''} ${a['agreement_code'] ?? ''} ${a['accepted_by_email'] ?? ''}',
       columns: [
@@ -1602,8 +1629,10 @@ class _PlatformInstituteDetailScreenState
             title: 'Backups & DPDP Data Lifecycle • $instituteName',
             subtitle: 'Recent Backups: ${backups.length} • Data Access Requests: ${accessReqs.length} • Erasure Queue: ${deletions.length}',
             trailing: [
-              PlatformPageHeader.secondaryButton(context: context, onPressed: () => context.go('/platform/data-management/deletions'), icon: Icons.delete_sweep_outlined, label: 'Erasure Workflows'),
-              PlatformPageHeader.primaryButton(onPressed: () => _triggerInstituteBackup(instituteName), icon: Icons.backup_rounded, label: 'Run Tenant Backup'),
+              if (ref.watch(platformAuthProvider).canReadModule('data'))
+                PlatformPageHeader.secondaryButton(context: context, onPressed: () => context.go('/platform/data-management/deletions'), icon: Icons.delete_sweep_outlined, label: 'Erasure Workflows'),
+              if (ref.watch(platformAuthProvider).canCreateModule('data'))
+                PlatformPageHeader.primaryButton(onPressed: () => _triggerInstituteBackup(instituteName), icon: Icons.backup_rounded, label: 'Run Tenant Backup'),
             ],
             child: backups.isEmpty
                 ? const Text('No tenant-specific backups logged yet. Click "Run Tenant Backup" to trigger an on-demand snapshot.')

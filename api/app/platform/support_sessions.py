@@ -47,7 +47,7 @@ async def list_support_sessions(
     sort_by: str = Query("created_at"),
     sort_dir: Optional[str] = Query(None),
     sort_order: str = Query("DESC"),
-    actor: dict = Depends(require_platform_permission("platform.support.read")),
+    actor: dict = Depends(require_platform_permission("platform.support.read", "platform.support.crud.read")),
 ):
     if institute_id:
         enforce_platform_institute_scope(actor, institute_id)
@@ -122,7 +122,7 @@ async def create_support_session(
 @router.get("/{session_id}")
 async def get_support_session_detail(
     session_id: str,
-    actor: dict = Depends(require_platform_permission("platform.support.read")),
+    actor: dict = Depends(require_platform_permission("platform.support.read", "platform.support.crud.read")),
 ):
     data = await call_sp("fn_platform_get_support_session_detail", "%s::UUID", (session_id,))
     if not isinstance(data, dict) or not data.get("found"):
@@ -138,7 +138,7 @@ async def decide_support_session(
     session_id: str,
     body: SupportSessionDecisionRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.support.approve")),
+    actor: dict = Depends(require_platform_permission("platform.support.approve", "platform.support.crud.update")),
 ):
     dec = (body.decision or "").strip().lower()
     if dec in ("reject", "rejected") and not (body.note or "").strip():
@@ -221,7 +221,7 @@ async def revoke_support_session(
     session_id: str,
     request: Request,
     body: Optional[SupportSessionEndRequest] = None,
-    actor: dict = Depends(require_platform_permission("platform.support.approve")),
+    actor: dict = Depends(require_platform_permission("platform.support.approve", "platform.support.crud.delete", "platform.support.crud.update")),
 ):
     reason = body.reason if body else "Revoked by platform approver"
     res = await call_sp(
@@ -238,7 +238,7 @@ async def revoke_support_session(
 @router.get("/{session_id}/validate")
 async def validate_active_support_session(
     session_id: str,
-    actor: dict = Depends(require_platform_permission("platform.support.read")),
+    actor: dict = Depends(require_platform_permission("platform.support.read", "platform.support.crud.read")),
 ):
     res = await call_sp(
         "fn_platform_validate_support_session",
@@ -260,7 +260,7 @@ class SupportSessionBulkRequest(BaseModel):
 async def bulk_action_support_sessions(
     body: SupportSessionBulkRequest,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.support.approve")),
+    actor: dict = Depends(require_platform_permission("platform.support.approve", "platform.support.crud.update")),
 ):
     if not body.session_ids:
         raise HTTPException(status_code=400, detail="Select at least one support session")

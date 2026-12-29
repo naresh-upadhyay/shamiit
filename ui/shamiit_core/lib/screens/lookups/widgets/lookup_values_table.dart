@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/lookup_models.dart';
 import '../providers/lookup_provider.dart';
+import '../../../providers/permission_provider.dart';
+import '../../../services/api_service.dart';
 import 'dialogs/add_edit_lookup_value_dialog.dart';
 import 'dialogs/bulk_add_values_dialog.dart';
 import 'dialogs/delete_lookup_confirmation_dialog.dart';
@@ -210,7 +212,9 @@ class _LookupValuesTableState extends ConsumerState<LookupValuesTable> {
                   ),
                 ] else ...[
                   // Add Value Button (Creator/Owner Only)
-                  if (widget.isOwner) ...[
+                  if (widget.isOwner &&
+                      (!ApiService.isPlatformMode ||
+                          ref.watch(permissionProvider).hasPermission('platform.lookups.crud.create'))) ...[
                     ElevatedButton.icon(
                       onPressed: () {
                         showDialog(
@@ -289,8 +293,14 @@ class _LookupValuesTableState extends ConsumerState<LookupValuesTable> {
                         );
                       }
                     },
-                    itemBuilder: (ctx) => [
-                      if (widget.isOwner) ...[
+                    itemBuilder: (ctx) {
+                      final perm = ref.read(permissionProvider);
+                      final canCreateLookup = !ApiService.isPlatformMode ||
+                          perm.hasPermission('platform.lookups.crud.create');
+                      final canUpdateLookup = !ApiService.isPlatformMode ||
+                          perm.hasPermission('platform.lookups.crud.update');
+                      return [
+                      if (widget.isOwner && canCreateLookup) ...[
                         PopupMenuItem(
                           value: 'bulk_add',
                           child: Row(
@@ -316,6 +326,8 @@ class _LookupValuesTableState extends ConsumerState<LookupValuesTable> {
                             ],
                           ),
                         ),
+                      ],
+                      if (widget.isOwner && canUpdateLookup)
                         const PopupMenuItem(
                           value: 'reorder',
                           child: Row(
@@ -328,8 +340,8 @@ class _LookupValuesTableState extends ConsumerState<LookupValuesTable> {
                             ],
                           ),
                         ),
+                      if (widget.isOwner && (canCreateLookup || canUpdateLookup))
                         const PopupMenuDivider(),
-                      ],
                       PopupMenuItem(
                         value: 'audit_logs',
                         child: Row(
@@ -355,7 +367,8 @@ class _LookupValuesTableState extends ConsumerState<LookupValuesTable> {
                           ],
                         ),
                       ),
-                    ],
+                    ];
+                    },
                   ),
                 ],
                   ],
@@ -396,32 +409,37 @@ class _LookupValuesTableState extends ConsumerState<LookupValuesTable> {
                     ),
                   ),
                   if (widget.isOwner) ...[
-                    TextButton.icon(
-                      onPressed: state.isSaving
-                          ? null
-                          : () => _runBulkValueAction('activate'),
-                      icon: const Icon(Icons.check_circle_outline, size: 14),
-                      label:
-                          const Text('Activate', style: TextStyle(fontSize: 11)),
-                    ),
-                    TextButton.icon(
-                      onPressed: state.isSaving
-                          ? null
-                          : () => _runBulkValueAction('deactivate'),
-                      icon: const Icon(Icons.pause_circle_outline, size: 14),
-                      label: const Text('Deactivate',
-                          style: TextStyle(fontSize: 11)),
-                    ),
-                    TextButton.icon(
-                      onPressed: state.isSaving
-                          ? null
-                          : () => _runBulkValueAction('delete'),
-                      icon: const Icon(Icons.delete_outline,
-                          size: 14, color: Colors.redAccent),
-                      label: const Text('Delete',
-                          style:
-                              TextStyle(fontSize: 11, color: Colors.redAccent)),
-                    ),
+                    if (!ApiService.isPlatformMode ||
+                        ref.watch(permissionProvider).hasPermission('platform.lookups.crud.update')) ...[
+                      TextButton.icon(
+                        onPressed: state.isSaving
+                            ? null
+                            : () => _runBulkValueAction('activate'),
+                        icon: const Icon(Icons.check_circle_outline, size: 14),
+                        label:
+                            const Text('Activate', style: TextStyle(fontSize: 11)),
+                      ),
+                      TextButton.icon(
+                        onPressed: state.isSaving
+                            ? null
+                            : () => _runBulkValueAction('deactivate'),
+                        icon: const Icon(Icons.pause_circle_outline, size: 14),
+                        label: const Text('Deactivate',
+                            style: TextStyle(fontSize: 11)),
+                      ),
+                    ],
+                    if (!ApiService.isPlatformMode ||
+                        ref.watch(permissionProvider).hasPermission('platform.lookups.crud.delete'))
+                      TextButton.icon(
+                        onPressed: state.isSaving
+                            ? null
+                            : () => _runBulkValueAction('delete'),
+                        icon: const Icon(Icons.delete_outline,
+                            size: 14, color: Colors.redAccent),
+                        label: const Text('Delete',
+                            style:
+                                TextStyle(fontSize: 11, color: Colors.redAccent)),
+                      ),
                   ],
                   TextButton(
                     onPressed: () => setState(() => _selectedValueIds.clear()),
@@ -463,7 +481,9 @@ class _LookupValuesTableState extends ConsumerState<LookupValuesTable> {
                             : const Color(0xFF64748B),
                       ),
                     ),
-                    if (widget.isOwner) ...[
+                    if (widget.isOwner &&
+                        (!ApiService.isPlatformMode ||
+                            ref.watch(permissionProvider).hasPermission('platform.lookups.crud.create'))) ...[
                       const SizedBox(height: 12),
                       ElevatedButton.icon(
                         onPressed: () {
@@ -1209,39 +1229,43 @@ class _LookupValuesTableState extends ConsumerState<LookupValuesTable> {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 if (widget.isOwner) ...[
-                  IconButton(
-                    icon: const Icon(Icons.edit_outlined, size: 16),
-                    color: Theme.of(context).colorScheme.primary,
-                    tooltip: 'Edit Value',
-                    padding: EdgeInsets.zero,
-                    constraints:
-                        const BoxConstraints.tightFor(width: 28, height: 28),
-                    style: IconButton.styleFrom(
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap),
-                    onPressed: () {
-                      showDialog(
-                        context: context,
-                        builder: (ctx) => AddEditLookupValueDialog(value: val),
-                      );
-                    },
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.delete_outline_rounded, size: 16),
-                    color: Colors.red,
-                    tooltip: 'Delete Value',
-                    padding: EdgeInsets.zero,
-                    constraints:
-                        const BoxConstraints.tightFor(width: 28, height: 28),
-                    style: IconButton.styleFrom(
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap),
-                    onPressed: () {
-                      showDialog(
-                        context: context,
-                        builder: (ctx) => DeleteLookupValueDialog(
-                            lookupKey: widget.lookupKey, value: val),
-                      );
-                    },
-                  ),
+                  if (!ApiService.isPlatformMode ||
+                      ref.read(permissionProvider).hasPermission('platform.lookups.crud.update'))
+                    IconButton(
+                      icon: const Icon(Icons.edit_outlined, size: 16),
+                      color: Theme.of(context).colorScheme.primary,
+                      tooltip: 'Edit Value',
+                      padding: EdgeInsets.zero,
+                      constraints:
+                          const BoxConstraints.tightFor(width: 28, height: 28),
+                      style: IconButton.styleFrom(
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                      onPressed: () {
+                        showDialog(
+                          context: context,
+                          builder: (ctx) => AddEditLookupValueDialog(value: val),
+                        );
+                      },
+                    ),
+                  if (!ApiService.isPlatformMode ||
+                      ref.read(permissionProvider).hasPermission('platform.lookups.crud.delete'))
+                    IconButton(
+                      icon: const Icon(Icons.delete_outline_rounded, size: 16),
+                      color: Colors.red,
+                      tooltip: 'Delete Value',
+                      padding: EdgeInsets.zero,
+                      constraints:
+                          const BoxConstraints.tightFor(width: 28, height: 28),
+                      style: IconButton.styleFrom(
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                      onPressed: () {
+                        showDialog(
+                          context: context,
+                          builder: (ctx) => DeleteLookupValueDialog(
+                              lookupKey: widget.lookupKey, value: val),
+                        );
+                      },
+                    ),
                 ] else
                   const Tooltip(
                     message: 'View only (Only the owner can modify)',

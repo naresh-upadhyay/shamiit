@@ -747,7 +747,10 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
             ),
           ),
         ),
-        if (ref.watch(isBulkAdminProvider)) ...[
+        if (ref.watch(isBulkAdminProvider) ||
+            (ApiService.isPlatformMode &&
+                (ref.watch(permissionProvider).hasPermission('platform.users.feature.export') ||
+                    ref.watch(permissionProvider).hasPermission('platform.users.crud.create')))) ...[
           PopupMenuButton<String>(
             onSelected: (val) {
               if (val == 'export_xlsx') _downloadUsersFromBackend('xlsx');
@@ -835,39 +838,44 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
               ),
             ),
           ),
-          OutlinedButton.icon(
-            onPressed: _showBulkImportDialog,
-            icon: const Icon(Icons.cloud_upload_outlined, size: 16),
-            label: Text(
-              'Bulk Upload',
-              style: GoogleFonts.dmSans(
-                  fontWeight: FontWeight.bold, fontSize: 12.5),
+          if (!ApiService.isPlatformMode ||
+              ref.watch(permissionProvider).hasPermission('platform.users.crud.create'))
+            OutlinedButton.icon(
+              onPressed: _showBulkImportDialog,
+              icon: const Icon(Icons.cloud_upload_outlined, size: 16),
+              label: Text(
+                'Bulk Upload',
+                style: GoogleFonts.dmSans(
+                    fontWeight: FontWeight.bold, fontSize: 12.5),
+              ),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: Theme.of(context).colorScheme.primary,
+                side: BorderSide(color: Theme.of(context).colorScheme.primary),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8)),
+              ),
             ),
-            style: OutlinedButton.styleFrom(
-              foregroundColor: Theme.of(context).colorScheme.primary,
-              side: BorderSide(color: Theme.of(context).colorScheme.primary),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(8)),
-            ),
-          ),
         ],
-        ElevatedButton.icon(
-          onPressed: _showCreateUserDialog,
-          icon: const Icon(Icons.add, size: 16),
-          label: Text(
-            'Add New User',
-            style:
-                GoogleFonts.dmSans(fontWeight: FontWeight.bold, fontSize: 13),
+        if (!ApiService.isPlatformMode ||
+            ref.watch(permissionProvider).hasPermission('platform.users.crud.create'))
+          ElevatedButton.icon(
+            onPressed: _showCreateUserDialog,
+            icon: const Icon(Icons.add, size: 16),
+            label: Text(
+              'Add New User',
+              style:
+                  GoogleFonts.dmSans(fontWeight: FontWeight.bold, fontSize: 13),
+            ),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: accentColor,
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              shape:
+                  RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+            ),
           ),
-          style: ElevatedButton.styleFrom(
-            backgroundColor: accentColor,
-            foregroundColor: Colors.white,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            shape:
-                RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-          ),
-        ),
       ],
     );
 
@@ -1317,15 +1325,17 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  IconButton(
-                    icon:
-                        const Icon(Icons.supervisor_account_outlined, size: 18),
-                    color: const Color(0xFF0EA5E9),
-                    tooltip: 'Assign Manager',
-                    onPressed: () => _showAssignManagerDialog([user]),
-                    constraints: const BoxConstraints(),
-                    padding: const EdgeInsets.all(6),
-                  ),
+                  if (!ApiService.isPlatformMode ||
+                      ref.read(permissionProvider).hasPermission('platform.users.crud.update'))
+                    IconButton(
+                      icon: const Icon(Icons.supervisor_account_outlined,
+                          size: 18),
+                      color: const Color(0xFF0EA5E9),
+                      tooltip: 'Assign Manager',
+                      onPressed: () => _showAssignManagerDialog([user]),
+                      constraints: const BoxConstraints(),
+                      padding: const EdgeInsets.all(6),
+                    ),
                   IconButton(
                     icon: const Icon(Icons.remove_red_eye_outlined, size: 18),
                     color: accentColor,
@@ -1333,20 +1343,24 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
                     constraints: const BoxConstraints(),
                     padding: const EdgeInsets.all(6),
                   ),
-                  IconButton(
-                    icon: const Icon(Icons.edit_outlined, size: 18),
-                    color: textSecondary,
-                    onPressed: () => _showEditUserDialog(user),
-                    constraints: const BoxConstraints(),
-                    padding: const EdgeInsets.all(6),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.delete_outline, size: 18),
-                    color: const Color(0xFFEF4444),
-                    onPressed: () => _showDeleteConfirmationDialog(user),
-                    constraints: const BoxConstraints(),
-                    padding: const EdgeInsets.all(6),
-                  ),
+                  if (!ApiService.isPlatformMode ||
+                      ref.read(permissionProvider).hasPermission('platform.users.crud.update'))
+                    IconButton(
+                      icon: const Icon(Icons.edit_outlined, size: 18),
+                      color: textSecondary,
+                      onPressed: () => _showEditUserDialog(user),
+                      constraints: const BoxConstraints(),
+                      padding: const EdgeInsets.all(6),
+                    ),
+                  if (!ApiService.isPlatformMode ||
+                      ref.read(permissionProvider).hasPermission('platform.users.crud.delete'))
+                    IconButton(
+                      icon: const Icon(Icons.delete_outline, size: 18),
+                      color: const Color(0xFFEF4444),
+                      onPressed: () => _showDeleteConfirmationDialog(user),
+                      constraints: const BoxConstraints(),
+                      padding: const EdgeInsets.all(6),
+                    ),
                 ],
               ),
             ],
@@ -1695,13 +1709,15 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
                     width: 180,
                     cellBuilder: (user) => Row(
                       children: [
-                        IconButton(
-                          icon: const Icon(Icons.supervisor_account_outlined,
-                              size: 16),
-                          color: const Color(0xFF0EA5E9),
-                          tooltip: 'Assign Reporting Manager',
-                          onPressed: () => _showAssignManagerDialog([user]),
-                        ),
+                        if (!ApiService.isPlatformMode ||
+                            ref.read(permissionProvider).hasPermission('platform.users.crud.update'))
+                          IconButton(
+                            icon: const Icon(Icons.supervisor_account_outlined,
+                                size: 16),
+                            color: const Color(0xFF0EA5E9),
+                            tooltip: 'Assign Reporting Manager',
+                            onPressed: () => _showAssignManagerDialog([user]),
+                          ),
                         IconButton(
                           icon:
                               const Icon(Icons.remove_red_eye_outlined, size: 16),
@@ -1709,14 +1725,18 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
                           tooltip: 'View Profile Details',
                           onPressed: () => _showUserDetailDialog(user),
                         ),
-                        IconButton(
-                          icon: const Icon(Icons.edit_outlined, size: 16),
-                          color: textSecondary,
-                          tooltip: 'Edit User',
-                          onPressed: () => _showEditUserDialog(user),
-                        ),
+                        if (!ApiService.isPlatformMode ||
+                            ref.read(permissionProvider).hasPermission('platform.users.crud.update'))
+                          IconButton(
+                            icon: const Icon(Icons.edit_outlined, size: 16),
+                            color: textSecondary,
+                            tooltip: 'Edit User',
+                            onPressed: () => _showEditUserDialog(user),
+                          ),
                         if (user['is_platform_owner'] != true &&
-                            user['is_system_root'] != true)
+                            user['is_system_root'] != true &&
+                            (!ApiService.isPlatformMode ||
+                                ref.read(permissionProvider).hasPermission('platform.users.crud.delete')))
                           IconButton(
                             icon: const Icon(Icons.delete_outline, size: 16),
                             color: const Color(0xFFEF4444),
@@ -2040,58 +2060,65 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
                 color: textPrimary, fontSize: 12, fontWeight: FontWeight.bold),
           ),
           const SizedBox(width: 8),
-          OutlinedButton.icon(
-            onPressed: () => _exportUsersToCSV(selectedItems),
-            icon: const Icon(Icons.download_outlined, size: 14),
-            label: const Text('Export Selected',
-                style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-            style: OutlinedButton.styleFrom(
-              foregroundColor: const Color(0xFF10B981),
-              side: const BorderSide(color: Color(0xFF10B981)),
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(6)),
+          if (!ApiService.isPlatformMode ||
+              ref.read(permissionProvider).hasPermission('platform.users.feature.export'))
+            OutlinedButton.icon(
+              onPressed: () => _exportUsersToCSV(selectedItems),
+              icon: const Icon(Icons.download_outlined, size: 14),
+              label: const Text('Export Selected',
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: const Color(0xFF10B981),
+                side: const BorderSide(color: Color(0xFF10B981)),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(6)),
+              ),
             ),
-          ),
-          ElevatedButton.icon(
-            onPressed: () => _showBulkChangeRoleDialog(selectedItems),
-            icon: const Icon(Icons.admin_panel_settings_outlined, size: 14),
-            label: const Text('Change Role',
-                style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF8B5CF6),
-              foregroundColor: Colors.white,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(6)),
+          if (!ApiService.isPlatformMode ||
+              ref.read(permissionProvider).hasPermission('platform.users.crud.update')) ...[
+            ElevatedButton.icon(
+              onPressed: () => _showBulkChangeRoleDialog(selectedItems),
+              icon: const Icon(Icons.admin_panel_settings_outlined, size: 14),
+              label: const Text('Change Role',
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF8B5CF6),
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(6)),
+              ),
             ),
-          ),
-          ElevatedButton.icon(
-            onPressed: () => _showAssignManagerDialog(selectedItems),
-            icon: const Icon(Icons.supervisor_account_rounded, size: 14),
-            label: const Text('Assign Manager',
-                style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF0EA5E9),
-              foregroundColor: Colors.white,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(6)),
+            ElevatedButton.icon(
+              onPressed: () => _showAssignManagerDialog(selectedItems),
+              icon: const Icon(Icons.supervisor_account_rounded, size: 14),
+              label: const Text('Assign Manager',
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF0EA5E9),
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(6)),
+              ),
             ),
-          ),
-          ElevatedButton.icon(
-            onPressed: () => _showBulkDeleteConfirmationDialog(selectedItems),
-            icon: const Icon(Icons.delete_outline, size: 14),
-            label: const Text('Delete Selected',
-                style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFFEF4444),
-              foregroundColor: Colors.white,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(6)),
+          ],
+          if (!ApiService.isPlatformMode ||
+              ref.read(permissionProvider).hasPermission('platform.users.crud.delete'))
+            ElevatedButton.icon(
+              onPressed: () => _showBulkDeleteConfirmationDialog(selectedItems),
+              icon: const Icon(Icons.delete_outline, size: 14),
+              label: const Text('Delete Selected',
+                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFEF4444),
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(6)),
+              ),
             ),
-          ),
         ],
       ),
     );
@@ -2242,30 +2269,41 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
                     fontWeight: FontWeight.bold),
               ),
               const SizedBox(height: 16),
-              _buildQuickAction(
-                  'Add New User',
-                  'Create a new system user',
-                  Icons.person_add_alt_1_outlined,
-                  _showCreateUserDialog,
-                  accentColor),
-              _buildQuickAction(
-                  'Import Users',
-                  'Bulk import users via CSV',
-                  Icons.cloud_upload_outlined,
-                  _showBulkImportDialog,
-                  const Color(0xFF10B981)),
-              _buildQuickAction(
-                  'Manage Roles',
-                  'Create and manage user roles',
-                  Icons.admin_panel_settings_outlined,
-                  () => context.go(ApiService.isPlatformMode ? '/platform/roles' : '/admin/roles'),
-                  const Color(0xFF8B5CF6)),
-              _buildQuickAction(
-                  'Permission Matrix',
-                  'View role & permission overview',
-                  Icons.grid_view_outlined,
-                  () => context.go(ApiService.isPlatformMode ? '/platform/roles' : '/admin/roles'),
-                  const Color(0xFFEC4899)),
+              if (!ApiService.isPlatformMode ||
+                  ref.read(permissionProvider).hasPermission('platform.users.crud.create')) ...[
+                _buildQuickAction(
+                    'Add New User',
+                    'Create a new system user',
+                    Icons.person_add_alt_1_outlined,
+                    _showCreateUserDialog,
+                    accentColor),
+                _buildQuickAction(
+                    'Import Users',
+                    'Bulk import users via CSV',
+                    Icons.cloud_upload_outlined,
+                    _showBulkImportDialog,
+                    const Color(0xFF10B981)),
+              ],
+              if (!ApiService.isPlatformMode ||
+                  ref.read(permissionProvider).hasPermission('platform.roles.read'))
+                _buildQuickAction(
+                    'Manage Roles',
+                    'Create and manage user roles',
+                    Icons.admin_panel_settings_outlined,
+                    () => context.go(ApiService.isPlatformMode
+                        ? '/platform/roles'
+                        : '/admin/roles'),
+                    const Color(0xFF8B5CF6)),
+              if (!ApiService.isPlatformMode ||
+                  ref.read(permissionProvider).hasPermission('platform.roles.tab.assign_permissions.view'))
+                _buildQuickAction(
+                    'Permission Matrix',
+                    'View role & permission overview',
+                    Icons.grid_view_outlined,
+                    () => context.go(ApiService.isPlatformMode
+                        ? '/platform/roles?tab=2'
+                        : '/admin/roles?tab=2'),
+                    const Color(0xFFEC4899)),
             ],
           ),
         ),
