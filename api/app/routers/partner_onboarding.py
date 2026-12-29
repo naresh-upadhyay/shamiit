@@ -464,7 +464,7 @@ def _compute_application_progress(
 async def _sync_activated_partner_downstream(partner_id: str, app_row: Dict[str, Any]) -> Dict[str, Any]:
     """Ensure dedicated partner domain/subdomain, create invitation via SP & persist provisioning outbox."""
     from app.middleware.auth import get_central_login_url
-    from app.services.domain_service import ensure_partner_portal_domain
+    from app.services.domain_service import ensure_partner_portal_domain, sync_nginx_portal_map
 
     email = (app_row.get("email") or "").strip().lower()
     phone = (app_row.get("phone") or "").strip()
@@ -484,6 +484,10 @@ async def _sync_activated_partner_downstream(partner_id: str, app_row: Dict[str,
         partner_code=partner_code,
         explicit_domain=app_row.get("primary_domain"),
     )
+    try:
+        await sync_nginx_portal_map()
+    except Exception:
+        pass
     portal_login_url = f"https://{primary_domain}/login"
     invite_token = None
     activate_url = ""

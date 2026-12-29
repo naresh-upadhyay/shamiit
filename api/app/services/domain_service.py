@@ -1341,10 +1341,42 @@ async def validate_domain_available_globally(
             raise HTTPException(status_code=400, detail="Enter a valid custom domain (e.g. partners.acme.com)")
         return {"available": False, "domain": clean_dom, "error": "Invalid domain format"}
     if is_reserved_platform_host(clean_dom):
-        msg = f"Host '{clean_dom}' is reserved for the platform gateway and cannot be assigned."
         if raise_http:
-            raise HTTPException(status_code=400, detail=msg)
-        return {"available": False, "domain": clean_dom, "error": msg}
+            raise HTTPException(
+                status_code=400,
+                detail=f"Host '{clean_dom}' is reserved for the platform gateway and cannot be assigned.",
+            )
+        # Check if an org explicitly holds it in EduSHAMIIT or local DB so UI names the exact owner
+        local_chk = await call_sp(
+            "fn_assert_master_domain_available",
+            "%s, %s::UUID",
+            (clean_dom, exclude_org_id or None),
+        ) or {}
+        if local_chk.get("conflict_name"):
+            return {
+                "available": False,
+                "domain": clean_dom,
+                "conflict_name": local_chk.get("conflict_name"),
+                "conflict_kind": local_chk.get("conflict_kind") or "partner",
+                "error": local_chk.get("error") or f'Domain "{clean_dom}" is already assigned to "{local_chk.get("conflict_name")}".',
+            }
+        edu_chk = await asyncio.to_thread(_check_domain_in_edushamiit_sync, clean_dom, exclude_org_id)
+        if isinstance(edu_chk, dict) and edu_chk.get("in_use"):
+            owner = edu_chk.get("owner_name") or "another active organization"
+            return {
+                "available": False,
+                "domain": clean_dom,
+                "conflict_name": owner,
+                "conflict_kind": edu_chk.get("owner_kind") or "institute",
+                "error": edu_chk.get("error") or f'Domain "{clean_dom}" is already assigned to "{owner}".',
+            }
+        return {
+            "available": False,
+            "domain": clean_dom,
+            "conflict_name": "SHAMIIT Cloud Platform Gateway",
+            "conflict_kind": "platform_gateway",
+            "error": f'Domain "{clean_dom}" is already assigned to SHAMIIT Cloud Platform Gateway (reserved system host).',
+        }
 
     local_chk = await call_sp(
         "fn_assert_master_domain_available",
@@ -1359,21 +1391,30 @@ async def validate_domain_available_globally(
     edu_chk = await asyncio.to_thread(_check_domain_in_edushamiit_sync, clean_dom, exclude_org_id)
     if isinstance(edu_chk, dict) and edu_chk.get("in_use"):
         owner = edu_chk.get("owner_name") or "another active institute"
-        msg = edu_chk.get("error") or f'Domain "{clean_dom}" is already assigned in EduSHAMIIT to "{owner}"'
+        msg = edu_chk.get("error") or f'Domain "{clean_dom}" is already assigned to "{owner}".'
         if raise_http:
             raise HTTPException(status_code=409, detail=msg)
-        return {"available": False, "domain": clean_dom, "error": msg, "conflict_kind": edu_chk.get("owner_kind") or "institute"}
+        return {
+            "available": False,
+            "domain": clean_dom,
+            "conflict_name": owner,
+            "error": msg,
+            "conflict_kind": edu_chk.get("owner_kind") or "institute",
+        }
 
     return {"available": True, "domain": clean_dom}
 
 
 def get_partner_default_base_domain() -> str:
-    """Return configurable parent domain for auto-provisioned partner subdomains (e.g. saas.shamiit.com)."""
-    for env_key in ("PARTNER_DEFAULT_BASE_DOMAIN", "PARTNER_SUBDOMAIN_BASE", "EDUSHAMIIT_PARTNER_BASE_DOMAIN"):
+    """Return configurable parent domain for auto-provisioned partner subdomains (e.g. shamiit.com, never *.saas.*)."""
+    for env_key in ("PARTNER_DEFAULT_BASE_DOMAIN", "PARTNER_SUBDOMAIN_BASE", "EDUSHAMIIT_PARTNER_BASE_DOMAIN", "PLATFORM_PUBLIC_DOMAIN"):
         val = normalize_hostname(os.environ.get(env_key))
         if val and "." in val and not is_local_or_ip_host(val):
+            for prefix in ("saas.", "partners.", "partner.", "www.", "master.", "panel."):
+                if val.startswith(prefix) and val.count(".") >= 2:
+                    val = val[len(prefix):]
             return val
-    return "saas.shamiit.com"
+    return "shamiit.com"
 
 
 def slugify_partner_subdomain(company_name: Optional[str], partner_code: Optional[str] = None) -> str:
@@ -1400,7 +1441,7 @@ async def ensure_partner_portal_domain(
     """
     Guarantee an active Partner has a dedicated portal domain/subdomain so Partner users
     never log in through shamiit.com/login. Reuses any existing active domain or creates a
-    unique `<slug>.saas.shamiit.com` subdomain and persists it across partner/domain tables.
+    unique `<slug>.shamiit.com` subdomain and persists it across partner/domain tables.
     """
     import secrets as _secrets
     from app.services.db_pool import exec_one, exec_sql
@@ -1432,6 +1473,8 @@ async def ensure_partner_portal_domain(
     )
 
     resolved = clean_explicit or normalize_hostname((existing_pd or {}).get("domain")) or normalize_hostname((existing_mp or {}).get("primary_domain"))
+    if resolved and resolved.endswith(".saas.shamiit.com"):
+        resolved = re.sub(r"\.saas\.shamiit\.com$", ".shamiit.com", resolved)
     if resolved and (is_local_or_ip_host(resolved) or is_reserved_platform_host(resolved)):
         resolved = ""
 

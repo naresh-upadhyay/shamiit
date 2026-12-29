@@ -55,6 +55,9 @@ class _PlatformInstituteRegisterScreenState
   final Map<String, bool> _featureOverrides = {};
 
   Map<String, dynamic>? _availability;
+  String _lastCheckedName = '';
+  String _lastCheckedCode = '';
+  String _lastCheckedDomain = '';
   bool _checkingAvail = false;
   bool _submitting = false;
   Map<String, dynamic>? _result;
@@ -63,11 +66,21 @@ class _PlatformInstituteRegisterScreenState
   void initState() {
     super.initState();
     _loadMetadata();
-    _nameCtrl.addListener(_onNameChanged);
+    _nameCtrl.addListener(_onIdentityInputChanged);
+    _codeCtrl.addListener(_onIdentityInputChanged);
+    _domainCtrl.addListener(_onIdentityInputChanged);
   }
 
-  void _onNameChanged() {
-    if (mounted) setState(() {});
+  void _onIdentityInputChanged() {
+    if (!mounted) return;
+    if (_availability != null &&
+        (_nameCtrl.text.trim().toLowerCase() != _lastCheckedName ||
+            _codeCtrl.text.trim().toUpperCase() != _lastCheckedCode ||
+            _domainCtrl.text.trim().toLowerCase() != _lastCheckedDomain)) {
+      setState(() => _availability = null);
+    } else {
+      setState(() {});
+    }
   }
 
   Future<void> _loadMetadata() async {
@@ -114,40 +127,159 @@ class _PlatformInstituteRegisterScreenState
     } catch (_) {}
   }
 
-  Future<void> _checkAvailability() async {
+  Future<bool> _checkAvailability({bool showToast = true}) async {
+    final name = _nameCtrl.text.trim();
+    final code = _codeCtrl.text.trim();
+    final dom = _domainCtrl.text.trim();
     setState(() => _checkingAvail = true);
     try {
       final res = await ApiService().get(
         '/platform/institutes/availability',
         query: {
-          if (_nameCtrl.text.trim().isNotEmpty) 'name': _nameCtrl.text.trim(),
-          if (_codeCtrl.text.trim().isNotEmpty) 'institute_code': _codeCtrl.text.trim(),
-          if (_domainCtrl.text.trim().isNotEmpty) 'custom_domain': _domainCtrl.text.trim(),
+          if (name.isNotEmpty) 'name': name,
+          if (code.isNotEmpty) 'institute_code': code,
+          if (dom.isNotEmpty) 'custom_domain': dom,
           if (_adminEmailCtrl.text.trim().isNotEmpty) 'owner_email': _adminEmailCtrl.text.trim(),
         },
         useCache: false,
       );
       if (res['success'] == true && res['data'] is Map && mounted) {
         final d = Map<String, dynamic>.from(res['data'] as Map);
+        var effectiveCode = code;
+        var effectiveDom = dom;
+        if (effectiveCode.isEmpty && d['suggested_code'] != null) {
+          effectiveCode = '${d['suggested_code']}';
+          _codeCtrl.text = effectiveCode;
+        }
+        if (effectiveDom.isEmpty && d['suggested_domain'] != null) {
+          effectiveDom = '${d['suggested_domain']}';
+          _domainCtrl.text = effectiveDom;
+        }
         setState(() {
           _availability = d;
-          if (_codeCtrl.text.trim().isEmpty && d['suggested_code'] != null) {
-            _codeCtrl.text = '${d['suggested_code']}';
-          }
-          if (_domainCtrl.text.trim().isEmpty && d['suggested_domain'] != null) {
-            _domainCtrl.text = '${d['suggested_domain']}';
-          }
+          _lastCheckedName = name.toLowerCase();
+          _lastCheckedCode = effectiveCode.toUpperCase();
+          _lastCheckedDomain = effectiveDom.toLowerCase();
         });
+        final allOk = d['name_available'] == true &&
+            d['code_available'] == true &&
+            d['domain_available'] == true &&
+            effectiveDom.isNotEmpty;
+        if (!allOk && showToast) {
+          final conflictErr = _availabilityErrorSummary(d);
+          if (conflictErr.isNotEmpty) {
+            showPlatformToast(context, conflictErr, isError: true);
+          }
+        }
+        return allOk;
       }
-    } catch (_) {
+      return false;
+    } catch (e) {
+      if (showToast && mounted) {
+        showPlatformToast(context, 'Availability check failed: $e', isError: true);
+      }
+      return false;
     } finally {
       if (mounted) setState(() => _checkingAvail = false);
     }
   }
 
+  String _availabilityErrorSummary(Map<String, dynamic> d) {
+    final parts = <String>[];
+    if (d['domain_available'] == false) {
+      final msg = '${d['domain_conflict_message'] ?? ''}'.trim();
+      final owner = '${d['domain_conflict_name'] ?? ''}'.trim();
+      parts.add(
+        msg.isNotEmpty
+            ? msg
+            : (owner.isNotEmpty
+                ? 'Domain "${_domainCtrl.text.trim()}" is already assigned to "$owner".'
+                : 'Domain "${_domainCtrl.text.trim()}" is already assigned to another organization.'),
+      );
+    }
+    if (d['name_available'] == false) {
+      final owner = '${d['name_conflict_name'] ?? ''}'.trim();
+      parts.add(
+        owner.isNotEmpty
+            ? 'Organization name "${_nameCtrl.text.trim()}" is already taken ($owner).'
+            : 'Partner Organization Name is already taken.',
+      );
+    }
+    if (d['code_available'] == false) {
+      final owner = '${d['code_conflict_name'] ?? ''}'.trim();
+      parts.add(
+        owner.isNotEmpty
+            ? 'Partner Code "${_codeCtrl.text.trim()}" is already assigned to "$owner".'
+            : 'Partner Code is already in use.',
+      );
+    }
+    return parts.join(' ');
+  }
+
+  Future<void> _goToStep(int targetStep) async {
+    if (targetStep == _currentStep || targetStep < 0 || targetStep > 3) return;
+    if (targetStep < _currentStep) {
+      setState(() => _currentStep = targetStep);
+      return;
+    }
+    // Moving forward from Step 1 requires valid required fields AND verified available domain
+    if (_currentStep == 0 && targetStep > 0) {
+      if (_nameCtrl.text.trim().isEmpty || !_instituteEmailCtrl.text.trim().contains('@')) {
+        _formKey.currentState?.validate();
+        showPlatformToast(
+          context,
+          'Enter Partner Organization Name and a valid Official Company Email first.',
+          isError: true,
+        );
+        return;
+      }
+      final stale = _availability == null ||
+          _domainCtrl.text.trim().isEmpty ||
+          _nameCtrl.text.trim().toLowerCase() != _lastCheckedName ||
+          _codeCtrl.text.trim().toUpperCase() != _lastCheckedCode ||
+          _domainCtrl.text.trim().toLowerCase() != _lastCheckedDomain;
+      final ok = stale ? await _checkAvailability(showToast: true) : (_availability!['name_available'] == true && _availability!['code_available'] == true && _availability!['domain_available'] == true && _domainCtrl.text.trim().isNotEmpty);
+      if (!mounted) return;
+      if (!ok) {
+        if (!stale && _availability != null) {
+          final msg = _availabilityErrorSummary(_availability!);
+          if (msg.isNotEmpty) {
+            showPlatformToast(context, msg, isError: true);
+          }
+        }
+        return;
+      }
+    }
+    if (_currentStep <= 1 && targetStep > 1) {
+      if (_adminNameCtrl.text.trim().isEmpty || !_adminEmailCtrl.text.trim().contains('@')) {
+        setState(() => _currentStep = 1);
+        _formKey.currentState?.validate();
+        showPlatformToast(
+          context,
+          'Complete Partner Owner Full Name and Official Email in Step 2 first.',
+          isError: true,
+        );
+        return;
+      }
+      final initialPw = _ownerPasswordCtrl.text.trim();
+      if (initialPw.isNotEmpty && initialPw.length < 8) {
+        setState(() => _currentStep = 1);
+        showPlatformToast(
+          context,
+          'Initial Owner Password must be at least 8 characters long (or leave blank).',
+          isError: true,
+        );
+        return;
+      }
+    }
+    if (mounted) setState(() => _currentStep = targetStep);
+  }
+
   @override
   void dispose() {
-    _nameCtrl.removeListener(_onNameChanged);
+    _nameCtrl.removeListener(_onIdentityInputChanged);
+    _codeCtrl.removeListener(_onIdentityInputChanged);
+    _domainCtrl.removeListener(_onIdentityInputChanged);
     _nameCtrl.dispose();
     _codeCtrl.dispose();
     _udiseCtrl.dispose();
@@ -181,10 +313,26 @@ class _PlatformInstituteRegisterScreenState
     return const Color(0xFF10B981);
   }
 
+  String get _defaultRootDomain {
+    final host = Uri.base.host.trim().toLowerCase();
+    if (host.isEmpty || host == 'localhost' || host == '127.0.0.1') {
+      return 'shamiit.com';
+    }
+    return host.replaceFirst(
+      RegExp(r'^(www|master|platform|partners?|saas|edu|academic)\.'),
+      '',
+    );
+  }
+
   String get _computedSlug {
     if (_domainCtrl.text.trim().isNotEmpty) return _domainCtrl.text.trim();
-    final raw = _nameCtrl.text.trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '-').replaceAll(RegExp(r'^-+|-+$'), '');
-    return 'partners.${raw.isEmpty ? 'new-partner' : raw}.shamiit.com';
+    final raw = _nameCtrl.text
+        .trim()
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9]+'), '-')
+        .replaceAll(RegExp(r'^-+|-+$'), '');
+    final slug = raw.isEmpty ? 'new-domain' : raw;
+    return '$slug.$_defaultRootDomain';
   }
 
   String _generateStrongPassword() {
@@ -407,7 +555,7 @@ class _PlatformInstituteRegisterScreenState
           final done = _currentStep > s.$1;
           return InkWell(
             borderRadius: BorderRadius.circular(10),
-            onTap: () => setState(() => _currentStep = s.$1),
+            onTap: () => _goToStep(s.$1),
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               decoration: BoxDecoration(
@@ -463,37 +611,91 @@ class _PlatformInstituteRegisterScreenState
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (_availability != null) ...[
-            Container(
-              width: double.infinity,
-              margin: const EdgeInsets.only(bottom: 12),
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: (_availability!['name_available'] == true && _availability!['code_available'] == true)
-                    ? const Color(0xFF10B981).withValues(alpha: 0.1)
-                    : const Color(0xFFEF4444).withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(
-                  color: (_availability!['name_available'] == true && _availability!['code_available'] == true)
-                      ? const Color(0xFF10B981).withValues(alpha: 0.4)
-                      : const Color(0xFFEF4444).withValues(alpha: 0.4),
+            Builder(builder: (_) {
+              final allAvail = _availability!['name_available'] == true &&
+                  _availability!['code_available'] == true &&
+                  _availability!['domain_available'] == true;
+              final errText = _availabilityErrorSummary(_availability!);
+              final accent = allAvail ? const Color(0xFF10B981) : const Color(0xFFEF4444);
+              return Container(
+                width: double.infinity,
+                margin: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.all(11),
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: 0.10),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: accent.withValues(alpha: 0.45)),
                 ),
-              ),
-              child: Wrap(
-                spacing: 14,
-                children: [
-                  Text('Name: ${_availability!['name_available'] == true ? 'Available' : 'Already Taken'}', style: GoogleFonts.dmSans(fontSize: 12, fontWeight: FontWeight.w700)),
-                  Text('Code: ${_availability!['code_available'] == true ? 'Available' : 'Conflict'}', style: GoogleFonts.dmSans(fontSize: 12, fontWeight: FontWeight.w700)),
-                  Text('Domain: ${_availability!['domain_available'] == true ? 'Available' : 'Taken'}', style: GoogleFonts.dmSans(fontSize: 12, fontWeight: FontWeight.w700)),
-                  if (_adminEmailCtrl.text.trim().isNotEmpty)
-                    Text(
-                      (_availability!['shared_owner_partners'] is List && (_availability!['shared_owner_partners'] as List).isNotEmpty)
-                          ? 'Owner Email: Ready (Also owns ${(_availability!['shared_owner_partners'] as List).join(', ')})'
-                          : 'Owner Email: Ready',
-                      style: GoogleFonts.dmSans(fontSize: 12, fontWeight: FontWeight.w700),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 14,
+                      runSpacing: 6,
+                      children: [
+                        Text(
+                          'Name: ${_availability!['name_available'] == true ? 'Available' : 'Already Taken'}',
+                          style: GoogleFonts.dmSans(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: _availability!['name_available'] == true
+                                ? const Color(0xFF047857)
+                                : const Color(0xFFB91C1C),
+                          ),
+                        ),
+                        Text(
+                          'Code: ${_availability!['code_available'] == true ? 'Available' : 'Conflict'}',
+                          style: GoogleFonts.dmSans(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: _availability!['code_available'] == true
+                                ? const Color(0xFF047857)
+                                : const Color(0xFFB91C1C),
+                          ),
+                        ),
+                        Text(
+                          'Domain: ${_availability!['domain_available'] == true ? 'Available' : 'Already Assigned'}',
+                          style: GoogleFonts.dmSans(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: _availability!['domain_available'] == true
+                                ? const Color(0xFF047857)
+                                : const Color(0xFFB91C1C),
+                          ),
+                        ),
+                        if (_adminEmailCtrl.text.trim().isNotEmpty)
+                          Text(
+                            (_availability!['shared_owner_partners'] is List &&
+                                    (_availability!['shared_owner_partners'] as List).isNotEmpty)
+                                ? 'Owner Email: Ready (Also owns ${(_availability!['shared_owner_partners'] as List).join(', ')})'
+                                : 'Owner Email: Ready',
+                            style: GoogleFonts.dmSans(fontSize: 12, fontWeight: FontWeight.w700),
+                          ),
+                      ],
                     ),
-                ],
-              ),
-            ),
+                    if (!allAvail && errText.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          const Icon(Icons.error_outline_rounded, size: 16, color: Color(0xFFDC2626)),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              errText,
+                              style: GoogleFonts.dmSans(
+                                fontSize: 12.2,
+                                fontWeight: FontWeight.w700,
+                                color: const Color(0xFFB91C1C),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              );
+            }),
           ],
           _twoCol(
             context,
@@ -556,8 +758,15 @@ class _PlatformInstituteRegisterScreenState
             ),
             TextFormField(
               controller: _domainCtrl,
-              onChanged: (_) => setState(() {}),
-              decoration: complianceInputDecoration(context, 'Custom Partner Portal Domain', hint: 'partners.zenithcampus.org'),
+              decoration: complianceInputDecoration(
+                context,
+                'Custom Partner Portal Domain',
+                hint: 'your-org.$_defaultRootDomain',
+              ).copyWith(
+                errorText: (_availability != null && _availability!['domain_available'] == false)
+                    ? ('${_availability!['domain_conflict_message'] ?? 'Domain is already assigned'}')
+                    : null,
+              ),
             ),
           ),
           const SizedBox(height: 12),
@@ -891,17 +1100,17 @@ class _PlatformInstituteRegisterScreenState
             runSpacing: 10,
             children: [
               if (_currentStep < 3)
-                PlatformPageHeader.secondaryButton(
-                  context: context,
-                  onPressed: () => setState(() => _currentStep += 1),
+                PlatformPageHeader.primaryButton(
+                  onPressed: _checkingAvail ? null : () => _goToStep(_currentStep + 1),
                   icon: Icons.arrow_forward_rounded,
-                  label: 'Next Step',
+                  label: _checkingAvail ? 'Verifying...' : 'Next Step',
                 ),
-              PlatformPageHeader.primaryButton(
-                onPressed: _submitting ? null : _submit,
-                icon: Icons.rocket_launch_rounded,
-                label: _submitting ? 'Onboarding Partner...' : 'Onboard Partner & Send Invite',
-              ),
+              if (_currentStep == 3)
+                PlatformPageHeader.primaryButton(
+                  onPressed: _submitting ? null : _submit,
+                  icon: Icons.rocket_launch_rounded,
+                  label: _submitting ? 'Onboarding Partner...' : 'Onboard Partner & Send Invite',
+                ),
             ],
           ),
         ],

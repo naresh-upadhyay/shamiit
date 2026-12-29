@@ -231,7 +231,7 @@ void main() {
 
       await container.read(calendarProvider.notifier).focusSchedule(target);
       final st = container.read(calendarProvider);
-      expect(st.selectedDate, evDate);
+      expect(st.selectedDate, DateTime(evDate.year, evDate.month, evDate.day));
       expect(st.activeFilterPills.contains('cal-king'), isTrue);
       expect(st.schedules.any((s) => s.id == target.id), isTrue);
 

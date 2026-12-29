@@ -447,12 +447,32 @@ async def check_institute_availability(
         (name, institute_code, custom_domain),
     )
     out = dict(data or {})
-    if custom_domain and custom_domain.strip() and out.get("domain_available", True):
-        from app.services.domain_service import validate_domain_available_globally
+    from app.services.domain_service import (
+        get_partner_default_base_domain,
+        slugify_partner_subdomain,
+        validate_domain_available_globally,
+    )
+    if custom_domain and custom_domain.strip():
         g_chk = await validate_domain_available_globally(custom_domain, raise_http=False)
-        if not g_chk.get("available", True):
+        if not g_chk.get("available", True) or not out.get("domain_available", True):
             out["domain_available"] = False
-            out["domain_conflict_message"] = g_chk.get("error")
+            out["domain_conflict_name"] = out.get("domain_conflict_name") or g_chk.get("conflict_name")
+            out["domain_conflict_message"] = (
+                out.get("domain_conflict_message")
+                or g_chk.get("error")
+                or f"Domain '{custom_domain.strip()}' is already assigned."
+            )
+    else:
+        base_dom = get_partner_default_base_domain()
+        label = slugify_partner_subdomain(name or "new-domain", out.get("suggested_code"))
+        chosen_sug = out.get("suggested_domain") or f"{label}.{base_dom}"
+        for idx in range(10):
+            cand = f"{label}.{base_dom}" if idx == 0 else f"{label}-{idx}.{base_dom}"
+            g_chk = await validate_domain_available_globally(cand, raise_http=False)
+            if g_chk.get("available", True):
+                chosen_sug = cand
+                break
+        out["suggested_domain"] = chosen_sug
     clean_email = (owner_email or "").strip().lower()
     out["owner_email_available"] = True
     if clean_email:

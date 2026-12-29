@@ -32,6 +32,8 @@ async def execute_provisioning_task(task_type: str, partner_id: str, payload: Di
     app_code = str(payload.get("application_code") or "").strip()
     activate_url = str(payload.get("activate_url") or "").strip()
     primary_domain = str(payload.get("primary_domain") or "").strip().lower()
+    if primary_domain.endswith(".saas.shamiit.com"):
+        primary_domain = primary_domain[:-len(".saas.shamiit.com")] + ".shamiit.com"
     if not primary_domain:
         from app.services.domain_service import ensure_partner_portal_domain
         primary_domain = await ensure_partner_portal_domain(
@@ -39,7 +41,11 @@ async def execute_provisioning_task(task_type: str, partner_id: str, payload: Di
             company_name=company_name,
             partner_code=partner_code,
         )
-    portal_login_url = str(payload.get("portal_login_url") or "").strip() or f"https://{primary_domain}/login"
+    portal_login_url = str(payload.get("portal_login_url") or "").strip()
+    if ".saas.shamiit.com" in portal_login_url:
+        portal_login_url = portal_login_url.replace(".saas.shamiit.com", ".shamiit.com")
+    if not portal_login_url:
+        portal_login_url = f"https://{primary_domain}/login"
 
     if task_type == "welcome_invite":
         if not email or "@" not in email or not activate_url:
