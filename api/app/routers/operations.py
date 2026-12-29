@@ -19,7 +19,7 @@ from app.cache.public_response_cache import (
 )
 from app.config import settings
 from app.core.security import get_current_user, record_audit_log, require_permission
-from app.services.db_pool import exec_one, exec_sql
+from app.services.db_pool import call_sp, exec_one, exec_sql
 from app.services.supabase_service import ensure_gotrue_user, probe_supabase_health
 
 router = APIRouter(prefix="/api", tags=["Operations & Governance"])
@@ -519,19 +519,10 @@ async def get_public_overview(request: Request):
         merged_cfg["accent_color"] = bv.get("accent_color") or "#06B6D4"
         merged_cfg["contact_phone"] = bv.get("contact_phone") or (sc or {}).get("contact_phone")
         merged_cfg["contact_address"] = bv.get("contact_address") or (sc or {}).get("contact_address")
-        counts = await exec_one("SELECT COUNT(*) FILTER (WHERE deleted_at IS NULL AND status IN ('active','trial')) AS partners, COALESCE(SUM(institutes_count_reported) FILTER (WHERE deleted_at IS NULL), 0) AS institutes FROM public.master_partners;")
-        plans = await exec_sql(
-            """
-            SELECT pp.code, pp.name, pp.description, pp.monthly_fee, pp.annual_fee,
-                   pp.default_revenue_share_pct, pp.max_institutes, pp.max_students,
-                   COALESCE(sp.trial_days, 14) AS trial_days, pp.features
-            FROM public.partner_plans pp
-            LEFT JOIN public.subscription_plans sp ON LOWER(sp.code) = LOWER(pp.code)
-            WHERE pp.is_active = TRUE
-            ORDER BY pp.monthly_fee;
-            """
-        )
-        return {"success": True, "data": {"config": merged_cfg, "stats": counts or {}, "plans": plans}}
+        overview_bundle = await call_sp("fn_partner_get_public_overview_bundle", "%s", ("india",)) or {}
+        counts = overview_bundle.get("stats") or {}
+        plans = overview_bundle.get("plans") or []
+        return {"success": True, "data": {"config": merged_cfg, "stats": counts, "plans": plans}}
 
     return await get_cached_public_json_response("pub_ops:overview", request, _fetch)
 
@@ -807,10 +798,12 @@ async def public_live_chat(body: PublicLiveChatRequest):
 
     msg = None
     if clean_msg and not ai_paused:
-        plans = await exec_sql(
-            "SELECT name, monthly_fee, annual_fee, max_institutes FROM public.partner_plans WHERE is_active = TRUE ORDER BY monthly_fee ASC LIMIT 5;"
+        plans = await call_sp("fn_partner_list_public_plans", "%s", ("india",)) or []
+        plan_summary = ", ".join(
+            f"{p.get('name')} (Yearly Plan, up to {p.get('discount_percent', 0)}% Off, up to {p.get('max_institutes', 25)} orgs)"
+            for p in plans[:5]
+            if isinstance(p, dict)
         )
-        plan_summary = ", ".join(f"{p['name']} (INR {p['monthly_fee']}/mo, up to {p['max_institutes']} orgs)" for p in plans)
         ai_reply = None
         if settings.OPENAI_API_KEY and settings.OPENAI_API_KEY.startswith("sk-"):
             try:

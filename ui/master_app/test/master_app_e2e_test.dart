@@ -831,23 +831,23 @@ void main() {
     final notifier = container.read(userAppearanceProvider.notifier);
     await notifier.initialize();
     expect(container.read(userAppearanceProvider).desktopZoomScale, equals(1.0));
-    expect(container.read(userAppearanceProvider).hideHorizontalScrollbar, isFalse);
+    expect(container.read(userAppearanceProvider).hideHorizontalScrollbar, isTrue);
 
     await notifier.syncFromProfile({
       'preferred_theme': 'Dark',
       'preferred_primary_color': '#853BFF',
       'preferred_zoom_scale': 0.75,
-      'preferred_hide_horizontal_scrollbar': true,
+      'preferred_hide_horizontal_scrollbar': false,
     });
     expect(container.read(userAppearanceProvider).desktopZoomScale, equals(0.75));
-    expect(container.read(userAppearanceProvider).hideHorizontalScrollbar, isTrue);
+    expect(container.read(userAppearanceProvider).hideHorizontalScrollbar, isFalse);
 
     await notifier.setDesktopZoomScale(1.85);
     expect(container.read(userAppearanceProvider).desktopZoomScale, equals(1.5));
 
     await notifier.resetSessionPreferences();
     expect(container.read(userAppearanceProvider).desktopZoomScale, equals(1.0));
-    expect(container.read(userAppearanceProvider).hideHorizontalScrollbar, isFalse);
+    expect(container.read(userAppearanceProvider).hideHorizontalScrollbar, isTrue);
   });
 
   testWidgets('EduShamiitScrollBehavior hides horizontal scrollbar visually while keeping horizontal scroll and TabBar stable', (tester) async {
@@ -1635,7 +1635,7 @@ void main() {
 
     await tester.tap(find.byType(Switch));
     await tester.pumpAndSettle();
-    expect(savedHideH, isTrue);
+    expect(savedHideH, isFalse);
 
     await tester.tap(find.text('Dark'));
     await tester.pumpAndSettle();

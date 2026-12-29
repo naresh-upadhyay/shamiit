@@ -766,7 +766,6 @@ def test_partner_onboarding_status_and_activation_company_notifications_e2e():
                 exec_sql_sync("DELETE FROM public.partner_invitations WHERE partner_id = %s::uuid;", (partner_id,), fetch=False)
                 exec_sql_sync("DELETE FROM public.institute_admin_invitations WHERE institute_id = %s::uuid;", (partner_id,), fetch=False)
                 exec_sql_sync("DELETE FROM public.institute_subscriptions WHERE institute_id = %s::uuid;", (partner_id,), fetch=False)
-                exec_sql_sync("DELETE FROM public.partner_subscriptions WHERE partner_id = %s::uuid;", (partner_id,), fetch=False)
                 exec_sql_sync("DELETE FROM public.master_partners WHERE id = %s::uuid;", (partner_id,), fetch=False)
                 exec_sql_sync("DELETE FROM public.institutes WHERE id = %s::uuid;", (partner_id,), fetch=False)
 

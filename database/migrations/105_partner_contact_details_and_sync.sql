@@ -366,7 +366,7 @@ BEGIN
         NULLIF(v_phone, ''),
         COALESCE(NULLIF(v_full_address, ''), v_country)
     )
-    ON CONFLICT (institute_id) DO UPDATE SET
+    ON CONFLICT (institute_id) WHERE (institute_id IS NOT NULL) DO UPDATE SET
         contact_email = COALESCE(NULLIF(public.system_configurations.contact_email, ''), EXCLUDED.contact_email),
         contact_phone = COALESCE(NULLIF(public.system_configurations.contact_phone, ''), EXCLUDED.contact_phone),
         contact_address = COALESCE(NULLIF(public.system_configurations.contact_address, ''), EXCLUDED.contact_address),

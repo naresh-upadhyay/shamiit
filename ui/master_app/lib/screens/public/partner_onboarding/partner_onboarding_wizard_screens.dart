@@ -2986,18 +2986,25 @@ class _PartnerZoneSelectionScreenState
   String _zoneType = 'domestic';
   String? _selectedZoneId;
   String? _selectedPlanCode;
+  String _selectedTierCode = 'students_2000';
+  String _regionMarket = 'india';
   String _selectedState = 'Uttar Pradesh';
   int _radiusKm = 50;
   bool _checking = false;
   bool _saving = false;
   bool _hydrating = false;
   bool _loadingPlans = true;
+  bool _previewLoading = false;
   Map<String, dynamic>? _availability;
+  Map<String, dynamic>? _pricingPreview;
+  String? _couponFeedback;
+  bool _couponFeedbackOk = false;
   Timer? _autoSaveTimer;
 
   final _country = TextEditingController(text: 'India');
   final _city = TextEditingController();
   final _pincode = TextEditingController();
+  final _couponCtrl = TextEditingController();
 
   @override
   void initState() {
@@ -3037,7 +3044,14 @@ class _PartnerZoneSelectionScreenState
           );
         }
         if ((_selectedPlanCode ?? '').isNotEmpty) {
-          await _sess.selectPlan(_selectedPlanCode!, draftSave: true, silent: true);
+          await _sess.selectPlan(
+            _selectedPlanCode!,
+            studentTierCode: _selectedTierCode,
+            regionMarket: _regionMarket,
+            couponCode: _couponCtrl.text.trim(),
+            draftSave: true,
+            silent: true,
+          );
         }
       } catch (_) {}
     });
@@ -3064,9 +3078,18 @@ class _PartnerZoneSelectionScreenState
       _wantsDedicated = a['wants_dedicated_zone'] ?? true;
       if ('${a['zone_type'] ?? ''}' == 'international') {
         _zoneType = 'international';
+        _regionMarket = 'international';
+      } else if ('${a['region_market'] ?? ''}'.isNotEmpty) {
+        _regionMarket = '${a['region_market']}'.toLowerCase() == 'international'
+            ? 'international'
+            : 'india';
       }
       _selectedZoneId = a['zone_id']?.toString();
       _selectedPlanCode = a['plan_code']?.toString();
+      final stTier = '${a['student_tier_code'] ?? ''}'.trim();
+      if (stTier.isNotEmpty) _selectedTierCode = stTier;
+      final savedCoup = '${a['coupon_code'] ?? ''}'.trim();
+      if (savedCoup.isNotEmpty) _couponCtrl.text = savedCoup;
       final st = '${a['zone_state'] ?? a['state'] ?? ''}'.trim();
       if (st.isNotEmpty) _selectedState = st;
       if ('${a['zone_country'] ?? ''}'.isNotEmpty) {
@@ -3079,21 +3102,73 @@ class _PartnerZoneSelectionScreenState
         _radiusKm = r;
       }
     }
+    if (_sess.hasVerifiedDraft) {
+      try {
+        await _sess.loadOnboardingPlans(regionMarket: _regionMarket);
+      } catch (_) {}
+    }
+    final activeCatalog = _sess.onboardingPlans.isNotEmpty
+        ? _sess.onboardingPlans
+        : _sess.plans;
     if ((_selectedPlanCode == null || _selectedPlanCode!.isEmpty) &&
         (_sess.preselectedPlanCode ?? '').isNotEmpty &&
-        _sess.plans.any((p) => '${p['code']}' == _sess.preselectedPlanCode)) {
+        activeCatalog.any((p) => '${p['code']}' == _sess.preselectedPlanCode)) {
       _selectedPlanCode = _sess.preselectedPlanCode;
     }
     if ((_selectedPlanCode == null || _selectedPlanCode!.isEmpty) &&
-        _sess.plans.isNotEmpty) {
-      final rec = _sess.plans.firstWhere(
+        activeCatalog.isNotEmpty) {
+      final rec = activeCatalog.firstWhere(
         (p) => p['is_recommended'] == true,
-        orElse: () => _sess.plans.first,
+        orElse: () => activeCatalog.first,
       );
       _selectedPlanCode = '${rec['code'] ?? ''}';
     }
     _hydrating = false;
     if (mounted) setState(() => _loadingPlans = false);
+    if (_sess.hasVerifiedDraft && (_selectedPlanCode ?? '').isNotEmpty) {
+      await _refreshPricingPreview(silentCouponError: true);
+    }
+  }
+
+  Future<void> _refreshPricingPreview({bool silentCouponError = false}) async {
+    if (!_sess.hasVerifiedDraft || (_selectedPlanCode ?? '').isEmpty) return;
+    setState(() => _previewLoading = true);
+    try {
+      final res = await _sess.previewPlanPricing(
+        planCode: _selectedPlanCode!,
+        studentTierCode: _selectedTierCode,
+        regionMarket: _regionMarket,
+        couponCode: _couponCtrl.text.trim(),
+        zoneId: _selectedZoneId,
+        wantsDedicatedZone: _wantsDedicated,
+        zoneType: _zoneType,
+      );
+      if (!mounted) return;
+      final coupEntered = _couponCtrl.text.trim().isNotEmpty;
+      final coupValid = res['coupon_valid'] == true;
+      final coupMsg = '${res['coupon_message'] ?? ''}'.trim();
+      setState(() {
+        _pricingPreview = res;
+        _previewLoading = false;
+        if (coupEntered && coupMsg.isNotEmpty) {
+          _couponFeedback = coupMsg;
+          _couponFeedbackOk = coupValid;
+        } else if (!coupEntered) {
+          _couponFeedback = null;
+          _couponFeedbackOk = false;
+        }
+      });
+      if (!silentCouponError && coupEntered && !coupValid && coupMsg.isNotEmpty) {
+        showMasterToast(context, coupMsg, isError: true);
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _previewLoading = false);
+        if (!silentCouponError) {
+          showMasterToast(context, e.toString(), isError: true);
+        }
+      }
+    }
   }
 
   Future<void> _checkAvailability() async {
@@ -3157,7 +3232,12 @@ class _PartnerZoneSelectionScreenState
         'coverage_radius_km': _radiusKm,
         if (_selectedZoneId != null) 'zone_id': _selectedZoneId,
       });
-      await _sess.selectPlan(_selectedPlanCode!);
+      await _sess.selectPlan(
+        _selectedPlanCode!,
+        studentTierCode: _selectedTierCode,
+        regionMarket: _regionMarket,
+        couponCode: _couponCtrl.text.trim(),
+      );
       if (!mounted) return;
       context.go('/partner/onboarding/payment');
     } catch (e) {
@@ -3173,6 +3253,7 @@ class _PartnerZoneSelectionScreenState
     _country.dispose();
     _city.dispose();
     _pincode.dispose();
+    _couponCtrl.dispose();
     super.dispose();
   }
 
@@ -3186,7 +3267,9 @@ class _PartnerZoneSelectionScreenState
 
   @override
   Widget build(BuildContext context) {
-    final plans = _sess.plans;
+    final plans = _sess.onboardingPlans.isNotEmpty
+        ? _sess.onboardingPlans
+        : _sess.plans;
     final stateOpts = {
       ..._sess.lookupOptions('INDIA_STATE').map((o) => o.label),
       if (_selectedState.isNotEmpty) _selectedState,
@@ -3554,12 +3637,12 @@ class _PartnerZoneSelectionScreenState
             ],
             const SizedBox(height: 14),
 
-            // Section 2: Available Plans for Your Selected Zone (3-Column Grid)
+            // Section 2: Yearly Partner Plans, Student Capacity Tiers & Live Pricing + Coupons
             _lavenderSection(
               icon: Icons.layers_outlined,
-              title: 'Available Plans for Your Selected Zone',
+              title: 'Select Your Yearly Plan, Student Capacity & Coupon',
               subtitle:
-                  'Recommended partnership plans based on your zone: $zonePreview.',
+                  'Annual Partner Licensing (INR for India / USD for International) tailored to zone: $zonePreview.',
               child: plans.isEmpty
                   ? (_loadingPlans
                       ? const Padding(
@@ -3585,7 +3668,7 @@ class _PartnerZoneSelectionScreenState
                               const SizedBox(width: 10),
                               const Expanded(
                                 child: Text(
-                                  'Live plan pricing loads directly from database. Tap Retry to refresh catalog.',
+                                  'Live yearly plan pricing loads directly from database. Tap Retry to refresh catalog.',
                                   style: TextStyle(
                                     color: _kRefMuted,
                                     fontSize: 12,
@@ -3600,23 +3683,216 @@ class _PartnerZoneSelectionScreenState
                             ],
                           ),
                         ))
-                  : _responsiveRow(
-                      [
-                        for (var i = 0; i < plans.length && i < 3; i++)
-                          _PlanTierCard(
-                            plan: plans[i],
-                            icon: _planIcon(i, '${plans[i]['code']}'),
-                            selected:
-                                _selectedPlanCode == '${plans[i]['code']}',
-                            onSelect: () {
-                              setState(() =>
-                                  _selectedPlanCode = '${plans[i]['code']}');
-                              _scheduleAutoSaveStep3();
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Wrap(
+                          spacing: 12,
+                          runSpacing: 10,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(4),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(color: _kRefFieldBorder),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  for (final m in const [
+                                    ('india', 'India (INR)'),
+                                    ('international', 'International (USD)'),
+                                  ])
+                                    InkWell(
+                                      onTap: () {
+                                        setState(() => _regionMarket = m.$1);
+                                        _refreshPricingPreview(silentCouponError: true);
+                                        _scheduleAutoSaveStep3();
+                                      },
+                                      borderRadius: BorderRadius.circular(7),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 12, vertical: 7),
+                                        decoration: BoxDecoration(
+                                          color: _regionMarket == m.$1
+                                              ? _kRefViolet
+                                              : Colors.transparent,
+                                          borderRadius: BorderRadius.circular(7),
+                                        ),
+                                        child: Text(
+                                          m.$2,
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700,
+                                            color: _regionMarket == m.$1
+                                                ? Colors.white
+                                                : _kRefInk,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: const [
+                                ('students_2000', 'Up to 2,000 Students'),
+                                ('students_5000', 'Up to 5,000 Students'),
+                                ('students_10000', 'Up to 10,000 Students'),
+                                ('students_unlimited', 'Unlimited Students'),
+                              ].map((t) {
+                                final sel = _selectedTierCode == t.$1;
+                                return ChoiceChip(
+                                  selected: sel,
+                                  label: Text(t.$2, style: const TextStyle(fontSize: 11.5)),
+                                  selectedColor: _kRefViolet.withValues(alpha: 0.16),
+                                  onSelected: (_) {
+                                    setState(() => _selectedTierCode = t.$1);
+                                    _refreshPricingPreview(silentCouponError: true);
+                                    _scheduleAutoSaveStep3();
+                                  },
+                                );
+                              }).toList(),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 14),
+                        _responsiveRow(
+                          [
+                            for (var i = 0; i < plans.length && i < 3; i++)
+                              _PlanTierCard(
+                                plan: plans[i],
+                                icon: _planIcon(i, '${plans[i]['code']}'),
+                                regionMarket: _regionMarket,
+                                selectedTierCode: _selectedTierCode,
+                                selected:
+                                    _selectedPlanCode == '${plans[i]['code']}',
+                                onSelect: () {
+                                  setState(() =>
+                                      _selectedPlanCode = '${plans[i]['code']}');
+                                  _refreshPricingPreview(silentCouponError: true);
+                                  _scheduleAutoSaveStep3();
+                                },
+                              ),
+                          ],
+                          gap: 14,
+                          breakpoint: 760,
+                        ),
+                        const SizedBox(height: 14),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: _kRefSectionBorder),
+                          ),
+                          child: Builder(
+                            builder: (_) {
+                              final pv = _pricingPreview ?? {};
+                              final cur = '${pv['currency'] ?? (_regionMarket == 'international' ? 'USD' : 'INR')}';
+                              final act = (pv['actual_amount'] as num?) ?? 0;
+                              final base = (pv['base_amount'] as num?) ?? 0;
+                              final sur = (pv['zone_surcharge'] as num?) ?? 0;
+                              final coupDisc = (pv['coupon_discount_amount'] as num?) ?? 0;
+                              final tax = (pv['tax_amount'] as num?) ?? 0;
+                              final tot = (pv['total_payable'] as num?) ?? 0;
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Text(
+                                        'Yearly Checkout Estimate & Coupon Code',
+                                        style: ShamiitPalette.sans(
+                                            fontSize: 13.5,
+                                            fontWeight: FontWeight.w800,
+                                            color: _kRefInk),
+                                      ),
+                                      if (_previewLoading)
+                                        const SizedBox(
+                                          width: 14,
+                                          height: 14,
+                                          child: CircularProgressIndicator(strokeWidth: 2),
+                                        ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 10),
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: TextField(
+                                          controller: _couponCtrl,
+                                          textCapitalization: TextCapitalization.characters,
+                                          decoration: _refInputDeco(
+                                            'Have a coupon? Enter code (e.g. PARTNER10)',
+                                            prefixIcon: Icons.local_offer_outlined,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      _refOutlineButton(
+                                        label: 'Apply Coupon',
+                                        onPressed: _previewLoading
+                                            ? () {}
+                                            : () {
+                                                _refreshPricingPreview();
+                                                _scheduleAutoSaveStep3();
+                                              },
+                                      ),
+                                    ],
+                                  ),
+                                  if (_couponFeedback != null) ...[
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      _couponFeedback!,
+                                      style: TextStyle(
+                                        fontSize: 11.8,
+                                        fontWeight: FontWeight.w700,
+                                        color: _couponFeedbackOk
+                                            ? const Color(0xFF059669)
+                                            : const Color(0xFFDC2626),
+                                      ),
+                                    ),
+                                  ],
+                                  if (pv.isNotEmpty) ...[
+                                    const Divider(height: 18),
+                                    if (act > base)
+                                      _PriceRow(
+                                          'Actual List Price (Yearly)',
+                                          PartnerOnboardingSession.formatMoney(act, currency: cur)),
+                                    _PriceRow(
+                                        'Discounted Plan (${pv['student_tier_label'] ?? _selectedTierCode})',
+                                        PartnerOnboardingSession.formatMoney(base, currency: cur)),
+                                    if (sur > 0)
+                                      _PriceRow(
+                                          'Territory Zone Surcharge',
+                                          PartnerOnboardingSession.formatMoney(sur, currency: cur)),
+                                    if (coupDisc > 0)
+                                      _PriceRow(
+                                          'Coupon Savings (${pv['coupon_code'] ?? ''})',
+                                          '-${PartnerOnboardingSession.formatMoney(coupDisc, currency: cur)}'),
+                                    _PriceRow(
+                                        'Tax / GST (${pv['tax_rate_pct'] ?? (_regionMarket == 'international' ? 0 : 18)}%)',
+                                        PartnerOnboardingSession.formatMoney(tax, currency: cur)),
+                                    const Divider(height: 14),
+                                    _PriceRow(
+                                      'Total Payable (Yearly)',
+                                      PartnerOnboardingSession.formatMoney(tot, currency: cur),
+                                      bold: true,
+                                    ),
+                                  ],
+                                ],
+                              );
                             },
                           ),
+                        ),
                       ],
-                      gap: 14,
-                      breakpoint: 760,
                     ),
             ),
             const SizedBox(height: 16),
@@ -3726,12 +4002,16 @@ class _InlineRadioPill extends StatelessWidget {
 class _PlanTierCard extends StatelessWidget {
   final Map<String, dynamic> plan;
   final IconData icon;
+  final String regionMarket;
+  final String selectedTierCode;
   final bool selected;
   final VoidCallback onSelect;
 
   const _PlanTierCard({
     required this.plan,
     required this.icon,
+    required this.regionMarket,
+    required this.selectedTierCode,
     required this.selected,
     required this.onSelect,
   });
@@ -3739,7 +4019,25 @@ class _PlanTierCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final rec = plan['is_recommended'] == true;
-    final fee = (plan['one_time_fee'] as num?) ?? 0;
+    final isIntl = regionMarket == 'international';
+    final currency = isIntl ? 'USD' : 'INR';
+    final tiers = ((plan['student_tiers'] as List?) ?? [])
+        .whereType<Map>()
+        .toList();
+    final matchTier = tiers.cast<Map?>().firstWhere(
+          (t) => '${t?['tier_code']}' == selectedTierCode,
+          orElse: () => tiers.isNotEmpty ? tiers.first : null,
+        );
+    final actFee = (matchTier?[isIntl ? 'actual_price_usd' : 'actual_price_inr'] as num?) ??
+        (plan[isIntl ? 'actual_price_usd' : 'actual_price_inr'] as num?) ??
+        0;
+    final fee = (matchTier?[isIntl ? 'current_price_usd' : 'current_price_inr'] as num?) ??
+        (plan[isIntl ? 'current_price_usd' : 'current_price_inr'] as num?) ??
+        0;
+    final discPct = (matchTier?[isIntl ? 'discount_pct_usd' : 'discount_pct_inr'] as num?) ??
+        (plan[isIntl ? 'international_discount_pct' : 'india_discount_pct'] as num?) ??
+        (plan['discount_percent'] as num?) ??
+        0;
     final benefits =
         ((plan['benefits'] as List?) ?? []).map((e) => e.toString()).toList();
     return InkWell(
@@ -3844,8 +4142,18 @@ class _PlanTierCard extends StatelessWidget {
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
+                        if (actFee > fee && fee > 0)
+                          Text(
+                            PartnerOnboardingSession.formatMoney(actFee, currency: currency),
+                            style: ShamiitPalette.sans(
+                              fontSize: 12,
+                              color: _kRefMuted,
+                            ).copyWith(decoration: TextDecoration.lineThrough),
+                          ),
                         Text(
-                          PartnerOnboardingSession.formatInr(fee),
+                          fee > 0
+                              ? PartnerOnboardingSession.formatMoney(fee, currency: currency)
+                              : (discPct > 0 ? '${discPct.toStringAsFixed(0)}% Off' : 'Yearly'),
                           style: ShamiitPalette.sans(
                             fontSize: 19,
                             fontWeight: FontWeight.w900,
@@ -3853,9 +4161,9 @@ class _PlanTierCard extends StatelessWidget {
                           ),
                         ),
                         Text(
-                          'one-time',
+                          '${matchTier?['tier_label'] ?? 'per year'} • ${discPct > 0 ? '${discPct.toStringAsFixed(0)}% Off' : 'yearly'}',
                           style: ShamiitPalette.sans(
-                              fontSize: 10.5, color: _kRefMuted),
+                              fontSize: 10.5, color: _kRefVioletDeep, fontWeight: FontWeight.w700),
                         ),
                       ],
                     ),
@@ -3961,6 +4269,8 @@ class _PartnerPaymentActivationScreenState
   final _cardHolderCtrl = TextEditingController();
   final _utrCtrl = TextEditingController();
   final _loanNotesCtrl = TextEditingController();
+  final _step4CouponCtrl = TextEditingController();
+  bool _applyingCoupon = false;
   Timer? _statusPollTimer;
 
   @override
@@ -4332,12 +4642,48 @@ class _PartnerPaymentActivationScreenState
     }
   }
 
+  Future<void> _applyStep4Coupon() async {
+    final a = _sess.application;
+    final pc = '${a['plan_code'] ?? ''}';
+    if (pc.isEmpty) return;
+    setState(() => _applyingCoupon = true);
+    try {
+      await _sess.selectPlan(
+        pc,
+        studentTierCode: a['student_tier_code']?.toString(),
+        regionMarket: a['region_market']?.toString(),
+        couponCode: _step4CouponCtrl.text.trim(),
+      );
+      if (!mounted) return;
+      final coupApplied = '${_sess.application['coupon_code'] ?? ''}'.trim();
+      if (_step4CouponCtrl.text.trim().isNotEmpty && coupApplied.isEmpty) {
+        showMasterToast(context, 'Coupon code could not be applied.', isError: true);
+      } else {
+        showMasterToast(
+          context,
+          coupApplied.isNotEmpty
+              ? 'Coupon $coupApplied applied! Recalculated total.'
+              : 'Coupon removed.',
+        );
+      }
+      setState(() {
+        _paymentOrder = null;
+        _dynamicQr = null;
+      });
+    } catch (e) {
+      if (mounted) showMasterToast(context, e.toString(), isError: true);
+    } finally {
+      if (mounted) setState(() => _applyingCoupon = false);
+    }
+  }
+
   @override
   void dispose() {
     _statusPollTimer?.cancel();
     _cardHolderCtrl.dispose();
     _utrCtrl.dispose();
     _loanNotesCtrl.dispose();
+    _step4CouponCtrl.dispose();
     super.dispose();
   }
 
@@ -4355,10 +4701,23 @@ class _PartnerPaymentActivationScreenState
     final isLoan =
         (_localFundingOverride ?? '${a['funding_type'] ?? 'self_funded'}') ==
             'loan';
+    final currency = '${a['currency'] ?? 'INR'}'.toUpperCase();
+    final actualAmt = (a['actual_amount'] as num?) ?? 0;
     final base = (a['base_amount'] as num?) ?? 0;
     final surcharge = (a['zone_surcharge'] as num?) ?? 0;
+    final couponDisc = (a['coupon_discount_amount'] as num?) ?? (a['discount_amount'] as num?) ?? 0;
+    final appliedCoupon = '${a['coupon_code'] ?? ''}'.trim();
+    if (_step4CouponCtrl.text.isEmpty && appliedCoupon.isNotEmpty) {
+      _step4CouponCtrl.text = appliedCoupon;
+    }
     final tax = (a['tax_amount'] as num?) ?? 0;
     final total = (a['total_payable'] as num?) ?? 0;
+    final taxPct = (a['pricing_snapshot'] is Map
+        ? (a['pricing_snapshot']['tax_rate_pct'] as num?)
+        : null) ??
+        (currency == 'USD' ? 0 : 18);
+    final studentTierLabel =
+        '${a['student_tier_label'] ?? a['student_tier_code'] ?? 'Yearly License'}';
     final planCode = '${a['plan_code'] ?? ''}';
     final selectedPlan = _sess.plans.firstWhere(
       (p) => '${p['code']}' == planCode,
@@ -5200,18 +5559,56 @@ class _PartnerPaymentActivationScreenState
                           ),
                         ),
                       const Divider(height: 20),
-                      _PriceRow('Plan Amount',
-                          PartnerOnboardingSession.formatInr(base)),
-                      if (surcharge > 0)
-                        _PriceRow('Zone Surcharge',
-                            PartnerOnboardingSession.formatInr(surcharge)),
+                      _PriceRow('Billing Cycle', 'Yearly Plan'),
+                      _PriceRow('Student Capacity', studentTierLabel),
+                      if (actualAmt > base)
+                        _PriceRow(
+                            'Actual Price',
+                            PartnerOnboardingSession.formatMoney(actualAmt,
+                                currency: currency)),
                       _PriceRow(
-                          'GST (18%)', PartnerOnboardingSession.formatInr(tax)),
+                          'Discounted Plan',
+                          PartnerOnboardingSession.formatMoney(base,
+                              currency: currency)),
+                      if (surcharge > 0)
+                        _PriceRow(
+                            'Zone Surcharge',
+                            PartnerOnboardingSession.formatMoney(surcharge,
+                                currency: currency)),
+                      if (couponDisc > 0)
+                        _PriceRow(
+                            'Coupon ($appliedCoupon)',
+                            '-${PartnerOnboardingSession.formatMoney(couponDisc, currency: currency)}'),
+                      _PriceRow(
+                          'Tax / GST ($taxPct%)',
+                          PartnerOnboardingSession.formatMoney(tax,
+                              currency: currency)),
                       const Divider(height: 18),
                       _PriceRow(
-                        isLoan ? 'Estimated Financing' : 'Total Payable',
-                        PartnerOnboardingSession.formatInr(total),
+                        isLoan ? 'Estimated Financing' : 'Total Payable (Yearly)',
+                        PartnerOnboardingSession.formatMoney(total,
+                            currency: currency),
                         bold: true,
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: _step4CouponCtrl,
+                              textCapitalization: TextCapitalization.characters,
+                              decoration: _refInputDeco(
+                                'Coupon Code',
+                                prefixIcon: Icons.local_offer_outlined,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          _refOutlineButton(
+                            label: _applyingCoupon ? '...' : 'Apply',
+                            onPressed: _applyingCoupon ? () {} : _applyStep4Coupon,
+                          ),
+                        ],
                       ),
                     ],
                   ),

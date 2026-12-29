@@ -427,7 +427,16 @@ async def ensure_central_identity_membership(
             department, designation, is_primary, status, updated_at
         ) VALUES (
             %s::uuid, %s::uuid, %s::uuid, %s, %s, %s,
-            %s, %s, %s, %s, NOW()
+            %s, %s,
+            (%s::boolean AND NOT EXISTS (
+                SELECT 1
+                FROM public.central_identity_memberships ex
+                WHERE ex.identity_id = %s::uuid
+                  AND LOWER(ex.status) = 'active'
+                  AND ex.is_primary = TRUE
+                  AND NOT (ex.org_id = %s::uuid AND LOWER(ex.portal_scope) = LOWER(%s))
+            )),
+            %s, NOW()
         )
         ON CONFLICT (identity_id, org_id, portal_scope) DO UPDATE SET
             external_user_id = COALESCE(EXCLUDED.external_user_id, central_identity_memberships.external_user_id),
@@ -435,7 +444,17 @@ async def ensure_central_identity_membership(
             app_code = COALESCE(NULLIF(EXCLUDED.app_code, ''), central_identity_memberships.app_code),
             department = COALESCE(NULLIF(EXCLUDED.department, ''), central_identity_memberships.department),
             designation = COALESCE(NULLIF(EXCLUDED.designation, ''), central_identity_memberships.designation),
-            is_primary = EXCLUDED.is_primary,
+            is_primary = CASE
+                WHEN EXISTS (
+                    SELECT 1
+                    FROM public.central_identity_memberships ex
+                    WHERE ex.identity_id = EXCLUDED.identity_id
+                      AND LOWER(ex.status) = 'active'
+                      AND ex.is_primary = TRUE
+                      AND NOT (ex.org_id = EXCLUDED.org_id AND LOWER(ex.portal_scope) = LOWER(EXCLUDED.portal_scope))
+                ) THEN central_identity_memberships.is_primary
+                ELSE (central_identity_memberships.is_primary OR EXCLUDED.is_primary)
+            END,
             status = COALESCE(NULLIF(EXCLUDED.status, ''), central_identity_memberships.status),
             updated_at = NOW()
         RETURNING id::text, org_id::text, external_user_id::text, role_code, portal_scope, app_code, status;
@@ -450,10 +469,45 @@ async def ensure_central_identity_membership(
             department or "",
             designation or "",
             bool(is_primary),
+            ident["id"],
+            org_id,
+            (portal_scope or "admin").lower(),
             status or "active",
         ),
     )
     return {"identity": ident, "membership": mem}
+
+
+async def reconcile_identity_for_email(email: str) -> Optional[Dict[str, Any]]:
+    """
+    On-demand PostgreSQL SP reconciliation for a normalized email across ALL
+    organizations (master_partners, institutes, profiles, platform_users,
+    master_users, invitations, and partner_applications), preserving 1:N
+    multi-org memberships cleanly without clobbering existing primaries.
+    """
+    clean_email = (email or "").strip().lower()
+    if not clean_email or "@" not in clean_email:
+        return None
+    try:
+        from app.services.db_pool import call_sp
+        res = await call_sp("fn_central_reconcile_identity_for_email", "%s", (clean_email,))
+        return res if isinstance(res, dict) else None
+    except Exception as exc:
+        logger.warning("[central_identity] reconcile_identity_for_email warning (%s): %s", clean_email, exc)
+        return None
+
+
+async def sync_central_org_from_source(org_id: str) -> bool:
+    """Synchronize an organization, its active domains, and owner membership via PostgreSQL SP."""
+    clean_id = (org_id or "").strip()
+    if not clean_id:
+        return False
+    try:
+        from app.services.db_pool import call_sp
+        return bool(await call_sp("fn_central_sync_org_from_source", "%s::UUID", (clean_id,)))
+    except Exception as exc:
+        logger.debug("[central_identity] sync_central_org_from_source warning (%s): %s", clean_id, exc)
+        return False
 
 
 async def list_identity_memberships(identity_id: str) -> List[Dict[str, Any]]:
@@ -485,7 +539,7 @@ async def list_identity_memberships(identity_id: str) -> List[Dict[str, Any]]:
         LEFT JOIN public.central_organizations p ON p.id = o.parent_org_id AND p.deleted_at IS NULL
         WHERE m.identity_id = %s::uuid
           AND LOWER(m.status) = 'active'
-          AND LOWER(o.status) IN ('active', 'trial', 'pending_activation')
+          AND LOWER(o.status) IN ('active', 'trial', 'pending_activation', 'pending', 'invited')
         ORDER BY m.is_primary DESC,
                  CASE o.org_type WHEN 'COMPANY_HQ' THEN 0 WHEN 'PARTNER' THEN 1 WHEN 'INSTITUTE' THEN 2 ELSE 3 END,
                  o.name ASC;

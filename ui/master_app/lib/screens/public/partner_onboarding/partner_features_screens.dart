@@ -3,10 +3,11 @@ import 'package:go_router/go_router.dart';
 import 'package:shamiit_core/services/master_api_service.dart';
 
 import '../widgets/shamiit_design_tokens.dart';
+import '../widgets/shamiit_public_scaffold.dart';
 import 'partner_features_data.dart';
 import 'partner_onboarding_shell.dart';
 
-/// Public interactive EduSHAMIIT ERP Feature Showcase (`/features` and `/features/:slug`).
+/// Public interactive EduSHAMIIT ERP Feature Showcase (`/edushamiit-features` and `/edushamiit-features/:slug`).
 ///
 /// Mirrors the cosmic-indigo + glowing 3D laptop showcase and crisp white bento grid
 /// across All Features and all 7 module detail dashboards with desktop, tablet, and mobile parity.
@@ -27,7 +28,9 @@ class _PartnerFeaturesScreenState extends State<PartnerFeaturesScreen> {
       widget.moduleSlug == 'all' ? null : EduFeatureCatalog.bySlug(widget.moduleSlug);
 
   void _openModule(String slug) {
-    final target = slug == 'all' ? '/features' : '/features/$slug';
+    final target = slug == 'all'
+        ? '/edushamiit-features'
+        : '/edushamiit-features/$slug';
     shamiitSmartNavigate(context, target);
   }
 
@@ -269,8 +272,11 @@ class _PartnerFeaturesScreenState extends State<PartnerFeaturesScreen> {
                         ),
                       ),
 
-                      // 3. COMPACT PARTNER ECOSYSTEM FOOTER
-                      _FeaturesCosmicFooter(isMobile: isMobile),
+                      // 3. COMMON HOME-PAGE FOOTER
+                      const ShamiitPublicFooter(
+                        activeNav: 'features',
+                        floatingChatSpacer: false,
+                      ),
                     ],
                   ),
                 ),
@@ -1985,108 +1991,6 @@ class _ModuleBottomStrip extends StatelessWidget {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _FeaturesCosmicFooter extends StatelessWidget {
-  final bool isMobile;
-  const _FeaturesCosmicFooter({required this.isMobile});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: EdgeInsets.symmetric(
-        horizontal: isMobile ? 16 : 32,
-        vertical: 20,
-      ),
-      decoration: BoxDecoration(
-        color: const Color(0xFF060B24).withValues(alpha: 0.94),
-        border: Border(
-          top: BorderSide(
-            color: const Color(0xFF7C3AED).withValues(alpha: 0.22),
-          ),
-        ),
-      ),
-      child: Center(
-        child: Container(
-          constraints: const BoxConstraints(maxWidth: 1240),
-          child: Wrap(
-            spacing: 16,
-            runSpacing: 10,
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const ShamiitBrandMark(size: 26),
-                  const SizedBox(width: 8),
-                  Flexible(
-                    child: Text(
-                      'SHAMIIT® • Shami Innovation and Technologies LLP',
-                      style: ShamiitPalette.sans(
-                        fontSize: 12,
-                        color: Colors.white70,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              Wrap(
-                spacing: 14,
-                runSpacing: 8,
-                children: [
-                  _FooterLink(
-                    label: 'Partner Program',
-                    onTap: () => shamiitSmartNavigate(context, '/partner-program'),
-                  ),
-                  _FooterLink(
-                    label: 'Start Onboarding',
-                    onTap: () => shamiitSmartNavigate(
-                        context, '/partner/onboarding/personal-details'),
-                  ),
-                  _FooterLink(
-                    label: 'Track Status',
-                    onTap: () => shamiitSmartNavigate(
-                        context, '/partner/application/track'),
-                  ),
-                  _FooterLink(
-                    label: 'SHAMIIT.com',
-                    onTap: () => shamiitSmartNavigate(context, '/'),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _FooterLink extends StatelessWidget {
-  final String label;
-  final VoidCallback onTap;
-  const _FooterLink({required this.label, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(6),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-        child: Text(
-          label,
-          style: ShamiitPalette.sans(
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
-            color: const Color(0xFFA5B4FC),
-          ),
-        ),
       ),
     );
   }

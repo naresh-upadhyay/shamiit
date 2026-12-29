@@ -179,13 +179,18 @@ class _HubHttpRequest implements HttpClientRequest {
           'id': 'plan-1',
           'code': 'growth_partner',
           'name': 'Growth Partner',
-          'one_time_fee': 99000.0,
-          'monthly_fee': 4999.0,
+          'billing_cycle': 'yearly',
+          'actual_yearly_fee_inr': 59990.0,
+          'current_yearly_fee_inr': 49990.0,
           'annual_fee': 49990.0,
+          'discount_pct_inr': 16.67,
+          'actual_yearly_fee_usd': 799.0,
+          'current_yearly_fee_usd': 649.0,
+          'discount_pct_usd': 18.77,
           'tax_rate_pct': 18.0,
           'default_revenue_share_pct': 15.0,
           'max_institutes': 25,
-          'max_students': 15000,
+          'max_students': 10000,
           'version_number': 2,
           'is_active': true,
         },
@@ -469,33 +474,35 @@ void main() {
       // Tab 1: Applications
       await tapHubTab('Applications');
       expect(find.textContaining('ESH-2026-1001'), findsOneWidget);
+      expect(find.text('New Application'), findsOneWidget);
+      expect(find.text('Delete'), findsAtLeastNWidgets(1));
 
       // Tab 2: KYC Verification
       await tapHubTab('KYC Verification');
       expect(find.textContaining('ABCDE****F'), findsOneWidget);
+      expect(find.text('Add KYC Record'), findsOneWidget);
 
       // Tab 3: Loan Reviews
       await tapHubTab('Loan Reviews');
       expect(find.textContaining('LOAN-2026-77'), findsOneWidget);
+      expect(find.text('Add Loan Entry'), findsOneWidget);
 
       // Tab 4: Zone Management
       await tapHubTab('Zone Management');
       expect(find.textContaining('UP-GBN-01'), findsOneWidget);
+      expect(find.text('Delete'), findsAtLeastNWidgets(1));
 
-      // Tab 5: Plan Management
-      await tapHubTab('Plan Management');
-      expect(find.textContaining('Growth Partner'), findsOneWidget);
+      // Consolidated into Partner Plans & Billing: Plan Management & Payments & Ledger are no longer tabs in the Hub
+      expect(find.descendant(of: find.byType(TabBar), matching: find.text('Plan Management')), findsNothing);
+      expect(find.descendant(of: find.byType(TabBar), matching: find.text('Payments & Ledger')), findsNothing);
 
-      // Tab 6: Payments & Ledger
-      await tapHubTab('Payments & Ledger');
-      expect(find.textContaining('TXN-2026-991'), findsOneWidget);
-
-      // Tab 7: Activation & Provisioning Outbox
+      // Tab 5: Activation & Provisioning Outbox
       await tapHubTab('Activation');
       expect(find.text('Provisioning Outbox Queue'), findsOneWidget);
       expect(find.textContaining('central_identity_sync'), findsOneWidget);
+      expect(find.text('Queue Task'), findsOneWidget);
 
-      // Tab 8: Settings (List response from fn_partner_admin_get_settings!)
+      // Tab 6: Settings (List response from fn_partner_admin_get_settings!)
       await tapHubTab('Settings');
       expect(find.text('Save Onboarding Config'), findsOneWidget);
       expect(find.text('shamiit@upi'), findsAtLeastNWidgets(1));

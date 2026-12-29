@@ -24,7 +24,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from app.core.security import get_current_user, record_audit_log, require_permission
-from app.services.db_pool import exec_one, exec_sql
+from app.services.db_pool import call_sp, exec_one, exec_sql
 
 router = APIRouter(prefix="/api/master", tags=["Master Partner Control Plane"])
 
@@ -43,7 +43,7 @@ class PartnerCreateRequest(BaseModel):
     primary_domain: Optional[str] = ""
     api_endpoint_url: Optional[str] = ""
     plan_code: str = "growth_partner"
-    billing_cycle: str = "monthly"
+    billing_cycle: str = "yearly"
     max_institutes_quota: Optional[int] = None
     max_students_quota: Optional[int] = None
     revenue_share_pct: Optional[float] = None
@@ -57,6 +57,7 @@ class PartnerUpdateRequest(BaseModel):
     company_name: Optional[str] = None
     legal_name: Optional[str] = None
     owner_name: Optional[str] = None
+    owner_email: Optional[str] = None
     owner_phone: Optional[str] = None
     website: Optional[str] = None
     primary_domain: Optional[str] = None
@@ -333,14 +334,13 @@ async def create_partner(
             fetch=False,
         )
 
-    plan = await exec_one(
-        "SELECT code, monthly_fee, annual_fee, default_revenue_share_pct, max_institutes, max_students FROM public.partner_plans WHERE code = %s;",
-        (body.plan_code,),
-    )
-    max_institutes = body.max_institutes_quota if body.max_institutes_quota is not None else int((plan or {}).get("max_institutes", 25))
-    max_students = body.max_students_quota if body.max_students_quota is not None else int((plan or {}).get("max_students", 15000))
-    rev_share = body.revenue_share_pct if body.revenue_share_pct is not None else float((plan or {}).get("default_revenue_share_pct", 15.0))
-    monthly_fee = float((plan or {}).get("monthly_fee", 4999.0))
+    plan = await call_sp("fn_partner_get_plan_defaults", "%s", (body.plan_code,))
+    if not isinstance(plan, dict):
+        plan = {}
+    max_institutes = body.max_institutes_quota if body.max_institutes_quota is not None else int(plan.get("max_institutes") or 25)
+    max_students = body.max_students_quota if body.max_students_quota is not None else int(plan.get("max_students") or 5000)
+    rev_share = body.revenue_share_pct if body.revenue_share_pct is not None else float(plan.get("default_revenue_share_pct") or 15.0)
+    monthly_fee = float(plan.get("current_price_inr") or 49990.0)
 
     raw_api_key = f"shmp_{secrets.token_hex(20)}"
     key_hash = hashlib.sha256(raw_api_key.encode()).hexdigest()
@@ -397,15 +397,6 @@ async def create_partner(
             (partner["id"], domain_clean, f"shamiit-master-verify={secrets.token_hex(8)}"),
             fetch=False,
         )
-
-    await exec_sql(
-        """
-        INSERT INTO public.partner_subscriptions (partner_id, plan_code, status, monthly_fee, revenue_share_pct)
-        VALUES (%s::uuid, %s, %s, %s, %s);
-        """,
-        (partner["id"], body.plan_code, "trial" if body.billing_cycle == "trial" else "active", monthly_fee, rev_share),
-        fetch=False,
-    )
 
     from app.services.domain_service import ensure_partner_portal_domain
     domain_clean = await ensure_partner_portal_domain(
@@ -501,6 +492,13 @@ async def create_partner(
     except Exception as exc:
         logger.debug("[create_partner] central org sync warning: %s", exc)
 
+    try:
+        from app.services.central_identity_service import reconcile_identity_for_email, sync_central_org_from_source
+        await sync_central_org_from_source(partner_id)
+        if updated.get("owner_email"):
+            await reconcile_identity_for_email(str(updated["owner_email"]))
+    except Exception:
+        pass
     await record_audit_log(
         actor_id=user["id"],
         actor_email=user["email"],
@@ -614,6 +612,7 @@ async def update_partner(
         SET company_name = COALESCE(%s, company_name),
             legal_name = COALESCE(%s, legal_name),
             owner_name = COALESCE(%s, owner_name),
+            owner_email = COALESCE(NULLIF(LOWER(TRIM(%s)), ''), owner_email),
             owner_phone = COALESCE(%s, owner_phone),
             website = COALESCE(%s, website),
             primary_domain = COALESCE(%s, primary_domain),
@@ -627,12 +626,13 @@ async def update_partner(
             gst_number = COALESCE(%s, gst_number),
             updated_at = NOW()
         WHERE id = %s::uuid AND deleted_at IS NULL
-        RETURNING id::text, partner_code, company_name, status, max_institutes_quota, monthly_base_fee;
+        RETURNING id::text, partner_code, company_name, owner_email, status, max_institutes_quota, monthly_base_fee;
         """,
         (
             body.company_name,
             body.legal_name,
             body.owner_name,
+            body.owner_email,
             body.owner_phone,
             body.website,
             _normalize_domain(body.primary_domain) if body.primary_domain is not None else None,
@@ -675,6 +675,13 @@ async def update_partner(
             await sync_nginx_portal_map()
         except Exception:
             pass
+    try:
+        from app.services.central_identity_service import reconcile_identity_for_email, sync_central_org_from_source
+        await sync_central_org_from_source(partner_id)
+        if updated.get("owner_email"):
+            await reconcile_identity_for_email(str(updated["owner_email"]))
+    except Exception:
+        pass
     await record_audit_log(
         actor_id=user["id"],
         actor_email=user["email"],
@@ -704,6 +711,13 @@ async def delete_partner(
     except Exception:
         pass
 
+    try:
+        from app.services.central_identity_service import reconcile_identity_for_email, sync_central_org_from_source
+        await sync_central_org_from_source(partner_id)
+        if updated.get("owner_email"):
+            await reconcile_identity_for_email(str(updated["owner_email"]))
+    except Exception:
+        pass
     await record_audit_log(
         actor_id=user["id"],
         actor_email=user["email"],
@@ -753,6 +767,13 @@ async def restore_partner(
             status=res.get("status") or "active",
             custom_domain=res.get("restored_domain") or "",
         )
+    except Exception:
+        pass
+    try:
+        from app.services.central_identity_service import reconcile_identity_for_email, sync_central_org_from_source
+        await sync_central_org_from_source(partner_id)
+        if updated.get("owner_email"):
+            await reconcile_identity_for_email(str(updated["owner_email"]))
     except Exception:
         pass
     await record_audit_log(
@@ -824,6 +845,13 @@ async def transition_partner_status(
         )
     except Exception:
         pass
+    try:
+        from app.services.central_identity_service import reconcile_identity_for_email, sync_central_org_from_source
+        await sync_central_org_from_source(partner_id)
+        if updated.get("owner_email"):
+            await reconcile_identity_for_email(str(updated["owner_email"]))
+    except Exception:
+        pass
     await record_audit_log(
         actor_id=user["id"],
         actor_email=user["email"],
@@ -873,6 +901,13 @@ async def rotate_partner_api_key(
     )
     if not res:
         raise HTTPException(status_code=404, detail="Partner not found")
+    try:
+        from app.services.central_identity_service import reconcile_identity_for_email, sync_central_org_from_source
+        await sync_central_org_from_source(partner_id)
+        if updated.get("owner_email"):
+            await reconcile_identity_for_email(str(updated["owner_email"]))
+    except Exception:
+        pass
     await record_audit_log(
         actor_id=user["id"],
         actor_email=user["email"],
@@ -1108,26 +1143,8 @@ async def delete_partner_domain(
 
 @router.get("/billing")
 async def get_partner_billing(user: dict = Depends(require_permission("master.billing.read"))):
-    plans = await exec_sql("SELECT id::text, code, name, description, monthly_fee, annual_fee, default_revenue_share_pct, max_institutes, max_students, features, is_active FROM public.partner_plans ORDER BY monthly_fee ASC;")
-    subs = await exec_sql(
-        """
-        SELECT s.id::text, s.partner_id::text, p.company_name AS partner_name, p.partner_code,
-               s.plan_code, s.status, s.monthly_fee, s.revenue_share_pct, s.current_period_end, s.auto_renew
-        FROM public.partner_subscriptions s
-        JOIN public.master_partners p ON p.id = s.partner_id
-        ORDER BY s.created_at DESC;
-        """
-    )
-    invoices = await exec_sql(
-        """
-        SELECT i.id::text, i.invoice_number, i.partner_id::text, p.company_name AS partner_name,
-               i.amount, i.tax_amount, i.total_amount, i.currency, i.status, i.due_date, i.paid_at, i.created_at
-        FROM public.partner_invoices i
-        JOIN public.master_partners p ON p.id = i.partner_id
-        ORDER BY i.created_at DESC;
-        """
-    )
-    return {"success": True, "data": {"plans": plans, "subscriptions": subs, "invoices": invoices}}
+    data = await call_sp("fn_partner_list_billing_summary") or {}
+    return {"success": True, "data": data}
 
 
 @router.post("/billing/invoices")
@@ -1238,6 +1255,13 @@ async def create_support_session(
         """,
         (code, body.partner_id, user["id"], body.reason.strip(), json.dumps(body.permissions), max(5, min(180, body.duration_minutes))),
     )
+    try:
+        from app.services.central_identity_service import reconcile_identity_for_email, sync_central_org_from_source
+        await sync_central_org_from_source(partner_id)
+        if updated.get("owner_email"):
+            await reconcile_identity_for_email(str(updated["owner_email"]))
+    except Exception:
+        pass
     await record_audit_log(
         actor_id=user["id"],
         actor_email=user["email"],

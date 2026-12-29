@@ -302,8 +302,8 @@ async def compat_list_institutes(actor: dict = Depends(require_platform_permissi
 
 @router.get("/admin-institutes/plans")
 async def compat_list_plans(_: dict = Depends(require_platform_permission("platform.subscriptions.read"))):
-    res = await call_sp("fn_platform_list_subscriptions", "%s, %s, %s", (None, None, None)) or {}
-    return {"success": True, "data": {"plans": res.get("plans") or []}}
+    res = await call_sp("fn_platform_list_plans", "%s::BOOLEAN", (True,)) or {}
+    return {"success": True, "data": {"plans": res.get("plans") or [], "versions": res.get("versions") or []}}
 
 
 @router.post("/admin-institutes/plans")
@@ -314,32 +314,22 @@ async def compat_upsert_plan(
     plan_id: Optional[str] = None,
     actor: dict = Depends(require_platform_permission("platform.subscriptions.manage")),
 ):
+    req_payload = dict(payload or {})
+    pid = _safe_uuid(plan_id) or _safe_uuid(req_payload.get("id"))
+    if pid:
+        req_payload["plan_id"] = pid
+    if req_payload.get("current_price_inr") is None and req_payload.get("price_per_year") is not None:
+        req_payload["current_price_inr"] = float(req_payload.get("price_per_year") or 0)
+    if "feature_keys" in req_payload and "plan_features" not in req_payload:
+        req_payload["plan_features"] = req_payload["feature_keys"]
     res = await call_sp(
-        "fn_platform_upsert_plan",
-        "%s::UUID, %s, %s, %s, %s, %s::NUMERIC, %s::NUMERIC, %s::NUMERIC, %s, %s::INT, %s::INT, %s::INT, %s::INT, %s::INT, %s::INT, %s::BOOLEAN, %s::JSONB, %s::JSONB, %s::UUID",
-        (
-            _safe_uuid(plan_id) or _safe_uuid(payload.get("id")),
-            payload.get("name"),
-            payload.get("code"),
-            payload.get("plan_type") or "erp",
-            payload.get("description"),
-            float(payload.get("price_per_month") or 0),
-            float(payload.get("price_per_year") or 0),
-            float(payload.get("discount_percent") or 0),
-            payload.get("offer_text"),
-            int(payload.get("trial_days") or 14),
-            int(payload.get("grace_period_days") or 7),
-            int(payload.get("max_students") or 500),
-            int(payload.get("max_teachers") or 50),
-            int(payload.get("max_users") or 600),
-            int(payload.get("max_storage_mb") or 5120),
-            bool(payload.get("is_active", True)),
-            json.dumps(payload.get("features") or []),
-            json.dumps(payload.get("feature_keys") or []),
-            actor["id"],
-        ),
+        "fn_platform_upsert_plan_v2",
+        "%s::JSONB, %s::UUID",
+        (json.dumps(req_payload), actor["id"]),
     )
-    await record_platform_audit(actor, "PLAN_UPSERTED", "subscription_plans", str((res or {}).get("id") or ""), request=request)
+    if not isinstance(res, dict) or not res.get("success"):
+        raise HTTPException(status_code=400, detail=(res or {}).get("error") or "Failed to save plan")
+    await record_platform_audit(actor, "PLAN_UPSERTED", "subscription_plans", str((res or {}).get("plan_id") or ""), request=request)
     return {"success": True, "data": res}
 
 
@@ -2880,6 +2870,11 @@ async def compat_users_update(
             (target_email, old_email),
             fetch=False,
         )
+    try:
+        from app.services.central_identity_service import reconcile_identity_for_email
+        await reconcile_identity_for_email(target_email)
+    except Exception:
+        pass
     await record_platform_audit(actor, "PLATFORM_USER_UPDATED", "platform_users", user_id, target_user_id=user_id, request=request)
     return {"success": True, "data": {**res, "email": target_email}}
 

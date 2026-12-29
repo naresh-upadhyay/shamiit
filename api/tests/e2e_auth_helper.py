@@ -202,7 +202,7 @@ def _ensure_accounts() -> EphemeralTestAccounts:
         fetch=False,
     )
 
-    exec_sql_sync(
+    ci_owner_rows = exec_sql_sync(
         """
         INSERT INTO public.central_identities (
             id, auth_user_id, email, phone, full_name, password_hash, source_stack, status
@@ -210,11 +210,16 @@ def _ensure_accounts() -> EphemeralTestAccounts:
         VALUES (
             %s::uuid, %s::uuid, %s, '+919900000001', 'CI E2E Owner', crypt(%s, gen_salt('bf')), 'master', 'active'
         )
-        ON CONFLICT (id) DO NOTHING;
+        ON CONFLICT (LOWER(email)) WHERE deleted_at IS NULL DO UPDATE SET
+            auth_user_id = COALESCE(EXCLUDED.auth_user_id, public.central_identities.auth_user_id),
+            password_hash = EXCLUDED.password_hash,
+            status = 'active',
+            updated_at = NOW()
+        RETURNING id::text;
         """,
         (owner_id, owner_auth_id, owner_email, owner_pw),
-        fetch=False,
     )
+    owner_ci_id = (ci_owner_rows[0]["id"] if ci_owner_rows else owner_id)
 
     exec_sql_sync(
         """
@@ -229,7 +234,7 @@ def _ensure_accounts() -> EphemeralTestAccounts:
         )
         ON CONFLICT (identity_id, org_id, portal_scope) DO NOTHING;
         """,
-        (owner_id, owner_id),
+        (owner_ci_id, owner_id),
         fetch=False,
     )
 
@@ -261,9 +266,9 @@ def _cleanup_accounts() -> None:
         ("DELETE FROM public.master_login_history WHERE LOWER(email) = ANY(%s);", (list(emails),)),
         ("DELETE FROM public.master_audit_logs WHERE LOWER(actor_email) = ANY(%s);", (list(emails),)),
         ("DELETE FROM public.platform_user_sessions WHERE platform_user_id = ANY(%s::uuid[]);", (list(uids),)),
-        ("DELETE FROM public.central_sessions WHERE identity_id = ANY(%s::uuid[]);", (list(uids),)),
-        ("DELETE FROM public.central_identity_memberships WHERE identity_id = ANY(%s::uuid[]);", (list(uids),)),
-        ("DELETE FROM public.central_identities WHERE id = ANY(%s::uuid[]);", (list(uids),)),
+        ("DELETE FROM public.central_sessions WHERE identity_id = ANY(%s::uuid[]) OR identity_id IN (SELECT id FROM public.central_identities WHERE LOWER(email) = ANY(%s));", (list(uids), list(emails))),
+        ("DELETE FROM public.central_identity_memberships WHERE identity_id = ANY(%s::uuid[]) OR identity_id IN (SELECT id FROM public.central_identities WHERE LOWER(email) = ANY(%s));", (list(uids), list(emails))),
+        ("DELETE FROM public.central_identities WHERE id = ANY(%s::uuid[]) OR LOWER(email) = ANY(%s);", (list(uids), list(emails))),
         ("DELETE FROM public.master_sessions WHERE user_id = ANY(%s::uuid[]);", (list(uids),)),
         ("DELETE FROM public.work_item_assignees WHERE user_id = ANY(%s::uuid[]);", (list(uids),)),
         ("DELETE FROM public.live_classes WHERE teacher_id = ANY(%s::uuid[]);", (list(uids),)),
@@ -345,7 +350,6 @@ def purge_test_org_tree_sync(
                 ("DELETE FROM public.partner_invoices WHERE partner_id = ANY(%s::uuid[]);", (clean_orgs,)),
                 ("DELETE FROM public.partner_invitations WHERE partner_id = ANY(%s::uuid[]);", (clean_orgs,)),
                 ("DELETE FROM public.partner_domains WHERE partner_id = ANY(%s::uuid[]);", (clean_orgs,)),
-                ("DELETE FROM public.partner_subscriptions WHERE partner_id = ANY(%s::uuid[]);", (clean_orgs,)),
                 ("DELETE FROM public.partner_module_entitlements WHERE partner_id = ANY(%s::uuid[]);", (clean_orgs,)),
                 ("DELETE FROM public.partner_support_sessions WHERE partner_id = ANY(%s::uuid[]);", (clean_orgs,)),
                 ("DELETE FROM public.support_tickets WHERE partner_id = ANY(%s::uuid[]);", (clean_orgs,)),
@@ -358,6 +362,7 @@ def purge_test_org_tree_sync(
                 ("DELETE FROM public.institute_storage_usage WHERE institute_id = ANY(%s::uuid[]);", (clean_orgs,)),
                 ("DELETE FROM public.platform_user_institute_scopes WHERE institute_id = ANY(%s::uuid[]);", (clean_orgs,)),
                 ("DELETE FROM public.profiles WHERE institute_id = ANY(%s::uuid[]) AND LOWER(COALESCE(email,'')) NOT IN ('owner@shamiit.com','ops@shamiit.com');", (clean_orgs,)),
+                ("DELETE FROM public.notifications WHERE institute_id = ANY(%s::uuid[]);", (clean_orgs,)),
                 ("DELETE FROM public.audit_logs WHERE institute_id = ANY(%s::uuid[]);", (clean_orgs,)),
                 ("DELETE FROM public.master_partners WHERE id = ANY(%s::uuid[]);", (clean_orgs,)),
                 ("DELETE FROM public.institutes WHERE id = ANY(%s::uuid[]);", (clean_orgs,)),

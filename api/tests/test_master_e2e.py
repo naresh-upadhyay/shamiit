@@ -489,7 +489,7 @@ def test_company_partner_control_plane_and_custom_domain_portal_e2e():
                     "admin_name": "Priya Owner",
                     "admin_email": zenith_email,
                     "plan_code": "growth_partner",
-                    "billing_cycle": "monthly",
+                    "billing_cycle": "yearly",
                     "custom_domain": dom,
                     "academic_config": {
                         "max_institutes_quota": 40,
@@ -579,7 +579,7 @@ def test_unified_lookups_and_bulk_crud_endpoints():
                     "admin_name": "Bulk Tester",
                     "admin_email": bulk_email,
                     "plan_code": "growth_partner",
-                    "billing_cycle": "monthly",
+                    "billing_cycle": "yearly",
                 },
             )
             assert reg.status_code == 200, reg.text
@@ -922,12 +922,13 @@ def test_bug_regressions_all_nine_reported_flows_e2e(monkeypatch):
         owner = _owner_login(client)
         hdr = {"Authorization": f"Bearer {owner['token']}"}
 
-        # Bug 3: Public overview returns authoritative plan pricing (monthly + annual)
+        # Public overview returns yearly plan discount tiers without exposing raw prices
         ov = client.get("/api/public/overview")
         assert ov.status_code == 200
         plans = ov.json()["data"]["plans"]
         assert len(plans) >= 3
-        assert all("monthly_fee" in p and "annual_fee" in p and float(p["annual_fee"]) > 0 for p in plans)
+        assert all(p.get("billing_cycle", "yearly") == "yearly" and "india_discount_pct" in p and "international_discount_pct" in p for p in plans)
+        assert all("student_tiers" in p for p in plans)
 
         # Bug 2: Live chat captures contact info, stops AI on AGENT_JOINED, returns agent replies via public poll
         chat1 = client.post(
@@ -1056,7 +1057,7 @@ def test_bug_regressions_all_nine_reported_flows_e2e(monkeypatch):
                     "admin_name": "E2E Rzp",
                     "admin_email": rzp_email,
                     "plan_code": "starter_partner",
-                    "billing_cycle": "monthly",
+                    "billing_cycle": "yearly",
                 },
             )
             assert reg_rzp.status_code == 200, reg_rzp.text
@@ -1064,7 +1065,7 @@ def test_bug_regressions_all_nine_reported_flows_e2e(monkeypatch):
             gw_cfg = client.get("/api/platform/billing/gateway-config", headers=hdr)
             assert gw_cfg.status_code == 200 and gw_cfg.json()["data"]["razorpay_configured"] is True
 
-            ord_res = client.post("/api/platform/billing/razorpay/create-order", headers=hdr, json={"institute_id": pid, "plan_code": "starter_partner", "billing_cycle": "monthly"})
+            ord_res = client.post("/api/platform/billing/razorpay/create-order", headers=hdr, json={"institute_id": pid, "plan_code": "starter_partner", "billing_cycle": "yearly"})
             assert ord_res.status_code == 200, ord_res.text
             oid = ord_res.json()["data"]["order_id"]
             pay_id = "pay_e2e_999"
@@ -1246,26 +1247,26 @@ def test_user_zoom_and_horizontal_scrollbar_preferences_e2e():
         owner = _owner_login(client)
         hdr = {"Authorization": f"Bearer {owner['token']}"}
 
-        # Default zoom is 1.0 (100%) and horizontal scrollbar is visible (hide=False)
+        # Default zoom is 1.0 (100%) and horizontal scrollbar is hidden (hide=True)
         me_initial = client.get("/api/auth/me", headers=hdr)
         assert me_initial.status_code == 200, me_initial.text
         u_init = me_initial.json()["data"]
         assert abs(float(u_init.get("preferred_zoom_scale", 1.0)) - 1.0) < 0.01
-        assert u_init.get("preferred_hide_horizontal_scrollbar") is False
+        assert u_init.get("preferred_hide_horizontal_scrollbar") is True
 
-        # Update custom zoom (75%) and hide horizontal scrollbar via /api/profile
+        # Update custom zoom (75%) and show horizontal scrollbar via /api/profile
         upd = client.put(
             "/api/profile",
             headers=hdr,
             json={
                 "preferred_zoom_scale": 0.75,
-                "preferred_hide_horizontal_scrollbar": True,
+                "preferred_hide_horizontal_scrollbar": False,
             },
         )
         assert upd.status_code == 200, upd.text
         u_upd = upd.json()["data"]
         assert abs(float(u_upd["preferred_zoom_scale"]) - 0.75) < 0.01
-        assert u_upd["preferred_hide_horizontal_scrollbar"] is True
+        assert u_upd["preferred_hide_horizontal_scrollbar"] is False
 
         # Verify clamping via compat preferences endpoint (9.0 -> 1.50)
         pref_upd = client.post(
@@ -1273,22 +1274,22 @@ def test_user_zoom_and_horizontal_scrollbar_preferences_e2e():
             headers=hdr,
             json={
                 "preferredZoomScale": 9.0,
-                "preferredHideHorizontalScrollbar": False,
+                "preferredHideHorizontalScrollbar": True,
             },
         )
         assert pref_upd.status_code == 200, pref_upd.text
         assert abs(float(pref_upd.json()["preferences"]["preferred_zoom_scale"]) - 1.5) < 0.01
-        assert pref_upd.json()["preferences"]["preferred_hide_horizontal_scrollbar"] is False
+        assert pref_upd.json()["preferences"]["preferred_hide_horizontal_scrollbar"] is True
 
         # Reset back to defaults cleanly
         rst = client.put(
             "/api/profile",
             headers=hdr,
-            json={"preferred_zoom_scale": 1.0, "preferred_hide_horizontal_scrollbar": False},
+            json={"preferred_zoom_scale": 1.0, "preferred_hide_horizontal_scrollbar": True},
         )
         assert rst.status_code == 200, rst.text
         assert abs(float(rst.json()["data"]["preferred_zoom_scale"]) - 1.0) < 0.01
-        assert rst.json()["data"]["preferred_hide_horizontal_scrollbar"] is False
+        assert rst.json()["data"]["preferred_hide_horizontal_scrollbar"] is True
 
         # Verify Platform Owner portal profile + compat preferences endpoints
         o_email, o_pw = owner_creds()
@@ -1309,12 +1310,12 @@ def test_user_zoom_and_horizontal_scrollbar_preferences_e2e():
         p_put = client.put(
             "/api/platform/profile",
             headers=phdr,
-            json={"preferred_zoom_scale": 1.0, "preferred_hide_horizontal_scrollbar": False},
+            json={"preferred_zoom_scale": 1.0, "preferred_hide_horizontal_scrollbar": True},
         )
         assert p_put.status_code == 200, p_put.text
         ident = p_put.json()["data"]
         assert abs(float(ident["preferred_zoom_scale"]) - 1.0) < 0.01
-        assert ident["preferred_hide_horizontal_scrollbar"] is False
+        assert ident["preferred_hide_horizontal_scrollbar"] is True
 
 
 

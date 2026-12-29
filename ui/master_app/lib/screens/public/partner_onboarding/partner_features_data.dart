@@ -9,7 +9,7 @@ class EduFeatureHighlight {
   const EduFeatureHighlight(this.icon, this.line1, this.line2);
 }
 
-/// Overview card on the `/features` ("All Features") showcase grid.
+/// Overview card on the `/edushamiit-features` ("All Features") showcase grid.
 class EduFeatureOverviewTile {
   final IconData icon;
   final String title;
@@ -52,7 +52,7 @@ class EduFeatureBottomChip {
   });
 }
 
-/// Complete specification for one EduSHAMIIT ERP Feature section (`/features` or `/features/<slug>`).
+/// Complete specification for one EduSHAMIIT ERP Feature section (`/edushamiit-features` or `/edushamiit-features/<slug>`).
 class EduFeatureModule {
   final String slug;
   final String navLabel;
@@ -90,7 +90,8 @@ class EduFeatureModule {
     this.bottomCtaMode = 'demo',
   });
 
-  String get routePath => slug == 'all' ? '/features' : '/features/$slug';
+  String get routePath =>
+      slug == 'all' ? '/edushamiit-features' : '/edushamiit-features/$slug';
 }
 
 /// Static catalog backing the EduSHAMIIT ERP 3D Feature Showcase and its 7 dedicated module detail dashboards.

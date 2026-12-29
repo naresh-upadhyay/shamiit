@@ -1208,9 +1208,6 @@ WHERE institute_id IN (SELECT id FROM _tmp_synth_institutes);
 DELETE FROM public.subscription_events
 WHERE institute_id IN (SELECT id FROM _tmp_synth_institutes);
 
-DELETE FROM public.partner_subscriptions
-WHERE partner_id IN (SELECT id FROM _tmp_synth_partners);
-
 DELETE FROM public.partner_invitations
 WHERE partner_id IN (SELECT id FROM _tmp_synth_partners)
    OR COALESCE(email, '') ~* '(@example\.|@zenith-test\.|@partner-e2e\.|@shamiit\.test|@shamiit\.internal|@zenithcampus\.org|@shamiitpartners\.in|^crud_|^scan_)';

@@ -5,7 +5,6 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'package:shamiit_core/config/app_config.dart';
 import 'public_website_provider.dart';
-import '../../utils/currency_formatter.dart';
 import 'widgets/shamiit_3d_hero.dart';
 import 'widgets/shamiit_design_tokens.dart';
 import 'widgets/shamiit_product_art.dart';
@@ -19,7 +18,8 @@ class CompanyHomeScreen extends ConsumerStatefulWidget {
 }
 
 class _CompanyHomeScreenState extends ConsumerState<CompanyHomeScreen> {
-  bool _annualBilling = false;
+  String _marketRegion = 'india';
+  String _selectedTierCode = 'students_5000';
   int? _openFaqIdx = 0;
 
   static const _serviceHighlights = [
@@ -328,7 +328,6 @@ class _CompanyHomeScreenState extends ConsumerState<CompanyHomeScreen> {
     final servicesList = _resolveServices(data);
     final stepsList = _resolveProcessSteps(data);
     final pillarsList = _resolvePillars(data);
-    final currencyCode = CurrencyFormatter.codeFromSettings(data.globalSettings);
 
     return ShamiitPublicScaffold(
       activeNav: 'home',
@@ -1191,37 +1190,59 @@ class _CompanyHomeScreenState extends ConsumerState<CompanyHomeScreen> {
                           Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text('EduSHAMIIT B2B Partner Licensing',
+                              Text('EduSHAMIIT Yearly Partner Licensing',
                                   style: ShamiitPalette.serif(
                                       fontSize: isWide ? 30 : 23,
                                       color: ShamiitPalette.ink)),
                               Text(
-                                'Launch your branded school & coaching SaaS partner workspace.',
+                                'Choose India or International market to view annual partnership discounts by student capacity.',
                                 style: ShamiitPalette.sans(
                                     fontSize: 13.8,
                                     color: ShamiitPalette.inkMuted),
                               ),
                             ],
                           ),
-                          SegmentedButton<bool>(
-                            style: ButtonStyle(
-                              padding: WidgetStateProperty.all(
-                                const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                          Wrap(
+                            spacing: 10,
+                            runSpacing: 8,
+                            children: [
+                              SegmentedButton<String>(
+                                style: ButtonStyle(
+                                  padding: WidgetStateProperty.all(
+                                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                                  ),
+                                ),
+                                segments: const [
+                                  ButtonSegment(
+                                    value: 'india',
+                                    label: Text('India Plans', softWrap: false),
+                                  ),
+                                  ButtonSegment(
+                                    value: 'international',
+                                    label: Text('International Plans', softWrap: false),
+                                  ),
+                                ],
+                                selected: {_marketRegion},
+                                onSelectionChanged: (s) =>
+                                    setState(() => _marketRegion = s.first),
                               ),
-                            ),
-                            segments: const [
-                              ButtonSegment(
-                                value: false,
-                                label: Text('Monthly', softWrap: false),
-                              ),
-                              ButtonSegment(
-                                value: true,
-                                label: Text('Annual', softWrap: false),
+                              Wrap(
+                                spacing: 6,
+                                children: const [
+                                  ('students_2000', '2,000 Stu'),
+                                  ('students_5000', '5,000 Stu'),
+                                  ('students_10000', '10,000 Stu'),
+                                  ('students_unlimited', 'Unlimited'),
+                                ].map((t) {
+                                  final sel = _selectedTierCode == t.$1;
+                                  return ChoiceChip(
+                                    selected: sel,
+                                    label: Text(t.$2),
+                                    onSelected: (_) => setState(() => _selectedTierCode = t.$1),
+                                  );
+                                }).toList(),
                               ),
                             ],
-                            selected: {_annualBilling},
-                            onSelectionChanged: (s) =>
-                                setState(() => _annualBilling = s.first),
                           ),
                         ],
                       ),
@@ -1238,9 +1259,26 @@ class _CompanyHomeScreenState extends ConsumerState<CompanyHomeScreen> {
                             spacing: gap,
                             runSpacing: gap,
                             children: data.plans.map((p) {
-                              final price = _annualBilling
-                                  ? (p['annual_price'] ?? p['price_annual'] ?? p['monthly_price'] ?? '')
-                                  : (p['monthly_price'] ?? p['price_monthly'] ?? '');
+                              final tiers = ((p['student_tiers'] as List?) ?? [])
+                                  .whereType<Map>()
+                                  .toList();
+                              final matchTier = tiers.cast<Map?>().firstWhere(
+                                    (t) => '${t?['tier_code']}' == _selectedTierCode,
+                                    orElse: () => tiers.isNotEmpty ? tiers.first : null,
+                                  );
+                              final rawDisc = _marketRegion == 'international'
+                                  ? (matchTier?['international_discount_pct'] ??
+                                      p['international_discount_pct'] ??
+                                      p['discount_percent'] ??
+                                      0)
+                                  : (matchTier?['india_discount_pct'] ??
+                                      p['india_discount_pct'] ??
+                                      p['discount_percent'] ??
+                                      0);
+                              final discPct = (rawDisc is num) ? rawDisc.toDouble() : double.tryParse('$rawDisc') ?? 0;
+                              final tierLabel = '${matchTier?['tier_label'] ?? 'Annual Student Capacity Tier'}';
+                              final revPct = p['revenue_share_pct'] ?? 15;
+                              final offerText = '${matchTier?['offer_text'] ?? p['offer_text'] ?? ''}'.trim();
                               return SizedBox(
                                 width: cw,
                                 child: Container(
@@ -1260,24 +1298,44 @@ class _CompanyHomeScreenState extends ConsumerState<CompanyHomeScreen> {
                                               fontSize: 17,
                                               fontWeight: FontWeight.w800,
                                               color: ShamiitPalette.ink)),
-                                      const SizedBox(height: 6),
-                                      Text(
-                                        '$price'.isNotEmpty
-                                            ? CurrencyFormatter.format(price,
-                                                currencyCode: currencyCode)
-                                            : 'Custom Quote',
-                                        style: ShamiitPalette.serif(
-                                            fontSize: 28,
-                                            color: ShamiitPalette.violet),
+                                      const SizedBox(height: 8),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 12, vertical: 6),
+                                        decoration: BoxDecoration(
+                                          color: ShamiitPalette.violet
+                                              .withValues(alpha: 0.1),
+                                          borderRadius:
+                                              BorderRadius.circular(10),
+                                        ),
+                                        child: Text(
+                                          discPct > 0
+                                              ? 'Save ${discPct.toStringAsFixed(0)}% on Yearly Plan'
+                                              : (offerText.isNotEmpty
+                                                  ? offerText
+                                                  : 'Yearly Partner Offer'),
+                                          style: ShamiitPalette.serif(
+                                            fontSize: 20,
+                                            color: ShamiitPalette.violet,
+                                          ),
+                                        ),
                                       ),
                                       const SizedBox(height: 8),
+                                      Text(
+                                        '$tierLabel • $revPct% Partner Rev Share • Yearly Plan',
+                                        style: ShamiitPalette.sans(
+                                            fontSize: 12.2,
+                                            fontWeight: FontWeight.w700,
+                                            color: ShamiitPalette.ink),
+                                      ),
+                                      const SizedBox(height: 6),
                                       Text('${p['description'] ?? ''}',
                                           style: ShamiitPalette.sans(
                                               fontSize: 13,
                                               color: ShamiitPalette.inkMuted)),
                                       const SizedBox(height: 14),
                                       ShamiitRouteLink(
-                                        route: '/activate-partner',
+                                        route: '/partner/onboarding/personal-details',
                                         child: Container(
                                           padding: const EdgeInsets.symmetric(
                                               horizontal: 16, vertical: 10),
@@ -1288,7 +1346,7 @@ class _CompanyHomeScreenState extends ConsumerState<CompanyHomeScreen> {
                                                 color: ShamiitPalette.violet
                                                     .withValues(alpha: 0.4)),
                                           ),
-                                          child: Text('Activate Partner ->',
+                                          child: Text('Start Onboarding ->',
                                               style: ShamiitPalette.sans(
                                                   fontSize: 13,
                                                   fontWeight: FontWeight.w700,

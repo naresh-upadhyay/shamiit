@@ -145,6 +145,7 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
         '/shamiit-story-how-shami-innovation-and-technologies-llp-built-a-self-funded-business-ecosystem-from-scratch',
         '/activate-partner',
         '/edushamiit',
+        '/edushamiit-features',
         '/features',
         '/partner-program',
         '/partner/activate',
@@ -225,6 +226,7 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
       }
       if (cleanPath.isEmpty ||
           publicAuthPaths.contains(cleanPath) ||
+          cleanPath.startsWith('/edushamiit-features/') ||
           cleanPath.startsWith('/features/') ||
           cleanPath.startsWith('/product/') ||
           cleanPath.startsWith('/blog/') ||
@@ -1072,10 +1074,19 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/edushamiit',
-        redirect: (_, __) => '/features',
+        redirect: (_, __) => '/edushamiit-features',
       ),
       GoRoute(
         path: '/features',
+        redirect: (_, __) => '/edushamiit-features',
+      ),
+      GoRoute(
+        path: '/features/:slug',
+        redirect: (_, state) =>
+            '/edushamiit-features/${state.pathParameters['slug'] ?? ''}',
+      ),
+      GoRoute(
+        path: '/edushamiit-features',
         pageBuilder: (_, state) => NoTransitionPage(
           key: state.pageKey,
           child: DeferredScreen(
@@ -1087,7 +1098,7 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
         ),
       ),
       GoRoute(
-        path: '/features/:slug',
+        path: '/edushamiit-features/:slug',
         pageBuilder: (_, state) {
           final slug = state.pathParameters['slug'] ?? 'all';
           return NoTransitionPage(

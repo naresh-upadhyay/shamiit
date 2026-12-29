@@ -874,13 +874,12 @@ async def register(request: RegisterRequest, http_request: Request, current_user
 
 @router.get("/plans",
     summary="Get subscription plans",
-    description="List all available subscription plans for onboarding"
+    description="List active yearly plans with discounts for public catalog"
 )
-async def list_public_plans():
+async def list_public_plans(region: str = "india"):
     try:
-        sb = get_supabase()
-        res = await sb.table("subscription_plans").select("*").order("price_per_month").aexecute()
-        plans = res.data or []
+        from app.services.db_pool import call_sp
+        plans = await call_sp("fn_partner_list_public_plans", "%s", (region,)) or []
         return {"success": True, "data": {"plans": plans}}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to fetch plans: {str(e)}")

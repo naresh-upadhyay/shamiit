@@ -53,6 +53,7 @@ class PartnerOnboardingSession extends ChangeNotifier {
   Map<String, dynamic> progress = {};
   List<Map<String, dynamic>> documents = [];
   List<Map<String, dynamic>> plans = [];
+  List<Map<String, dynamic>> onboardingPlans = [];
   List<Map<String, dynamic>> catalogZones = [];
   Map<String, dynamic> financialRanges = {};
   Map<String, List<SystemLookupOption>> lookups = {};
@@ -203,6 +204,16 @@ class PartnerOnboardingSession extends ChangeNotifier {
     }
     if (rest.isNotEmpty) parts.insert(0, rest);
     return '₹${parts.join(',')},$last3';
+  }
+
+  static String formatMoney(num? amount, {String currency = 'INR'}) {
+    if (currency.trim().toUpperCase() == 'USD') {
+      final v = (amount ?? 0).toDouble();
+      return v == v.roundToDouble()
+          ? '\$${v.toStringAsFixed(0)}'
+          : '\$${v.toStringAsFixed(2)}';
+    }
+    return formatInr(amount);
   }
 
   Future<void> ensureLoaded({bool refreshApp = false}) async {
@@ -731,8 +742,55 @@ class PartnerOnboardingSession extends ChangeNotifier {
     }
   }
 
+  Future<List<Map<String, dynamic>>> loadOnboardingPlans({
+    String regionMarket = 'india',
+  }) async {
+    _requireDraftSession();
+    final res = await MasterApiService().get(
+      '/api/v1/partners/applications/$applicationId/plans?region=${Uri.encodeComponent(regionMarket)}',
+      extraHeaders: _headers,
+    );
+    onboardingPlans = ((res['data'] as List?) ?? [])
+        .whereType<Map>()
+        .map((e) => e.cast<String, dynamic>())
+        .toList();
+    notifyListeners();
+    return onboardingPlans;
+  }
+
+  Future<Map<String, dynamic>> previewPlanPricing({
+    required String planCode,
+    String? studentTierCode,
+    String regionMarket = 'india',
+    String? couponCode,
+    String? zoneId,
+    bool? wantsDedicatedZone,
+    String? zoneType,
+  }) async {
+    _requireDraftSession();
+    final res = await MasterApiService().post(
+      '/api/v1/partners/plans/preview',
+      {
+        'application_id': applicationId,
+        'plan_code': planCode,
+        if (studentTierCode != null && studentTierCode.isNotEmpty)
+          'student_tier_code': studentTierCode,
+        'region_market': regionMarket,
+        if (couponCode != null) 'coupon_code': couponCode,
+        if (zoneId != null && zoneId.isNotEmpty) 'zone_id': zoneId,
+        if (wantsDedicatedZone != null) 'wants_dedicated_zone': wantsDedicatedZone,
+        if (zoneType != null && zoneType.isNotEmpty) 'zone_type': zoneType,
+      },
+      extraHeaders: _headers,
+    );
+    return (res['data'] as Map?)?.cast<String, dynamic>() ?? {};
+  }
+
   Future<Map<String, dynamic>> selectPlan(
     String planCode, {
+    String? studentTierCode,
+    String? regionMarket,
+    String? couponCode,
     bool draftSave = false,
     bool silent = false,
   }) async {
@@ -747,6 +805,11 @@ class PartnerOnboardingSession extends ChangeNotifier {
         {
           'application_id': applicationId,
           'plan_code': planCode,
+          if (studentTierCode != null && studentTierCode.isNotEmpty)
+            'student_tier_code': studentTierCode,
+          if (regionMarket != null && regionMarket.isNotEmpty)
+            'region_market': regionMarket,
+          if (couponCode != null) 'coupon_code': couponCode,
           if (draftSave) 'draft_save': true,
         },
         extraHeaders: _headers,
@@ -755,7 +818,13 @@ class PartnerOnboardingSession extends ChangeNotifier {
       if (!silent) {
         await reloadDraft();
       } else {
-        application = {...application, 'plan_code': planCode};
+        application = {
+          ...application,
+          'plan_code': planCode,
+          if (studentTierCode != null) 'student_tier_code': studentTierCode,
+          if (regionMarket != null) 'region_market': regionMarket,
+          if (couponCode != null) 'coupon_code': couponCode,
+        };
       }
       return (res['data'] as Map?)?.cast<String, dynamic>() ?? {};
     } finally {

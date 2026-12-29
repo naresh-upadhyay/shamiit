@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
 import '../widgets/shamiit_design_tokens.dart';
+import '../widgets/shamiit_public_scaffold.dart';
 import 'partner_onboarding_state.dart';
 
 /// Shared cosmic-indigo Partner Portal shell matching the EduSHAMIIT ERP
@@ -230,10 +231,12 @@ class PartnerOnboardingShell extends StatelessWidget {
                                       )),
                           ),
                         ),
-                        if (footer != null) ...[
-                          const SizedBox(height: 24),
-                          footer!,
-                        ],
+                        const SizedBox(height: 24),
+                        footer ??
+                            ShamiitPublicFooter(
+                              activeNav: activeNav,
+                              floatingChatSpacer: false,
+                            ),
                       ],
                     ),
                   ),
@@ -352,13 +355,13 @@ class PartnerPortalHeaderBar extends StatelessWidget {
                       onSelected: (r) => shamiitSmartNavigate(context, r),
                       itemBuilder: (_) => const [
                         PopupMenuItem(
-                          value: '/features',
+                          value: '/edushamiit-features',
                           child: Text('Features',
                               style: TextStyle(color: Colors.white)),
                         ),
                         PopupMenuItem(
-                          value: '/partner-program',
-                          child: Text('Partner Program',
+                          value: '/partner/onboarding/personal-details',
+                          child: Text('Start Onboarding',
                               style: TextStyle(color: Colors.white)),
                         ),
                         PopupMenuItem(
@@ -369,6 +372,11 @@ class PartnerPortalHeaderBar extends StatelessWidget {
                         PopupMenuItem(
                           value: '/partner/activate',
                           child: Text('Verify Invitation Token',
+                              style: TextStyle(color: Colors.white)),
+                        ),
+                        PopupMenuItem(
+                          value: '/partner-program',
+                          child: Text('Partner Program',
                               style: TextStyle(color: Colors.white)),
                         ),
                         PopupMenuItem(
@@ -461,14 +469,15 @@ class PartnerPortalHeaderBar extends StatelessWidget {
                               _TopNavItem(
                                 label: 'Features',
                                 active: activeNav == 'features',
-                                onTap: () =>
-                                    shamiitSmartNavigate(context, '/features'),
+                                onTap: () => shamiitSmartNavigate(
+                                    context, '/edushamiit-features'),
                               ),
                               _TopNavItem(
-                                label: 'Partner Program',
-                                active: activeNav == 'partner_program',
-                                onTap: () => shamiitSmartNavigate(
-                                    context, '/partner-program'),
+                                label: 'Start Onboarding',
+                                active: activeNav == 'onboarding' ||
+                                    activeNav == 'partner_program',
+                                onTap: () => shamiitSmartNavigate(context,
+                                    '/partner/onboarding/personal-details'),
                               ),
                               PopupMenuButton<String>(
                                 color: const Color(0xFF101735),
@@ -484,6 +493,11 @@ class PartnerPortalHeaderBar extends StatelessWidget {
                                   PopupMenuItem(
                                     value: '/partner/activate',
                                     child: Text('Verify Invitation Token',
+                                        style: TextStyle(color: Colors.white)),
+                                  ),
+                                  PopupMenuItem(
+                                    value: '/partner-program',
+                                    child: Text('Partner Program',
                                         style: TextStyle(color: Colors.white)),
                                   ),
                                   PopupMenuItem(

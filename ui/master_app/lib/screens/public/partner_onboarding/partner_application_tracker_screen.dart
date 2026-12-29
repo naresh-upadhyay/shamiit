@@ -285,6 +285,7 @@ class _PartnerApplicationTrackerScreenState
       currentStep: 0,
       showStepBar: false,
       isTrackerSidebar: true,
+      activeNav: 'resources',
       pageTitlePrefix: 'EduSHAMIIT ERP ',
       pageTitleGradient: 'Partner Program',
       pageSubtitle:

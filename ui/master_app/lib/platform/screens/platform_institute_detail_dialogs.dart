@@ -256,7 +256,7 @@ Future<bool> showChangeSubscriptionPlanDialog(
                     items: plans.map((p) => '${p['code']}').toList(),
                     itemLabel: (c) {
                       final p = plans.firstWhere((e) => '${e['code']}' == c, orElse: () => {});
-                      return '${p['name'] ?? c} (${formatInr(p['price_per_month'] as num?)}/mo)';
+                      return '${p['name'] ?? c} (${formatInr((p['current_price_inr'] ?? p['price_per_year']) as num?)}/yr)';
                     },
                     compact: false,
                     pinAllOption: false,
@@ -265,11 +265,11 @@ Future<bool> showChangeSubscriptionPlanDialog(
                 const SizedBox(height: 12),
                 AppSearchableDropdown<String>(
                   label: 'Billing Cycle',
-                  value: const ['trial', 'monthly', 'yearly'].contains(cycle) ? cycle : 'monthly',
+                  value: const ['trial', 'yearly'].contains(cycle) ? cycle : 'yearly',
                   items: SystemLookupService.instance.cachedCodes(
                     'BILLING_CYCLE',
                     platformMode: true,
-                    fallback: const ['trial', 'monthly', 'yearly'],
+                    fallback: const ['trial', 'yearly'],
                   ),
                   itemLabel: (c) => c.toUpperCase(),
                   compact: false,
@@ -326,7 +326,7 @@ Future<bool> showIssueInstituteInvoiceDialog(
   final subCtrl = TextEditingController(text: defaultSubtotal.toStringAsFixed(0));
   final taxCtrl = TextEditingController(text: (defaultSubtotal * 0.18).toStringAsFixed(0));
   final discCtrl = TextEditingController(text: '0');
-  final noteCtrl = TextEditingController(text: 'Annual / Monthly SaaS Subscription Invoice');
+  final noteCtrl = TextEditingController(text: 'Annual SaaS Subscription Invoice');
   String cycle = 'yearly';
   bool saving = false;
 
@@ -349,7 +349,7 @@ Future<bool> showIssueInstituteInvoiceDialog(
                   items: SystemLookupService.instance.cachedCodes(
                     'BILLING_CYCLE',
                     platformMode: true,
-                    fallback: const ['monthly', 'yearly'],
+                    fallback: const ['yearly', 'trial'],
                   ),
                   itemLabel: (c) => c.toUpperCase(),
                   compact: false,

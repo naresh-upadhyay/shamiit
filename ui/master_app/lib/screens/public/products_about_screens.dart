@@ -752,8 +752,8 @@ class _FocusedProductDetail extends ConsumerWidget {
             if (key.contains('edushamiit')) ...[
               ShamiitGradientButton(
                 label: 'Explore ERP Features →',
-                route: '/features',
-                onPressed: () => context.go('/features'),
+                route: '/edushamiit-features',
+                onPressed: () => context.go('/edushamiit-features'),
               ),
               OutlinedButton.icon(
                 onPressed: () => context.go('/partner-program'),

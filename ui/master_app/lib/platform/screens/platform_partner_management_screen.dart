@@ -3,7 +3,6 @@ import 'dart:math' as math;
 
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shamiit_core/shamiit_core.dart';
@@ -64,8 +63,6 @@ class _PlatformPartnerManagementScreenState
   List<Map<String, dynamic>> _loans = [];
   List<Map<String, dynamic>> _zones = [];
   List<Map<String, dynamic>> _plans = [];
-  List<Map<String, dynamic>> _planVersions = [];
-  List<Map<String, dynamic>> _payments = [];
   List<Map<String, dynamic>> _outbox = [];
   Map<String, Map<String, dynamic>> _settingsMap = {};
   List<Map<String, dynamic>> _settingsRows = [];
@@ -85,9 +82,6 @@ class _PlatformPartnerManagementScreenState
   final _loanSearch = TextEditingController();
   String _loanStatusFilter = 'all';
 
-  // Payment filters
-  String _paymentStatusFilter = 'all';
-
   // Activation filter
   String _activationFilter = 'pending'; // pending | active | all
 
@@ -105,8 +99,6 @@ class _PlatformPartnerManagementScreenState
     (Icons.verified_user_rounded, 'KYC Verification'),
     (Icons.request_quote_rounded, 'Loan Reviews'),
     (Icons.map_rounded, 'Zone Management'),
-    (Icons.workspace_premium_rounded, 'Plan Management'),
-    (Icons.payments_rounded, 'Payments & Ledger'),
     (Icons.bolt_rounded, 'Activation'),
     (Icons.tune_rounded, 'Settings'),
     (Icons.history_rounded, 'Audit & Reports'),
@@ -171,17 +163,6 @@ class _PlatformPartnerManagementScreenState
     } else if (raw is List) {
       _apps = _castList(raw);
       _appsTotal = _apps.length;
-    }
-  }
-
-  void _applyPlansData(dynamic raw) {
-    if (raw is Map) {
-      final m = _castMap(raw);
-      _plans = _castList(m['plans']);
-      _planVersions = _castList(m['versions']);
-    } else if (raw is List) {
-      _plans = _castList(raw);
-      _planVersions = [];
     }
   }
 
@@ -269,8 +250,8 @@ class _PlatformPartnerManagementScreenState
         _kycRows = _castList(data['kyc']);
         _loans = _castList(data['loans']);
         _zones = _castList(data['zones']);
-        _applyPlansData(data['plans']);
-        _payments = _castList(data['payments']);
+        final pRaw = data['plans'];
+        _plans = pRaw is Map ? _castList(pRaw['plans']) : _castList(pRaw);
         _outbox = _castList(data['outbox']);
         _applySettingsData(data['settings']);
         _auditLogs = _castList(data['audit_logs']);
@@ -294,8 +275,6 @@ class _PlatformPartnerManagementScreenState
         _safeGet('kyc', '/v1/admin/partners/kyc'),
         _safeGet('loans', '/v1/admin/partners/loans'),
         _safeGet('zones', '/v1/admin/partners/zones'),
-        _safeGet('plans', '/v1/admin/partners/plans'),
-        _safeGet('payments', '/v1/admin/partners/payments'),
         _safeGet('outbox', '/v1/admin/partners/provisioning-outbox'),
         _safeGet('settings', '/v1/admin/partners/settings'),
         _safeGet('audit', '/v1/admin/partners/audit-logs'),
@@ -306,11 +285,9 @@ class _PlatformPartnerManagementScreenState
       if (results[2] != null) _kycRows = _castList(results[2]);
       if (results[3] != null) _loans = _castList(results[3]);
       if (results[4] != null) _zones = _castList(results[4]);
-      if (results[5] != null) _applyPlansData(results[5]);
-      if (results[6] != null) _payments = _castList(results[6]);
-      if (results[7] != null) _outbox = _castList(results[7]);
-      if (results[8] != null) _applySettingsData(results[8]);
-      if (results[9] != null) _auditLogs = _castList(results[9]);
+      if (results[5] != null) _outbox = _castList(results[5]);
+      if (results[6] != null) _applySettingsData(results[6]);
+      if (results[7] != null) _auditLogs = _castList(results[7]);
     }
 
     if (mounted) {
@@ -381,25 +358,6 @@ class _PlatformPartnerManagementScreenState
       setState(() {
         _sectionErrors['loans'] = null;
         _loans = _castList(res['data']);
-      });
-    } catch (e) {
-      if (mounted) showMasterToast(context, e.toString(), isError: true);
-    }
-  }
-
-  Future<void> _reloadPayments() async {
-    try {
-      final res = await ApiService().get(
-        '/v1/admin/partners/payments',
-        query: {
-          if (_paymentStatusFilter != 'all') 'status': _paymentStatusFilter,
-        },
-        useCache: false,
-      );
-      if (!mounted) return;
-      setState(() {
-        _sectionErrors['payments'] = null;
-        _payments = _castList(res['data']);
       });
     } catch (e) {
       if (mounted) showMasterToast(context, e.toString(), isError: true);
@@ -505,9 +463,7 @@ class _PlatformPartnerManagementScreenState
         return (kpis['under_kyc_verification'] as num?)?.toInt();
       case 3:
         return (kpis['pending_loan_applications'] as num?)?.toInt();
-      case 6:
-        return (kpis['pending_payments'] as num?)?.toInt();
-      case 7:
+      case 5:
         return _apps.where((a) {
           final st = '${a['status'] ?? ''}'.toUpperCase();
           return st != 'DRAFT' && st != 'ACTIVE';
@@ -613,9 +569,9 @@ class _PlatformPartnerManagementScreenState
         ),
         PlatformPageHeader.secondaryButton(
           context: context,
-          onPressed: () => context.go('/platform/subscriptions'),
-          icon: Icons.receipt_long_rounded,
-          label: 'Subscriptions & Invoices',
+          onPressed: () => context.go('/platform/subscriptions/plans'),
+          icon: Icons.workspace_premium_rounded,
+          label: 'Plans, Coupons & Billing',
         ),
         PlatformPageHeader.primaryButton(
           onPressed: _loading ? null : _loadAll,
@@ -696,8 +652,6 @@ class _PlatformPartnerManagementScreenState
               _buildKycTab(cs),
               _buildLoansTab(cs),
               _buildZonesTab(cs),
-              _buildPlansTab(cs),
-              _buildPaymentsTab(cs),
               _buildActivationTab(cs),
               _buildSettingsTab(cs),
               _buildAuditReportsTab(cs),
@@ -762,18 +716,18 @@ class _PlatformPartnerManagementScreenState
     final totalGeoCount = geoDist.fold<num>(0, (s, e) => s + ((e['count'] as num?) ?? 0));
 
     final metricCards = [
-      ('Total Partners', '${kpis['total_partners'] ?? 0}', 'Active + onboarded network', Icons.groups_rounded, const Color(0xFF6366F1), 7),
-      ('Active Partners', '${kpis['active_partners'] ?? 0}', 'Live licensed tenants', Icons.verified_rounded, const Color(0xFF10B981), 7),
-      ('Partner Revenue', PartnerOnboardingSession.formatInr((kpis['total_partner_revenue'] as num?) ?? 0), 'Verified collections', Icons.currency_rupee_rounded, const Color(0xFF8B5CF6), 6),
-      ('Zone Occupancy', '${kpis['zones_assigned'] ?? 0} / ${kpis['total_zones'] ?? 0}', 'Territories allocated', Icons.map_outlined, const Color(0xFF0EA5E9), 4),
-      ('Pending Applications', '${kpis['pending_applications'] ?? 0}', 'In onboarding funnel', Icons.pending_actions_rounded, const Color(0xFF7C3AED), 1),
-      ('Under KYC Review', '${kpis['under_kyc_verification'] ?? 0}', 'Docs & PAN verification', Icons.badge_outlined, const Color(0xFF14B8A6), 2),
-      ('Pending Loans', '${kpis['pending_loan_applications'] ?? 0}', 'Financing desk queue', Icons.account_balance_rounded, const Color(0xFFF59E0B), 3),
-      ('Approved Loans', '${kpis['approved_loans'] ?? 0}', 'Sanctioned cases', Icons.check_circle_outline, const Color(0xFF22C55E), 3),
-      ('Pending Payments', '${kpis['pending_payments'] ?? 0}', 'Awaiting reconciliation', Icons.hourglass_top_rounded, const Color(0xFF06B6D4), 6),
-      ('Provisioning Failures', '${kpis['provisioning_failures'] ?? 0}', 'Outbox retries needed', Icons.sync_problem_rounded, const Color(0xFFF97316), 7),
-      ('Suspended Partners', '${kpis['suspended_partners'] ?? 0}', 'Restricted accounts', Icons.pause_circle_outline, const Color(0xFFEF4444), null),
-      ('Rejected Apps', '${kpis['rejected_applications'] ?? 0}', 'Closed applications', Icons.cancel_outlined, const Color(0xFF64748B), 1),
+      ('Total Partners', '${kpis['total_partners'] ?? 0}', 'Active + onboarded network', Icons.groups_rounded, const Color(0xFF6366F1), 5, null),
+      ('Active Partners', '${kpis['active_partners'] ?? 0}', 'Live licensed tenants', Icons.verified_rounded, const Color(0xFF10B981), 5, null),
+      ('Partner Revenue', PartnerOnboardingSession.formatInr((kpis['total_partner_revenue'] as num?) ?? 0), 'Verified collections →', Icons.currency_rupee_rounded, const Color(0xFF8B5CF6), null, '/platform/billing?subtab=2'),
+      ('Zone Occupancy', '${kpis['zones_assigned'] ?? 0} / ${kpis['total_zones'] ?? 0}', 'Territories allocated', Icons.map_outlined, const Color(0xFF0EA5E9), 4, null),
+      ('Pending Applications', '${kpis['pending_applications'] ?? 0}', 'In onboarding funnel', Icons.pending_actions_rounded, const Color(0xFF7C3AED), 1, null),
+      ('Under KYC Review', '${kpis['under_kyc_verification'] ?? 0}', 'Docs & PAN verification', Icons.badge_outlined, const Color(0xFF14B8A6), 2, null),
+      ('Pending Loans', '${kpis['pending_loan_applications'] ?? 0}', 'Financing desk queue', Icons.account_balance_rounded, const Color(0xFFF59E0B), 3, null),
+      ('Approved Loans', '${kpis['approved_loans'] ?? 0}', 'Sanctioned cases', Icons.check_circle_outline, const Color(0xFF22C55E), 3, null),
+      ('Pending Payments', '${kpis['pending_payments'] ?? 0}', 'Reconcile in Billing →', Icons.hourglass_top_rounded, const Color(0xFF06B6D4), null, '/platform/billing?subtab=2'),
+      ('Provisioning Failures', '${kpis['provisioning_failures'] ?? 0}', 'Outbox retries needed', Icons.sync_problem_rounded, const Color(0xFFF97316), 5, null),
+      ('Suspended Partners', '${kpis['suspended_partners'] ?? 0}', 'Restricted accounts', Icons.pause_circle_outline, const Color(0xFFEF4444), null, null),
+      ('Rejected Apps', '${kpis['rejected_applications'] ?? 0}', 'Closed applications', Icons.cancel_outlined, const Color(0xFF64748B), 1, null),
     ];
 
     return SingleChildScrollView(
@@ -785,7 +739,9 @@ class _PlatformPartnerManagementScreenState
           _responsiveKpiWrap([
             for (final m in metricCards)
               InkWell(
-                onTap: m.$6 == null ? null : () => _tabCtrl.animateTo(m.$6!),
+                onTap: m.$7 != null
+                    ? () => context.go(m.$7!)
+                    : (m.$6 == null ? null : () => _tabCtrl.animateTo(m.$6!)),
                 borderRadius: BorderRadius.circular(14),
                 child: PlatformKpiCard(
                   label: m.$1,
@@ -1011,6 +967,13 @@ class _PlatformPartnerManagementScreenState
             searchHint: 'Search code, applicant, email, zone...',
             searchMatcher: (a) =>
                 '${a['application_code']} ${a['applicant_name']} ${a['email']} ${a['plan_code']} ${a['zone_summary']} ${a['status']}',
+            extraCommandActions: [
+              PlatformPageHeader.primaryButton(
+                onPressed: () => _openAppUpsertDialog(),
+                icon: Icons.add_rounded,
+                label: 'New Application',
+              ),
+            ],
             extraCommandFilters: [
               SizedBox(
                 width: 170,
@@ -1155,7 +1118,7 @@ class _PlatformPartnerManagementScreenState
               ),
               CommonGridColumn(
                 label: 'Actions',
-                width: 330,
+                width: 390,
                 resizable: false,
                 cellBuilder: (a) => Wrap(
                   spacing: 6,
@@ -1165,6 +1128,11 @@ class _PlatformPartnerManagementScreenState
                       label: 'Inspect',
                       icon: Icons.visibility_outlined,
                       onPressed: () => _openAppDetailDialog('${a['id'] ?? ''}'),
+                    ),
+                    _miniActionButton(
+                      label: 'Edit',
+                      icon: Icons.edit_outlined,
+                      onPressed: () => _openAppUpsertDialog(existing: a),
                     ),
                     _miniActionButton(
                       label: 'Review / Notes',
@@ -1178,6 +1146,12 @@ class _PlatformPartnerManagementScreenState
                         filled: true,
                         onPressed: () => context.go('/platform/institutes/${a['partner_id']}'),
                       ),
+                    _miniActionButton(
+                      label: 'Delete',
+                      icon: Icons.delete_outline_rounded,
+                      color: Colors.red,
+                      onPressed: () => _deleteApplication(a),
+                    ),
                   ],
                 ),
               ),
@@ -1202,6 +1176,11 @@ class _PlatformPartnerManagementScreenState
                         onPressed: () => _openAppDetailDialog('${a['id'] ?? ''}'),
                       ),
                       _miniActionButton(
+                        label: 'Edit',
+                        icon: Icons.edit_outlined,
+                        onPressed: () => _openAppUpsertDialog(existing: a),
+                      ),
+                      _miniActionButton(
                         label: 'Review / Notes',
                         icon: Icons.rate_review_outlined,
                         onPressed: () => _openAppReviewDialog(a),
@@ -1213,6 +1192,12 @@ class _PlatformPartnerManagementScreenState
                           filled: true,
                           onPressed: () => context.go('/platform/institutes/${a['partner_id']}'),
                         ),
+                      _miniActionButton(
+                        label: 'Delete',
+                        icon: Icons.delete_outline_rounded,
+                        color: Colors.red,
+                        onPressed: () => _deleteApplication(a),
+                      ),
                     ],
                   ),
                 ],
@@ -1319,6 +1304,13 @@ class _PlatformPartnerManagementScreenState
             searchHint: 'Search code, applicant, PAN, GSTIN...',
             searchMatcher: (k) =>
                 '${k['application_code']} ${k['applicant_name']} ${k['pan_masked']} ${k['gstin']} ${k['business_reg_number']} ${k['verification_status']}',
+            extraCommandActions: [
+              PlatformPageHeader.primaryButton(
+                onPressed: () => _openKycUpsertDialog(),
+                icon: Icons.add_rounded,
+                label: 'Add KYC Record',
+              ),
+            ],
             extraCommandFilters: [
               SizedBox(
                 width: 190,
@@ -1388,7 +1380,7 @@ class _PlatformPartnerManagementScreenState
               ),
               CommonGridColumn(
                 label: 'Actions',
-                width: 335,
+                width: 385,
                 resizable: false,
                 cellBuilder: (k) => Wrap(
                   spacing: 6,
@@ -1398,6 +1390,11 @@ class _PlatformPartnerManagementScreenState
                       label: 'Docs',
                       icon: Icons.folder_open_rounded,
                       onPressed: () => _openAppDetailDialog('${k['application_id'] ?? ''}'),
+                    ),
+                    _miniActionButton(
+                      label: 'Edit',
+                      icon: Icons.edit_outlined,
+                      onPressed: () => _openKycUpsertDialog(existing: k),
                     ),
                     _miniActionButton(
                       label: 'Decision / Notes',
@@ -1410,6 +1407,12 @@ class _PlatformPartnerManagementScreenState
                       filled: true,
                       color: const Color(0xFF10B981),
                       onPressed: () => _decideKyc('${k['id']}', 'approve'),
+                    ),
+                    _miniActionButton(
+                      label: 'Delete',
+                      icon: Icons.delete_outline_rounded,
+                      color: Colors.red,
+                      onPressed: () => _deleteKyc(k),
                     ),
                   ],
                 ),
@@ -1434,6 +1437,11 @@ class _PlatformPartnerManagementScreenState
                         onPressed: () => _openAppDetailDialog('${k['application_id'] ?? ''}'),
                       ),
                       _miniActionButton(
+                        label: 'Edit',
+                        icon: Icons.edit_outlined,
+                        onPressed: () => _openKycUpsertDialog(existing: k),
+                      ),
+                      _miniActionButton(
                         label: 'Decision / Notes',
                         icon: Icons.edit_note_rounded,
                         onPressed: () => _openKycDecisionDialog(k),
@@ -1444,6 +1452,12 @@ class _PlatformPartnerManagementScreenState
                         filled: true,
                         color: const Color(0xFF10B981),
                         onPressed: () => _decideKyc('${k['id']}', 'approve'),
+                      ),
+                      _miniActionButton(
+                        label: 'Delete',
+                        icon: Icons.delete_outline_rounded,
+                        color: Colors.red,
+                        onPressed: () => _deleteKyc(k),
                       ),
                     ],
                   ),
@@ -1516,6 +1530,13 @@ class _PlatformPartnerManagementScreenState
             searchHint: 'Search loan ref, app code, applicant...',
             searchMatcher: (l) =>
                 '${l['loan_reference']} ${l['application_code']} ${l['applicant_name']} ${l['plan_code']} ${l['zone_summary']} ${l['status']}',
+            extraCommandActions: [
+              PlatformPageHeader.primaryButton(
+                onPressed: () => _openLoanUpsertDialog(),
+                icon: Icons.add_rounded,
+                label: 'Add Loan Entry',
+              ),
+            ],
             extraCommandFilters: [
               SizedBox(
                 width: 195,
@@ -1608,7 +1629,7 @@ class _PlatformPartnerManagementScreenState
               ),
               CommonGridColumn(
                 label: 'Actions',
-                width: 320,
+                width: 375,
                 resizable: false,
                 cellBuilder: (l) => Wrap(
                   spacing: 6,
@@ -1618,6 +1639,11 @@ class _PlatformPartnerManagementScreenState
                       label: 'Inspect',
                       icon: Icons.visibility_outlined,
                       onPressed: () => _openAppDetailDialog('${l['application_id'] ?? ''}'),
+                    ),
+                    _miniActionButton(
+                      label: 'Edit',
+                      icon: Icons.edit_outlined,
+                      onPressed: () => _openLoanUpsertDialog(existing: l),
                     ),
                     _miniActionButton(
                       label: 'Review',
@@ -1630,6 +1656,12 @@ class _PlatformPartnerManagementScreenState
                       filled: true,
                       color: const Color(0xFF10B981),
                       onPressed: () => _openLoanDecisionDialog(l, presetAction: 'approve'),
+                    ),
+                    _miniActionButton(
+                      label: 'Delete',
+                      icon: Icons.delete_outline_rounded,
+                      color: Colors.red,
+                      onPressed: () => _deleteLoan(l),
                     ),
                   ],
                 ),
@@ -1654,6 +1686,11 @@ class _PlatformPartnerManagementScreenState
                         onPressed: () => _openAppDetailDialog('${l['application_id'] ?? ''}'),
                       ),
                       _miniActionButton(
+                        label: 'Edit',
+                        icon: Icons.edit_outlined,
+                        onPressed: () => _openLoanUpsertDialog(existing: l),
+                      ),
+                      _miniActionButton(
                         label: 'Review',
                         icon: Icons.rate_review_outlined,
                         onPressed: () => _openLoanDecisionDialog(l),
@@ -1664,6 +1701,12 @@ class _PlatformPartnerManagementScreenState
                         filled: true,
                         color: const Color(0xFF10B981),
                         onPressed: () => _openLoanDecisionDialog(l, presetAction: 'approve'),
+                      ),
+                      _miniActionButton(
+                        label: 'Delete',
+                        icon: Icons.delete_outline_rounded,
+                        color: Colors.red,
+                        onPressed: () => _deleteLoan(l),
                       ),
                     ],
                   ),
@@ -1809,12 +1852,24 @@ class _PlatformPartnerManagementScreenState
               ),
               CommonGridColumn(
                 label: 'Action',
-                width: 100,
+                width: 185,
                 resizable: false,
-                cellBuilder: (z) => _miniActionButton(
-                  label: 'Edit',
-                  icon: Icons.edit_outlined,
-                  onPressed: () => _openZoneDialog(existing: z),
+                cellBuilder: (z) => Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    _miniActionButton(
+                      label: 'Edit',
+                      icon: Icons.edit_outlined,
+                      onPressed: () => _openZoneDialog(existing: z),
+                    ),
+                    _miniActionButton(
+                      label: 'Delete',
+                      icon: Icons.delete_outline_rounded,
+                      color: Colors.red,
+                      onPressed: () => _deleteZone(z),
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -1827,10 +1882,21 @@ class _PlatformPartnerManagementScreenState
                 children: [
                   Text('${PartnerOnboardingSession.formatInr((z['zone_surcharge'] as num?) ?? 0)} • ${z['coverage_radius_km'] ?? 50} km',
                       style: const TextStyle(fontWeight: FontWeight.w700)),
-                  _miniActionButton(
-                    label: 'Edit',
-                    icon: Icons.edit_outlined,
-                    onPressed: () => _openZoneDialog(existing: z),
+                  Wrap(
+                    spacing: 6,
+                    children: [
+                      _miniActionButton(
+                        label: 'Edit',
+                        icon: Icons.edit_outlined,
+                        onPressed: () => _openZoneDialog(existing: z),
+                      ),
+                      _miniActionButton(
+                        label: 'Delete',
+                        icon: Icons.delete_outline_rounded,
+                        color: Colors.red,
+                        onPressed: () => _deleteZone(z),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -1858,427 +1924,7 @@ class _PlatformPartnerManagementScreenState
   }
 
   // -------------------------------------------------------------------------
-  // Tab 5 — Plan Management & Version History
-  // -------------------------------------------------------------------------
-  Widget _buildPlansTab(ColorScheme cs) {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _sectionBanner('plans', _loadAll),
-          SizedBox(
-            height: 360,
-            child: CommonGrid<Map<String, dynamic>>(
-              title: 'Active & Configured Partner Plans (${_plans.length})',
-              items: _plans,
-              loading: _loading && !_hasLoadedOnce,
-              itemKey: (p) => '${p['id'] ?? p['code']}',
-              onRefresh: _loadAll,
-              searchHint: 'Search plan name, code, tier...',
-              searchMatcher: (p) => '${p['name']} ${p['code']} ${p['plan_tier']}',
-              extraCommandActions: [
-                PlatformPageHeader.primaryButton(
-                  onPressed: () => _openPlanDialog(),
-                  icon: Icons.add_rounded,
-                  label: 'Create / Version Plan',
-                ),
-              ],
-              columns: [
-                CommonGridColumn(
-                  label: 'Plan & Version',
-                  width: 230,
-                  compare: (a, b) => '${a['name'] ?? ''}'.compareTo('${b['name'] ?? ''}'),
-                  cellBuilder: (p) => Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text('${p['name']} • v${p['version_number'] ?? 1}',
-                          style: const TextStyle(fontWeight: FontWeight.w700)),
-                      Text('${p['code']}',
-                          style: GoogleFonts.jetBrainsMono(fontSize: 11.5, color: cs.onSurfaceVariant)),
-                    ],
-                  ),
-                ),
-                CommonGridColumn(
-                  label: 'One-Time Fee',
-                  width: 135,
-                  compare: (a, b) => ((a['one_time_fee'] as num?) ?? 0).compareTo((b['one_time_fee'] as num?) ?? 0),
-                  cellBuilder: (p) => Text(
-                    PartnerOnboardingSession.formatInr((p['one_time_fee'] as num?) ?? 0),
-                    style: const TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                ),
-                CommonGridColumn(
-                  label: 'Monthly / Annual',
-                  width: 170,
-                  cellBuilder: (p) => Text(
-                    '${PartnerOnboardingSession.formatInr((p['monthly_fee'] as num?) ?? 0)} / ${PartnerOnboardingSession.formatInr((p['annual_fee'] as num?) ?? 0)}',
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                ),
-                CommonGridColumn(
-                  label: 'GST & Rev Share',
-                  width: 150,
-                  cellBuilder: (p) => Text(
-                    'GST ${p['tax_rate_pct'] ?? 18}% • Rev ${p['default_revenue_share_pct'] ?? 15}%',
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                  ),
-                ),
-                CommonGridColumn(
-                  label: 'License Quotas',
-                  width: 185,
-                  cellBuilder: (p) => Text(
-                    '${p['max_institutes'] ?? 25} inst • ${p['max_students'] ?? 5000} students',
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                ),
-                CommonGridColumn(
-                  label: 'Status',
-                  width: 115,
-                  cellBuilder: (p) => _statusChip(p['is_active'] == false ? 'INACTIVE' : 'ACTIVE'),
-                ),
-                CommonGridColumn(
-                  label: 'Action',
-                  width: 130,
-                  resizable: false,
-                  cellBuilder: (p) => _miniActionButton(
-                    label: 'Edit Version',
-                    icon: Icons.edit_outlined,
-                    onPressed: () => _openPlanDialog(existing: p),
-                  ),
-                ),
-              ],
-              mobileCardBuilder: (ctx, p) => PlatformSectionCard(
-                title: '${p['name']} (${p['code']}) • v${p['version_number'] ?? 1}',
-                subtitle: 'One-Time: ${PartnerOnboardingSession.formatInr((p['one_time_fee'] as num?) ?? 0)} • Monthly: ${PartnerOnboardingSession.formatInr((p['monthly_fee'] as num?) ?? 0)}',
-                trailing: [_statusChip(p['is_active'] == false ? 'INACTIVE' : 'ACTIVE')],
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: _miniActionButton(
-                    label: 'Edit Version',
-                    icon: Icons.edit_outlined,
-                    onPressed: () => _openPlanDialog(existing: p),
-                  ),
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 16),
-          SizedBox(
-            height: 310,
-            child: CommonGrid<Map<String, dynamic>>(
-              title: 'Immutable Plan Version History (${_planVersions.length})',
-              items: _planVersions,
-              itemKey: (v) => '${v['id'] ?? '${v['plan_code']}_${v['version_number']}'}',
-              searchHint: 'Search plan code, summary...',
-              searchMatcher: (v) => '${v['plan_code']} ${v['change_summary']}',
-              columns: [
-                CommonGridColumn(
-                  label: 'Plan Code',
-                  width: 190,
-                  compare: (a, b) => '${a['plan_code'] ?? ''}'.compareTo('${b['plan_code'] ?? ''}'),
-                  cellBuilder: (v) => Text('${v['plan_code']}',
-                      style: GoogleFonts.jetBrainsMono(fontWeight: FontWeight.w700, fontSize: 12)),
-                ),
-                CommonGridColumn(
-                  label: 'Version',
-                  width: 110,
-                  compare: (a, b) => ((a['version_number'] as num?) ?? 0).compareTo((b['version_number'] as num?) ?? 0),
-                  cellBuilder: (v) => _statusChip('v${v['version_number']}'),
-                ),
-                CommonGridColumn(
-                  label: 'Change Summary',
-                  width: 340,
-                  cellBuilder: (v) => Text('${v['change_summary'] ?? 'Initial version'}'),
-                ),
-                CommonGridColumn(
-                  label: 'Recorded At',
-                  width: 210,
-                  cellBuilder: (v) => Text('${v['created_at'] ?? '-'}',
-                      style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant)),
-                ),
-              ],
-              mobileCardBuilder: (ctx, v) => ListTile(
-                dense: true,
-                leading: const Icon(Icons.history_rounded, size: 18),
-                title: Text('${v['plan_code']} • v${v['version_number']}'),
-                subtitle: Text('${v['change_summary'] ?? ''} • ${v['created_at']}'),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _openPlanDialog({Map<String, dynamic>? existing}) async {
-    final payload = await showDialog<Map<String, dynamic>>(
-      context: context,
-      builder: (_) => _PlanUpsertDialog(existing: existing),
-    );
-    if (payload == null) return;
-    try {
-      await ApiService().post('/v1/admin/partners/plans', payload);
-      if (!mounted) return;
-      showMasterToast(context, 'Plan version saved.');
-      _loadAll();
-    } catch (e) {
-      if (mounted) showMasterToast(context, e.toString(), isError: true);
-    }
-  }
-
-  // -------------------------------------------------------------------------
-  // Tab 6 — Payments & Reconciliation
-  // -------------------------------------------------------------------------
-  Widget _buildPaymentsTab(ColorScheme cs) {
-    final totalSettled = _payments
-        .where((p) => '${p['status']}'.toLowerCase() == 'successful')
-        .fold<double>(0, (s, p) => s + ((p['total_amount'] as num?) ?? 0).toDouble());
-    final pendingVerify = _payments
-        .where((p) => '${p['status']}'.toLowerCase().contains('pending'))
-        .length;
-    final totalRefunded = _payments.fold<double>(
-      0,
-      (s, p) => s + ((p['refund_amount'] as num?) ?? 0).toDouble(),
-    );
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _sectionBanner('payments', _reloadPayments),
-        _responsiveKpiWrap([
-          PlatformKpiCard(
-            label: 'Settled Partner Fees',
-            value: PartnerOnboardingSession.formatInr(totalSettled),
-            sublabel: 'Verified gateway collections',
-            icon: Icons.verified_rounded,
-            color: const Color(0xFF10B981),
-          ),
-          PlatformKpiCard(
-            label: 'Pending Verification',
-            value: '$pendingVerify',
-            sublabel: 'Require UTR / admin check',
-            icon: Icons.hourglass_top_rounded,
-            color: const Color(0xFFF59E0B),
-          ),
-          PlatformKpiCard(
-            label: 'Total Transactions',
-            value: '${_payments.length}',
-            sublabel: 'Partner billing ledger rows',
-            icon: Icons.receipt_long_rounded,
-            color: cs.primary,
-          ),
-          PlatformKpiCard(
-            label: 'Total Refunded',
-            value: PartnerOnboardingSession.formatInr(totalRefunded),
-            sublabel: 'Reconciled reversals',
-            icon: Icons.replay_circle_filled_rounded,
-            color: const Color(0xFFEF4444),
-          ),
-        ]),
-        const SizedBox(height: 12),
-        Expanded(
-          child: CommonGrid<Map<String, dynamic>>(
-            title: 'Partner Payments & Settlement Ledger (${_payments.length})',
-            items: _payments,
-            loading: _loading && !_hasLoadedOnce,
-            itemKey: (p) => '${p['id'] ?? p['transaction_ref']}',
-            onRefresh: _reloadPayments,
-            searchHint: 'Search txn ref, app code, applicant, gateway ref...',
-            searchMatcher: (p) =>
-                '${p['transaction_ref']} ${p['application_code']} ${p['applicant_name']} ${p['gateway_payment_id']} ${p['upi_reference']} ${p['payment_method']} ${p['status']}',
-            extraCommandFilters: [
-              SizedBox(
-                width: 210,
-                child: AppSearchableDropdown<String>.fromMenuItems(
-                  value: _paymentStatusFilter,
-                  compact: true,
-                  hint: 'Payment Status',
-                  items: const [
-                    DropdownMenuItem(value: 'all', child: Text('All Payments')),
-                    DropdownMenuItem(value: 'pending', child: Text('Pending')),
-                    DropdownMenuItem(value: 'pending_verification', child: Text('Pending Verification')),
-                    DropdownMenuItem(value: 'successful', child: Text('Successful')),
-                    DropdownMenuItem(value: 'failed', child: Text('Failed')),
-                    DropdownMenuItem(value: 'refunded', child: Text('Refunded')),
-                    DropdownMenuItem(value: 'partially_refunded', child: Text('Partially Refunded')),
-                  ],
-                  onChanged: (v) {
-                    setState(() => _paymentStatusFilter = v ?? 'all');
-                    _reloadPayments();
-                  },
-                ),
-              ),
-            ],
-            columns: [
-              CommonGridColumn(
-                label: 'Txn Ref & Applicant',
-                width: 235,
-                compare: (a, b) => '${a['transaction_ref'] ?? ''}'.compareTo('${b['transaction_ref'] ?? ''}'),
-                cellBuilder: (p) => Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text('${p['transaction_ref'] ?? '-'}',
-                        style: GoogleFonts.jetBrainsMono(fontWeight: FontWeight.w700, fontSize: 12)),
-                    Text('${p['application_code'] ?? '-'} • ${p['applicant_name'] ?? ''}',
-                        style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant)),
-                  ],
-                ),
-              ),
-              CommonGridColumn(
-                label: 'Gateway & Reference',
-                width: 215,
-                cellBuilder: (p) {
-                  final refId = '${p['gateway_payment_id'] ?? p['gateway_order_id'] ?? p['upi_reference'] ?? 'N/A'}';
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text('${p['payment_method'] ?? '-'} (${p['gateway_name'] ?? '-'})'.toUpperCase(),
-                          style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 11.5)),
-                      Text('Ref: $refId',
-                          style: GoogleFonts.jetBrainsMono(fontSize: 11, color: cs.onSurfaceVariant)),
-                    ],
-                  );
-                },
-              ),
-              CommonGridColumn(
-                label: 'Total Amount',
-                width: 155,
-                compare: (a, b) => ((a['total_amount'] as num?) ?? 0).compareTo((b['total_amount'] as num?) ?? 0),
-                cellBuilder: (p) => Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      PartnerOnboardingSession.formatInr((p['total_amount'] as num?) ?? 0),
-                      style: const TextStyle(fontWeight: FontWeight.w800),
-                    ),
-                    Text(
-                      'Base ${PartnerOnboardingSession.formatInr((p['base_amount'] as num?) ?? 0)} + Tax ${PartnerOnboardingSession.formatInr((p['tax_amount'] as num?) ?? 0)}',
-                      style: TextStyle(fontSize: 10.5, color: cs.onSurfaceVariant),
-                    ),
-                  ],
-                ),
-              ),
-              CommonGridColumn(
-                label: 'Refunded',
-                width: 115,
-                cellBuilder: (p) => Text(
-                  PartnerOnboardingSession.formatInr((p['refund_amount'] as num?) ?? 0),
-                  style: const TextStyle(fontSize: 12),
-                ),
-              ),
-              CommonGridColumn(
-                label: 'Status',
-                width: 155,
-                compare: (a, b) => '${a['status'] ?? ''}'.compareTo('${b['status'] ?? ''}'),
-                cellBuilder: (p) => _statusChip('${p['status'] ?? 'pending'}'),
-              ),
-              CommonGridColumn(
-                label: 'Actions',
-                width: 245,
-                resizable: false,
-                cellBuilder: (p) {
-                  final status = '${p['status'] ?? 'pending'}';
-                  return Wrap(
-                    spacing: 6,
-                    runSpacing: 4,
-                    children: [
-                      if (status != 'successful' && status != 'refunded') ...[
-                        _miniActionButton(
-                          label: 'Mark Failed',
-                          icon: Icons.close_rounded,
-                          color: Colors.red,
-                          onPressed: () => _openPaymentReconcileDialog(p, 'fail'),
-                        ),
-                        _miniActionButton(
-                          label: 'Verify & Activate',
-                          icon: Icons.verified_rounded,
-                          filled: true,
-                          color: const Color(0xFF10B981),
-                          onPressed: () => _openPaymentReconcileDialog(p, 'verify'),
-                        ),
-                      ] else if (status == 'successful')
-                        _miniActionButton(
-                          label: 'Record Refund',
-                          icon: Icons.replay_rounded,
-                          onPressed: () => _openPaymentReconcileDialog(p, 'refund'),
-                        ),
-                    ],
-                  );
-                },
-              ),
-            ],
-            mobileCardBuilder: (ctx, p) {
-              final status = '${p['status'] ?? 'pending'}';
-              return PlatformSectionCard(
-                title: '${p['transaction_ref']} • ${PartnerOnboardingSession.formatInr((p['total_amount'] as num?) ?? 0)}',
-                subtitle: '${p['application_code']} (${p['applicant_name'] ?? ''}) • ${p['payment_method']}',
-                trailing: [_statusChip(status)],
-                child: Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    if (status != 'successful' && status != 'refunded') ...[
-                      _miniActionButton(
-                        label: 'Mark Failed',
-                        icon: Icons.close_rounded,
-                        color: Colors.red,
-                        onPressed: () => _openPaymentReconcileDialog(p, 'fail'),
-                      ),
-                      _miniActionButton(
-                        label: 'Verify & Activate',
-                        icon: Icons.verified_rounded,
-                        filled: true,
-                        color: const Color(0xFF10B981),
-                        onPressed: () => _openPaymentReconcileDialog(p, 'verify'),
-                      ),
-                    ] else if (status == 'successful')
-                      _miniActionButton(
-                        label: 'Record Refund',
-                        icon: Icons.replay_rounded,
-                        onPressed: () => _openPaymentReconcileDialog(p, 'refund'),
-                      ),
-                  ],
-                ),
-              );
-            },
-          ),
-        ),
-      ],
-    );
-  }
-
-  Future<void> _openPaymentReconcileDialog(
-    Map<String, dynamic> payment,
-    String initialAction,
-  ) async {
-    final res = await showDialog<Map<String, dynamic>>(
-      context: context,
-      builder: (_) => _PaymentReconcileDialog(
-        payment: payment,
-        initialAction: initialAction,
-      ),
-    );
-    if (res == null) return;
-    try {
-      await ApiService().post(
-        '/v1/admin/partners/payments/${payment['id']}/reconcile',
-        res,
-      );
-      if (!mounted) return;
-      showMasterToast(context, 'Payment action (${res['action']}) processed.');
-      _loadAll();
-    } catch (e) {
-      if (mounted) showMasterToast(context, e.toString(), isError: true);
-    }
-  }
-
-  // -------------------------------------------------------------------------
-  // Tab 7 — Partner Activation Console & Provisioning Outbox
+  // Tab 5 — Partner Activation Console & Provisioning Outbox
   // -------------------------------------------------------------------------
   Widget _buildActivationTab(ColorScheme cs) {
     final ready = _apps.where((a) {
@@ -2398,15 +2044,20 @@ class _PlatformPartnerManagementScreenState
                 ),
                 CommonGridColumn(
                   label: 'Action',
-                  width: 185,
+                  width: 295,
                   resizable: false,
-                  cellBuilder: (a) => '${a['status']}' == 'ACTIVE'
-                      ? _miniActionButton(
+                  cellBuilder: (a) => Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      if ('${a['status']}' == 'ACTIVE')
+                        _miniActionButton(
                           label: 'Manage Partner',
                           icon: Icons.open_in_new_rounded,
                           onPressed: () => context.go('/platform/institutes/${a['partner_id']}'),
                         )
-                      : _miniActionButton(
+                      else
+                        _miniActionButton(
                           label: 'Activate Now',
                           icon: Icons.bolt_rounded,
                           filled: true,
@@ -2425,36 +2076,64 @@ class _PlatformPartnerManagementScreenState
                             }
                           },
                         ),
+                      _miniActionButton(
+                        label: 'Edit',
+                        icon: Icons.edit_outlined,
+                        onPressed: () => _openAppUpsertDialog(existing: a),
+                      ),
+                      _miniActionButton(
+                        label: 'Delete',
+                        icon: Icons.delete_outline_rounded,
+                        color: Colors.red,
+                        onPressed: () => _deleteApplication(a),
+                      ),
+                    ],
+                  ),
                 ),
               ],
               mobileCardBuilder: (ctx, a) => PlatformSectionCard(
                 title: '${a['application_code']} • ${a['applicant_name']}',
                 subtitle: 'KYC: ${a['kyc_status'] ?? 'pending'} • Funding: ${a['funding_type']}',
                 trailing: [_statusChip('${a['status'] ?? ''}')],
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: '${a['status']}' == 'ACTIVE'
-                      ? _miniActionButton(
-                          label: 'Manage Partner',
-                          icon: Icons.open_in_new_rounded,
-                          onPressed: () => context.go('/platform/institutes/${a['partner_id']}'),
-                        )
-                      : _miniActionButton(
-                          label: 'Activate Now',
-                          icon: Icons.bolt_rounded,
-                          filled: true,
-                          color: const Color(0xFF10B981),
-                          onPressed: () async {
-                            try {
-                              await ApiService().post('/v1/admin/partners/activation/${a['id']}', {});
-                              if (!mounted) return;
-                              showMasterToast(context, 'Partner activated idempotently.');
-                              _loadAll();
-                            } catch (e) {
-                              if (mounted) showMasterToast(context, e.toString(), isError: true);
-                            }
-                          },
-                        ),
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    if ('${a['status']}' == 'ACTIVE')
+                      _miniActionButton(
+                        label: 'Manage Partner',
+                        icon: Icons.open_in_new_rounded,
+                        onPressed: () => context.go('/platform/institutes/${a['partner_id']}'),
+                      )
+                    else
+                      _miniActionButton(
+                        label: 'Activate Now',
+                        icon: Icons.bolt_rounded,
+                        filled: true,
+                        color: const Color(0xFF10B981),
+                        onPressed: () async {
+                          try {
+                            await ApiService().post('/v1/admin/partners/activation/${a['id']}', {});
+                            if (!mounted) return;
+                            showMasterToast(context, 'Partner activated idempotently.');
+                            _loadAll();
+                          } catch (e) {
+                            if (mounted) showMasterToast(context, e.toString(), isError: true);
+                          }
+                        },
+                      ),
+                    _miniActionButton(
+                      label: 'Edit',
+                      icon: Icons.edit_outlined,
+                      onPressed: () => _openAppUpsertDialog(existing: a),
+                    ),
+                    _miniActionButton(
+                      label: 'Delete',
+                      icon: Icons.delete_outline_rounded,
+                      color: Colors.red,
+                      onPressed: () => _deleteApplication(a),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -2470,6 +2149,11 @@ class _PlatformPartnerManagementScreenState
               searchHint: 'Search task type, partner ID, error...',
               searchMatcher: (o) => '${o['task_type']} ${o['partner_id']} ${o['status']} ${o['last_error']}',
               extraCommandActions: [
+                PlatformPageHeader.primaryButton(
+                  onPressed: () => _openOutboxUpsertDialog(),
+                  icon: Icons.add_rounded,
+                  label: 'Queue Task',
+                ),
                 ElevatedButton.icon(
                   onPressed: _retryingOutbox
                       ? null
@@ -2536,12 +2220,49 @@ class _PlatformPartnerManagementScreenState
                   cellBuilder: (o) => Text('${o['updated_at'] ?? o['created_at'] ?? '-'}',
                       style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant)),
                 ),
+                CommonGridColumn(
+                  label: 'Actions',
+                  width: 185,
+                  resizable: false,
+                  cellBuilder: (o) => Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      _miniActionButton(
+                        label: 'Edit',
+                        icon: Icons.edit_outlined,
+                        onPressed: () => _openOutboxUpsertDialog(existing: o),
+                      ),
+                      _miniActionButton(
+                        label: 'Delete',
+                        icon: Icons.delete_outline_rounded,
+                        color: Colors.red,
+                        onPressed: () => _deleteOutbox(o),
+                      ),
+                    ],
+                  ),
+                ),
               ],
               mobileCardBuilder: (ctx, o) => PlatformSectionCard(
                 title: '${o['task_type'] ?? 'sync'} • Partner ${o['partner_id'] ?? ''}',
                 subtitle: 'Attempts: ${o['attempts'] ?? 0} • ${o['last_error'] ?? 'OK'}',
                 trailing: [_statusChip('${o['status'] ?? 'pending'}')],
-                child: const SizedBox.shrink(),
+                child: Wrap(
+                  spacing: 6,
+                  children: [
+                    _miniActionButton(
+                      label: 'Edit',
+                      icon: Icons.edit_outlined,
+                      onPressed: () => _openOutboxUpsertDialog(existing: o),
+                    ),
+                    _miniActionButton(
+                      label: 'Delete',
+                      icon: Icons.delete_outline_rounded,
+                      color: Colors.red,
+                      onPressed: () => _deleteOutbox(o),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -2835,14 +2556,239 @@ class _PlatformPartnerManagementScreenState
   }
 
   Future<void> _deleteConfigKey(String configKey) async {
+    await _confirmAndDelete(
+      title: 'Delete Configuration Key',
+      message: 'Delete partner configuration "$configKey"?',
+      endpoint: '/v1/admin/partners/settings/$configKey',
+      successMessage: 'Deleted config key $configKey.',
+    );
+  }
+
+  Future<void> _confirmAndDelete({
+    required String title,
+    required String message,
+    required String endpoint,
+    required String successMessage,
+    bool showForceOption = false,
+    String forceLabel = 'Force delete (unlink references)',
+    String forceQueryParam = 'force',
+  }) async {
+    bool force = false;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => AlertDialog(
+          title: Text(title),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(message),
+              if (showForceOption) ...[
+                const SizedBox(height: 12),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: force,
+                  onChanged: (v) => setDlgState(() => force = v == true),
+                  title: Text(forceLabel, style: const TextStyle(fontSize: 13)),
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: Colors.red),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Delete'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (confirmed != true) return;
     try {
-      await ApiService().delete('/v1/admin/partners/settings/$configKey');
+      final sep = endpoint.contains('?') ? '&' : '?';
+      final url = showForceOption ? '$endpoint$sep$forceQueryParam=$force' : endpoint;
+      await ApiService().delete(url);
       if (!mounted) return;
-      showMasterToast(context, 'Deleted config key $configKey.');
+      showMasterToast(context, successMessage);
       await _loadAll();
     } catch (e) {
       if (mounted) showMasterToast(context, e.toString(), isError: true);
     }
+  }
+
+  Future<void> _openAppUpsertDialog({Map<String, dynamic>? existing}) async {
+    final payload = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (_) => _ApplicationUpsertDialog(
+        existing: existing,
+        plans: _plans,
+        zones: _zones,
+      ),
+    );
+    if (payload == null) return;
+    try {
+      if (existing != null && '${existing['id'] ?? ''}'.isNotEmpty) {
+        await ApiService().put('/v1/admin/partners/applications/${existing['id']}', payload);
+        if (!mounted) return;
+        showMasterToast(context, 'Partner application updated.');
+      } else {
+        await ApiService().post('/v1/admin/partners/applications', payload);
+        if (!mounted) return;
+        showMasterToast(context, 'Partner application created.');
+      }
+      await _loadAll();
+    } catch (e) {
+      if (mounted) showMasterToast(context, e.toString(), isError: true);
+    }
+  }
+
+  Future<void> _deleteApplication(Map<String, dynamic> app) async {
+    final hasPartner = '${app['partner_id'] ?? ''}'.isNotEmpty;
+    await _confirmAndDelete(
+      title: 'Delete Application ${app['application_code']}',
+      message:
+          'Permanently delete partner application "${app['applicant_name'] ?? app['application_code']}" and release any reserved territory lock?',
+      endpoint: '/v1/admin/partners/applications/${app['id']}',
+      successMessage: 'Deleted application ${app['application_code']}.',
+      showForceOption: hasPartner,
+      forceLabel: 'Also delete linked Partner Organization (for test cleanup)',
+      forceQueryParam: 'purge_linked_partner',
+    );
+  }
+
+  Future<void> _openKycUpsertDialog({Map<String, dynamic>? existing}) async {
+    final payload = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (_) => _KycUpsertDialog(existing: existing, apps: _apps),
+    );
+    if (payload == null) return;
+    try {
+      if (existing != null && '${existing['id'] ?? ''}'.isNotEmpty) {
+        await ApiService().put('/v1/admin/partners/kyc/${existing['id']}', payload);
+      } else {
+        await ApiService().post('/v1/admin/partners/kyc', payload);
+      }
+      if (!mounted) return;
+      showMasterToast(context, 'KYC record saved.');
+      await _loadAll();
+    } catch (e) {
+      if (mounted) showMasterToast(context, e.toString(), isError: true);
+    }
+  }
+
+  Future<void> _deleteKyc(Map<String, dynamic> kyc) async {
+    await _confirmAndDelete(
+      title: 'Delete KYC Record',
+      message:
+          'Delete KYC verification record for "${kyc['application_code'] ?? kyc['applicant_name']}" and reset KYC status to pending?',
+      endpoint: '/v1/admin/partners/kyc/${kyc['id']}',
+      successMessage: 'Deleted KYC record.',
+    );
+  }
+
+  Future<void> _openLoanUpsertDialog({Map<String, dynamic>? existing}) async {
+    final payload = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (_) => _LoanUpsertDialog(existing: existing, apps: _apps),
+    );
+    if (payload == null) return;
+    try {
+      if (existing != null && '${existing['id'] ?? ''}'.isNotEmpty) {
+        await ApiService().put('/v1/admin/partners/loans/${existing['id']}', payload);
+      } else {
+        await ApiService().post('/v1/admin/partners/loans', payload);
+      }
+      if (!mounted) return;
+      showMasterToast(context, 'Loan application saved.');
+      await _loadAll();
+    } catch (e) {
+      if (mounted) showMasterToast(context, e.toString(), isError: true);
+    }
+  }
+
+  Future<void> _deleteLoan(Map<String, dynamic> loan) async {
+    await _confirmAndDelete(
+      title: 'Delete Loan ${loan['loan_reference']}',
+      message:
+          'Delete loan application "${loan['loan_reference']}" for "${loan['applicant_name']}"?',
+      endpoint: '/v1/admin/partners/loans/${loan['id']}',
+      successMessage: 'Deleted loan ${loan['loan_reference']}.',
+    );
+  }
+
+  Future<void> _deleteZone(Map<String, dynamic> zone) async {
+    await _confirmAndDelete(
+      title: 'Delete Zone ${zone['zone_code']}',
+      message: 'Delete territory zone "${zone['zone_name']} (${zone['zone_code']})"?',
+      endpoint: '/v1/admin/partners/zones/${zone['id']}',
+      successMessage: 'Deleted zone ${zone['zone_code']}.',
+      showForceOption: true,
+      forceLabel: 'Force delete even if assigned to a partner',
+    );
+  }
+
+  Future<void> _openOutboxUpsertDialog({Map<String, dynamic>? existing}) async {
+    final payload = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (_) => _OutboxUpsertDialog(existing: existing),
+    );
+    if (payload == null) return;
+    try {
+      if (existing != null && '${existing['id'] ?? ''}'.isNotEmpty) {
+        await ApiService().put('/v1/admin/partners/provisioning-outbox/${existing['id']}', payload);
+      } else {
+        await ApiService().post('/v1/admin/partners/provisioning-outbox', payload);
+      }
+      if (!mounted) return;
+      showMasterToast(context, 'Provisioning outbox item saved.');
+      await _reloadOutbox();
+    } catch (e) {
+      if (mounted) showMasterToast(context, e.toString(), isError: true);
+    }
+  }
+
+  Future<void> _deleteOutbox(Map<String, dynamic> item) async {
+    await _confirmAndDelete(
+      title: 'Delete Outbox Task',
+      message: 'Delete provisioning outbox task "${item['task_type']}"?',
+      endpoint: '/v1/admin/partners/provisioning-outbox/${item['id']}',
+      successMessage: 'Deleted outbox task.',
+    );
+  }
+
+  Future<void> _openAuditUpsertDialog({Map<String, dynamic>? existing}) async {
+    final payload = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (_) => _AuditLogUpsertDialog(existing: existing, apps: _apps),
+    );
+    if (payload == null) return;
+    try {
+      if (existing != null && '${existing['id'] ?? ''}'.isNotEmpty) {
+        await ApiService().put('/v1/admin/partners/audit-logs/${existing['id']}', payload);
+      } else {
+        await ApiService().post('/v1/admin/partners/audit-logs', payload);
+      }
+      if (!mounted) return;
+      showMasterToast(context, 'Audit entry saved.');
+      await _loadAll();
+    } catch (e) {
+      if (mounted) showMasterToast(context, e.toString(), isError: true);
+    }
+  }
+
+  Future<void> _deleteAuditLog(Map<String, dynamic> log) async {
+    await _confirmAndDelete(
+      title: 'Delete Audit Log Entry',
+      message: 'Delete audit entry "${log['previous_status']} → ${log['new_status']}" for ${log['application_code']}?',
+      endpoint: '/v1/admin/partners/audit-logs/${log['id']}',
+      successMessage: 'Deleted audit log entry.',
+    );
   }
 
   Future<void> _openJsonSettingDialog(Map<String, dynamic> row) async {
@@ -2883,6 +2829,11 @@ class _PlatformPartnerManagementScreenState
             searchMatcher: (log) =>
                 '${log['application_code']} ${log['actor_email']} ${log['actor_role']} ${log['previous_status']} ${log['new_status']} ${log['reason']}',
             extraCommandActions: [
+              PlatformPageHeader.primaryButton(
+                onPressed: () => _openAuditUpsertDialog(),
+                icon: Icons.add_rounded,
+                label: 'Add Audit Entry',
+              ),
               ElevatedButton.icon(
                 onPressed: _exportingCsv
                     ? null
@@ -2955,11 +2906,54 @@ class _PlatformPartnerManagementScreenState
                 cellBuilder: (log) => Text('${log['created_at'] ?? '-'}',
                     style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant)),
               ),
+              CommonGridColumn(
+                label: 'Actions',
+                width: 185,
+                resizable: false,
+                cellBuilder: (log) => Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    _miniActionButton(
+                      label: 'Edit',
+                      icon: Icons.edit_outlined,
+                      onPressed: () => _openAuditUpsertDialog(existing: log),
+                    ),
+                    _miniActionButton(
+                      label: 'Delete',
+                      icon: Icons.delete_outline_rounded,
+                      color: Colors.red,
+                      onPressed: () => _deleteAuditLog(log),
+                    ),
+                  ],
+                ),
+              ),
             ],
             mobileCardBuilder: (ctx, log) => PlatformSectionCard(
               title: '${log['application_code']} • ${log['previous_status'] ?? 'INIT'} → ${log['new_status']}',
               subtitle: '${log['actor_email']} (${log['actor_role']}) • ${log['reason']}',
-              child: Text('${log['created_at'] ?? '-'}', style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant)),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text('${log['created_at'] ?? '-'}', style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant)),
+                  Wrap(
+                    spacing: 6,
+                    children: [
+                      _miniActionButton(
+                        label: 'Edit',
+                        icon: Icons.edit_outlined,
+                        onPressed: () => _openAuditUpsertDialog(existing: log),
+                      ),
+                      _miniActionButton(
+                        label: 'Delete',
+                        icon: Icons.delete_outline_rounded,
+                        color: Colors.red,
+                        onPressed: () => _deleteAuditLog(log),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -3698,348 +3692,6 @@ class _ZoneUpsertDialogState extends State<_ZoneUpsertDialog> {
   }
 }
 
-class _PlanUpsertDialog extends StatefulWidget {
-  final Map<String, dynamic>? existing;
-  const _PlanUpsertDialog({this.existing});
-
-  @override
-  State<_PlanUpsertDialog> createState() => _PlanUpsertDialogState();
-}
-
-class _PlanUpsertDialogState extends State<_PlanUpsertDialog> {
-  late final TextEditingController _codeCtrl;
-  late final TextEditingController _nameCtrl;
-  late final TextEditingController _descCtrl;
-  late final TextEditingController _oneTimeCtrl;
-  late final TextEditingController _monthlyCtrl;
-  late final TextEditingController _annualCtrl;
-  late final TextEditingController _taxCtrl;
-  late final TextEditingController _revCtrl;
-  late final TextEditingController _instCtrl;
-  late final TextEditingController _studCtrl;
-  late final TextEditingController _supportCtrl;
-  late final TextEditingController _summaryCtrl;
-  late String _tier;
-  late bool _isRecommended;
-  late bool _isActive;
-  late bool _exclusiveZoneEligible;
-
-  @override
-  void initState() {
-    super.initState();
-    final e = widget.existing;
-    _codeCtrl = TextEditingController(text: '${e?['code'] ?? ''}');
-    _nameCtrl = TextEditingController(text: '${e?['name'] ?? ''}');
-    _descCtrl = TextEditingController(text: '${e?['description'] ?? ''}');
-    _oneTimeCtrl = TextEditingController(text: '${e?['one_time_fee'] ?? 99000}');
-    _monthlyCtrl = TextEditingController(text: '${e?['monthly_fee'] ?? 4999}');
-    _annualCtrl = TextEditingController(text: '${e?['annual_fee'] ?? 49990}');
-    _taxCtrl = TextEditingController(text: '${e?['tax_rate_pct'] ?? 18}');
-    _revCtrl = TextEditingController(
-        text: '${e?['default_revenue_share_pct'] ?? 15}');
-    _instCtrl = TextEditingController(text: '${e?['max_institutes'] ?? 25}');
-    _studCtrl = TextEditingController(text: '${e?['max_students'] ?? 15000}');
-    _supportCtrl = TextEditingController(
-        text: '${e?['support_level'] ?? 'Priority Support'}');
-    _summaryCtrl =
-        TextEditingController(text: 'Updated pricing/limits by Admin');
-    _tier = '${e?['plan_tier'] ?? 'standard'}';
-    _isRecommended = e?['is_recommended'] == true;
-    _isActive = e?['is_active'] != false;
-    _exclusiveZoneEligible = e?['exclusive_zone_eligible'] != false;
-  }
-
-  @override
-  void dispose() {
-    _codeCtrl.dispose();
-    _nameCtrl.dispose();
-    _descCtrl.dispose();
-    _oneTimeCtrl.dispose();
-    _monthlyCtrl.dispose();
-    _annualCtrl.dispose();
-    _taxCtrl.dispose();
-    _revCtrl.dispose();
-    _instCtrl.dispose();
-    _studCtrl.dispose();
-    _supportCtrl.dispose();
-    _summaryCtrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text(widget.existing == null
-          ? 'Create Partner Plan'
-          : 'Update & Version Plan'),
-      content: SizedBox(
-        width: 480,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                  controller: _codeCtrl,
-                  enabled: widget.existing == null,
-                  decoration: const InputDecoration(labelText: 'Plan Code *')),
-              const SizedBox(height: 8),
-              TextField(
-                  controller: _nameCtrl,
-                  decoration: const InputDecoration(labelText: 'Plan Name *')),
-              const SizedBox(height: 8),
-              TextField(
-                  controller: _descCtrl,
-                  decoration: const InputDecoration(labelText: 'Description')),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                        controller: _oneTimeCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration:
-                            const InputDecoration(labelText: 'One-Time Fee (INR) *')),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextField(
-                        controller: _taxCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(labelText: 'GST %')),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                        controller: _monthlyCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration:
-                            const InputDecoration(labelText: 'Monthly Fee (INR)')),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextField(
-                        controller: _annualCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration:
-                            const InputDecoration(labelText: 'Annual Fee (INR)')),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                        controller: _revCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration:
-                            const InputDecoration(labelText: 'Revenue Share %')),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextField(
-                        controller: _instCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration:
-                            const InputDecoration(labelText: 'Max Institutes')),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: TextField(
-                        controller: _studCtrl,
-                        keyboardType: TextInputType.number,
-                        decoration:
-                            const InputDecoration(labelText: 'Max Students')),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                  controller: _supportCtrl,
-                  decoration: const InputDecoration(labelText: 'Support Level')),
-              const SizedBox(height: 8),
-              TextField(
-                  controller: _summaryCtrl,
-                  decoration: const InputDecoration(
-                      labelText: 'Version Change Summary *')),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Exclusive Zone Eligible'),
-                value: _exclusiveZoneEligible,
-                onChanged: (v) => setState(() => _exclusiveZoneEligible = v),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Recommended Plan'),
-                value: _isRecommended,
-                onChanged: (v) => setState(() => _isRecommended = v),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Active'),
-                value: _isActive,
-                onChanged: (v) => setState(() => _isActive = v),
-              ),
-            ],
-          ),
-        ),
-      ),
-      actions: [
-        TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel')),
-        ElevatedButton(
-          onPressed: () {
-            if (_codeCtrl.text.trim().isEmpty ||
-                _nameCtrl.text.trim().isEmpty) {
-              return;
-            }
-            Navigator.pop(context, {
-              'code': _codeCtrl.text.trim(),
-              'name': _nameCtrl.text.trim(),
-              'description': _descCtrl.text.trim(),
-              'plan_tier': _tier,
-              'one_time_fee': double.tryParse(_oneTimeCtrl.text.trim()) ?? 99000.0,
-              'monthly_fee': double.tryParse(_monthlyCtrl.text.trim()) ?? 4999.0,
-              'annual_fee': double.tryParse(_annualCtrl.text.trim()) ?? 49990.0,
-              'tax_rate_pct': double.tryParse(_taxCtrl.text.trim()) ?? 18.0,
-              'default_revenue_share_pct':
-                  double.tryParse(_revCtrl.text.trim()) ?? 15.0,
-              'max_institutes': int.tryParse(_instCtrl.text.trim()) ?? 25,
-              'max_students': int.tryParse(_studCtrl.text.trim()) ?? 15000,
-              'support_level': _supportCtrl.text.trim(),
-              'exclusive_zone_eligible': _exclusiveZoneEligible,
-              'is_recommended': _isRecommended,
-              'is_active': _isActive,
-              'change_summary': _summaryCtrl.text.trim(),
-            });
-          },
-          child: const Text('Save Version'),
-        ),
-      ],
-    );
-  }
-}
-
-class _PaymentReconcileDialog extends StatefulWidget {
-  final Map<String, dynamic> payment;
-  final String initialAction;
-  const _PaymentReconcileDialog({
-    required this.payment,
-    required this.initialAction,
-  });
-
-  @override
-  State<_PaymentReconcileDialog> createState() =>
-      _PaymentReconcileDialogState();
-}
-
-class _PaymentReconcileDialogState extends State<_PaymentReconcileDialog> {
-  late String _action;
-  late final TextEditingController _refCtrl;
-  late final TextEditingController _amtCtrl;
-  final _reasonCtrl =
-      TextEditingController(text: 'Admin reconciliation from Partner Hub');
-
-  @override
-  void initState() {
-    super.initState();
-    _action = widget.initialAction;
-    _refCtrl = TextEditingController(
-      text:
-          '${widget.payment['gateway_payment_id'] ?? widget.payment['transaction_ref'] ?? ''}',
-    );
-    _amtCtrl = TextEditingController(
-      text: '${widget.payment['total_amount'] ?? 0}',
-    );
-  }
-
-  @override
-  void dispose() {
-    _refCtrl.dispose();
-    _amtCtrl.dispose();
-    _reasonCtrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text('Reconcile ${widget.payment['transaction_ref']}'),
-      content: SizedBox(
-        width: 450,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            AppSearchableDropdownFormField<String>.fromMenuItems(
-              initialValue: _action,
-              decoration: const InputDecoration(labelText: 'Action'),
-              items: const [
-                DropdownMenuItem(
-                    value: 'verify', child: Text('Verify & Activate Partner')),
-                DropdownMenuItem(value: 'fail', child: Text('Mark Failed')),
-                DropdownMenuItem(value: 'refund', child: Text('Full Refund')),
-                DropdownMenuItem(
-                    value: 'partial_refund', child: Text('Partial Refund')),
-              ],
-              onChanged: (v) => setState(() => _action = v ?? 'verify'),
-            ),
-            const SizedBox(height: 10),
-            if (_action == 'verify') ...[
-              TextField(
-                controller: _refCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Gateway / UTR Reference',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 10),
-            ],
-            if (_action == 'partial_refund') ...[
-              TextField(
-                controller: _amtCtrl,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                  labelText: 'Partial Refund Amount (INR)',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 10),
-            ],
-            TextField(
-              controller: _reasonCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Audit Reason',
-                border: OutlineInputBorder(),
-              ),
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel')),
-        ElevatedButton(
-          onPressed: () => Navigator.pop(context, {
-            'action': _action,
-            if (_refCtrl.text.trim().isNotEmpty)
-              'reference': _refCtrl.text.trim(),
-            if (_action == 'partial_refund')
-              'refund_amount': double.tryParse(_amtCtrl.text.trim()) ?? 0.0,
-            'reason': _reasonCtrl.text.trim(),
-          }),
-          child: const Text('Submit'),
-        ),
-      ],
-    );
-  }
-}
-
 class _JsonSettingDialog extends StatefulWidget {
   final Map<String, dynamic> row;
   const _JsonSettingDialog({required this.row});
@@ -4109,6 +3761,831 @@ class _JsonSettingDialogState extends State<_JsonSettingDialog> {
             }
           },
           child: const Text('Save JSON'),
+        ),
+      ],
+    );
+  }
+}
+
+List<DropdownMenuItem<String>> _ensureOptionItems(
+  List<DropdownMenuItem<String>> base,
+  String currentValue,
+) {
+  final list = List<DropdownMenuItem<String>>.from(base);
+  if (currentValue.isNotEmpty && !list.any((i) => i.value == currentValue)) {
+    list.add(DropdownMenuItem(value: currentValue, child: Text(currentValue)));
+  }
+  return list;
+}
+
+List<DropdownMenuItem<String>> _appPickerItems(List<Map<String, dynamic>> apps) {
+  final seen = <String>{};
+  final out = <DropdownMenuItem<String>>[];
+  for (final a in apps) {
+    final id = '${a['id'] ?? ''}'.trim();
+    if (id.isEmpty || seen.contains(id)) continue;
+    seen.add(id);
+    final label = '${a['application_code'] ?? id} • ${a['applicant_name'] ?? a['email'] ?? ''}';
+    out.add(DropdownMenuItem(value: id, child: Text(label, overflow: TextOverflow.ellipsis)));
+  }
+  return out;
+}
+
+class _ApplicationUpsertDialog extends StatefulWidget {
+  final Map<String, dynamic>? existing;
+  final List<Map<String, dynamic>> plans;
+  final List<Map<String, dynamic>> zones;
+  const _ApplicationUpsertDialog({
+    this.existing,
+    required this.plans,
+    required this.zones,
+  });
+
+  @override
+  State<_ApplicationUpsertDialog> createState() =>
+      _ApplicationUpsertDialogState();
+}
+
+class _ApplicationUpsertDialogState extends State<_ApplicationUpsertDialog> {
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _bizCtrl;
+  late final TextEditingController _emailCtrl;
+  late final TextEditingController _phoneCtrl;
+  late final TextEditingController _addressCtrl;
+  late final TextEditingController _cityCtrl;
+  late final TextEditingController _stateCtrl;
+  late final TextEditingController _countryCtrl;
+  late final TextEditingController _pinCtrl;
+  late final TextEditingController _zoneSummaryCtrl;
+  late final TextEditingController _payableCtrl;
+  late final TextEditingController _notesCtrl;
+  late String _regType;
+  late String _fundingType;
+  late String _planCode;
+  late String _status;
+  late String _kycStatus;
+  late bool _emailVerified;
+  late bool _phoneVerified;
+
+  @override
+  void initState() {
+    super.initState();
+    final e = widget.existing;
+    _regType = '${e?['registration_type'] ?? 'individual'}'.toLowerCase() == 'business'
+        ? 'business'
+        : 'individual';
+    _fundingType = '${e?['funding_type'] ?? 'self_funded'}'.toLowerCase() == 'loan'
+        ? 'loan'
+        : 'self_funded';
+    _planCode = '${e?['plan_code'] ?? (widget.plans.isNotEmpty ? (widget.plans.first['code'] ?? '') : '')}';
+    _status = '${e?['status'] ?? 'DRAFT'}'.toUpperCase();
+    _kycStatus = '${e?['kyc_status'] ?? 'pending'}'.toLowerCase();
+    _emailVerified = e?['email_verified'] == true;
+    _phoneVerified = e?['phone_verified'] == true;
+
+    final fallbackName = '${e?['applicant_name'] ?? ''}';
+    _nameCtrl = TextEditingController(
+        text: '${e?['full_name'] ?? (_regType == 'individual' ? fallbackName : '')}');
+    _bizCtrl = TextEditingController(
+        text: '${e?['legal_business_name'] ?? (_regType == 'business' ? fallbackName : '')}');
+    _emailCtrl = TextEditingController(text: '${e?['email'] ?? ''}');
+    _phoneCtrl = TextEditingController(text: '${e?['phone'] ?? ''}');
+    _addressCtrl = TextEditingController(text: '${e?['address'] ?? ''}');
+    _cityCtrl = TextEditingController(text: '${e?['city'] ?? ''}');
+    _stateCtrl = TextEditingController(text: '${e?['state'] ?? ''}');
+    _countryCtrl = TextEditingController(text: '${e?['country'] ?? 'India'}');
+    _pinCtrl = TextEditingController(text: '${e?['pincode'] ?? ''}');
+    _zoneSummaryCtrl = TextEditingController(text: '${e?['zone_summary'] ?? ''}');
+    _payableCtrl = TextEditingController(text: '${e?['total_payable'] ?? ''}');
+    _notesCtrl = TextEditingController(text: '${e?['internal_notes'] ?? ''}');
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _bizCtrl.dispose();
+    _emailCtrl.dispose();
+    _phoneCtrl.dispose();
+    _addressCtrl.dispose();
+    _cityCtrl.dispose();
+    _stateCtrl.dispose();
+    _countryCtrl.dispose();
+    _pinCtrl.dispose();
+    _zoneSummaryCtrl.dispose();
+    _payableCtrl.dispose();
+    _notesCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final planItems = _ensureOptionItems(
+      [
+        const DropdownMenuItem(value: '', child: Text('Unassigned / None')),
+        ...widget.plans.map((p) => DropdownMenuItem(
+              value: '${p['code'] ?? ''}',
+              child: Text('${p['name'] ?? p['code']} (${p['code']})'),
+            )),
+      ],
+      _planCode,
+    );
+    final statusItems = _ensureOptionItems(const [
+      DropdownMenuItem(value: 'DRAFT', child: Text('DRAFT')),
+      DropdownMenuItem(value: 'KYC_PENDING', child: Text('KYC_PENDING')),
+      DropdownMenuItem(value: 'KYC_UNDER_REVIEW', child: Text('KYC_UNDER_REVIEW')),
+      DropdownMenuItem(value: 'PAYMENT_PENDING', child: Text('PAYMENT_PENDING')),
+      DropdownMenuItem(value: 'PAYMENT_VERIFICATION_PENDING', child: Text('PAYMENT_VERIFICATION_PENDING')),
+      DropdownMenuItem(value: 'LOAN_SUBMITTED', child: Text('LOAN_SUBMITTED')),
+      DropdownMenuItem(value: 'LOAN_APPROVED', child: Text('LOAN_APPROVED')),
+      DropdownMenuItem(value: 'PARTNER_ACTIVATION_PENDING', child: Text('PARTNER_ACTIVATION_PENDING')),
+      DropdownMenuItem(value: 'ACTIVE', child: Text('ACTIVE')),
+      DropdownMenuItem(value: 'SUSPENDED', child: Text('SUSPENDED')),
+      DropdownMenuItem(value: 'CANCELLED', child: Text('CANCELLED')),
+    ], _status);
+
+    return AlertDialog(
+      title: Text(widget.existing == null
+          ? 'Create Partner Application'
+          : 'Edit ${widget.existing!['application_code']}'),
+      content: SizedBox(
+        width: 540,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: AppSearchableDropdownFormField<String>.fromMenuItems(
+                      initialValue: _regType,
+                      decoration: const InputDecoration(labelText: 'Registration Type'),
+                      items: const [
+                        DropdownMenuItem(value: 'individual', child: Text('Individual')),
+                        DropdownMenuItem(value: 'business', child: Text('Business / Company')),
+                      ],
+                      onChanged: (v) => setState(() => _regType = v ?? 'individual'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: AppSearchableDropdownFormField<String>.fromMenuItems(
+                      initialValue: _fundingType,
+                      decoration: const InputDecoration(labelText: 'Funding Type'),
+                      items: const [
+                        DropdownMenuItem(value: 'self_funded', child: Text('Self-Funded')),
+                        DropdownMenuItem(value: 'loan', child: Text('Loan / Financing')),
+                      ],
+                      onChanged: (v) => setState(() => _fundingType = v ?? 'self_funded'),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              if (_regType == 'individual')
+                TextField(
+                  controller: _nameCtrl,
+                  decoration: const InputDecoration(labelText: 'Applicant Full Name *'),
+                )
+              else
+                TextField(
+                  controller: _bizCtrl,
+                  decoration: const InputDecoration(labelText: 'Legal Business Name *'),
+                ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _emailCtrl,
+                      decoration: const InputDecoration(labelText: 'Email Address *'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TextField(
+                      controller: _phoneCtrl,
+                      decoration: const InputDecoration(labelText: 'Phone Number'),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _addressCtrl,
+                decoration: const InputDecoration(labelText: 'Complete Address'),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _cityCtrl,
+                      decoration: const InputDecoration(labelText: 'City'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TextField(
+                      controller: _stateCtrl,
+                      decoration: const InputDecoration(labelText: 'State / Region'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TextField(
+                      controller: _pinCtrl,
+                      decoration: const InputDecoration(labelText: 'Pincode / ZIP'),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _countryCtrl,
+                      decoration: const InputDecoration(labelText: 'Country'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: AppSearchableDropdownFormField<String>.fromMenuItems(
+                      initialValue: _planCode,
+                      decoration: const InputDecoration(labelText: 'Partner Plan'),
+                      items: planItems,
+                      onChanged: (v) => setState(() => _planCode = v ?? ''),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _zoneSummaryCtrl,
+                      decoration: const InputDecoration(labelText: 'Territory / Zone Summary'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TextField(
+                      controller: _payableCtrl,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(labelText: 'Total Payable (INR)'),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: AppSearchableDropdownFormField<String>.fromMenuItems(
+                      initialValue: _status,
+                      decoration: const InputDecoration(labelText: 'Application Status'),
+                      items: statusItems,
+                      onChanged: (v) => setState(() => _status = v ?? 'DRAFT'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: AppSearchableDropdownFormField<String>.fromMenuItems(
+                      initialValue: _kycStatus,
+                      decoration: const InputDecoration(labelText: 'KYC Status'),
+                      items: _ensureOptionItems(const [
+                        DropdownMenuItem(value: 'pending', child: Text('Pending')),
+                        DropdownMenuItem(value: 'under_review', child: Text('Under Review')),
+                        DropdownMenuItem(value: 'verified', child: Text('Verified')),
+                        DropdownMenuItem(value: 'resubmit_required', child: Text('Resubmit Required')),
+                        DropdownMenuItem(value: 'rejected', child: Text('Rejected')),
+                      ], _kycStatus),
+                      onChanged: (v) => setState(() => _kycStatus = v ?? 'pending'),
+                    ),
+                  ),
+                ],
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Email Verified'),
+                value: _emailVerified,
+                onChanged: (v) => setState(() => _emailVerified = v),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Phone Verified'),
+                value: _phoneVerified,
+                onChanged: (v) => setState(() => _phoneVerified = v),
+              ),
+              TextField(
+                controller: _notesCtrl,
+                maxLines: 2,
+                decoration: const InputDecoration(labelText: 'Internal Notes'),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(
+          onPressed: () {
+            if (_emailCtrl.text.trim().isEmpty) return;
+            Navigator.pop(context, {
+              'registration_type': _regType,
+              'full_name': _nameCtrl.text.trim(),
+              'legal_business_name': _bizCtrl.text.trim(),
+              'email': _emailCtrl.text.trim(),
+              'phone': _phoneCtrl.text.trim(),
+              'address': _addressCtrl.text.trim(),
+              'city': _cityCtrl.text.trim(),
+              'state': _stateCtrl.text.trim(),
+              'country': _countryCtrl.text.trim(),
+              'pincode': _pinCtrl.text.trim(),
+              'funding_type': _fundingType,
+              'plan_code': _planCode,
+              'zone_summary': _zoneSummaryCtrl.text.trim(),
+              if (double.tryParse(_payableCtrl.text.trim()) != null)
+                'total_payable': double.parse(_payableCtrl.text.trim()),
+              'status': _status,
+              'kyc_status': _kycStatus,
+              'email_verified': _emailVerified,
+              'phone_verified': _phoneVerified,
+              'internal_notes': _notesCtrl.text.trim(),
+            });
+          },
+          child: const Text('Save Application'),
+        ),
+      ],
+    );
+  }
+}
+
+class _KycUpsertDialog extends StatefulWidget {
+  final Map<String, dynamic>? existing;
+  final List<Map<String, dynamic>> apps;
+  const _KycUpsertDialog({this.existing, required this.apps});
+
+  @override
+  State<_KycUpsertDialog> createState() => _KycUpsertDialogState();
+}
+
+class _KycUpsertDialogState extends State<_KycUpsertDialog> {
+  late String _appId;
+  late String _status;
+  late final TextEditingController _panCtrl;
+  late final TextEditingController _aadhaarCtrl;
+  late final TextEditingController _gstinCtrl;
+  late final TextEditingController _regCtrl;
+  late final TextEditingController _notesCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    final e = widget.existing;
+    _appId = '${e?['application_id'] ?? (widget.apps.isNotEmpty ? (widget.apps.first['id'] ?? '') : '')}';
+    _status = '${e?['verification_status'] ?? 'pending'}'.toLowerCase();
+    _panCtrl = TextEditingController(text: '${e?['pan_masked'] ?? ''}');
+    _aadhaarCtrl = TextEditingController(text: '${e?['aadhaar_last4'] ?? ''}');
+    _gstinCtrl = TextEditingController(text: '${e?['gstin'] ?? ''}');
+    _regCtrl = TextEditingController(text: '${e?['business_reg_number'] ?? ''}');
+    _notesCtrl = TextEditingController(text: '${e?['public_notes'] ?? ''}');
+  }
+
+  @override
+  void dispose() {
+    _panCtrl.dispose();
+    _aadhaarCtrl.dispose();
+    _gstinCtrl.dispose();
+    _regCtrl.dispose();
+    _notesCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final appItems = _ensureOptionItems(_appPickerItems(widget.apps), _appId);
+    return AlertDialog(
+      title: Text(widget.existing == null ? 'Add KYC Record' : 'Edit KYC Record'),
+      content: SizedBox(
+        width: 460,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (widget.existing == null && appItems.isNotEmpty) ...[
+                AppSearchableDropdownFormField<String>.fromMenuItems(
+                  initialValue: _appId,
+                  decoration: const InputDecoration(labelText: 'Application *'),
+                  items: appItems,
+                  onChanged: (v) => setState(() => _appId = v ?? ''),
+                ),
+                const SizedBox(height: 8),
+              ],
+              TextField(
+                controller: _panCtrl,
+                decoration: const InputDecoration(labelText: 'PAN / Tax ID (Masked)'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _aadhaarCtrl,
+                decoration: const InputDecoration(labelText: 'Aadhaar Last 4 Digits'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _gstinCtrl,
+                decoration: const InputDecoration(labelText: 'GSTIN'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _regCtrl,
+                decoration: const InputDecoration(labelText: 'Business Registration Number'),
+              ),
+              const SizedBox(height: 8),
+              AppSearchableDropdownFormField<String>.fromMenuItems(
+                initialValue: _status,
+                decoration: const InputDecoration(labelText: 'Verification Status'),
+                items: _ensureOptionItems(const [
+                  DropdownMenuItem(value: 'pending', child: Text('Pending')),
+                  DropdownMenuItem(value: 'under_review', child: Text('Under Review')),
+                  DropdownMenuItem(value: 'verified', child: Text('Verified')),
+                  DropdownMenuItem(value: 'resubmit_required', child: Text('Resubmit Required')),
+                  DropdownMenuItem(value: 'rejected', child: Text('Rejected')),
+                ], _status),
+                onChanged: (v) => setState(() => _status = v ?? 'pending'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _notesCtrl,
+                maxLines: 2,
+                decoration: const InputDecoration(labelText: 'Public / Reviewer Notes'),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        ElevatedButton(
+          onPressed: () {
+            if (_appId.isEmpty) return;
+            Navigator.pop(context, {
+              'application_id': _appId,
+              'pan_masked': _panCtrl.text.trim(),
+              'aadhaar_last4': _aadhaarCtrl.text.trim(),
+              'gstin': _gstinCtrl.text.trim(),
+              'business_reg_number': _regCtrl.text.trim(),
+              'verification_status': _status,
+              'public_notes': _notesCtrl.text.trim(),
+            });
+          },
+          child: const Text('Save KYC'),
+        ),
+      ],
+    );
+  }
+}
+
+class _LoanUpsertDialog extends StatefulWidget {
+  final Map<String, dynamic>? existing;
+  final List<Map<String, dynamic>> apps;
+  const _LoanUpsertDialog({this.existing, required this.apps});
+
+  @override
+  State<_LoanUpsertDialog> createState() => _LoanUpsertDialogState();
+}
+
+class _LoanUpsertDialogState extends State<_LoanUpsertDialog> {
+  late String _appId;
+  late String _status;
+  late final TextEditingController _amtCtrl;
+  late final TextEditingController _incomeCtrl;
+  late final TextEditingController _budgetCtrl;
+  late final TextEditingController _pubCtrl;
+  late final TextEditingController _intCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    final e = widget.existing;
+    _appId = '${e?['application_id'] ?? (widget.apps.isNotEmpty ? (widget.apps.first['id'] ?? '') : '')}';
+    _status = '${e?['status'] ?? 'SUBMITTED'}'.toUpperCase();
+    _amtCtrl = TextEditingController(text: '${e?['requested_financing_amount'] ?? 0}');
+    _incomeCtrl = TextEditingController(text: '${e?['annual_income_or_turnover'] ?? ''}');
+    _budgetCtrl = TextEditingController(text: '${e?['investment_budget'] ?? ''}');
+    _pubCtrl = TextEditingController(text: '${e?['public_comments'] ?? ''}');
+    _intCtrl = TextEditingController(text: '${e?['internal_comments'] ?? ''}');
+  }
+
+  @override
+  void dispose() {
+    _amtCtrl.dispose();
+    _incomeCtrl.dispose();
+    _budgetCtrl.dispose();
+    _pubCtrl.dispose();
+    _intCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final appItems = _ensureOptionItems(_appPickerItems(widget.apps), _appId);
+    return AlertDialog(
+      title: Text(widget.existing == null
+          ? 'Add Loan Application'
+          : 'Edit ${widget.existing!['loan_reference']}'),
+      content: SizedBox(
+        width: 460,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (widget.existing == null && appItems.isNotEmpty) ...[
+                AppSearchableDropdownFormField<String>.fromMenuItems(
+                  initialValue: _appId,
+                  decoration: const InputDecoration(labelText: 'Application *'),
+                  items: appItems,
+                  onChanged: (v) => setState(() => _appId = v ?? ''),
+                ),
+                const SizedBox(height: 8),
+              ],
+              TextField(
+                controller: _amtCtrl,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'Requested Financing Amount (INR) *'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _incomeCtrl,
+                decoration: const InputDecoration(labelText: 'Annual Income / Turnover'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _budgetCtrl,
+                decoration: const InputDecoration(labelText: 'Investment Budget'),
+              ),
+              const SizedBox(height: 8),
+              AppSearchableDropdownFormField<String>.fromMenuItems(
+                initialValue: _status,
+                decoration: const InputDecoration(labelText: 'Loan Status'),
+                items: _ensureOptionItems(const [
+                  DropdownMenuItem(value: 'SUBMITTED', child: Text('SUBMITTED')),
+                  DropdownMenuItem(value: 'UNDER_REVIEW', child: Text('UNDER_REVIEW')),
+                  DropdownMenuItem(value: 'DOCUMENTS_REQUIRED', child: Text('DOCUMENTS_REQUIRED')),
+                  DropdownMenuItem(value: 'APPROVED', child: Text('APPROVED')),
+                  DropdownMenuItem(value: 'REJECTED', child: Text('REJECTED')),
+                  DropdownMenuItem(value: 'WITHDRAWN', child: Text('WITHDRAWN')),
+                ], _status),
+                onChanged: (v) => setState(() => _status = v ?? 'SUBMITTED'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _pubCtrl,
+                decoration: const InputDecoration(labelText: 'Public Comment'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _intCtrl,
+                decoration: const InputDecoration(labelText: 'Internal Comment'),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        ElevatedButton(
+          onPressed: () {
+            if (_appId.isEmpty) return;
+            Navigator.pop(context, {
+              'application_id': _appId,
+              'requested_financing_amount': double.tryParse(_amtCtrl.text.trim()) ?? 0.0,
+              'annual_income_or_turnover': _incomeCtrl.text.trim(),
+              'investment_budget': _budgetCtrl.text.trim(),
+              'status': _status,
+              'public_comments': _pubCtrl.text.trim(),
+              'internal_comments': _intCtrl.text.trim(),
+            });
+          },
+          child: const Text('Save Loan'),
+        ),
+      ],
+    );
+  }
+}
+
+class _OutboxUpsertDialog extends StatefulWidget {
+  final Map<String, dynamic>? existing;
+  const _OutboxUpsertDialog({this.existing});
+
+  @override
+  State<_OutboxUpsertDialog> createState() => _OutboxUpsertDialogState();
+}
+
+class _OutboxUpsertDialogState extends State<_OutboxUpsertDialog> {
+  late final TextEditingController _partnerCtrl;
+  late final TextEditingController _appCtrl;
+  late final TextEditingController _errCtrl;
+  late String _taskType;
+  late String _status;
+
+  @override
+  void initState() {
+    super.initState();
+    final e = widget.existing;
+    _partnerCtrl = TextEditingController(text: '${e?['partner_id'] ?? ''}');
+    _appCtrl = TextEditingController(text: '${e?['application_id'] ?? ''}');
+    _errCtrl = TextEditingController(text: '${e?['last_error'] ?? ''}');
+    _taskType = '${e?['task_type'] ?? 'welcome_invite'}';
+    _status = '${e?['status'] ?? 'pending'}';
+  }
+
+  @override
+  void dispose() {
+    _partnerCtrl.dispose();
+    _appCtrl.dispose();
+    _errCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.existing == null
+          ? 'Queue Provisioning Task'
+          : 'Edit Outbox Task'),
+      content: SizedBox(
+        width: 440,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: _partnerCtrl,
+              enabled: widget.existing == null,
+              decoration: const InputDecoration(labelText: 'Partner UUID *'),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _appCtrl,
+              enabled: widget.existing == null,
+              decoration: const InputDecoration(labelText: 'Application UUID (optional)'),
+            ),
+            const SizedBox(height: 8),
+            AppSearchableDropdownFormField<String>.fromMenuItems(
+              initialValue: _taskType,
+              decoration: const InputDecoration(labelText: 'Task Type'),
+              items: _ensureOptionItems(const [
+                DropdownMenuItem(value: 'welcome_invite', child: Text('welcome_invite')),
+                DropdownMenuItem(value: 'central_identity_sync', child: Text('central_identity_sync')),
+                DropdownMenuItem(value: 'federated_edge_sync', child: Text('federated_edge_sync')),
+              ], _taskType),
+              onChanged: (v) => setState(() => _taskType = v ?? 'welcome_invite'),
+            ),
+            const SizedBox(height: 8),
+            AppSearchableDropdownFormField<String>.fromMenuItems(
+              initialValue: _status,
+              decoration: const InputDecoration(labelText: 'Status'),
+              items: _ensureOptionItems(const [
+                DropdownMenuItem(value: 'pending', child: Text('pending')),
+                DropdownMenuItem(value: 'processing', child: Text('processing')),
+                DropdownMenuItem(value: 'completed', child: Text('completed')),
+                DropdownMenuItem(value: 'failed', child: Text('failed')),
+                DropdownMenuItem(value: 'dead_letter', child: Text('dead_letter')),
+              ], _status),
+              onChanged: (v) => setState(() => _status = v ?? 'pending'),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _errCtrl,
+              decoration: const InputDecoration(labelText: 'Diagnostics / Error Message'),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        ElevatedButton(
+          onPressed: () {
+            if (_partnerCtrl.text.trim().isEmpty) return;
+            Navigator.pop(context, {
+              'partner_id': _partnerCtrl.text.trim(),
+              if (_appCtrl.text.trim().isNotEmpty) 'application_id': _appCtrl.text.trim(),
+              'task_type': _taskType,
+              'status': _status,
+              'last_error': _errCtrl.text.trim(),
+            });
+          },
+          child: const Text('Save Task'),
+        ),
+      ],
+    );
+  }
+}
+
+class _AuditLogUpsertDialog extends StatefulWidget {
+  final Map<String, dynamic>? existing;
+  final List<Map<String, dynamic>> apps;
+  const _AuditLogUpsertDialog({this.existing, required this.apps});
+
+  @override
+  State<_AuditLogUpsertDialog> createState() => _AuditLogUpsertDialogState();
+}
+
+class _AuditLogUpsertDialogState extends State<_AuditLogUpsertDialog> {
+  late String _appId;
+  late final TextEditingController _prevCtrl;
+  late final TextEditingController _newCtrl;
+  late final TextEditingController _reasonCtrl;
+  late bool _isPublic;
+
+  @override
+  void initState() {
+    super.initState();
+    final e = widget.existing;
+    _appId = '${e?['application_id'] ?? (widget.apps.isNotEmpty ? (widget.apps.first['id'] ?? '') : '')}';
+    _prevCtrl = TextEditingController(text: '${e?['previous_status'] ?? 'MANUAL_NOTE'}');
+    _newCtrl = TextEditingController(text: '${e?['new_status'] ?? 'MANUAL_NOTE'}');
+    _reasonCtrl = TextEditingController(text: '${e?['reason'] ?? ''}');
+    _isPublic = e?['is_public'] != false;
+  }
+
+  @override
+  void dispose() {
+    _prevCtrl.dispose();
+    _newCtrl.dispose();
+    _reasonCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final appItems = _ensureOptionItems(_appPickerItems(widget.apps), _appId);
+    return AlertDialog(
+      title: Text(widget.existing == null ? 'Add Audit Note' : 'Edit Audit Entry'),
+      content: SizedBox(
+        width: 440,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (widget.existing == null && appItems.isNotEmpty) ...[
+              AppSearchableDropdownFormField<String>.fromMenuItems(
+                initialValue: _appId,
+                decoration: const InputDecoration(labelText: 'Application *'),
+                items: appItems,
+                onChanged: (v) => setState(() => _appId = v ?? ''),
+              ),
+              const SizedBox(height: 8),
+            ],
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _prevCtrl,
+                    decoration: const InputDecoration(labelText: 'Previous Status'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    controller: _newCtrl,
+                    decoration: const InputDecoration(labelText: 'New Status'),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _reasonCtrl,
+              maxLines: 2,
+              decoration: const InputDecoration(labelText: 'Reason / Audit Note *'),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Visible to Applicant Tracker'),
+              value: _isPublic,
+              onChanged: (v) => setState(() => _isPublic = v),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        ElevatedButton(
+          onPressed: () {
+            if (_appId.isEmpty && widget.existing == null) return;
+            Navigator.pop(context, {
+              if (_appId.isNotEmpty) 'application_id': _appId,
+              'previous_status': _prevCtrl.text.trim(),
+              'new_status': _newCtrl.text.trim(),
+              'reason': _reasonCtrl.text.trim(),
+              'is_public': _isPublic,
+            });
+          },
+          child: const Text('Save Entry'),
         ),
       ],
     );

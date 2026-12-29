@@ -454,7 +454,6 @@ class _PlatformInstituteRegisterScreenState
     ]);
     final cycleOpts = resolveLookupOptions(lookups, 'BILLING_CYCLE', const [
       {'code': 'trial', 'label': 'Free Trial'},
-      {'code': 'monthly', 'label': 'Monthly'},
       {'code': 'yearly', 'label': 'Yearly'},
     ]);
     final colorPresets = resolveLookupOptions(lookups, 'THEME_COLOR_PRESET', const [

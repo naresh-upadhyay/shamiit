@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, Form, Request, Response
 from typing import Optional, List
 from datetime import datetime, timedelta, timezone
+import json
 import logging
 import uuid
 import io
@@ -1859,10 +1860,10 @@ async def send_renewal_reminder(
 async def list_plans(
     user=Depends(require_super_admin_or_director),
 ):
-    """List all subscription plans."""
-    sb = get_supabase()
-    res = await sb.table("subscription_plans").select("*").order("price_per_month").aexecute()
-    plans = res.data or []
+    """List all yearly subscription plans."""
+    from app.services.db_pool import call_sp
+    res = await call_sp("fn_platform_list_plans", "%s::BOOLEAN", (True,)) or {}
+    plans = res.get("plans") or []
     return {"success": True, "data": {"plans": plans, "count": len(plans)}}
 
 @router.post("/plans")
@@ -1870,30 +1871,19 @@ async def create_plan(
     payload: dict,
     user=Depends(require_super_admin_or_director),
 ):
-    """Create a subscription plan."""
+    """Create a yearly subscription plan."""
+    from app.services.db_pool import call_sp
     name = payload.get("name")
     code = payload.get("code")
     if not name or not code:
         raise HTTPException(status_code=400, detail="Plan Name and Code are required")
-        
-    sb = get_supabase()
-    plan_data = {
-        "id": str(uuid.uuid4()),
-        "name": name,
-        "code": code,
-        "plan_type": payload.get("plan_type", "erp"),
-        "price_per_month": float(payload.get("price_per_month", 0.00)),
-        "price_per_year": float(payload.get("price_per_year", 0.00)),
-        "features": payload.get("features") or [],
-        "discount_percent": float(payload.get("discount_percent", 0.00)),
-        "offer_text": payload.get("offer_text")
-    }
-
-    try:
-        res = await sb.table("subscription_plans").insert(plan_data).aexecute()
-        return {"success": True, "data": {"plan": res.data}}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to create plan: {str(e)}")
+    req = dict(payload)
+    if req.get("current_price_inr") is None and req.get("price_per_year") is not None:
+        req["current_price_inr"] = float(req.get("price_per_year") or 0)
+    res = await call_sp("fn_platform_upsert_plan_v2", "%s::JSONB, %s::UUID", (json.dumps(req), user.get("id"))) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=400, detail=res.get("error") or "Failed to create plan")
+    return {"success": True, "data": {"plan": res.get("data") or res}}
 
 @router.put("/plans/{plan_id}")
 async def update_plan(
@@ -1901,29 +1891,20 @@ async def update_plan(
     payload: dict,
     user=Depends(require_super_admin_or_director),
 ):
-    """Update a subscription plan."""
-    sb = get_supabase()
-    
-    # Check if plan exists
-    check_res = await sb.table("subscription_plans").select("id").eq("id", plan_id).aexecute()
-    if not check_res.data:
-        raise HTTPException(status_code=404, detail="Plan not found")
-        
-    update_data = {
-        "updated_at": datetime.now(timezone.utc).isoformat()
-    }
-    for key in ["name", "code", "plan_type", "price_per_month", "price_per_year", "features", "discount_percent", "offer_text"]:
-        if key in payload:
-            if key in ("price_per_month", "price_per_year", "discount_percent"):
-                update_data[key] = float(payload[key])
-            else:
-                update_data[key] = payload[key]
-
+    """Update a yearly subscription plan."""
+    from app.services.db_pool import call_sp
     try:
-        res = await sb.table("subscription_plans").update(update_data).eq("id", plan_id).aexecute()
-        return {"success": True, "data": {"plan": res.data}}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to update plan: {str(e)}")
+        uuid.UUID(str(plan_id))
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid plan_id")
+    req = dict(payload or {})
+    req["plan_id"] = plan_id
+    if req.get("current_price_inr") is None and req.get("price_per_year") is not None:
+        req["current_price_inr"] = float(req.get("price_per_year") or 0)
+    res = await call_sp("fn_platform_upsert_plan_v2", "%s::JSONB, %s::UUID", (json.dumps(req), user.get("id"))) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=400, detail=res.get("error") or "Failed to update plan")
+    return {"success": True, "data": {"plan": res.get("data") or res}}
 
 @router.delete("/plans/{plan_id}")
 async def delete_plan(
@@ -1931,18 +1912,15 @@ async def delete_plan(
     user=Depends(require_super_admin_or_director),
 ):
     """Delete a subscription plan."""
-    sb = get_supabase()
-    
-    # Check if plan exists
-    check_res = await sb.table("subscription_plans").select("id").eq("id", plan_id).aexecute()
-    if not check_res.data:
-        raise HTTPException(status_code=404, detail="Plan not found")
-        
+    from app.services.db_pool import call_sp
     try:
-        await sb.table("subscription_plans").delete().eq("id", plan_id).aexecute()
-        return {"success": True, "detail": "Subscription plan deleted successfully"}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to delete plan: {str(e)}")
+        uuid.UUID(str(plan_id))
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid plan_id")
+    res = await call_sp("fn_platform_delete_plan", "%s::UUID, %s::BOOLEAN", (plan_id, False)) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Failed to delete plan")
+    return {"success": True, "detail": "Subscription plan deleted successfully"}
 
 # ===========================================================
 # Module Categories CRUD

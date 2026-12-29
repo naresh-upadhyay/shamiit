@@ -767,7 +767,7 @@ async def register_institute_and_invite(
         owner_name=body.admin_name,
         owner_password=initial_pw or None,
         company_name=body.name,
-        custom_domain=body.custom_domain,
+        custom_domain=resolved_partner_domain or body.custom_domain,
         branding={
             **(body.branding or {}),
             **{
@@ -821,6 +821,7 @@ async def register_institute_and_invite(
         ),
         "data": {
             **res,
+            "primary_domain": resolved_partner_domain,
             "activation_token": raw_token,
             "email_dispatched": email_sent,
             "initial_password_configured": bool(initial_pw),
@@ -1404,7 +1405,7 @@ async def bulk_assign_partner_plan(
 ):
     institute_ids = [str(s) for s in (payload.get("institute_ids") or payload.get("partner_ids") or []) if s]
     plan_code = str(payload.get("plan_code") or "").strip()
-    billing_cycle = str(payload.get("billing_cycle") or "monthly").strip()
+    billing_cycle = str(payload.get("billing_cycle") or "yearly").strip()
     reason = str(payload.get("reason") or f"Bulk plan update to {plan_code}")
     if not institute_ids or not plan_code:
         raise HTTPException(status_code=400, detail="institute_ids and plan_code are required")

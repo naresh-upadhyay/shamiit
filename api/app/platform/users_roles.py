@@ -251,6 +251,8 @@ async def _sync_platform_user_to_master_and_central(
                 fetch=False,
             )
         else:
+            from app.services.central_identity_service import reconcile_identity_for_email
+            await reconcile_identity_for_email(clean_email)
             for org_id in (institute_ids or []):
                 try:
                     await exec_sql(
@@ -258,14 +260,22 @@ async def _sync_platform_user_to_master_and_central(
                         INSERT INTO public.central_identity_memberships (
                             identity_id, org_id, external_user_id, role_code, portal_scope,
                             app_code, department, designation, is_primary, status
-                        ) SELECT %s::uuid, o.id, %s::uuid, %s, 'partner', 'edushamiit_partners', %s, %s, TRUE, %s
+                        ) SELECT %s::uuid, o.id, %s::uuid, %s,
+                                 CASE WHEN o.org_type = 'PARTNER' THEN 'partner' ELSE 'admin' END,
+                                 CASE WHEN o.org_type = 'PARTNER' THEN 'edushamiit_partners' ELSE 'edushamiit_admin' END,
+                                 %s, %s,
+                                 NOT EXISTS (
+                                     SELECT 1 FROM public.central_identity_memberships ex
+                                     WHERE ex.identity_id = %s::uuid AND LOWER(ex.status) = 'active' AND ex.is_primary = TRUE
+                                 ),
+                                 %s
                         FROM public.central_organizations o
                         WHERE o.id = %s::uuid AND o.deleted_at IS NULL
                         ON CONFLICT (identity_id, org_id, portal_scope) DO UPDATE SET
                             status = EXCLUDED.status,
                             updated_at = NOW();
                         """,
-                        (ident_id, user_id, m_role_code, clean_dept, clean_desig, clean_status, str(org_id)),
+                        (ident_id, user_id, m_role_code, clean_dept, clean_desig, ident_id, clean_status, str(org_id)),
                         fetch=False,
                     )
                 except Exception:

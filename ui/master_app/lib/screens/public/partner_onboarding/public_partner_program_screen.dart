@@ -19,6 +19,8 @@ class _PublicPartnerProgramScreenState
   final _sess = PartnerOnboardingSession.instance;
   bool _loading = true;
   int? _openFaq;
+  String _marketRegion = 'india';
+  String _selectedStudentTier = 'students_5000';
 
   @override
   void initState() {
@@ -224,7 +226,7 @@ class _PublicPartnerProgramScreenState
                         OutlinedButton.icon(
                           onPressed: () => shamiitSmartNavigate(
                             context,
-                            '/features',
+                            '/edushamiit-features',
                           ),
                           icon: const Icon(Icons.grid_view_rounded, size: 18),
                           label: const Text('Explore ERP Features'),
@@ -374,7 +376,7 @@ class _PublicPartnerProgramScreenState
             ),
           ),
 
-          // 3. Dynamic Database Plans Section
+          // 3. Dynamic Database Yearly Plans & Discount Showcase (No Monetary Amounts on Public Page)
           Container(
             color: ShamiitPalette.navyDeep,
             padding: EdgeInsets.symmetric(
@@ -386,7 +388,7 @@ class _PublicPartnerProgramScreenState
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'PARTNER PLANS & COMMERCIALS',
+                      'YEARLY PARTNER PLANS & EXCLUSIVE DISCOUNTS',
                       style: ShamiitPalette.sans(
                         fontSize: 12,
                         fontWeight: FontWeight.w800,
@@ -396,7 +398,7 @@ class _PublicPartnerProgramScreenState
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'Choose the Partnership Tier That Fits Your Ambition',
+                      'Select Your Market & Student Capacity Tier',
                       style: ShamiitPalette.serif(
                         fontSize: isMobile ? 26 : 34,
                         color: Colors.white,
@@ -404,9 +406,85 @@ class _PublicPartnerProgramScreenState
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      'Live pricing, capacity limits, and territory entitlements loaded directly from Partner Management.',
+                      'Annual-only B2B partner licenses with transparent volume discounts based on maximum student capacity. Exact pricing & coupon checkout unlock during Step 3 of Onboarding.',
                       style: ShamiitPalette.sans(
-                          fontSize: 14, color: Colors.white60),
+                          fontSize: 14, color: Colors.white70),
+                    ),
+                    const SizedBox(height: 20),
+                    Wrap(
+                      spacing: 12,
+                      runSpacing: 12,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(4),
+                          decoration: BoxDecoration(
+                            color: ShamiitPalette.navyCard,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.14)),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              for (final m in const [
+                                ('india', 'India Market (Yearly)'),
+                                ('international', 'International Market (Yearly)'),
+                              ])
+                                InkWell(
+                                  onTap: () =>
+                                      setState(() => _marketRegion = m.$1),
+                                  borderRadius: BorderRadius.circular(9),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 16, vertical: 9),
+                                    decoration: BoxDecoration(
+                                      gradient: _marketRegion == m.$1
+                                          ? ShamiitPalette.brandGradient
+                                          : null,
+                                      borderRadius: BorderRadius.circular(9),
+                                    ),
+                                    child: Text(
+                                      m.$2,
+                                      style: ShamiitPalette.sans(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                        color: _marketRegion == m.$1
+                                            ? Colors.white
+                                            : Colors.white70,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: const [
+                            ('students_2000', '2,000 Students'),
+                            ('students_5000', '5,000 Students'),
+                            ('students_10000', '10,000 Students'),
+                            ('students_unlimited', 'Unlimited Students'),
+                          ].map((t) {
+                            final sel = _selectedStudentTier == t.$1;
+                            return ChoiceChip(
+                              selected: sel,
+                              label: Text(t.$2),
+                              selectedColor: ShamiitPalette.cyan,
+                              backgroundColor: ShamiitPalette.navyCard,
+                              labelStyle: TextStyle(
+                                color: sel ? Colors.black : Colors.white,
+                                fontWeight: FontWeight.w700,
+                                fontSize: 12,
+                              ),
+                              onSelected: (_) =>
+                                  setState(() => _selectedStudentTier = t.$1),
+                            );
+                          }).toList(),
+                        ),
+                      ],
                     ),
                     const SizedBox(height: 28),
                     if (_loading)
@@ -422,12 +500,35 @@ class _PublicPartnerProgramScreenState
                         runSpacing: 20,
                         children: plans.map((p) {
                           final rec = p['is_recommended'] == true;
-                          final fee = (p['one_time_fee'] as num?) ?? 0;
                           final benefits = ((p['benefits'] as List?) ?? [])
                               .map((e) => e.toString())
                               .toList();
                           final maxInst = p['max_institutes'] ?? 25;
                           final revPct = p['revenue_share_pct'] ?? 15;
+                          final tiers = ((p['student_tiers'] as List?) ?? [])
+                              .whereType<Map>()
+                              .toList();
+                          final activeTier = tiers.cast<Map?>().firstWhere(
+                                (t) => '${t?['tier_code']}' == _selectedStudentTier,
+                                orElse: () => tiers.isNotEmpty ? tiers.first : null,
+                              );
+                          final discRaw = _marketRegion == 'international'
+                              ? (activeTier?['international_discount_pct'] ??
+                                  p['international_discount_pct'] ??
+                                  p['discount_percent'] ??
+                                  0)
+                              : (activeTier?['india_discount_pct'] ??
+                                  p['india_discount_pct'] ??
+                                  p['discount_percent'] ??
+                                  0);
+                          final discPct = (discRaw is num)
+                              ? discRaw.toDouble()
+                              : double.tryParse('$discRaw') ?? 0.0;
+                          final tierLabel =
+                              '${activeTier?['tier_label'] ?? 'Annual Student Capacity'}';
+                          final offerTxt =
+                              '${activeTier?['offer_text'] ?? p['offer_text'] ?? ''}'
+                                  .trim();
                           return SizedBox(
                             width: isMobile ? double.infinity : 370,
                             child: Container(
@@ -487,17 +588,56 @@ class _PublicPartnerProgramScreenState
                                         fontSize: 13, color: Colors.white70),
                                   ),
                                   const SizedBox(height: 16),
-                                  Text(
-                                    PartnerOnboardingSession.formatInr(fee),
-                                    style: ShamiitPalette.serif(
-                                      fontSize: 34,
-                                      color: ShamiitPalette.cyan,
+                                  Container(
+                                    width: double.infinity,
+                                    padding: const EdgeInsets.all(14),
+                                    decoration: BoxDecoration(
+                                      color: ShamiitPalette.cyan
+                                          .withValues(alpha: 0.12),
+                                      borderRadius: BorderRadius.circular(14),
+                                      border: Border.all(
+                                          color: ShamiitPalette.cyan
+                                              .withValues(alpha: 0.35)),
+                                    ),
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          discPct > 0
+                                              ? '${discPct.toStringAsFixed(0)}% OFF YEARLY'
+                                              : 'SPECIAL ANNUAL OFFER',
+                                          style: ShamiitPalette.serif(
+                                            fontSize: 28,
+                                            color: ShamiitPalette.cyan,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          '$tierLabel • ${_marketRegion == 'international' ? 'International Yearly Plan' : 'India Yearly Plan'}',
+                                          style: ShamiitPalette.sans(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w700,
+                                            color: Colors.white,
+                                          ),
+                                        ),
+                                        if (offerTxt.isNotEmpty) ...[
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            offerTxt,
+                                            style: ShamiitPalette.sans(
+                                                fontSize: 11.5,
+                                                color: Colors.white70),
+                                          ),
+                                        ],
+                                      ],
                                     ),
                                   ),
+                                  const SizedBox(height: 10),
                                   Text(
-                                    'One-Time Onboarding Fee (+${p['tax_rate_pct'] ?? 18}% GST) • $revPct% Rev Share • Up to $maxInst Institutes',
+                                    'Yearly License Only • $revPct% Rev Share • Up to $maxInst Institutes • Coupon Codes Supported at Onboarding',
                                     style: ShamiitPalette.sans(
-                                        fontSize: 12, color: Colors.white60),
+                                        fontSize: 11.5, color: Colors.white60),
                                   ),
                                   const SizedBox(height: 18),
                                   for (final b in benefits)

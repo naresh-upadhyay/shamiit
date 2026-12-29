@@ -257,46 +257,34 @@ async def _notify_applicant(
 async def _compute_server_pricing(
     *,
     plan_code: str,
-    zone_id: Optional[str],
-    zone_type: str,
-    wants_dedicated_zone: bool,
+    student_tier_code: Optional[str] = None,
+    region_market: Optional[str] = None,
+    zone_id: Optional[str] = None,
+    zone_type: str = "domestic",
+    wants_dedicated_zone: bool = False,
+    coupon_code: Optional[str] = None,
+    applicant_email: Optional[str] = None,
 ) -> Dict[str, Any]:
-    ctx = await call_sp(
-        "fn_partner_get_pricing_context",
-        "%s, %s::UUID",
-        (plan_code, _safe_uuid(zone_id)),
+    pricing = await call_sp(
+        "fn_validate_and_calculate_partner_pricing",
+        "%s, %s, %s, %s::UUID, %s::BOOLEAN, %s, %s, %s",
+        (
+            plan_code,
+            student_tier_code,
+            region_market or ("international" if zone_type == "international" else "india"),
+            _safe_uuid(zone_id),
+            bool(wants_dedicated_zone),
+            zone_type or "domestic",
+            coupon_code,
+            applicant_email,
+        ),
     ) or {}
-    plan = ctx.get("plan")
-    if not isinstance(plan, dict) or not plan.get("id"):
-        raise HTTPException(status_code=404, detail=f"Active partner plan '{plan_code}' not found")
-
-    surcharge = 0.0
-    if wants_dedicated_zone:
-        if zone_id and _safe_uuid(zone_id):
-            surcharge = float(ctx.get("zone_surcharge") or 0.0)
-        elif zone_type == "international":
-            surcharge = 25000.0
-
-    prereq = ctx.get("prereq") if isinstance(ctx.get("prereq"), dict) else {}
-    gst_rate = float(plan.get("tax_rate_pct") or prereq.get("gst_rate_pct") or 18.0)
-    base_amt = round(float(plan["price"]), 2)
-    subtotal = round(base_amt + surcharge, 2)
-    tax_amt = round(subtotal * gst_rate / 100.0, 2)
-    total = round(subtotal + tax_amt, 2)
-
-    return {
-        "plan_id": plan["id"],
-        "plan_code": plan["code"],
-        "plan_name": plan["name"],
-        "plan_version": int(plan.get("version_number") or 1),
-        "base_amount": base_amt,
-        "zone_surcharge": surcharge,
-        "discount_amount": 0.0,
-        "tax_rate_pct": gst_rate,
-        "tax_amount": tax_amt,
-        "total_payable": total,
-        "benefits": plan.get("benefits") or [],
-    }
+    if not isinstance(pricing, dict) or not pricing.get("success"):
+        raise HTTPException(
+            status_code=int((pricing or {}).get("status_code") or 404),
+            detail=(pricing or {}).get("error") or f"Active partner plan '{plan_code}' not found",
+        )
+    return pricing
 
 
 async def _authorize_applicant_access(app_id: str, resume_token: Optional[str]) -> Dict[str, Any]:
@@ -637,7 +625,21 @@ class ZoneSelectRequest(ZoneCheckRequest):
 class PlanSelectRequest(BaseModel):
     application_id: str
     plan_code: str
+    student_tier_code: Optional[str] = None
+    region_market: Optional[str] = None
+    coupon_code: Optional[str] = None
     draft_save: bool = False
+
+
+class PlanPreviewRequest(BaseModel):
+    application_id: str
+    plan_code: str
+    student_tier_code: Optional[str] = None
+    region_market: Optional[str] = None
+    coupon_code: Optional[str] = None
+    zone_id: Optional[str] = None
+    wants_dedicated_zone: Optional[bool] = None
+    zone_type: Optional[str] = None
 
 
 class PaymentInitiateRequest(BaseModel):
@@ -712,17 +714,21 @@ class AdminZoneUpsertRequest(BaseModel):
 
 
 class AdminPlanUpsertRequest(BaseModel):
+    plan_id: Optional[str] = None
     code: str
     name: str
     description: str = ""
+    plan_type: str = "partner"
     plan_tier: str = "standard"
-    one_time_fee: float = 99000.0
-    monthly_fee: float = 4999.0
-    annual_fee: float = 49990.0
+    actual_price_inr: float = 0.0
+    current_price_inr: float = 49990.0
+    actual_price_usd: float = 0.0
+    current_price_usd: float = 699.0
     tax_rate_pct: float = 18.0
     default_revenue_share_pct: float = 15.0
     max_institutes: int = 25
-    max_students: int = 15000
+    max_students: int = 5000
+    is_unlimited_students: bool = False
     supports_dedicated_zone: bool = True
     exclusive_zone_eligible: bool = True
     support_level: str = "Priority Support"
@@ -730,6 +736,7 @@ class AdminPlanUpsertRequest(BaseModel):
     product_access: List[str] = ["edushamiit_erp"]
     benefits: List[str] = []
     limits_json: Dict[str, Any] = {}
+    student_tiers: Optional[List[Dict[str, Any]]] = None
     is_recommended: bool = False
     is_active: bool = True
     change_summary: str = "Updated by admin"
@@ -740,6 +747,107 @@ class AdminPaymentReconcileRequest(BaseModel):
     reference: Optional[str] = None
     refund_amount: Optional[float] = None
     reason: Optional[str] = None
+
+
+class AdminApplicationUpsertRequest(BaseModel):
+    application_id: Optional[str] = None
+    application_code: Optional[str] = None
+    registration_type: str = "individual"
+    full_name: str = ""
+    legal_business_name: str = ""
+    authorized_representative: str = ""
+    email: Optional[str] = None
+    phone: str = ""
+    email_verified: Optional[bool] = None
+    phone_verified: Optional[bool] = None
+    address: str = ""
+    country: str = "India"
+    state: str = ""
+    district: str = ""
+    city: str = ""
+    pincode: str = ""
+    funding_type: str = "self_funded"
+    wants_dedicated_zone: Optional[bool] = None
+    zone_type: str = "domestic"
+    zone_id: Optional[str] = None
+    zone_summary: str = ""
+    plan_code: str = ""
+    base_amount: Optional[float] = None
+    zone_surcharge: Optional[float] = None
+    tax_amount: Optional[float] = None
+    total_payable: Optional[float] = None
+    status: str = "DRAFT"
+    kyc_status: str = "pending"
+    public_review_comment: str = ""
+    internal_notes: str = ""
+
+
+class AdminKycUpsertRequest(BaseModel):
+    kyc_id: Optional[str] = None
+    application_id: Optional[str] = None
+    pan_masked: Optional[str] = None
+    aadhaar_last4: Optional[str] = None
+    gstin: Optional[str] = None
+    business_reg_number: Optional[str] = None
+    verification_status: str = "pending"
+    public_notes: Optional[str] = None
+    reviewer_notes: Optional[str] = None
+
+
+class AdminLoanUpsertRequest(BaseModel):
+    loan_id: Optional[str] = None
+    application_id: Optional[str] = None
+    loan_reference: Optional[str] = None
+    applicant_name: Optional[str] = None
+    earning_type: Optional[str] = None
+    annual_income_or_turnover: Optional[str] = None
+    investment_budget: Optional[str] = None
+    requested_financing_amount: Optional[float] = None
+    plan_code: Optional[str] = None
+    zone_summary: Optional[str] = None
+    status: str = "SUBMITTED"
+    public_comments: Optional[str] = None
+    internal_comments: Optional[str] = None
+
+
+class AdminPaymentUpsertRequest(BaseModel):
+    payment_id: Optional[str] = None
+    application_id: Optional[str] = None
+    transaction_ref: Optional[str] = None
+    plan_code: Optional[str] = None
+    payment_method: str = "upi"
+    gateway_name: str = "manual"
+    gateway_order_id: Optional[str] = None
+    gateway_payment_id: Optional[str] = None
+    base_amount: Optional[float] = None
+    zone_surcharge: Optional[float] = None
+    tax_amount: Optional[float] = None
+    discount_amount: Optional[float] = None
+    total_amount: Optional[float] = None
+    status: str = "pending"
+    refund_amount: Optional[float] = None
+    refund_reason: Optional[str] = None
+    failure_reason: Optional[str] = None
+
+
+class AdminOutboxUpsertRequest(BaseModel):
+    outbox_id: Optional[str] = None
+    partner_id: Optional[str] = None
+    application_id: Optional[str] = None
+    task_type: str = "welcome_invite"
+    status: str = "pending"
+    attempts: Optional[int] = None
+    last_error: Optional[str] = None
+    payload: Optional[Dict[str, Any]] = None
+
+
+class AdminAuditLogUpsertRequest(BaseModel):
+    log_id: Optional[str] = None
+    application_id: Optional[str] = None
+    previous_status: Optional[str] = None
+    new_status: Optional[str] = None
+    reason: str = ""
+    is_public: bool = True
 
 
 # ===========================================================================
@@ -1483,9 +1591,46 @@ async def select_partner_zone(
 
 
 @router.get("/api/v1/partners/plans")
-async def list_public_partner_plans():
-    rows = await call_sp("fn_partner_list_public_plans")
+async def list_public_partner_plans(region: str = Query("india")):
+    rows = await call_sp("fn_partner_list_public_plans", "%s", (region,))
     return {"success": True, "data": rows if isinstance(rows, list) else []}
+
+
+@router.get("/api/v1/partners/applications/{app_id}/plans")
+async def list_applicant_onboarding_plans(
+    app_id: str,
+    region: str = Query("india"),
+    x_onboarding_token: Optional[str] = Header(None, alias="X-Onboarding-Token"),
+):
+    await _authorize_applicant_access(app_id, x_onboarding_token)
+    rows = await call_sp("fn_partner_get_onboarding_plans", "%s", (region,))
+    return {"success": True, "data": rows if isinstance(rows, list) else []}
+
+
+@router.post("/api/v1/partners/plans/preview")
+async def preview_partner_plan_pricing(
+    body: PlanPreviewRequest,
+    x_onboarding_token: Optional[str] = Header(None, alias="X-Onboarding-Token"),
+):
+    curr = await _authorize_applicant_access(body.application_id, x_onboarding_token)
+    eff_region = body.region_market or curr.get("region_market") or (
+        "international" if (body.zone_type or curr.get("zone_type")) == "international" else "india"
+    )
+    pricing = await _compute_server_pricing(
+        plan_code=body.plan_code,
+        student_tier_code=body.student_tier_code or curr.get("student_tier_code"),
+        region_market=eff_region,
+        zone_id=body.zone_id or curr.get("zone_id_str"),
+        zone_type=body.zone_type or curr.get("zone_type") or "domestic",
+        wants_dedicated_zone=(
+            body.wants_dedicated_zone
+            if body.wants_dedicated_zone is not None
+            else bool(curr.get("wants_dedicated_zone"))
+        ),
+        coupon_code=body.coupon_code,
+        applicant_email=curr.get("email"),
+    )
+    return {"success": True, "data": pricing}
 
 
 @router.put("/api/v1/partners/plans/select")
@@ -1499,14 +1644,25 @@ async def select_partner_plan(
             status_code=400,
             detail="Email OTP verification must be completed before selecting a plan.",
         )
+    eff_region = body.region_market or curr.get("region_market") or (
+        "international" if curr.get("zone_type") == "international" else "india"
+    )
+    eff_coupon = body.coupon_code if body.coupon_code is not None else curr.get("coupon_code")
     pricing = await _compute_server_pricing(
         plan_code=body.plan_code,
+        student_tier_code=body.student_tier_code or curr.get("student_tier_code"),
+        region_market=eff_region,
         zone_id=curr.get("zone_id_str"),
         zone_type=curr.get("zone_type") or "domestic",
         wants_dedicated_zone=bool(curr.get("wants_dedicated_zone")),
+        coupon_code=eff_coupon,
+        applicant_email=curr.get("email"),
     )
     target_status = "PAYMENT_PENDING" if curr.get("funding_type") == "self_funded" else "PLAN_SELECTION_PENDING"
-    reason = f"Selected plan: {pricing['plan_name']} (Total: {pricing['total_payable']})"
+    reason = (
+        f"Selected yearly plan: {pricing['plan_name']} • {pricing.get('student_tier_label', '')} "
+        f"(Total: {pricing.get('currency', 'INR')} {pricing['total_payable']})"
+    )
     res = await call_sp(
         "fn_partner_plan_select",
         "%s::UUID, %s::JSONB, %s, %s, %s::BOOLEAN",
@@ -1539,9 +1695,13 @@ async def initiate_partner_payment(
 
     pricing = await _compute_server_pricing(
         plan_code=curr["plan_code"],
+        student_tier_code=curr.get("student_tier_code"),
+        region_market=curr.get("region_market"),
         zone_id=curr.get("zone_id_str"),
         zone_type=curr.get("zone_type") or "domestic",
         wants_dedicated_zone=bool(curr.get("wants_dedicated_zone")),
+        coupon_code=curr.get("coupon_code"),
+        applicant_email=curr.get("email"),
     )
     prereq = await _get_cfg("activation_prerequisites")
     upi_vpa = str(prereq.get("upi_vpa") or "edushamiit.partner@upi")
@@ -1611,7 +1771,7 @@ async def initiate_partner_payment(
         try:
             checkout = await create_prioritized_checkout_session(
                 amount_inr=pricing["total_payable"],
-                currency="INR",
+                currency=str(pricing.get("currency") or "INR"),
                 reference_id=tx_ref,
                 description=f"EduSHAMIIT Partner {curr['application_code']} ({tx_ref})",
                 notes={
@@ -1679,9 +1839,15 @@ async def initiate_partner_payment(
             json.dumps({
                 "transaction_ref": tx_ref,
                 "plan_code": pricing["plan_code"],
+                "student_tier_code": pricing.get("student_tier_code", "students_2000"),
+                "region_market": pricing.get("region_market", "india"),
+                "currency": pricing.get("currency", "INR"),
+                "actual_amount": pricing.get("actual_amount", pricing["base_amount"]),
                 "base_amount": pricing["base_amount"],
                 "zone_surcharge": pricing["zone_surcharge"],
                 "tax_amount": pricing["tax_amount"],
+                "coupon_code": pricing.get("coupon_code", ""),
+                "coupon_discount_amount": pricing.get("coupon_discount_amount", 0.0),
                 "discount_amount": pricing["discount_amount"],
                 "total_amount": pricing["total_payable"],
                 "payment_method": method,
@@ -2456,6 +2622,78 @@ async def admin_get_partner_application_detail(
     return {"success": True, "data": res.get("data")}
 
 
+@router.post("/api/v1/admin/partners/applications")
+async def admin_create_partner_application(
+    body: AdminApplicationUpsertRequest,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("partner.application.review", "partner.application.approve")),
+):
+    _require_hq_admin(actor)
+    res = await call_sp(
+        "fn_partner_admin_upsert_application",
+        "%s::JSONB, %s::UUID, %s",
+        (json.dumps(body.model_dump(exclude_none=True)), _safe_uuid(str(actor["id"])), actor["email"]),
+    ) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Failed to create application")
+    saved = res.get("data") or {}
+    await record_platform_audit(actor, "PARTNER_APP_CREATED", "partner_applications", str(saved.get("id") or ""), request=request)
+    return {"success": True, "data": saved}
+
+
+@router.put("/api/v1/admin/partners/applications/{app_id}")
+async def admin_update_partner_application(
+    app_id: str,
+    body: AdminApplicationUpsertRequest,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("partner.application.review", "partner.application.approve")),
+):
+    _require_hq_admin(actor)
+    payload = body.model_dump(exclude_none=True)
+    payload["application_id"] = _safe_uuid(app_id)
+    if not payload["application_id"]:
+        raise HTTPException(status_code=400, detail="Valid application_id required")
+    res = await call_sp(
+        "fn_partner_admin_upsert_application",
+        "%s::JSONB, %s::UUID, %s",
+        (json.dumps(payload), _safe_uuid(str(actor["id"])), actor["email"]),
+    ) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Failed to update application")
+    saved = res.get("data") or {}
+    await record_platform_audit(actor, "PARTNER_APP_UPDATED", "partner_applications", app_id, request=request)
+    return {"success": True, "data": saved}
+
+
+@router.delete("/api/v1/admin/partners/applications/{app_id}")
+async def admin_delete_partner_application(
+    app_id: str,
+    request: Request,
+    purge_linked_partner: bool = Query(False),
+    actor: dict = Depends(require_platform_permission("partner.application.approve", "partner.application.review")),
+):
+    _require_hq_admin(actor)
+    uid = _safe_uuid(app_id)
+    if not uid:
+        raise HTTPException(status_code=400, detail="Valid application_id required")
+    res = await call_sp(
+        "fn_partner_admin_delete_application",
+        "%s::UUID, %s::BOOLEAN, %s::UUID, %s",
+        (uid, bool(purge_linked_partner), _safe_uuid(str(actor["id"])), actor["email"]),
+    ) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Failed to delete application")
+    await record_platform_audit(
+        actor,
+        "PARTNER_APP_DELETED",
+        "partner_applications",
+        app_id,
+        reason=f"purge_linked_partner={purge_linked_partner}",
+        request=request,
+    )
+    return {"success": True, "data": res}
+
+
 @router.post("/api/v1/admin/partners/applications/{app_id}/review")
 async def admin_review_partner_application(
     app_id: str,
@@ -2523,6 +2761,65 @@ async def admin_list_kyc_records(
     return {"success": True, "data": rows if isinstance(rows, list) else []}
 
 
+@router.post("/api/v1/admin/partners/kyc")
+async def admin_create_kyc_record(
+    body: AdminKycUpsertRequest,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("partner.kyc.verify")),
+):
+    _require_hq_admin(actor)
+    res = await call_sp(
+        "fn_partner_admin_upsert_kyc",
+        "%s::JSONB, %s::UUID",
+        (json.dumps(body.model_dump(exclude_none=True)), _safe_uuid(str(actor["id"]))),
+    ) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Failed to create KYC record")
+    saved = res.get("data") or {}
+    await record_platform_audit(actor, "PARTNER_KYC_SAVED", "partner_kyc_records", str(saved.get("id") or ""), request=request)
+    return {"success": True, "data": saved}
+
+
+@router.put("/api/v1/admin/partners/kyc/{kyc_id}")
+async def admin_update_kyc_record(
+    kyc_id: str,
+    body: AdminKycUpsertRequest,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("partner.kyc.verify")),
+):
+    _require_hq_admin(actor)
+    payload = body.model_dump(exclude_none=True)
+    payload["kyc_id"] = _safe_uuid(kyc_id)
+    if not payload["kyc_id"]:
+        raise HTTPException(status_code=400, detail="Valid kyc_id required")
+    res = await call_sp(
+        "fn_partner_admin_upsert_kyc",
+        "%s::JSONB, %s::UUID",
+        (json.dumps(payload), _safe_uuid(str(actor["id"]))),
+    ) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Failed to update KYC record")
+    await record_platform_audit(actor, "PARTNER_KYC_UPDATED", "partner_kyc_records", kyc_id, request=request)
+    return {"success": True, "data": res.get("data")}
+
+
+@router.delete("/api/v1/admin/partners/kyc/{kyc_id}")
+async def admin_delete_kyc_record(
+    kyc_id: str,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("partner.kyc.verify")),
+):
+    _require_hq_admin(actor)
+    uid = _safe_uuid(kyc_id)
+    if not uid:
+        raise HTTPException(status_code=400, detail="Valid kyc_id required")
+    res = await call_sp("fn_partner_admin_delete_kyc", "%s::UUID, %s::UUID", (uid, _safe_uuid(str(actor["id"])))) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Failed to delete KYC record")
+    await record_platform_audit(actor, "PARTNER_KYC_DELETED", "partner_kyc_records", kyc_id, request=request)
+    return {"success": True, "data": res}
+
+
 @router.post("/api/v1/admin/partners/kyc/{kyc_id}/decision")
 async def admin_decide_kyc(
     kyc_id: str,
@@ -2561,6 +2858,65 @@ async def admin_list_partner_loans(
     _require_hq_admin(actor)
     rows = await call_sp("fn_partner_admin_list_loans", "%s, %s", (status, search))
     return {"success": True, "data": rows if isinstance(rows, list) else []}
+
+
+@router.post("/api/v1/admin/partners/loans")
+async def admin_create_partner_loan(
+    body: AdminLoanUpsertRequest,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("partner.loan.review", "partner.loan.approve")),
+):
+    _require_hq_admin(actor)
+    res = await call_sp(
+        "fn_partner_admin_upsert_loan",
+        "%s::JSONB, %s::UUID, %s",
+        (json.dumps(body.model_dump(exclude_none=True)), _safe_uuid(str(actor["id"])), actor["email"]),
+    ) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Failed to save loan application")
+    saved = res.get("data") or {}
+    await record_platform_audit(actor, "PARTNER_LOAN_SAVED", "partner_loan_applications", str(saved.get("id") or ""), request=request)
+    return {"success": True, "data": saved}
+
+
+@router.put("/api/v1/admin/partners/loans/{loan_id}")
+async def admin_update_partner_loan(
+    loan_id: str,
+    body: AdminLoanUpsertRequest,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("partner.loan.review", "partner.loan.approve")),
+):
+    _require_hq_admin(actor)
+    payload = body.model_dump(exclude_none=True)
+    payload["loan_id"] = _safe_uuid(loan_id)
+    if not payload["loan_id"]:
+        raise HTTPException(status_code=400, detail="Valid loan_id required")
+    res = await call_sp(
+        "fn_partner_admin_upsert_loan",
+        "%s::JSONB, %s::UUID, %s",
+        (json.dumps(payload), _safe_uuid(str(actor["id"])), actor["email"]),
+    ) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Failed to update loan application")
+    await record_platform_audit(actor, "PARTNER_LOAN_UPDATED", "partner_loan_applications", loan_id, request=request)
+    return {"success": True, "data": res.get("data")}
+
+
+@router.delete("/api/v1/admin/partners/loans/{loan_id}")
+async def admin_delete_partner_loan(
+    loan_id: str,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("partner.loan.approve", "partner.loan.review")),
+):
+    _require_hq_admin(actor)
+    uid = _safe_uuid(loan_id)
+    if not uid:
+        raise HTTPException(status_code=400, detail="Valid loan_id required")
+    res = await call_sp("fn_partner_admin_delete_loan", "%s::UUID, %s::UUID", (uid, _safe_uuid(str(actor["id"])))) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Failed to delete loan application")
+    await record_platform_audit(actor, "PARTNER_LOAN_DELETED", "partner_loan_applications", loan_id, request=request)
+    return {"success": True, "data": res}
 
 
 @router.post("/api/v1/admin/partners/loans/{loan_id}/decision")
@@ -2657,6 +3013,35 @@ async def admin_upsert_partner_zone(
     return {"success": True, "data": saved}
 
 
+@router.put("/api/v1/admin/partners/zones/{zone_id}")
+async def admin_update_partner_zone(
+    zone_id: str,
+    body: AdminZoneUpsertRequest,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("partner.zone.manage")),
+):
+    body.zone_id = zone_id
+    return await admin_upsert_partner_zone(body, request, actor)
+
+
+@router.delete("/api/v1/admin/partners/zones/{zone_id}")
+async def admin_delete_partner_zone(
+    zone_id: str,
+    request: Request,
+    force: bool = Query(False),
+    actor: dict = Depends(require_platform_permission("partner.zone.manage")),
+):
+    _require_hq_admin(actor)
+    uid = _safe_uuid(zone_id)
+    if not uid:
+        raise HTTPException(status_code=400, detail="Valid zone_id required")
+    res = await call_sp("fn_partner_admin_delete_zone", "%s::UUID, %s::BOOLEAN, %s::UUID", (uid, bool(force), _safe_uuid(str(actor["id"])))) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Failed to delete zone")
+    await record_platform_audit(actor, "PARTNER_ZONE_DELETED", "partner_zones", zone_id, reason=f"force={force}", request=request)
+    return {"success": True, "data": res}
+
+
 @router.get("/api/v1/admin/partners/plans")
 async def admin_list_partner_plans(
     actor: dict = Depends(require_platform_permission("partner.plan.manage", "partner.application.view")),
@@ -2683,8 +3068,55 @@ async def admin_upsert_partner_plan(
     plan = res.get("data") or {}
     from app.cache.public_response_cache import invalidate_public_cache_prefix
     await invalidate_public_cache_prefix("pub_ops:")
-    await record_platform_audit(actor, "PARTNER_PLAN_VERSION_SAVED", "partner_plans", str(plan.get("id") or ""), reason=body.change_summary, request=request)
+    await record_platform_audit(actor, "PARTNER_PLAN_VERSION_SAVED", "subscription_plans", str(plan.get("id") or ""), reason=body.change_summary, request=request)
     return {"success": True, "data": plan}
+
+
+@router.put("/api/v1/admin/partners/plans/{plan_id}")
+async def admin_update_partner_plan(
+    plan_id: str,
+    body: AdminPlanUpsertRequest,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("partner.plan.manage")),
+):
+    return await admin_upsert_partner_plan(body, request, actor)
+
+
+@router.delete("/api/v1/admin/partners/plans/{plan_id}")
+async def admin_delete_partner_plan(
+    plan_id: str,
+    request: Request,
+    force: bool = Query(False),
+    actor: dict = Depends(require_platform_permission("partner.plan.manage")),
+):
+    _require_hq_admin(actor)
+    uid = _safe_uuid(plan_id)
+    if not uid:
+        raise HTTPException(status_code=400, detail="Valid plan_id required")
+    res = await call_sp("fn_partner_admin_delete_plan", "%s::UUID, %s::BOOLEAN, %s::UUID", (uid, bool(force), _safe_uuid(str(actor["id"])))) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Failed to delete partner plan")
+    from app.cache.public_response_cache import invalidate_public_cache_prefix
+    await invalidate_public_cache_prefix("pub_ops:")
+    await record_platform_audit(actor, "PARTNER_PLAN_DELETED", "subscription_plans", plan_id, reason=f"force={force}", request=request)
+    return {"success": True, "data": res}
+
+
+@router.delete("/api/v1/admin/partners/plan-versions/{version_id}")
+async def admin_delete_partner_plan_version(
+    version_id: str,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("partner.plan.manage")),
+):
+    _require_hq_admin(actor)
+    uid = _safe_uuid(version_id)
+    if not uid:
+        raise HTTPException(status_code=400, detail="Valid version_id required")
+    res = await call_sp("fn_partner_admin_delete_plan_version", "%s::UUID", (uid,)) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Failed to delete plan version")
+    await record_platform_audit(actor, "PARTNER_PLAN_VERSION_DELETED", "partner_plan_versions", version_id, request=request)
+    return {"success": True, "data": res}
 
 
 @router.get("/api/v1/admin/partners/payments")
@@ -2695,6 +3127,65 @@ async def admin_list_partner_payments(
     _require_hq_admin(actor)
     rows = await call_sp("fn_partner_admin_list_payments", "%s", (status,))
     return {"success": True, "data": rows if isinstance(rows, list) else []}
+
+
+@router.post("/api/v1/admin/partners/payments")
+async def admin_create_partner_payment(
+    body: AdminPaymentUpsertRequest,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("partner.payment.reconcile")),
+):
+    _require_hq_admin(actor)
+    res = await call_sp(
+        "fn_partner_admin_upsert_payment",
+        "%s::JSONB, %s::UUID",
+        (json.dumps(body.model_dump(exclude_none=True)), _safe_uuid(str(actor["id"]))),
+    ) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Failed to create payment")
+    saved = res.get("data") or {}
+    await record_platform_audit(actor, "PARTNER_PAYMENT_CREATED", "partner_payments", str(saved.get("id") or ""), request=request)
+    return {"success": True, "data": saved}
+
+
+@router.put("/api/v1/admin/partners/payments/{payment_id}")
+async def admin_update_partner_payment(
+    payment_id: str,
+    body: AdminPaymentUpsertRequest,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("partner.payment.reconcile")),
+):
+    _require_hq_admin(actor)
+    payload = body.model_dump(exclude_none=True)
+    payload["payment_id"] = _safe_uuid(payment_id)
+    if not payload["payment_id"]:
+        raise HTTPException(status_code=400, detail="Valid payment_id required")
+    res = await call_sp(
+        "fn_partner_admin_upsert_payment",
+        "%s::JSONB, %s::UUID",
+        (json.dumps(payload), _safe_uuid(str(actor["id"]))),
+    ) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Failed to update payment")
+    await record_platform_audit(actor, "PARTNER_PAYMENT_UPDATED", "partner_payments", payment_id, request=request)
+    return {"success": True, "data": res.get("data")}
+
+
+@router.delete("/api/v1/admin/partners/payments/{payment_id}")
+async def admin_delete_partner_payment(
+    payment_id: str,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("partner.payment.reconcile")),
+):
+    _require_hq_admin(actor)
+    uid = _safe_uuid(payment_id)
+    if not uid:
+        raise HTTPException(status_code=400, detail="Valid payment_id required")
+    res = await call_sp("fn_partner_admin_delete_payment", "%s::UUID, %s::UUID", (uid, _safe_uuid(str(actor["id"])))) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Failed to delete payment")
+    await record_platform_audit(actor, "PARTNER_PAYMENT_DELETED", "partner_payments", payment_id, request=request)
+    return {"success": True, "data": res}
 
 
 @router.post("/api/v1/admin/partners/payments/{payment_id}/reconcile")
@@ -2761,6 +3252,57 @@ async def admin_list_partner_provisioning_outbox(
     return {"success": True, "data": rows if isinstance(rows, list) else []}
 
 
+@router.post("/api/v1/admin/partners/provisioning-outbox")
+async def admin_create_partner_provisioning_outbox(
+    body: AdminOutboxUpsertRequest,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("partner.activate")),
+):
+    _require_hq_admin(actor)
+    res = await call_sp("fn_partner_admin_upsert_outbox", "%s::JSONB", (json.dumps(body.model_dump(exclude_none=True)),)) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Failed to save outbox entry")
+    saved = res.get("data") or {}
+    await record_platform_audit(actor, "PARTNER_OUTBOX_SAVED", "partner_provisioning_outbox", str(saved.get("id") or ""), request=request)
+    return {"success": True, "data": saved}
+
+
+@router.put("/api/v1/admin/partners/provisioning-outbox/{outbox_id}")
+async def admin_update_partner_provisioning_outbox(
+    outbox_id: str,
+    body: AdminOutboxUpsertRequest,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("partner.activate")),
+):
+    _require_hq_admin(actor)
+    payload = body.model_dump(exclude_none=True)
+    payload["outbox_id"] = _safe_uuid(outbox_id)
+    if not payload["outbox_id"]:
+        raise HTTPException(status_code=400, detail="Valid outbox_id required")
+    res = await call_sp("fn_partner_admin_upsert_outbox", "%s::JSONB", (json.dumps(payload),)) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Failed to update outbox entry")
+    await record_platform_audit(actor, "PARTNER_OUTBOX_UPDATED", "partner_provisioning_outbox", outbox_id, request=request)
+    return {"success": True, "data": res.get("data")}
+
+
+@router.delete("/api/v1/admin/partners/provisioning-outbox/{outbox_id}")
+async def admin_delete_partner_provisioning_outbox(
+    outbox_id: str,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("partner.activate")),
+):
+    _require_hq_admin(actor)
+    uid = _safe_uuid(outbox_id)
+    if not uid:
+        raise HTTPException(status_code=400, detail="Valid outbox_id required")
+    res = await call_sp("fn_partner_admin_delete_outbox", "%s::UUID", (uid,)) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Failed to delete outbox entry")
+    await record_platform_audit(actor, "PARTNER_OUTBOX_DELETED", "partner_provisioning_outbox", outbox_id, request=request)
+    return {"success": True, "data": res}
+
+
 @router.post("/api/v1/admin/partners/provisioning-outbox/retry")
 async def admin_retry_partner_provisioning_outbox(
     request: Request,
@@ -2807,19 +3349,15 @@ async def admin_delete_partner_onboarding_setting(
     request: Request,
     actor: dict = Depends(require_platform_permission("partner.plan.manage")),
 ):
-    from app.services.db_pool import exec_sql
-
     _require_hq_admin(actor)
     clean_key = config_key.strip()
     if not clean_key:
         raise HTTPException(status_code=400, detail="config_key is required")
     if clean_key in _PROTECTED_PARTNER_CONFIG_KEYS:
         raise HTTPException(status_code=400, detail=f"Core configuration key '{clean_key}' cannot be deleted")
-    await exec_sql(
-        "DELETE FROM public.partner_onboarding_configs WHERE config_key = %s",
-        (clean_key,),
-        fetch=False,
-    )
+    res = await call_sp("fn_partner_admin_delete_setting", "%s", (clean_key,)) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=int(res.get("status_code") or 404), detail=res.get("error") or "Configuration key not found")
     await record_platform_audit(actor, "PARTNER_SETTINGS_DELETED", "partner_onboarding_configs", clean_key, request=request)
     return {"success": True, "data": {"deleted_key": clean_key}}
 
@@ -2831,6 +3369,65 @@ async def admin_partner_audit_logs(
     _require_hq_admin(actor)
     rows = await call_sp("fn_partner_admin_audit_logs")
     return {"success": True, "data": rows if isinstance(rows, list) else []}
+
+
+@router.post("/api/v1/admin/partners/audit-logs")
+async def admin_create_partner_audit_log(
+    body: AdminAuditLogUpsertRequest,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("partner.application.review", "partner.reports.view")),
+):
+    _require_hq_admin(actor)
+    res = await call_sp(
+        "fn_partner_admin_upsert_audit_log",
+        "%s::JSONB, %s::UUID, %s",
+        (json.dumps(body.model_dump(exclude_none=True)), _safe_uuid(str(actor["id"])), actor["email"]),
+    ) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Failed to save audit log")
+    saved = res.get("data") or {}
+    await record_platform_audit(actor, "PARTNER_AUDIT_LOG_CREATED", "partner_status_history", str(saved.get("id") or ""), request=request)
+    return {"success": True, "data": saved}
+
+
+@router.put("/api/v1/admin/partners/audit-logs/{log_id}")
+async def admin_update_partner_audit_log(
+    log_id: str,
+    body: AdminAuditLogUpsertRequest,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("partner.application.review", "partner.reports.view")),
+):
+    _require_hq_admin(actor)
+    payload = body.model_dump(exclude_none=True)
+    payload["log_id"] = _safe_uuid(log_id)
+    if not payload["log_id"]:
+        raise HTTPException(status_code=400, detail="Valid log_id required")
+    res = await call_sp(
+        "fn_partner_admin_upsert_audit_log",
+        "%s::JSONB, %s::UUID, %s",
+        (json.dumps(payload), _safe_uuid(str(actor["id"])), actor["email"]),
+    ) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Failed to update audit log")
+    await record_platform_audit(actor, "PARTNER_AUDIT_LOG_UPDATED", "partner_status_history", log_id, request=request)
+    return {"success": True, "data": res.get("data")}
+
+
+@router.delete("/api/v1/admin/partners/audit-logs/{log_id}")
+async def admin_delete_partner_audit_log(
+    log_id: str,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("partner.application.approve")),
+):
+    _require_hq_admin(actor)
+    uid = _safe_uuid(log_id)
+    if not uid:
+        raise HTTPException(status_code=400, detail="Valid log_id required")
+    res = await call_sp("fn_partner_admin_delete_audit_log", "%s::UUID", (uid,)) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Failed to delete audit log")
+    await record_platform_audit(actor, "PARTNER_AUDIT_LOG_DELETED", "partner_status_history", log_id, request=request)
+    return {"success": True, "data": res}
 
 
 @router.get("/api/v1/admin/partners/reports/export")

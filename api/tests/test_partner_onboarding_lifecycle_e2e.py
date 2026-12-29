@@ -33,7 +33,7 @@ def _cleanup_onboarding_test_artifacts(app_ids: list[str], partner_ids: list[str
             "DELETE FROM public.partner_zone_assignments WHERE partner_id = %s::uuid;",
             "DELETE FROM public.partner_licenses WHERE partner_id = %s::uuid;",
             "DELETE FROM public.partner_invoices WHERE partner_id = %s::uuid;",
-            "DELETE FROM public.partner_subscriptions WHERE partner_id = %s::uuid;",
+            "DELETE FROM public.institute_subscriptions WHERE institute_id = %s::uuid;",
             "DELETE FROM public.partner_domains WHERE partner_id = %s::uuid;",
             "DELETE FROM public.partner_invitations WHERE partner_id = %s::uuid;",
             "DELETE FROM public.partner_agreements WHERE partner_id = %s::uuid;",
@@ -78,8 +78,9 @@ def _cleanup_onboarding_test_artifacts(app_ids: list[str], partner_ids: list[str
     for pc in plan_codes:
         if pc:
             try:
-                exec_sql_sync("DELETE FROM public.partner_plan_versions WHERE plan_id IN (SELECT id FROM public.partner_plans WHERE code = %s);", (pc,), fetch=False)
-                exec_sql_sync("DELETE FROM public.partner_plans WHERE code = %s;", (pc,), fetch=False)
+                exec_sql_sync("DELETE FROM public.partner_plan_versions WHERE plan_id IN (SELECT id FROM public.subscription_plans WHERE code = %s);", (pc,), fetch=False)
+                exec_sql_sync("DELETE FROM public.subscription_plan_student_tiers WHERE plan_id IN (SELECT id FROM public.subscription_plans WHERE code = %s);", (pc,), fetch=False)
+                exec_sql_sync("DELETE FROM public.subscription_plans WHERE code = %s;", (pc,), fetch=False)
             except Exception:
                 pass
     for em in emails:
@@ -586,10 +587,13 @@ def test_partner_onboarding_self_funded_loan_zone_plan_and_security(monkeypatch)
                 json={
                     "code": custom_plan_code,
                     "name": f"Custom Plan {suffix}",
-                    "one_time_fee": 125000.0,
+                    "actual_yearly_fee_inr": 149000.0,
+                    "current_yearly_fee_inr": 125000.0,
+                    "actual_yearly_fee_usd": 1799.0,
+                    "current_yearly_fee_usd": 1499.0,
                     "tax_rate_pct": 18.0,
                     "max_institutes": 30,
-                    "max_students": 20000,
+                    "max_students": 10000,
                     "benefits": ["Benefit A", "Benefit B"],
                     "change_summary": "Initial test version",
                 },
@@ -601,10 +605,13 @@ def test_partner_onboarding_self_funded_loan_zone_plan_and_security(monkeypatch)
                 json={
                     "code": custom_plan_code,
                     "name": f"Custom Plan {suffix} V2",
-                    "one_time_fee": 145000.0,
+                    "actual_yearly_fee_inr": 169000.0,
+                    "current_yearly_fee_inr": 145000.0,
+                    "actual_yearly_fee_usd": 1999.0,
+                    "current_yearly_fee_usd": 1699.0,
                     "tax_rate_pct": 18.0,
                     "max_institutes": 40,
-                    "max_students": 25000,
+                    "max_students": 10000,
                     "benefits": ["Benefit A", "Benefit B", "Benefit C"],
                     "change_summary": "Price bump v2",
                 },

@@ -241,15 +241,6 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
 
     final brandName = '${h['brand_name'] ?? f['brand_name'] ?? 'SHAMIIT'}';
     final legalName = '${f['legal_name'] ?? h['legal_subtitle'] ?? g['legal_name'] ?? 'Shami Innovation and Technologies LLP'}';
-    final tagline = '${f['tagline'] ?? g['tagline'] ?? 'Imagine Beyond Imagination.\nEngineer Beyond Expectations.'}';
-    final footerDesc = '${f['description'] ?? ''}';
-    final location = '${f['location'] ?? g['location_full'] ?? 'Greater Noida, Uttar Pradesh, India'}';
-    final llpinRaw = '${f['llpin_label'] ?? ''}';
-    final llpin = llpinRaw.isNotEmpty
-        ? llpinRaw
-        : 'MCA Registered LLP • LLPIN: ${g['llpin'] ?? 'ABZ-3395'}';
-    final email = '${f['email'] ?? g['email'] ?? 'info@shamiit.com'}';
-    final phone = '${f['phone'] ?? g['phone_display'] ?? '+91 95484 50539'}';
 
     final navLabels = h['nav_labels'] is Map
         ? Map<String, dynamic>.from(h['nav_labels'] as Map)
@@ -807,17 +798,9 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
                 children: [
                   widget.child,
                   if (showBanner) _buildCtaBanner(isWide, bannerCfg),
-                  _buildFooter(
-                    isWide: isWide,
-                    brandName: brandName,
-                    legalName: legalName,
-                    tagline: tagline,
-                    footerDesc: footerDesc,
-                    location: location,
-                    llpinLabel: llpin,
-                    email: email,
-                    phone: phone,
-                    footerCfg: f,
+                  ShamiitPublicFooter(
+                    activeNav: widget.activeNav,
+                    floatingChatSpacer: true,
                   ),
                 ],
               ),
@@ -1136,396 +1119,6 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
     );
   }
 
-  IconData _socialIcon(String? name) {
-    switch ((name ?? '').toLowerCase().trim()) {
-      case 'linkedin':
-        return Icons.work_outline_rounded;
-      case 'youtube':
-        return Icons.play_circle_outline_rounded;
-      case 'facebook':
-        return Icons.public_rounded;
-      case 'whatsapp':
-        return Icons.chat_bubble_outline_rounded;
-      case 'x':
-      case 'twitter':
-        return Icons.alternate_email_rounded;
-      case 'instagram':
-        return Icons.camera_alt_outlined;
-      case 'github':
-        return Icons.code_rounded;
-      default:
-        return Icons.open_in_new_rounded;
-    }
-  }
-
-  Widget _buildFooter({
-    required bool isWide,
-    required String brandName,
-    required String legalName,
-    required String tagline,
-    required String footerDesc,
-    required String location,
-    required String llpinLabel,
-    required String email,
-    required String phone,
-    required Map<String, dynamic> footerCfg,
-  }) {
-    final quickLinks = (footerCfg['quick_links'] as List<dynamic>? ?? [])
-        .whereType<Map>()
-        .map((e) => Map<String, dynamic>.from(e))
-        .toList();
-    final effectiveQuick = quickLinks.isNotEmpty
-        ? quickLinks
-        : const [
-            {'label': 'Solutions', 'route': '/solutions'},
-            {'label': 'Software Store', 'route': '/shop'},
-            {'label': 'All Products', 'route': '/products'},
-            {'label': 'Industries', 'route': '/industries'},
-            {'label': 'Portfolio', 'route': '/portfolio'},
-            {'label': 'Public Announcements', 'route': '/announcements'},
-            {'label': 'Insights & Blogs', 'route': '/blog'},
-            {'label': 'FAQ', 'route': '/faq'},
-            {'label': 'Testimonials', 'route': '/testimonial'},
-            {'label': 'About Us', 'route': '/about'},
-            {'label': 'Careers', 'route': '/careers'},
-            {'label': 'Contact', 'route': '/contact'},
-          ];
-
-    final productLinks = (footerCfg['product_links'] as List<dynamic>? ?? [])
-        .whereType<Map>()
-        .map((e) => Map<String, dynamic>.from(e))
-        .toList();
-    final effectiveProd = productLinks.isNotEmpty
-        ? productLinks
-        : const [
-            {'label': 'Apna School (Store)', 'route': '/apna-school', 'external': false},
-            {'label': 'Meri Gym (Store)', 'route': '/meri-gym', 'external': false},
-            {'label': 'Apni Coaching (Store)', 'route': '/apni-coaching', 'external': false},
-            {'label': 'EduSHAMIIT Cloud ERP', 'route': '/school-erp', 'external': false},
-            {'label': 'Kisan Mitra', 'route': '/kisan-mitra', 'external': false},
-            {'label': 'Offcampuscareer ↗', 'route': 'https://offcampuscareer.com', 'external': true},
-            {'label': 'Parth AI (R&D)', 'route': '/parth-ai', 'external': false},
-            {'label': 'SHAMIIT Games', 'route': '/desktop-games', 'external': false},
-          ];
-
-    final legalLinks = (footerCfg['legal_links'] as List<dynamic>? ?? [])
-        .whereType<Map>()
-        .map((e) {
-          final m = Map<String, dynamic>.from(e);
-          final route = '${m['route'] ?? ''}'.trim();
-          if (route == '/partner/login' || route == '/platform/login') {
-            m['label'] = 'Partner Activation';
-            m['route'] = '/activate-partner';
-          }
-          return m;
-        })
-        .toList();
-    final effectiveLegal = legalLinks.isNotEmpty
-        ? legalLinks
-        : const [
-            {'label': 'Privacy Policy', 'route': '/privacy-policy'},
-            {'label': 'App Privacy Policy', 'route': '/app-privacy-policy'},
-            {'label': 'Terms & Conditions', 'route': '/terms-of-service'},
-            {'label': 'Refund Policy', 'route': '/refund-policy'},
-            {'label': 'Disclaimer', 'route': '/disclaimer'},
-            {'label': 'Blogs', 'route': '/blog'},
-            {'label': 'FAQ', 'route': '/faq'},
-            {'label': 'Cart', 'route': '/cart'},
-            {'label': 'Partner Activation', 'route': '/activate-partner'},
-          ];
-
-    final socials = (footerCfg['socials'] as List<dynamic>? ?? [])
-        .whereType<Map>()
-        .map((e) => Map<String, dynamic>.from(e))
-        .toList();
-    final effectiveSocials = socials.isNotEmpty
-        ? socials
-        : const [
-            {'name': 'LinkedIn', 'href': 'https://www.linkedin.com/company/shamiit', 'icon': 'linkedin'},
-            {'name': 'YouTube', 'href': 'https://www.youtube.com/@shamiitltd', 'icon': 'youtube'},
-            {'name': 'Facebook', 'href': 'https://www.facebook.com/shamiit', 'icon': 'facebook'},
-            {'name': 'WhatsApp', 'href': 'https://wa.me/919548450539', 'icon': 'whatsapp'},
-          ];
-
-    final copyrightText = '${footerCfg['copyright_text'] ?? '© 2026 $legalName ($brandName). All rights reserved.'}';
-    final quickTitle = '${footerCfg['quick_links_title'] ?? 'Quick Links'}';
-    final prodTitle = '${footerCfg['product_links_title'] ?? 'Platforms & Store'}';
-    final connectTitle = '${footerCfg['connect_title'] ?? 'Connect & Legal'}';
-    final socialTitle = '${footerCfg['social_title'] ?? 'Follow Us'}';
-
-    Widget qLink(String label, String route, {bool external = false}) {
-      final clean = external ? route : _cleanRoute(route);
-      final isAct = !external &&
-          ((widget.activeNav == 'store' && (clean == '/shop' || clean == '/store')) ||
-              (clean == '/${widget.activeNav}'));
-      return ShamiitRouteLink(
-        route: clean,
-        onTapOverride: () => _navigateOrExternal(route, external: external),
-        child: Container(
-          padding: isAct
-              ? const EdgeInsets.symmetric(horizontal: 10, vertical: 3)
-              : const EdgeInsets.symmetric(vertical: 2),
-          decoration: isAct
-              ? BoxDecoration(
-                  gradient: ShamiitPalette.ctaGradient,
-                  borderRadius: BorderRadius.circular(7),
-                )
-              : null,
-          child: Text(
-            label,
-            style: ShamiitPalette.sans(
-              fontSize: 12.6,
-              fontWeight: isAct ? FontWeight.w700 : FontWeight.w500,
-              color: isAct ? Colors.white : Colors.white70,
-            ),
-          ),
-        ),
-      );
-    }
-
-    final splitIdx = (effectiveQuick.length / 2).ceil();
-    final qLeft = effectiveQuick.take(splitIdx).toList();
-    final qRight = effectiveQuick.skip(splitIdx).toList();
-
-    return Container(
-      color: const Color(0xFF070B1E),
-      padding: EdgeInsets.fromLTRB(
-          isWide ? 40 : 18, 48, isWide ? 40 : 18, 86),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 1320),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              LayoutBuilder(
-                builder: (context, c) {
-                  final wide = c.maxWidth >= 900;
-                  final brandCol = Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          const ShamiitBrandMark(size: 34),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text('$brandName®',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: ShamiitPalette.sans(
-                                        fontSize: 18,
-                                        fontWeight: FontWeight.w800,
-                                        color: Colors.white,
-                                        height: 1.1)),
-                                Text(legalName,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: ShamiitPalette.sans(
-                                        fontSize: 9.5,
-                                        color: Colors.white60,
-                                        height: 1.2)),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      Text(
-                        tagline,
-                        style: ShamiitPalette.sans(
-                            fontSize: 12.3,
-                            color: Colors.white70,
-                            height: 1.5),
-                      ),
-                      if (footerDesc.trim().isNotEmpty) ...[
-                        const SizedBox(height: 8),
-                        Text(
-                          footerDesc,
-                          style: ShamiitPalette.sans(
-                              fontSize: 11.4,
-                              color: Colors.white54,
-                              height: 1.45),
-                        ),
-                      ],
-                    ],
-                  );
-                  final quickCol = Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(quickTitle,
-                          style: ShamiitPalette.sans(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w700,
-                              color: Colors.white)),
-                      const SizedBox(height: 10),
-                      Wrap(
-                        spacing: 22,
-                        runSpacing: 8,
-                        children: [
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: qLeft
-                                .map((it) => Padding(
-                                      padding: const EdgeInsets.only(bottom: 6),
-                                      child: qLink('${it['label'] ?? ''}', '${it['route'] ?? '/'}',
-                                          external: it['external'] == true),
-                                    ))
-                                .toList(),
-                          ),
-                          if (qRight.isNotEmpty)
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: qRight
-                                  .map((it) => Padding(
-                                        padding: const EdgeInsets.only(bottom: 6),
-                                        child: qLink('${it['label'] ?? ''}', '${it['route'] ?? '/'}',
-                                            external: it['external'] == true),
-                                      ))
-                                  .toList(),
-                            ),
-                        ],
-                      ),
-                    ],
-                  );
-                  final prodCol = Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(prodTitle,
-                          style: ShamiitPalette.sans(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w700,
-                              color: Colors.white)),
-                      const SizedBox(height: 10),
-                      Wrap(
-                        spacing: 12,
-                        runSpacing: 6,
-                        children: effectiveProd.map((it) {
-                          final route = '${it['route'] ?? '/products'}';
-                          final ext = it['external'] == true ||
-                              (route.startsWith('http') &&
-                                  !AppConfig.isSameOriginUrl(route));
-                          return _FLink(
-                            '${it['label'] ?? ''}',
-                            route,
-                            () => _navigateOrExternal(route, external: ext),
-                          );
-                        }).toList(),
-                      ),
-                    ],
-                  );
-                  final metaCol = Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(connectTitle,
-                          style: ShamiitPalette.sans(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w700,
-                              color: Colors.white)),
-                      const SizedBox(height: 10),
-                      _FMeta(Icons.location_on_outlined, location),
-                      const SizedBox(height: 7),
-                      _FMeta(Icons.account_balance_outlined, llpinLabel),
-                      const SizedBox(height: 7),
-                      _FMeta(Icons.email_outlined, email),
-                      const SizedBox(height: 7),
-                      _FMeta(Icons.phone_outlined, phone),
-                    ],
-                  );
-                  final socialCol = Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(socialTitle,
-                          style: ShamiitPalette.sans(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w700,
-                              color: Colors.white)),
-                      const SizedBox(height: 10),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: effectiveSocials
-                            .map((s) {
-                              final href = '${s['href'] ?? AppConfig.portalOrigin}';
-                              return _FSocial(
-                                _socialIcon('${s['icon'] ?? s['name'] ?? ''}'),
-                                '${s['name'] ?? 'Social'}',
-                                href,
-                                () => _openExternal(href),
-                              );
-                            })
-                            .toList(),
-                      ),
-                    ],
-                  );
-
-                  if (wide) {
-                    return Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(flex: 3, child: brandCol),
-                        const SizedBox(width: 22),
-                        Expanded(flex: 3, child: quickCol),
-                        const SizedBox(width: 22),
-                        Expanded(flex: 3, child: prodCol),
-                        const SizedBox(width: 22),
-                        Expanded(flex: 3, child: metaCol),
-                        const SizedBox(width: 22),
-                        Expanded(flex: 2, child: socialCol),
-                      ],
-                    );
-                  }
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      brandCol,
-                      const SizedBox(height: 22),
-                      quickCol,
-                      const SizedBox(height: 22),
-                      prodCol,
-                      const SizedBox(height: 22),
-                      metaCol,
-                      const SizedBox(height: 22),
-                      socialCol,
-                    ],
-                  );
-                },
-              ),
-              const Divider(height: 40, color: Colors.white12),
-              Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                runSpacing: 10,
-                children: [
-                  Text(
-                    copyrightText,
-                    style: ShamiitPalette.sans(fontSize: 12, color: Colors.white54),
-                  ),
-                  Wrap(
-                    spacing: 14,
-                    runSpacing: 8,
-                    children: effectiveLegal.map((it) {
-                      final r = '${it['route'] ?? '/'}';
-                      final ext = it['external'] == true ||
-                          (r.startsWith('http') &&
-                              !AppConfig.isSameOriginUrl(r));
-                      return _FLink(
-                        '${it['label'] ?? ''}',
-                        r,
-                        () => _navigateOrExternal(r, external: ext),
-                        dim: true,
-                      );
-                    }).toList(),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
   Widget _buildChatPanel(double width) {
     return Container(
       width: width < 420 ? width - 32 : 390,
@@ -1772,6 +1365,455 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Shared 5-column dark footer matching the Company Home Page across all public,
+/// EduSHAMIIT feature showcase, partner onboarding, and tracker screens.
+class ShamiitPublicFooter extends ConsumerWidget {
+  final String activeNav;
+  final bool floatingChatSpacer;
+
+  const ShamiitPublicFooter({
+    super.key,
+    this.activeNav = '',
+    this.floatingChatSpacer = false,
+  });
+
+  static String _cleanFooterRoute(String raw) {
+    var r = raw.trim();
+    if (r.isEmpty) return '/';
+    r = AppConfig.toRelativeIfSameOrigin(r);
+    if (!r.startsWith('/')) r = '/$r';
+    if (r.length > 1 && r.endsWith('/')) r = r.substring(0, r.length - 1);
+    return r;
+  }
+
+  static Future<void> _navigateOrExternalFooter(
+    BuildContext context,
+    String target, {
+    bool external = false,
+  }) async {
+    final clean = target.trim();
+    if (external ||
+        ((clean.startsWith('http://') || clean.startsWith('https://')) &&
+            !AppConfig.isSameOriginUrl(clean))) {
+      final uri = Uri.tryParse(clean);
+      if (uri != null) {
+        await launchUrl(uri, mode: LaunchMode.externalApplication);
+      }
+      return;
+    }
+    if (context.mounted) {
+      context.go(_cleanFooterRoute(clean));
+    }
+  }
+
+  static IconData _socialIcon(String? name) {
+    switch ((name ?? '').toLowerCase().trim()) {
+      case 'linkedin':
+        return Icons.work_outline_rounded;
+      case 'youtube':
+        return Icons.play_circle_outline_rounded;
+      case 'facebook':
+        return Icons.public_rounded;
+      case 'whatsapp':
+        return Icons.chat_bubble_outline_rounded;
+      case 'x':
+      case 'twitter':
+        return Icons.alternate_email_rounded;
+      case 'instagram':
+        return Icons.camera_alt_outlined;
+      case 'github':
+        return Icons.code_rounded;
+      default:
+        return Icons.open_in_new_rounded;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final width = MediaQuery.sizeOf(context).width;
+    final isWide = width >= 960;
+    final siteData = ref.watch(publicWebsiteProvider);
+    final g = siteData.globalSettings;
+    final h = siteData.headerSettings;
+    final footerCfg = siteData.footerSettings;
+
+    final brandName = '${h['brand_name'] ?? footerCfg['brand_name'] ?? 'SHAMIIT'}';
+    final legalName =
+        '${footerCfg['legal_name'] ?? h['legal_subtitle'] ?? g['legal_name'] ?? 'Shami Innovation and Technologies LLP'}';
+    final tagline =
+        '${footerCfg['tagline'] ?? g['tagline'] ?? 'Imagine Beyond Imagination.\nEngineer Beyond Expectations.'}';
+    final footerDesc = '${footerCfg['description'] ?? ''}';
+    final location =
+        '${footerCfg['location'] ?? g['location_full'] ?? 'Greater Noida, Uttar Pradesh, India'}';
+    final llpinRaw = '${footerCfg['llpin_label'] ?? ''}';
+    final llpinLabel = llpinRaw.isNotEmpty
+        ? llpinRaw
+        : 'MCA Registered LLP • LLPIN: ${g['llpin'] ?? 'ABZ-3395'}';
+    final email = '${footerCfg['email'] ?? g['email'] ?? 'info@shamiit.com'}';
+    final phone = '${footerCfg['phone'] ?? g['phone_display'] ?? '+91 95484 50539'}';
+
+    final quickLinks = (footerCfg['quick_links'] as List<dynamic>? ?? [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+    final effectiveQuick = quickLinks.isNotEmpty
+        ? quickLinks
+        : const [
+            {'label': 'Solutions', 'route': '/solutions'},
+            {'label': 'Software Store', 'route': '/shop'},
+            {'label': 'All Products', 'route': '/products'},
+            {'label': 'Industries', 'route': '/industries'},
+            {'label': 'Portfolio', 'route': '/portfolio'},
+            {'label': 'Public Announcements', 'route': '/announcements'},
+            {'label': 'Insights & Blogs', 'route': '/blog'},
+            {'label': 'FAQ', 'route': '/faq'},
+            {'label': 'Testimonials', 'route': '/testimonial'},
+            {'label': 'About Us', 'route': '/about'},
+            {'label': 'Careers', 'route': '/careers'},
+            {'label': 'Contact', 'route': '/contact'},
+          ];
+
+    final productLinks = (footerCfg['product_links'] as List<dynamic>? ?? [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+    final effectiveProd = productLinks.isNotEmpty
+        ? productLinks
+        : const [
+            {'label': 'Apna School (Store)', 'route': '/apna-school', 'external': false},
+            {'label': 'Meri Gym (Store)', 'route': '/meri-gym', 'external': false},
+            {'label': 'Apni Coaching (Store)', 'route': '/apni-coaching', 'external': false},
+            {'label': 'EduSHAMIIT Cloud ERP', 'route': '/school-erp', 'external': false},
+            {'label': 'Kisan Mitra', 'route': '/kisan-mitra', 'external': false},
+            {'label': 'Offcampuscareer ↗', 'route': 'https://offcampuscareer.com', 'external': true},
+            {'label': 'Parth AI (R&D)', 'route': '/parth-ai', 'external': false},
+            {'label': 'SHAMIIT Games', 'route': '/desktop-games', 'external': false},
+          ];
+
+    final legalLinks = (footerCfg['legal_links'] as List<dynamic>? ?? [])
+        .whereType<Map>()
+        .map((e) {
+          final m = Map<String, dynamic>.from(e);
+          final route = '${m['route'] ?? ''}'.trim();
+          if (route == '/partner/login' || route == '/platform/login') {
+            m['label'] = 'Partner Activation';
+            m['route'] = '/activate-partner';
+          }
+          return m;
+        })
+        .toList();
+    final effectiveLegal = legalLinks.isNotEmpty
+        ? legalLinks
+        : const [
+            {'label': 'Privacy Policy', 'route': '/privacy-policy'},
+            {'label': 'App Privacy Policy', 'route': '/app-privacy-policy'},
+            {'label': 'Terms & Conditions', 'route': '/terms-of-service'},
+            {'label': 'Refund Policy', 'route': '/refund-policy'},
+            {'label': 'Disclaimer', 'route': '/disclaimer'},
+            {'label': 'Blogs', 'route': '/blog'},
+            {'label': 'FAQ', 'route': '/faq'},
+            {'label': 'Cart', 'route': '/cart'},
+            {'label': 'Partner Activation', 'route': '/activate-partner'},
+          ];
+
+    final socials = (footerCfg['socials'] as List<dynamic>? ?? [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+    final effectiveSocials = socials.isNotEmpty
+        ? socials
+        : const [
+            {'name': 'LinkedIn', 'href': 'https://www.linkedin.com/company/shamiit', 'icon': 'linkedin'},
+            {'name': 'YouTube', 'href': 'https://www.youtube.com/@shamiitltd', 'icon': 'youtube'},
+            {'name': 'Facebook', 'href': 'https://www.facebook.com/shamiit', 'icon': 'facebook'},
+            {'name': 'WhatsApp', 'href': 'https://wa.me/919548450539', 'icon': 'whatsapp'},
+          ];
+
+    final copyrightText = '${footerCfg['copyright_text'] ?? '© 2026 $legalName ($brandName). All rights reserved.'}';
+    final quickTitle = '${footerCfg['quick_links_title'] ?? 'Quick Links'}';
+    final prodTitle = '${footerCfg['product_links_title'] ?? 'Platforms & Store'}';
+    final connectTitle = '${footerCfg['connect_title'] ?? 'Connect & Legal'}';
+    final socialTitle = '${footerCfg['social_title'] ?? 'Follow Us'}';
+
+    Widget qLink(String label, String route, {bool external = false}) {
+      final clean = external ? route : _cleanFooterRoute(route);
+      final isAct = !external &&
+          ((activeNav == 'store' && (clean == '/shop' || clean == '/store')) ||
+              (activeNav.isNotEmpty && clean == '/$activeNav'));
+      return ShamiitRouteLink(
+        route: clean,
+        onTapOverride: () =>
+            _navigateOrExternalFooter(context, route, external: external),
+        child: Container(
+          padding: isAct
+              ? const EdgeInsets.symmetric(horizontal: 10, vertical: 3)
+              : const EdgeInsets.symmetric(vertical: 2),
+          decoration: isAct
+              ? BoxDecoration(
+                  gradient: ShamiitPalette.ctaGradient,
+                  borderRadius: BorderRadius.circular(7),
+                )
+              : null,
+          child: Text(
+            label,
+            style: ShamiitPalette.sans(
+              fontSize: 12.6,
+              fontWeight: isAct ? FontWeight.w700 : FontWeight.w500,
+              color: isAct ? Colors.white : Colors.white70,
+            ),
+          ),
+        ),
+      );
+    }
+
+    final splitIdx = (effectiveQuick.length / 2).ceil();
+    final qLeft = effectiveQuick.take(splitIdx).toList();
+    final qRight = effectiveQuick.skip(splitIdx).toList();
+
+    return Container(
+      color: const Color(0xFF070B1E),
+      padding: EdgeInsets.fromLTRB(
+        isWide ? 40 : 18,
+        48,
+        isWide ? 40 : 18,
+        floatingChatSpacer ? 86 : 48,
+      ),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1320),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              LayoutBuilder(
+                builder: (context, c) {
+                  final wide = c.maxWidth >= 900;
+                  final brandCol = Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const ShamiitBrandMark(size: 34),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('$brandName®',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: ShamiitPalette.sans(
+                                        fontSize: 18,
+                                        fontWeight: FontWeight.w800,
+                                        color: Colors.white,
+                                        height: 1.1)),
+                                Text(legalName,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: ShamiitPalette.sans(
+                                        fontSize: 9.5,
+                                        color: Colors.white60,
+                                        height: 1.2)),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        tagline,
+                        style: ShamiitPalette.sans(
+                            fontSize: 12.3,
+                            color: Colors.white70,
+                            height: 1.5),
+                      ),
+                      if (footerDesc.trim().isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          footerDesc,
+                          style: ShamiitPalette.sans(
+                              fontSize: 11.4,
+                              color: Colors.white54,
+                              height: 1.45),
+                        ),
+                      ],
+                    ],
+                  );
+                  final quickCol = Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(quickTitle,
+                          style: ShamiitPalette.sans(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white)),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 22,
+                        runSpacing: 8,
+                        children: [
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: qLeft
+                                .map((it) => Padding(
+                                      padding: const EdgeInsets.only(bottom: 6),
+                                      child: qLink('${it['label'] ?? ''}', '${it['route'] ?? '/'}',
+                                          external: it['external'] == true),
+                                    ))
+                                .toList(),
+                          ),
+                          if (qRight.isNotEmpty)
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: qRight
+                                  .map((it) => Padding(
+                                        padding: const EdgeInsets.only(bottom: 6),
+                                        child: qLink('${it['label'] ?? ''}', '${it['route'] ?? '/'}',
+                                            external: it['external'] == true),
+                                      ))
+                                  .toList(),
+                            ),
+                        ],
+                      ),
+                    ],
+                  );
+                  final prodCol = Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(prodTitle,
+                          style: ShamiitPalette.sans(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white)),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 12,
+                        runSpacing: 6,
+                        children: effectiveProd.map((it) {
+                          final route = '${it['route'] ?? '/products'}';
+                          final ext = it['external'] == true ||
+                              (route.startsWith('http') &&
+                                  !AppConfig.isSameOriginUrl(route));
+                          return _FLink(
+                            '${it['label'] ?? ''}',
+                            route,
+                            () => _navigateOrExternalFooter(context, route, external: ext),
+                          );
+                        }).toList(),
+                      ),
+                    ],
+                  );
+                  final metaCol = Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(connectTitle,
+                          style: ShamiitPalette.sans(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white)),
+                      const SizedBox(height: 10),
+                      _FMeta(Icons.location_on_outlined, location),
+                      const SizedBox(height: 7),
+                      _FMeta(Icons.account_balance_outlined, llpinLabel),
+                      const SizedBox(height: 7),
+                      _FMeta(Icons.email_outlined, email),
+                      const SizedBox(height: 7),
+                      _FMeta(Icons.phone_outlined, phone),
+                    ],
+                  );
+                  final socialCol = Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(socialTitle,
+                          style: ShamiitPalette.sans(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white)),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: effectiveSocials
+                            .map((s) {
+                              final href = '${s['href'] ?? AppConfig.portalOrigin}';
+                              return _FSocial(
+                                _socialIcon('${s['icon'] ?? s['name'] ?? ''}'),
+                                '${s['name'] ?? 'Social'}',
+                                href,
+                                () => _navigateOrExternalFooter(context, href, external: true),
+                              );
+                            })
+                            .toList(),
+                      ),
+                    ],
+                  );
+
+                  if (wide) {
+                    return Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(flex: 3, child: brandCol),
+                        const SizedBox(width: 22),
+                        Expanded(flex: 3, child: quickCol),
+                        const SizedBox(width: 22),
+                        Expanded(flex: 3, child: prodCol),
+                        const SizedBox(width: 22),
+                        Expanded(flex: 3, child: metaCol),
+                        const SizedBox(width: 22),
+                        Expanded(flex: 2, child: socialCol),
+                      ],
+                    );
+                  }
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      brandCol,
+                      const SizedBox(height: 22),
+                      quickCol,
+                      const SizedBox(height: 22),
+                      prodCol,
+                      const SizedBox(height: 22),
+                      metaCol,
+                      const SizedBox(height: 22),
+                      socialCol,
+                    ],
+                  );
+                },
+              ),
+              const Divider(height: 40, color: Colors.white12),
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                runSpacing: 10,
+                children: [
+                  Text(
+                    copyrightText,
+                    style: ShamiitPalette.sans(fontSize: 12, color: Colors.white54),
+                  ),
+                  Wrap(
+                    spacing: 14,
+                    runSpacing: 8,
+                    children: effectiveLegal.map((it) {
+                      final r = '${it['route'] ?? '/'}';
+                      final ext = it['external'] == true ||
+                          (r.startsWith('http') &&
+                              !AppConfig.isSameOriginUrl(r));
+                      return _FLink(
+                        '${it['label'] ?? ''}',
+                        r,
+                        () => _navigateOrExternalFooter(context, r, external: ext),
+                        dim: true,
+                      );
+                    }).toList(),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

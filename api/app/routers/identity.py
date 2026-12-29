@@ -42,6 +42,7 @@ from app.services.central_identity_service import (
     ensure_central_org,
     get_jwks_payload_sync,
     list_identity_memberships,
+    reconcile_identity_for_email,
     resolve_domain_org,
 )
 from app.services.db_pool import call_sp, exec_one, exec_sql
@@ -206,6 +207,7 @@ async def resolve_auth_context(body: ResolveContextRequest, request: Request):
     primary_org: Optional[Dict[str, Any]] = domain_org
     email_clean = (body.email or "").strip().lower()
     if email_clean and "@" in email_clean:
+        await reconcile_identity_for_email(email_clean)
         ident = await exec_one(
             "SELECT id::text, email, full_name, status FROM public.central_identities WHERE LOWER(email) = %s AND deleted_at IS NULL LIMIT 1;",
             (email_clean,),
@@ -522,6 +524,7 @@ async def _issue_central_session(
 @router.post("/api/identity/login")
 async def central_login(body: CentralLoginRequest, request: Request):
     email = body.email.strip().lower()
+    await reconcile_identity_for_email(email)
     ident = await exec_one(
         """
         SELECT id::text, auth_user_id::text, email, phone, full_name, avatar_url,
@@ -640,6 +643,8 @@ async def central_mfa_verify(body: CentralMfaVerifyRequest, request: Request):
 @router.post("/api/identity/otp/send")
 async def central_send_otp(body: CentralSendOtpRequest, request: Request):
     purpose = body.purpose if body.purpose in ("login", "password_reset") else "login"
+    if "@" in (body.identifier or ""):
+        await reconcile_identity_for_email(body.identifier.strip().lower())
     # Support master_users, platform_users, and central_identities seamlessly
     ident = await exec_one(
         "SELECT id::text, email, full_name, status FROM public.central_identities WHERE (LOWER(email) = LOWER(%s) OR id::text = %s) AND deleted_at IS NULL LIMIT 1;",
@@ -702,6 +707,9 @@ async def central_verify_otp(body: CentralVerifyOtpRequest, request: Request):
 
     if purpose == "password_reset":
         return {"success": True, "verified": True, "message": "OTP verified."}
+
+    if "@" in (body.identifier or ""):
+        await reconcile_identity_for_email(body.identifier.strip().lower())
 
     ident = await exec_one(
         "SELECT id::text, auth_user_id::text, email, phone, full_name, avatar_url, mfa_enabled, mfa_secret, mfa_backup_codes, status FROM public.central_identities WHERE LOWER(email) = LOWER(%s) AND deleted_at IS NULL AND LOWER(COALESCE(status, 'active')) = 'active' LIMIT 1;",
@@ -804,6 +812,7 @@ async def central_google_oauth_exchange(request: Request, body: dict):
         code_verifier=body.get("code_verifier"),
     )
     email = verified["email"]
+    await reconcile_identity_for_email(email)
     ident = await exec_one(
         """
         SELECT id::text, auth_user_id::text, email, phone, full_name, avatar_url,
@@ -914,6 +923,7 @@ async def central_switch_org(body: CentralSwitchOrgRequest, request: Request):
         if not cur_sess or cur_sess["is_revoked"] or cur_sess["expires_at"] < datetime.now(timezone.utc):
             raise HTTPException(status_code=401, detail="Central session expired or revoked")
     email = str(claims.get("email") or "").strip().lower()
+    await reconcile_identity_for_email(email)
     ident = await exec_one(
         "SELECT id::text, auth_user_id::text, email, phone, full_name, avatar_url, status FROM public.central_identities WHERE LOWER(email) = %s AND deleted_at IS NULL LIMIT 1;",
         (email,),
@@ -982,6 +992,7 @@ async def central_userinfo(request: Request):
         if sess and (sess["is_revoked"] or sess["expires_at"] < datetime.now(timezone.utc)):
             raise HTTPException(status_code=401, detail="Central session expired or revoked")
     email = str(claims.get("email") or "").strip().lower()
+    await reconcile_identity_for_email(email)
     ident = await exec_one(
         "SELECT id::text, auth_user_id::text, email, phone, full_name, avatar_url, status FROM public.central_identities WHERE LOWER(email) = %s AND deleted_at IS NULL LIMIT 1;",
         (email,),
@@ -1131,6 +1142,19 @@ async def admin_create_or_update_central_org(
     if body.primary_domain and body.primary_domain.strip():
         ptype = "partner" if body.org_type == "PARTNER" else ("master" if body.org_type == "COMPANY_HQ" else "admin")
         await ensure_central_domain(org_id=oid, domain=body.primary_domain, portal_type=ptype, app_code=body.app_code)
+    if body.owner_email and "@" in body.owner_email:
+        r_code = "platform_owner" if body.org_type == "PARTNER" else ("company_owner" if body.org_type == "COMPANY_HQ" else "admin")
+        p_scope = "partner" if body.org_type == "PARTNER" else ("master" if body.org_type == "COMPANY_HQ" else "admin")
+        await ensure_central_identity_membership(
+            email=body.owner_email,
+            org_id=oid,
+            role_code=r_code,
+            portal_scope=p_scope,
+            app_code=body.app_code or ("edushamiit_partners" if body.org_type == "PARTNER" else ("master" if body.org_type == "COMPANY_HQ" else "edushamiit_admin")),
+            full_name=body.owner_name or "",
+            source_stack="master",
+            is_primary=False,
+        )
     await exec_sql(
         "UPDATE public.central_organizations SET allow_shared_sms_relay = %s WHERE id = %s::uuid;",
         (bool(body.allow_shared_sms_relay), oid),

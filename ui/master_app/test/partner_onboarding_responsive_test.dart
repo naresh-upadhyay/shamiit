@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shamiit_core/shamiit_core.dart';
 import 'package:master_shamiit_com/screens/public/partner_onboarding/partner_onboarding.dart';
+import 'package:master_shamiit_com/screens/public/widgets/shamiit_public_scaffold.dart';
 import 'package:master_shamiit_com/platform/screens/platform_partner_management_screen.dart';
 import 'package:master_shamiit_com/platform/global_search_palette.dart';
 
@@ -420,14 +421,14 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
 
     final router = GoRouter(
-      initialLocation: '/features',
+      initialLocation: '/edushamiit-features',
       routes: [
         GoRoute(
-          path: '/features',
+          path: '/edushamiit-features',
           builder: (_, __) => const PartnerFeaturesScreen(moduleSlug: 'all'),
         ),
         GoRoute(
-          path: '/features/:slug',
+          path: '/edushamiit-features/:slug',
           builder: (_, state) => PartnerFeaturesScreen(
             moduleSlug: state.pathParameters['slug'] ?? 'all',
           ),
@@ -473,16 +474,25 @@ void main() {
     expect(find.text('What is System & Integration?'), findsOneWidget);
     expect(find.text('Popular Integrations'), findsOneWidget);
 
-    // Top bar shows canonical SHAMIIT company brand & excludes removed Plans / Start Onboarding buttons
-    expect(find.text('SHAMIIT'), findsOneWidget);
-    expect(find.text('Shami Innovation and Technologies LLP'), findsOneWidget);
+    // Top bar shows canonical SHAMIIT company brand, Features (/edushamiit-features), Start Onboarding & Login, and common home footer renders
     expect(find.byType(PartnerPortalHeaderBar), findsOneWidget);
     final headerFinder = find.byType(PartnerPortalHeaderBar);
+    expect(find.descendant(of: headerFinder, matching: find.text('SHAMIIT')), findsOneWidget);
+    expect(
+      find.descendant(
+        of: headerFinder,
+        matching: find.text('Shami Innovation and Technologies LLP'),
+      ),
+      findsOneWidget,
+    );
     expect(find.descendant(of: headerFinder, matching: find.text('Plans')), findsNothing);
-    expect(find.descendant(of: headerFinder, matching: find.textContaining('Start Onboarding')), findsNothing);
+    expect(find.descendant(of: headerFinder, matching: find.text('Partner Program')), findsNothing);
     expect(find.descendant(of: headerFinder, matching: find.text('Features')), findsOneWidget);
-    expect(find.descendant(of: headerFinder, matching: find.text('Partner Program')), findsOneWidget);
+    expect(find.descendant(of: headerFinder, matching: find.text('Start Onboarding')), findsOneWidget);
     expect(find.descendant(of: headerFinder, matching: find.text('Login')), findsOneWidget);
+    expect(find.byType(ShamiitPublicFooter), findsOneWidget);
+    expect(find.text('Quick Links'), findsOneWidget);
+    expect(find.text('Platforms & Store'), findsOneWidget);
   });
 
   testWidgets('Step 1 international country toggle & Step 4 locked-provider Card / NetBanking / Dynamic QR panels work cleanly',
