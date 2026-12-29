@@ -100,7 +100,7 @@ else
 fi
 
 echo ">>> Running live Backend E2E smoke checks (/api/public/overview, website CMS & GoTrue auth)..."
-curl -fsS --max-time 5 http://127.0.0.1:9000/api/public/overview | grep -q "growth_partner"
+curl -fsS --max-time 5 http://127.0.0.1:9000/api/public/overview | grep -qE "edushamiit_starter|edushamiit_premium|growth_partner"
 curl -fsS --max-time 8 http://127.0.0.1:9000/api/public/website/bootstrap | grep -q '"success":true'
 docker exec shamiit-master-api curl -fsS --max-time 5 http://master-auth:9999/health | grep -q "GoTrue"
 

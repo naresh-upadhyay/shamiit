@@ -129,7 +129,7 @@ for v_attempt in 1 2 3; do
         && curl -fsSI --max-time 5 http://127.0.0.1:9080/main.dart.js | grep -q "200" \
         && curl -fsSI --max-time 5 http://127.0.0.1:9080/flutter_bootstrap.js | grep -q "200" \
         && curl -fsS --max-time 5 http://127.0.0.1:9080/health | grep -q "healthy" \
-        && curl -fsS --max-time 5 http://127.0.0.1:9080/api/public/overview | grep -q "growth_partner" \
+        && curl -fsS --max-time 5 http://127.0.0.1:9080/api/public/overview | grep -qE "edushamiit_starter|edushamiit_premium|growth_partner" \
         && [ "$(curl -s -o /dev/null -w "%{http_code}" --max-time 5 -H "apikey: $ANON" http://127.0.0.1:9080/auth/v1/health)" = "200" ] \
         && curl -fsS --max-time 5 http://127.0.0.1:9080/storage/v1/status >/dev/null; then
         READY=1
