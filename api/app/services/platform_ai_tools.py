@@ -451,8 +451,26 @@ async def run_platform_ai_chat(
             "safety_blocked": True,
         }
 
-    resolved_secrets = await resolve_platform_ai_secrets(actor)
-    candidates = get_candidate_chain(user_id=actor.get("id"), resolved_secrets=resolved_secrets)
+    from app.services.antigravity_cli_service import (
+        AntigravityAuthError,
+        AntigravityCliChatModel,
+        is_antigravity_ready,
+    )
+
+    antigravity_ready = await is_antigravity_ready()
+    if antigravity_ready:
+        # Primary mode: Antigravity CLI is logged in -> do NOT use API keys for any model
+        candidates = [
+            {
+                "provider": "Antigravity CLI",
+                "model": "antigravity-cli",
+                "llm": AntigravityCliChatModel(),
+            }
+        ]
+    else:
+        resolved_secrets = await resolve_platform_ai_secrets(actor)
+        candidates = get_candidate_chain(user_id=actor.get("id"), resolved_secrets=resolved_secrets)
+
     system_prompt = build_platform_system_prompt(actor, granted_names, denied_names) + "\n\n" + SPOTLIGHT_SYSTEM_GUARD
 
     if not candidates:
@@ -499,7 +517,10 @@ async def run_platform_ai_chat(
     tools_used: List[str] = []
     last_err = ""
 
-    for cand in candidates:
+    idx = 0
+    while idx < len(candidates):
+        cand = candidates[idx]
+        idx += 1
         llm = cand["llm"]
         provider_name = cand["provider"]
         model_name = cand["model"]
@@ -553,6 +574,13 @@ async def run_platform_ai_chat(
                         except Exception as te:
                             tool_result = _json_dumps({"authorized": True, "error": f"Tool error: {str(te)}"})
                     conv.append(ToolMessage(content=str(tool_result), tool_call_id=tid))
+        except AntigravityAuthError as e:
+            last_err = f"{provider_name} ({model_name}): {str(e)}"
+            # Antigravity CLI session expired/unavailable -> fall back to API key candidates secondary
+            resolved_secrets = await resolve_platform_ai_secrets(actor)
+            api_candidates = get_candidate_chain(user_id=actor.get("id"), resolved_secrets=resolved_secrets)
+            candidates.extend(api_candidates)
+            continue
         except Exception as e:
             last_err = f"{provider_name} ({model_name}): {str(e)}"
             continue

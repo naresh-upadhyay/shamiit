@@ -1,9 +1,11 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../public_website_provider.dart';
 import 'partner_onboarding_shell.dart';
 import 'partner_onboarding_state.dart';
 
@@ -48,7 +50,7 @@ String _stepRouteForNumber(int step) {
   }
 }
 
-class PartnerApplicationTrackerScreen extends StatefulWidget {
+class PartnerApplicationTrackerScreen extends ConsumerStatefulWidget {
   const PartnerApplicationTrackerScreen({
     super.key,
     this.initialRef,
@@ -59,12 +61,12 @@ class PartnerApplicationTrackerScreen extends StatefulWidget {
   final Map<String, dynamic>? initialTracking;
 
   @override
-  State<PartnerApplicationTrackerScreen> createState() =>
+  ConsumerState<PartnerApplicationTrackerScreen> createState() =>
       _PartnerApplicationTrackerScreenState();
 }
 
 class _PartnerApplicationTrackerScreenState
-    extends State<PartnerApplicationTrackerScreen> {
+    extends ConsumerState<PartnerApplicationTrackerScreen> {
   final _lookupCtrl = TextEditingController();
   Map<String, dynamic>? _tracking;
   bool _loading = false;
@@ -247,16 +249,41 @@ class _PartnerApplicationTrackerScreenState
     final width = MediaQuery.of(context).size.width;
     final isMobile = width < 700;
     final sess = PartnerOnboardingSession.instance;
+    final siteData = ref.watch(publicWebsiteProvider);
     final support = ((_tracking?['support'] as Map?) ??
                 (sess.programData['support'] as Map?))
             ?.cast<String, dynamic>() ??
         const <String, dynamic>{};
-    final supportPhone = support['phone']?.toString().trim().isNotEmpty == true
-        ? support['phone'].toString().trim()
-        : '+91 98765 43210';
-    final supportEmail = support['email']?.toString().trim().isNotEmpty == true
-        ? support['email'].toString().trim()
-        : 'partners@edushamiit.com';
+
+    bool isLegacyPlaceholderPhone(String v) {
+      final t = v.trim();
+      return t.isEmpty || t == '+91 98765 43210' || t == '9876543210';
+    }
+
+    bool isLegacyPlaceholderEmail(String v) {
+      final t = v.trim().toLowerCase();
+      return t.isEmpty ||
+          t == 'partners@edushamiit.com' ||
+          t == 'partners@shamiit.com';
+    }
+
+    final rawTrackPhone = '${support['phone'] ?? ''}'.trim();
+    final rawTrackEmail = '${support['email'] ?? ''}'.trim();
+    final supportPhone = siteData.loaded
+        ? siteData.contactPhone
+        : (!isLegacyPlaceholderPhone(rawTrackPhone)
+            ? rawTrackPhone
+            : siteData.contactPhone);
+    final supportEmail = siteData.loaded
+        ? siteData.contactEmail
+        : (!isLegacyPlaceholderEmail(rawTrackEmail)
+            ? rawTrackEmail
+            : siteData.contactEmail);
+    final supportWhatsappHref = siteData.loaded
+        ? siteData.whatsappHref
+        : ('${support['whatsapp_href'] ?? ''}'.trim().isNotEmpty
+            ? '${support['whatsapp_href']}'.trim()
+            : siteData.whatsappHref);
     final loanSla =
         (_tracking?['estimated_sla']?.toString().trim().isNotEmpty == true
             ? _tracking!['estimated_sla'].toString().trim()
@@ -474,6 +501,7 @@ class _PartnerApplicationTrackerScreenState
                         '${app['funding_type'] ?? ''}'.toUpperCase() == 'LOAN',
                     supportPhone: supportPhone,
                     supportEmail: supportEmail,
+                    supportWhatsappHref: supportWhatsappHref,
                     onLaunchUri: _launchUri,
                   );
 
@@ -2219,6 +2247,7 @@ class _StatusAndHelpColumn extends StatelessWidget {
     required this.isLoanFlow,
     required this.supportPhone,
     required this.supportEmail,
+    required this.supportWhatsappHref,
     required this.onLaunchUri,
   });
 
@@ -2229,6 +2258,7 @@ class _StatusAndHelpColumn extends StatelessWidget {
   final bool isLoanFlow;
   final String supportPhone;
   final String supportEmail;
+  final String supportWhatsappHref;
   final ValueChanged<String> onLaunchUri;
 
   @override
@@ -2482,7 +2512,9 @@ class _StatusAndHelpColumn extends StatelessWidget {
                 icon: Icons.chat_bubble_outline_rounded,
                 label: 'Chat on WhatsApp',
                 onTap: () => onLaunchUri(
-                  'https://wa.me/${digitsOnly.replaceAll('+', '')}',
+                  supportWhatsappHref.isNotEmpty
+                      ? supportWhatsappHref
+                      : 'https://wa.me/${digitsOnly.replaceAll('+', '')}',
                 ),
               ),
             ],

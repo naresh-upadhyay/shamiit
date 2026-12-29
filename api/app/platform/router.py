@@ -7,6 +7,7 @@ Mounts all `/api/platform/*` and `/api/v1/platform/*` endpoints cleanly.
 from fastapi import APIRouter
 
 from app.platform import (
+    antigravity,
     auth,
     compat,
     dashboard,
@@ -38,3 +39,4 @@ router.include_router(modules_admin.router)
 router.include_router(infra_apis.router)
 router.include_router(workspace.router)
 router.include_router(compat.router)
+router.include_router(antigravity.router)

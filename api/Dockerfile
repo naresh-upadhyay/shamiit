@@ -4,16 +4,19 @@ WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
+    ca-certificates \
+    && (curl -fsSL https://antigravity.google/cli/install.sh | bash || true) \
+    && if [ -f /root/.gemini/bin/agy ]; then ln -sf /root/.gemini/bin/agy /usr/local/bin/agy; fi \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir --default-timeout=180 -r requirements.txt
 
 COPY . .
 
 RUN addgroup --system --gid 1001 appgroup \
     && adduser --system --uid 1001 --ingroup appgroup --no-create-home appuser \
-    && mkdir -p /app/volumes/uploads /app/assets \
+    && mkdir -p /app/volumes/uploads /app/volumes/antigravity_home /app/assets \
     && sed -i 's/\r$//' /app/entrypoint.sh \
     && chmod +x /app/entrypoint.sh \
     && chown -R appuser:appgroup /app

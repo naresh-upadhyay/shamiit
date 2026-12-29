@@ -89,8 +89,8 @@ class _PlatformPartnerManagementScreenState
   final _vpaCtrl = TextEditingController(text: 'edushamiit.partner@upi');
   final _gstCtrl = TextEditingController(text: '18');
   final _slaCtrl = TextEditingController(text: '3');
-  final _supportPhoneCtrl = TextEditingController(text: '+91 98765 43210');
-  final _supportEmailCtrl = TextEditingController(text: 'partners@edushamiit.com');
+  final _supportPhoneCtrl = TextEditingController(text: '+91 95484 50539');
+  final _supportEmailCtrl = TextEditingController(text: 'info@shamiit.com');
   bool _savingSettings = false;
 
   static const _tabs = [
@@ -205,8 +205,8 @@ class _PlatformPartnerManagementScreenState
     _vpaCtrl.text = '${prereq['upi_vpa'] ?? 'edushamiit.partner@upi'}';
     _gstCtrl.text = '${prereq['gst_rate_pct'] ?? 18}';
     _slaCtrl.text = '${prereq['loan_review_sla_days'] ?? 3}';
-    _supportPhoneCtrl.text = '${prereq['support_phone'] ?? '+91 98765 43210'}';
-    _supportEmailCtrl.text = '${prereq['support_email'] ?? 'partners@edushamiit.com'}';
+    _supportPhoneCtrl.text = '${prereq['support_phone'] ?? '+91 95484 50539'}';
+    _supportEmailCtrl.text = '${prereq['support_email'] ?? 'info@shamiit.com'}';
   }
 
   Future<dynamic> _safeGet(

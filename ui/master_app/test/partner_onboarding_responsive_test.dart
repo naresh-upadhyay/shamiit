@@ -136,6 +136,11 @@ void main() {
       expect(find.text('Estimated Time'), findsOneWidget);
       expect(find.text('Application Review in Progress'), findsOneWidget);
       expect(find.text('Need Help?'), findsOneWidget);
+      // Track Application support contact defaults match Website CMS footer, never legacy dummy values
+      expect(find.text('+91 98765 43210'), findsNothing);
+      expect(find.text('partners@edushamiit.com'), findsNothing);
+      expect(find.text('+91 95484 50539'), findsAtLeastNWidgets(2));
+      expect(find.text('info@shamiit.com'), findsAtLeastNWidgets(2));
 
       await pumpAndVerifyNoOverflow(
         tester,

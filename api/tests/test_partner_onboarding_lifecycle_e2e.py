@@ -139,10 +139,19 @@ def test_partner_onboarding_self_funded_loan_zone_plan_and_security(monkeypatch)
             assert login.status_code == 200, login.text
             admin_hdrs = {"Authorization": f"Bearer {login.json()['data']['token']}"}
 
-            # 1. Public Partner Program loads dynamic DB plans & lookup catalogs
+            # 1. Public Partner Program loads dynamic DB plans, lookup catalogs & CMS-synced support contact
+            boot_cms = client.get("/api/public/website/bootstrap?lite=1")
+            cms_footer = (boot_cms.json().get("data") or {}).get("settings", {}).get("footer") or {}
             prog = client.get("/api/v1/partners/public/program")
             assert prog.status_code == 200, prog.text
             prog_data = prog.json()["data"]
+            sup = prog_data.get("support") or {}
+            assert sup.get("phone") != "+91 98765 43210"
+            assert sup.get("email") != "partners@edushamiit.com"
+            if cms_footer.get("phone"):
+                assert sup.get("phone") == cms_footer["phone"]
+            if cms_footer.get("email"):
+                assert sup.get("email") == cms_footer["email"]
             plan_list = prog_data["plans"]
             assert any(p["code"] == "edushamiit_starter" for p in plan_list)
             assert any(p["code"] == "edushamiit_premium" for p in plan_list)

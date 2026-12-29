@@ -908,12 +908,16 @@ async def submit_shop_cart_order(body: ShopOrderCreateRequest, request: Request)
         )
     except Exception:
         pass
+    from app.services.db_pool import call_sp
+    cms_support = await call_sp("fn_public_get_support_contact") or {}
+    sup_phone = str(cms_support.get("phone") or "+91 95484 50539").strip()
+    sup_email = str(cms_support.get("email") or "info@shamiit.com").strip()
     return {
         "success": True,
         "data": {
             **_serialize_row(row),
             "items": verified_items,
-            "message": f"Order {order_ref} recorded! Our licensing desk (+91 95484 50539 / info@shamiit.com) will verify & dispatch your unique product activation key PDF shortly.",
+            "message": f"Order {order_ref} recorded! Our licensing desk ({sup_phone} / {sup_email}) will verify & dispatch your unique product activation key PDF shortly.",
         },
     }
 

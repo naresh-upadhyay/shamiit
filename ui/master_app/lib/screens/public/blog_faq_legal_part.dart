@@ -1475,11 +1475,11 @@ class _FaqPageScreenState extends ConsumerState<FaqPageScreen> {
             secondaryLabel: '${page['secondary_cta_label'] ?? 'Software Store'}',
             secondaryRoute: '${page['secondary_cta_href'] ?? '/shop'}'.replaceAll(RegExp(r'/$'), ''),
             onSecondary: () => shamiitSmartNavigate(context, '${page['secondary_cta_href'] ?? '/shop'}'.replaceAll(RegExp(r'/$'), '')),
-            stripItems: const [
-              (Icons.verified_user_outlined, 'LLPIN: ABZ-3395', 'Shami Innovation and Technologies LLP'),
-              (Icons.code_rounded, 'Full IP Ownership', 'Clean code & transparent pricing.'),
-              (Icons.vpn_key_outlined, 'Lifetime Licenses', 'One-time keys for SMEs & Schools.'),
-              (Icons.support_agent_rounded, 'Direct Engineering Desk', '+91 95484 50539'),
+            stripItems: [
+              (Icons.verified_user_outlined, 'LLPIN: ${data.llpinCode}', data.companyLegalName),
+              const (Icons.code_rounded, 'Full IP Ownership', 'Clean code & transparent pricing.'),
+              const (Icons.vpn_key_outlined, 'Lifetime Licenses', 'One-time keys for SMEs & Schools.'),
+              (Icons.support_agent_rounded, 'Direct Engineering Desk', data.contactPhone),
             ],
           ),
           Container(
@@ -1555,7 +1555,7 @@ class _FaqPageScreenState extends ConsumerState<FaqPageScreen> {
                           border: Border.all(color: ShamiitPalette.borderLight),
                         ),
                         child: Text(
-                          'No matching questions found. Try clearing your filter or contact us at info@shamiit.com.',
+                          'No matching questions found. Try clearing your filter or contact us at ${data.contactEmail}.',
                           style: ShamiitPalette.sans(
                               fontSize: 14, color: ShamiitPalette.inkMuted),
                         ),
@@ -1729,14 +1729,13 @@ class PublicInfoPageScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final data = ref.watch(publicWebsiteProvider);
     final g = data.globalSettings;
-    final f = data.footerSettings;
     final w = MediaQuery.sizeOf(context).width;
     final isWide = w >= 980;
     final dbDoc = data.legalByKey(pageKey);
     if (dbDoc != null && '${dbDoc['content_md'] ?? ''}'.trim().isEmpty) {
       Future.microtask(() => ref.read(publicWebsiteProvider.notifier).ensureFullLoaded());
     }
-    final fallbackSpec = _resolveFallback(pageKey);
+    final fallbackSpec = _resolveFallback(pageKey, data);
 
     final title = '${dbDoc?['title'] ?? fallbackSpec.title}';
     final highlight = dbDoc != null ? '' : fallbackSpec.highlight;
@@ -1745,10 +1744,10 @@ class PublicInfoPageScreen extends ConsumerWidget {
     final badge = '${dbDoc?['badge'] ?? 'OFFICIAL GOVERNANCE'}';
     final effectiveDate = '${dbDoc?['effective_date'] ?? '2026'}';
 
-    final email = '${f['email'] ?? g['email'] ?? 'info@shamiit.com'}';
-    final phone = '${f['phone'] ?? g['phone_display'] ?? '+91 95484 50539'}';
-    final legalName = '${f['legal_name'] ?? g['legal_name'] ?? 'Shami Innovation and Technologies LLP'}';
-    final location = '${f['location'] ?? g['location_full'] ?? 'Greater Noida, Uttar Pradesh, India'}';
+    final email = data.contactEmail;
+    final phone = data.contactPhone;
+    final legalName = data.companyLegalName;
+    final location = data.locationFull;
 
     final sections = rawMd.trim().isNotEmpty
         ? _splitMarkdownH2Sections(rawMd)
@@ -2184,23 +2183,27 @@ class PublicInfoPageScreen extends ConsumerWidget {
     );
   }
 
-  _InfoSpec _resolveFallback(String key) {
+  _InfoSpec _resolveFallback(String key, PublicWebsiteData data) {
+    final legalName = data.companyLegalName;
+    final llpin = data.llpinCode;
+    final location = data.locationFull;
+    final contactEmail = data.contactEmail;
     switch (key) {
       case 'terms-of-service':
-        return const _InfoSpec(
+        return _InfoSpec(
           title: 'Terms of',
           highlight: 'Service',
           subtitle:
-              'Terms governing access to Shami Innovation and Technologies LLP (SHAMIIT) public digital properties and enterprise software agreements.',
+              'Terms governing access to $legalName public digital properties and enterprise software agreements.',
           sections: [
             (
               '1. Company Identity & Acceptance',
-              'This website is operated by Shami Innovation and Technologies LLP (LLPIN: ABZ-3395), registered in Greater Noida, Uttar Pradesh, India.'
+              'This website is operated by $legalName (LLPIN: $llpin), registered in $location.'
             ),
           ],
         );
       case 'refund-policy':
-        return const _InfoSpec(
+        return _InfoSpec(
           title: 'Refund &',
           highlight: 'Cancellation Policy',
           subtitle:
@@ -2208,12 +2211,12 @@ class PublicInfoPageScreen extends ConsumerWidget {
           sections: [
             (
               'SaaS & Partner Licensing Subscriptions',
-              'Billing inquiries can be raised at info@shamiit.com with your invoice or order reference.'
+              'Billing inquiries can be raised at $contactEmail with your invoice or order reference.'
             ),
           ],
         );
       case 'disclaimer':
-        return const _InfoSpec(
+        return _InfoSpec(
           title: 'Legal',
           highlight: 'Disclaimer',
           subtitle:
@@ -2221,20 +2224,20 @@ class PublicInfoPageScreen extends ConsumerWidget {
           sections: [
             (
               'Contact Legal & Compliance',
-              'Shami Innovation and Technologies LLP (LLPIN: ABZ-3395) — info@shamiit.com.'
+              '$legalName (LLPIN: $llpin) — $contactEmail.'
             ),
           ],
         );
       default:
-        return const _InfoSpec(
+        return _InfoSpec(
           title: 'Privacy',
           highlight: 'Policy',
           subtitle:
-              'How Shami Innovation and Technologies LLP collects, processes and protects personal and enquiry data across SHAMIIT web & mobile apps.',
+              'How $legalName collects, processes and protects personal and enquiry data across SHAMIIT web & mobile apps.',
           sections: [
             (
               'Data Privacy & Security (DPDP Act 2023)',
-              'To request correction or deletion of enquiry or candidate records, email info@shamiit.com referencing your submission details.'
+              'To request correction or deletion of enquiry or candidate records, email $contactEmail referencing your submission details.'
             ),
           ],
         );

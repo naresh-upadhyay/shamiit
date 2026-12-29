@@ -884,6 +884,13 @@ async def get_public_partner_program():
 
     from app.services.payment_gateway_orchestrator import get_gateway_runtime_overview
     gw_overview = await get_gateway_runtime_overview(refresh_vault=True)
+    cms_support = await call_sp("fn_public_get_support_contact") or {}
+    eff_phone = str(cms_support.get("phone") or "").strip() or prereq_cfg.get("support_phone") or "+91 95484 50539"
+    eff_email = str(cms_support.get("email") or "").strip() or prereq_cfg.get("support_email") or "info@shamiit.com"
+    if eff_phone in ("+91 98765 43210", "9876543210"):
+        eff_phone = "+91 95484 50539"
+    if eff_email.lower() in ("partners@edushamiit.com", "partners@shamiit.com"):
+        eff_email = "info@shamiit.com"
     return {
         "success": True,
         "data": {
@@ -893,8 +900,9 @@ async def get_public_partner_program():
             "financial_criteria": financial_cfg,
             "lookups": lookups,
             "support": {
-                "phone": prereq_cfg.get("support_phone", "+91 98765 43210"),
-                "email": prereq_cfg.get("support_email", "partners@edushamiit.com"),
+                "phone": eff_phone,
+                "email": eff_email,
+                "whatsapp_href": str(cms_support.get("whatsapp_href") or "").strip(),
                 "loan_sla": prereq_cfg.get("loan_sla_estimate", "2 - 5 business days"),
                 "gst_rate_pct": float(prereq_cfg.get("gst_rate_pct", 18.0)),
                 "upi_vpa": prereq_cfg.get("upi_vpa", "edushamiit.partner@upi"),
@@ -2345,6 +2353,13 @@ async def track_partner_application_status(
         "phone": _mask_phone(app_row.get("phone") or ""),
         "identity_redacted": not has_valid_token,
     }
+    cms_support = await call_sp("fn_public_get_support_contact") or {}
+    eff_phone = str(cms_support.get("phone") or "").strip() or prereq.get("support_phone") or "+91 95484 50539"
+    eff_email = str(cms_support.get("email") or "").strip() or prereq.get("support_email") or "info@shamiit.com"
+    if eff_phone in ("+91 98765 43210", "9876543210"):
+        eff_phone = "+91 95484 50539"
+    if eff_email.lower() in ("partners@edushamiit.com", "partners@shamiit.com"):
+        eff_email = "info@shamiit.com"
     return {
         "success": True,
         "data": {
@@ -2357,8 +2372,9 @@ async def track_partner_application_status(
             "recent_updates": updates,
             "estimated_sla": prereq.get("loan_sla_estimate", "2 - 5 business days"),
             "support": {
-                "phone": prereq.get("support_phone", "+91 98765 43210"),
-                "email": prereq.get("support_email", "partners@edushamiit.com"),
+                "phone": eff_phone,
+                "email": eff_email,
+                "whatsapp_href": str(cms_support.get("whatsapp_href") or "").strip(),
             },
         },
     }

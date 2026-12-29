@@ -108,9 +108,10 @@ class _ContactScreenState extends ConsumerState<ContactScreen> {
       _msgCtrl.clear();
     } catch (e) {
       if (!mounted) return;
+      final siteData = ref.read(publicWebsiteProvider);
       setState(() {
         _submitting = false;
-        _errorText = 'Could not send message right now. Please try again or email info@shamiit.com.';
+        _errorText = 'Could not send message right now. Please try again or email ${siteData.contactEmail}.';
       });
     }
   }
@@ -119,16 +120,14 @@ class _ContactScreenState extends ConsumerState<ContactScreen> {
   Widget build(BuildContext context) {
     final data = ref.watch(publicWebsiteProvider);
     final page = data.page('contact');
-    final g = data.globalSettings;
-    final f = data.footerSettings;
     final w = MediaQuery.sizeOf(context).width;
     final isWide = w >= 1020;
 
-    final email = '${f['email'] ?? g['email'] ?? 'info@shamiit.com'}';
-    final phone = '${f['phone'] ?? g['phone_display'] ?? g['phone'] ?? '+91 95484 50539'}';
-    final location = '${f['location'] ?? g['location_full'] ?? g['location'] ?? 'Greater Noida, Uttar Pradesh, India'}';
-    final legalName = '${f['legal_name'] ?? g['legal_name'] ?? 'Shami Innovation and Technologies LLP'}';
-    final llpin = '${g['llpin'] ?? 'ABZ-3395'}';
+    final email = data.contactEmail;
+    final phone = data.contactPhone;
+    final location = data.locationFull;
+    final legalName = data.companyLegalName;
+    final llpin = data.llpinCode;
 
     return ShamiitPublicScaffold(
       activeNav: 'contact',

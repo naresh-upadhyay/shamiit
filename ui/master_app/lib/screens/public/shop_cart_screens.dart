@@ -214,11 +214,11 @@ class ShopStoreScreen extends ConsumerWidget {
             secondaryLabel: 'Licensing Support',
             secondaryRoute: '/contact',
             onSecondary: () => shamiitSmartNavigate(context, '/contact'),
-            stripItems: const [
-              (Icons.vpn_key_outlined, 'Lifetime Activation Keys', 'Pay once, activate permanently.'),
-              (Icons.verified_user_outlined, 'Official SHAMIIT LLP', 'Delivered with PDF license certificate.'),
-              (Icons.cloud_done_outlined, 'Google Drive Sync Ready', '100% customer data ownership.'),
-              (Icons.support_agent_rounded, 'Direct Support', '+91 95484 50539 • info@shamiit.com'),
+            stripItems: [
+              const (Icons.vpn_key_outlined, 'Lifetime Activation Keys', 'Pay once, activate permanently.'),
+              const (Icons.verified_user_outlined, 'Official SHAMIIT LLP', 'Delivered with PDF license certificate.'),
+              const (Icons.cloud_done_outlined, 'Google Drive Sync Ready', '100% customer data ownership.'),
+              (Icons.support_agent_rounded, 'Direct Support', '${data.contactPhone} • ${data.contactEmail}'),
             ],
           ),
           Container(
@@ -858,6 +858,7 @@ class _CartCheckoutScreenState extends ConsumerState<CartCheckoutScreen> {
   @override
   Widget build(BuildContext context) {
     final cart = ref.watch(cartProvider);
+    final siteData = ref.watch(publicWebsiteProvider);
     final w = MediaQuery.sizeOf(context).width;
     final isWide = w >= 1020;
 
@@ -867,7 +868,7 @@ class _CartCheckoutScreenState extends ConsumerState<CartCheckoutScreen> {
       bannerTitle: 'Need Volume Licensing or ',
       bannerHighlight: 'Assisted Payment?',
       bannerSub:
-          'Reach our official SHAMIIT LLP licensing team on WhatsApp (+91 95484 50539) for GST invoices and bulk activation.',
+          'Reach our official SHAMIIT LLP licensing team on WhatsApp (${siteData.contactPhone}) or email (${siteData.contactEmail}) for GST invoices and bulk activation.',
       bannerButtonLabel: 'Contact Licensing Team',
       bannerButtonRoute: '/contact',
       child: Column(

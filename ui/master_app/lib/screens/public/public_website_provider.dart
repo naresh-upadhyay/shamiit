@@ -139,6 +139,73 @@ class PublicWebsiteData {
         .where((s) => '${s['product_key'] ?? ''}'.toLowerCase() == pk)
         .toList();
   }
+
+  static String _firstNonEmpty(List<dynamic> candidates, String fallback) {
+    for (final c in candidates) {
+      final s = '${c ?? ''}'.trim();
+      if (s.isNotEmpty) return s;
+    }
+    return fallback;
+  }
+
+  String get contactEmail => _firstNonEmpty(
+        [footerSettings['email'], globalSettings['email']],
+        'info@shamiit.com',
+      );
+
+  String get contactPhone => _firstNonEmpty(
+        [
+          footerSettings['phone'],
+          globalSettings['phone_display'],
+          globalSettings['phone'],
+        ],
+        '+91 95484 50539',
+      );
+
+  String get contactPhoneHref =>
+      'tel:${contactPhone.replaceAll(RegExp(r'[^0-9+]'), '')}';
+
+  String get whatsappHref {
+    final direct = '${globalSettings['whatsapp_href'] ?? ''}'.trim();
+    if (direct.isNotEmpty) return direct;
+    final lists = [footerSettings['socials'], globalSettings['socials']];
+    for (final rawList in lists) {
+      if (rawList is List) {
+        for (final item in rawList) {
+          if (item is Map) {
+            final iconOrName =
+                '${item['icon'] ?? item['name'] ?? ''}'.toLowerCase();
+            final href = '${item['href'] ?? ''}'.trim();
+            if (iconOrName.contains('whatsapp') && href.isNotEmpty) {
+              return href;
+            }
+          }
+        }
+      }
+    }
+    final digits = contactPhone.replaceAll(RegExp(r'[^0-9]'), '');
+    return 'https://wa.me/${digits.isNotEmpty ? digits : '919548450539'}';
+  }
+
+  String get companyLegalName => _firstNonEmpty(
+        [
+          footerSettings['legal_name'],
+          headerSettings['legal_subtitle'],
+          globalSettings['legal_name'],
+        ],
+        'Shami Innovation and Technologies LLP',
+      );
+
+  String get llpinCode => _firstNonEmpty([globalSettings['llpin']], 'ABZ-3395');
+
+  String get locationFull => _firstNonEmpty(
+        [
+          footerSettings['location'],
+          globalSettings['location_full'],
+          globalSettings['location'],
+        ],
+        'Greater Noida, Uttar Pradesh, India',
+      );
 }
 
 class PublicWebsiteNotifier extends StateNotifier<PublicWebsiteData> {

@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 import 'package:shamiit_core/shamiit_core.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 class VaultSecretsScreen extends StatefulWidget {
   const VaultSecretsScreen({super.key});
@@ -14,6 +17,8 @@ class VaultSecretsScreen extends StatefulWidget {
 class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
   List<dynamic> _secrets = [];
   List<dynamic> _aiProviders = [];
+  Map<String, dynamic>? _antigravityStatus;
+  bool _antigravityLoading = false;
   bool _isLoading = true;
   dynamic _selectedSecret;
 
@@ -188,6 +193,7 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
           _aiProviders = aiRes['data'] as List<dynamic>;
         }
       } catch (_) {}
+      await _fetchAntigravityStatus();
       final res = await ApiService().get(
           '/admin/vault/secrets?sort_by=$_sortBy&sort_dir=$_sortDir',
           useCache: false);
@@ -369,6 +375,741 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
     }
   }
 
+  Future<void> _fetchAntigravityStatus({bool refresh = false}) async {
+    if (!ApiService.isPlatformMode) return;
+    if (mounted) {
+      setState(() => _antigravityLoading = true);
+    }
+    try {
+      final res = await ApiService().get(
+        '/platform/antigravity/status?refresh=$refresh&include_usage=true',
+        useCache: false,
+      );
+      if (mounted && res['success'] == true && res['data'] is Map) {
+        setState(() {
+          _antigravityStatus = Map<String, dynamic>.from(res['data'] as Map);
+          _antigravityLoading = false;
+        });
+        return;
+      }
+    } catch (_) {}
+    if (mounted) {
+      setState(() => _antigravityLoading = false);
+    }
+  }
+
+  Widget _buildAntigravityChip(
+      bool isDark, Color borderColor, Color textPrimary, Color textSecondary, Color accentColor) {
+    final loggedIn = _antigravityStatus?['logged_in'] == true;
+    final installed = _antigravityStatus?['installed'] == true;
+    final email = '${_antigravityStatus?['email'] ?? ''}'.trim();
+    final statusColor = loggedIn
+        ? const Color(0xFF10B981)
+        : (installed ? const Color(0xFFF59E0B) : accentColor);
+    final subtitle = _antigravityLoading
+        ? 'Checking CLI...'
+        : loggedIn
+            ? (email.isNotEmpty ? '$email • Primary (No API Key)' : 'Connected • Primary')
+            : (installed ? 'Not Logged In • Click to Login' : 'VPS CLI • Manage Auth');
+
+    return InkWell(
+      onTap: _showAntigravityAuthDialog,
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+        decoration: BoxDecoration(
+          color: loggedIn
+              ? const Color(0xFF10B981).withValues(alpha: 0.14)
+              : (isDark ? Colors.white.withValues(alpha: 0.05) : const Color(0xFFF8FAFC)),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: loggedIn ? const Color(0xFF10B981).withValues(alpha: 0.55) : statusColor.withValues(alpha: 0.5),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              loggedIn ? Icons.verified_user_rounded : Icons.terminal_rounded,
+              size: 14,
+              color: statusColor,
+            ),
+            const SizedBox(width: 6),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'Antigravity CLI (OAuth)',
+                  style: GoogleFonts.dmSans(fontSize: 11.5, fontWeight: FontWeight.w700, color: textPrimary),
+                ),
+                Text(
+                  subtitle,
+                  style: GoogleFonts.jetBrainsMono(
+                    fontSize: 9.5,
+                    color: loggedIn ? const Color(0xFF10B981) : textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showAntigravityAuthDialog() async {
+    await _fetchAntigravityStatus(refresh: true);
+    if (!mounted) return;
+
+    final codeController = TextEditingController();
+    final testPromptController = TextEditingController(text: 'Reply with exactly: ANTIGRAVITY_OK');
+    String? sessionId;
+    String? loginUrl;
+    String? actionMessage;
+    bool isError = false;
+    bool isBusy = false;
+    Map<String, dynamic>? testResult;
+    String installState = 'idle';
+    String installProgressLabel = '';
+    List<String> installLogs = [];
+    Timer? installPollTimer;
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogCtx) {
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            final isDark = Theme.of(ctx).brightness == Brightness.dark;
+            final bg = isDark ? const Color(0xFF141824) : Colors.white;
+            final cardBg = isDark ? const Color(0xFF1C2233) : const Color(0xFFF8FAFC);
+            final borderColor = isDark ? Colors.white12 : const Color(0xFFE2E8F0);
+            final textPrimary = isDark ? Colors.white : const Color(0xFF0F172A);
+            final textSecondary = isDark ? Colors.white70 : const Color(0xFF475569);
+
+            final loggedIn = _antigravityStatus?['logged_in'] == true;
+            final installed = _antigravityStatus?['installed'] == true;
+            final email = '${_antigravityStatus?['email'] ?? ''}'.trim();
+            final authMethod = '${_antigravityStatus?['auth_method'] ?? ''}'.trim();
+            final statusMsg = '${_antigravityStatus?['status_message'] ?? 'Unknown'}';
+            final usageGroups = (_antigravityStatus?['usage']?['groups'] as List?) ?? const [];
+
+            Future<void> pollInstallStatus() async {
+              try {
+                final res = await ApiService().get('/platform/antigravity/install/status', useCache: false);
+                final data = (res['data'] is Map) ? Map<String, dynamic>.from(res['data'] as Map) : <String, dynamic>{};
+                final nextState = '${data['state'] ?? 'idle'}';
+                final nextLabel = '${data['progress_label'] ?? ''}';
+                final rawLogs = (data['logs'] is List) ? (data['logs'] as List).map((e) => '$e').toList() : <String>[];
+                if (data['status'] is Map && mounted) {
+                  setState(() {
+                    _antigravityStatus = Map<String, dynamic>.from(data['status'] as Map);
+                  });
+                }
+                if (ctx.mounted) {
+                  setDialogState(() {
+                    installState = nextState;
+                    installProgressLabel = nextLabel;
+                    installLogs = rawLogs;
+                    if (nextState == 'completed') {
+                      isBusy = false;
+                      isError = false;
+                      actionMessage = 'CLI installed! You can now click Login with Google (Get URL).';
+                      installPollTimer?.cancel();
+                      installPollTimer = null;
+                    } else if (nextState == 'failed') {
+                      isBusy = false;
+                      isError = true;
+                      actionMessage = '${data['error'] ?? nextLabel}';
+                      installPollTimer?.cancel();
+                      installPollTimer = null;
+                    }
+                  });
+                }
+                if (nextState == 'completed') {
+                  await _fetchAntigravityStatus(refresh: true);
+                }
+              } catch (e) {
+                if (ctx.mounted) {
+                  setDialogState(() {
+                    isBusy = false;
+                    isError = true;
+                    actionMessage = 'Failed to monitor installation: $e';
+                  });
+                }
+                installPollTimer?.cancel();
+                installPollTimer = null;
+              }
+            }
+
+            Future<void> startInstallFlow() async {
+              installPollTimer?.cancel();
+              setDialogState(() {
+                isBusy = true;
+                isError = false;
+                actionMessage = null;
+                installState = 'installing';
+                installProgressLabel = 'Starting Antigravity CLI installation...';
+                installLogs = [];
+              });
+              try {
+                final res = await ApiService().post('/platform/antigravity/install/start', {});
+                final data = (res['data'] is Map) ? Map<String, dynamic>.from(res['data'] as Map) : <String, dynamic>{};
+                final nextState = '${data['state'] ?? 'installing'}';
+                final rawLogs = (data['logs'] is List) ? (data['logs'] as List).map((e) => '$e').toList() : <String>[];
+                if (data['status'] is Map && mounted) {
+                  setState(() {
+                    _antigravityStatus = Map<String, dynamic>.from(data['status'] as Map);
+                  });
+                }
+                if (ctx.mounted) {
+                  setDialogState(() {
+                    installState = nextState;
+                    installProgressLabel = '${data['progress_label'] ?? 'Installing...'}';
+                    installLogs = rawLogs;
+                  });
+                }
+                if (nextState == 'completed') {
+                  await _fetchAntigravityStatus(refresh: true);
+                  if (ctx.mounted) {
+                    setDialogState(() {
+                      isBusy = false;
+                      isError = false;
+                      actionMessage = 'CLI is installed and ready for Google login.';
+                    });
+                  }
+                } else if (nextState == 'failed') {
+                  if (ctx.mounted) {
+                    setDialogState(() {
+                      isBusy = false;
+                      isError = true;
+                      actionMessage = '${data['error'] ?? 'Installation failed.'}';
+                    });
+                  }
+                } else {
+                  installPollTimer = Timer.periodic(
+                    const Duration(milliseconds: 1500),
+                    (_) => pollInstallStatus(),
+                  );
+                }
+              } catch (e) {
+                if (ctx.mounted) {
+                  setDialogState(() {
+                    isBusy = false;
+                    isError = true;
+                    installState = 'failed';
+                    actionMessage = 'Failed to start CLI install: $e';
+                  });
+                }
+              }
+            }
+
+            Future<void> refreshStatus() async {
+              setDialogState(() {
+                isBusy = true;
+                actionMessage = null;
+              });
+              await _fetchAntigravityStatus(refresh: true);
+              if (ctx.mounted) {
+                setDialogState(() => isBusy = false);
+              }
+            }
+
+            Future<void> startLoginFlow() async {
+              setDialogState(() {
+                isBusy = true;
+                isError = false;
+                actionMessage = null;
+                loginUrl = null;
+                sessionId = null;
+              });
+              try {
+                final res = await ApiService().post('/platform/antigravity/login/start', {});
+                final data = (res['data'] is Map) ? Map<String, dynamic>.from(res['data'] as Map) : <String, dynamic>{};
+                setDialogState(() {
+                  sessionId = data['session_id']?.toString();
+                  loginUrl = data['login_url']?.toString();
+                  isBusy = false;
+                  if (loginUrl == null || loginUrl!.isEmpty) {
+                    isError = true;
+                    actionMessage = 'CLI did not return a sign-in URL. Output: ${data['raw_output'] ?? ''}';
+                  } else {
+                    actionMessage = 'Click the URL below to sign in, then paste the authorization code.';
+                  }
+                });
+              } catch (e) {
+                setDialogState(() {
+                  isBusy = false;
+                  isError = true;
+                  actionMessage = 'Failed to start login: $e';
+                });
+              }
+            }
+
+            Future<void> completeLoginFlow() async {
+              if (sessionId == null || codeController.text.trim().isEmpty) {
+                setDialogState(() {
+                  isError = true;
+                  actionMessage = 'Please paste the authorization code from your browser.';
+                });
+                return;
+              }
+              setDialogState(() {
+                isBusy = true;
+                isError = false;
+                actionMessage = null;
+              });
+              try {
+                final res = await ApiService().post('/platform/antigravity/login/complete', {
+                  'session_id': sessionId,
+                  'code': codeController.text.trim(),
+                });
+                final data = (res['data'] is Map) ? Map<String, dynamic>.from(res['data'] as Map) : <String, dynamic>{};
+                if (data['status'] is Map && mounted) {
+                  setState(() {
+                    _antigravityStatus = Map<String, dynamic>.from(data['status'] as Map);
+                  });
+                }
+                final ok = data['success'] == true;
+                setDialogState(() {
+                  isBusy = false;
+                  isError = !ok;
+                  if (ok) {
+                    loginUrl = null;
+                    sessionId = null;
+                    codeController.clear();
+                    actionMessage = 'Verified! Signed in as ${_antigravityStatus?['email'] ?? 'Google account'}.';
+                  } else {
+                    actionMessage = 'Login did not complete: ${data['raw_output'] ?? 'Try again.'}';
+                  }
+                });
+              } catch (e) {
+                setDialogState(() {
+                  isBusy = false;
+                  isError = true;
+                  actionMessage = 'Verification error: $e';
+                });
+              }
+            }
+
+            Future<void> doLogout() async {
+              setDialogState(() {
+                isBusy = true;
+                isError = false;
+                actionMessage = null;
+                loginUrl = null;
+                sessionId = null;
+                testResult = null;
+              });
+              try {
+                final res = await ApiService().post('/platform/antigravity/logout', {});
+                final data = (res['data'] is Map) ? Map<String, dynamic>.from(res['data'] as Map) : <String, dynamic>{};
+                if (data['status'] is Map && mounted) {
+                  setState(() {
+                    _antigravityStatus = Map<String, dynamic>.from(data['status'] as Map);
+                  });
+                } else {
+                  await _fetchAntigravityStatus(refresh: true);
+                }
+                setDialogState(() {
+                  isBusy = false;
+                  actionMessage = 'Logged out. You can now log in with a different email.';
+                });
+              } catch (e) {
+                setDialogState(() {
+                  isBusy = false;
+                  isError = true;
+                  actionMessage = 'Logout failed: $e';
+                });
+              }
+            }
+
+            Future<void> runTestPrompt() async {
+              setDialogState(() {
+                isBusy = true;
+                isError = false;
+                actionMessage = null;
+                testResult = null;
+              });
+              try {
+                final res = await ApiService().post('/platform/antigravity/test', {
+                  'prompt': testPromptController.text.trim().isEmpty
+                      ? 'Reply with exactly: ANTIGRAVITY_OK'
+                      : testPromptController.text.trim(),
+                  'effort': 'low',
+                });
+                final data = (res['data'] is Map) ? Map<String, dynamic>.from(res['data'] as Map) : <String, dynamic>{};
+                setDialogState(() {
+                  isBusy = false;
+                  testResult = data;
+                  actionMessage = 'Test prompt succeeded!';
+                });
+              } catch (e) {
+                setDialogState(() {
+                  isBusy = false;
+                  isError = true;
+                  actionMessage = 'Test failed: $e';
+                });
+              }
+            }
+
+            return AlertDialog(
+              backgroundColor: bg,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              titlePadding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
+              contentPadding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+              title: Row(
+                children: [
+                  Icon(
+                    loggedIn ? Icons.verified_user_rounded : Icons.terminal_rounded,
+                    color: loggedIn ? const Color(0xFF10B981) : const Color(0xFF6366F1),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Antigravity CLI Authentication (VPS)',
+                      style: GoogleFonts.outfit(fontSize: 17, fontWeight: FontWeight.w700, color: textPrimary),
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.refresh_rounded, size: 19),
+                    tooltip: 'Verify Status',
+                    onPressed: isBusy ? null : refreshStatus,
+                  ),
+                ],
+              ),
+              content: SizedBox(
+                width: 560,
+                child: SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: cardBg,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: loggedIn ? const Color(0xFF10B981).withValues(alpha: 0.45) : borderColor,
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Container(
+                                  width: 9,
+                                  height: 9,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: loggedIn ? const Color(0xFF10B981) : const Color(0xFFF59E0B),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    loggedIn
+                                        ? 'Active: $email${authMethod.isNotEmpty ? ' ($authMethod)' : ''}'
+                                        : (installed ? 'Not Signed In (API keys used as fallback)' : 'CLI Not Installed'),
+                                    style: GoogleFonts.dmSans(fontSize: 13, fontWeight: FontWeight.w700, color: textPrimary),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              statusMsg,
+                              style: GoogleFonts.jetBrainsMono(fontSize: 10.5, color: textSecondary),
+                            ),
+                            if (usageGroups.isNotEmpty) ...[
+                              const SizedBox(height: 8),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 6,
+                                children: [
+                                  for (final g in usageGroups)
+                                    if (g is Map && g['buckets'] is List)
+                                      for (final b in (g['buckets'] as List))
+                                        if (b is Map)
+                                          Chip(
+                                            visualDensity: VisualDensity.compact,
+                                            label: Text(
+                                              '${b['name']}: ${(((b['remaining_fraction'] as num?) ?? 0) * 100).toStringAsFixed(0)}%',
+                                              style: GoogleFonts.jetBrainsMono(fontSize: 10.5),
+                                            ),
+                                          ),
+                                ],
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          if (!installed)
+                            ElevatedButton.icon(
+                              onPressed: (isBusy || installState == 'installing') ? null : startInstallFlow,
+                              icon: const Icon(Icons.download_rounded, size: 16),
+                              label: Text(installState == 'installing' ? 'Installing CLI...' : 'Install Antigravity CLI'),
+                            ),
+                          ElevatedButton.icon(
+                            onPressed: (isBusy || !installed || installState == 'installing') ? null : startLoginFlow,
+                            icon: const Icon(Icons.login_rounded, size: 16),
+                            label: Text(loggedIn ? 'Switch / Re-Login Email' : 'Login with Google (Get URL)'),
+                          ),
+                          if (loggedIn)
+                            OutlinedButton.icon(
+                              onPressed: isBusy ? null : doLogout,
+                              icon: const Icon(Icons.logout_rounded, size: 16, color: Colors.redAccent),
+                              label: const Text('Logout', style: TextStyle(color: Colors.redAccent)),
+                            ),
+                        ],
+                      ),
+                      if (installState == 'installing' || installLogs.isNotEmpty) ...[
+                        const SizedBox(height: 12),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF0B1020),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: installState == 'failed'
+                                  ? Colors.redAccent.withValues(alpha: 0.6)
+                                  : (installState == 'completed'
+                                      ? const Color(0xFF10B981).withValues(alpha: 0.6)
+                                      : const Color(0xFF6366F1).withValues(alpha: 0.45)),
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Icon(
+                                    installState == 'completed'
+                                        ? Icons.check_circle_rounded
+                                        : (installState == 'failed' ? Icons.error_rounded : Icons.downloading_rounded),
+                                    size: 15,
+                                    color: installState == 'completed'
+                                        ? const Color(0xFF10B981)
+                                        : (installState == 'failed' ? Colors.redAccent : const Color(0xFF818CF8)),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Text(
+                                      installProgressLabel.isNotEmpty ? installProgressLabel : 'Installation Status: $installState',
+                                      style: GoogleFonts.dmSans(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  ),
+                                  if (installState == 'installing')
+                                    TextButton(
+                                      onPressed: pollInstallStatus,
+                                      style: TextButton.styleFrom(
+                                        visualDensity: VisualDensity.compact,
+                                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                                      ),
+                                      child: const Text('Refresh', style: TextStyle(fontSize: 11)),
+                                    ),
+                                ],
+                              ),
+                              if (installState == 'installing') ...[
+                                const SizedBox(height: 6),
+                                const LinearProgressIndicator(minHeight: 3),
+                              ],
+                              if (installLogs.isNotEmpty) ...[
+                                const SizedBox(height: 8),
+                                ConstrainedBox(
+                                  constraints: const BoxConstraints(maxHeight: 140),
+                                  child: SingleChildScrollView(
+                                    reverse: true,
+                                    child: SelectableText(
+                                      installLogs.join('\n'),
+                                      style: GoogleFonts.jetBrainsMono(
+                                        fontSize: 10,
+                                        height: 1.35,
+                                        color: const Color(0xFFCBD5E1),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ],
+                      if (loginUrl != null && loginUrl!.isNotEmpty) ...[
+                        const SizedBox(height: 14),
+                        Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF6366F1).withValues(alpha: 0.08),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: const Color(0xFF6366F1).withValues(alpha: 0.35)),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '1. Open Login URL in Browser:',
+                                style: GoogleFonts.dmSans(fontSize: 12, fontWeight: FontWeight.w700, color: textPrimary),
+                              ),
+                              const SizedBox(height: 6),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: InkWell(
+                                      onTap: () => launchUrl(Uri.parse(loginUrl!), mode: LaunchMode.externalApplication),
+                                      child: Text(
+                                        loginUrl!,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: GoogleFonts.jetBrainsMono(
+                                          fontSize: 11,
+                                          color: const Color(0xFF6366F1),
+                                          decoration: TextDecoration.underline,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  IconButton(
+                                    icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                                    tooltip: 'Open in Browser',
+                                    onPressed: () => launchUrl(Uri.parse(loginUrl!), mode: LaunchMode.externalApplication),
+                                  ),
+                                  IconButton(
+                                    icon: const Icon(Icons.copy_rounded, size: 17),
+                                    tooltip: 'Copy URL',
+                                    onPressed: () => Clipboard.setData(ClipboardData(text: loginUrl!)),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 10),
+                              Text(
+                                '2. Paste Authorization Code from Browser:',
+                                style: GoogleFonts.dmSans(fontSize: 12, fontWeight: FontWeight.w700, color: textPrimary),
+                              ),
+                              const SizedBox(height: 6),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: TextField(
+                                      controller: codeController,
+                                      decoration: const InputDecoration(
+                                        hintText: 'Paste authorization code here...',
+                                        isDense: true,
+                                        border: OutlineInputBorder(),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  ElevatedButton(
+                                    onPressed: isBusy ? null : completeLoginFlow,
+                                    child: const Text('Verify Login'),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 14),
+                      Text(
+                        'Test Antigravity Prompt',
+                        style: GoogleFonts.dmSans(fontSize: 12.5, fontWeight: FontWeight.w700, color: textPrimary),
+                      ),
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: testPromptController,
+                              decoration: const InputDecoration(
+                                hintText: 'Enter a test prompt...',
+                                isDense: true,
+                                border: OutlineInputBorder(),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          OutlinedButton.icon(
+                            onPressed: (isBusy || !loggedIn) ? null : runTestPrompt,
+                            icon: const Icon(Icons.play_arrow_rounded, size: 17),
+                            label: const Text('Run Test'),
+                          ),
+                        ],
+                      ),
+                      if (testResult != null) ...[
+                        const SizedBox(height: 8),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF10B981).withValues(alpha: 0.1),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: const Color(0xFF10B981).withValues(alpha: 0.4)),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Response (${testResult!['duration_seconds'] ?? '?'}s): ${testResult!['response'] ?? ''}',
+                                style: GoogleFonts.jetBrainsMono(fontSize: 11, color: textPrimary),
+                              ),
+                              if (testResult!['usage'] is Map)
+                                Text(
+                                  'Tokens: ${(testResult!['usage'] as Map)['total_tokens'] ?? '?'}',
+                                  style: GoogleFonts.jetBrainsMono(fontSize: 10, color: textSecondary),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
+                      if (isBusy) ...[
+                        const SizedBox(height: 10),
+                        const LinearProgressIndicator(),
+                      ],
+                      if (actionMessage != null) ...[
+                        const SizedBox(height: 10),
+                        Text(
+                          actionMessage!,
+                          style: GoogleFonts.dmSans(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: isError ? Colors.redAccent : const Color(0xFF10B981),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: const Text('Close'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+    installPollTimer?.cancel();
+    codeController.dispose();
+    testPromptController.dispose();
+  }
+
   Widget _buildAiProvidersBanner(
       bool isDark, Color cardBg, Color borderColor, Color textPrimary, Color textSecondary, Color accentColor) {
     final items = _aiProviders.isNotEmpty
@@ -414,7 +1155,10 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
           Wrap(
             spacing: 8,
             runSpacing: 8,
-            children: items.map((prov) {
+            children: [
+              if (ApiService.isPlatformMode)
+                _buildAntigravityChip(isDark, borderColor, textPrimary, textSecondary, accentColor),
+              ...items.map((prov) {
               final sName = '${prov['secret_name'] ?? ''}';
               final matchInLocal = _secrets.any((s) {
                 final u = '${s['name'] ?? s['secret_name'] ?? ''}'.toUpperCase();
@@ -471,6 +1215,7 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
                 ),
               );
             }).toList(),
+            ],
           ),
         ],
       ),

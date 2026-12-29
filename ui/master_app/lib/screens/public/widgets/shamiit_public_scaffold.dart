@@ -200,10 +200,11 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
       _startChatPolling();
     } catch (_) {
       if (mounted) {
+        final siteData = ref.read(publicWebsiteProvider);
         setState(() => _chatMsgs.add({
               'role': 'ai',
               'sender_name': 'Shami AI Concierge',
-              'text': 'Reach our team directly at info@shamiit.com or +91 95484 50539.'
+              'text': 'Reach our team directly at ${siteData.contactEmail} or ${siteData.contactPhone}.'
             }));
       }
     } finally {
@@ -1454,8 +1455,8 @@ class ShamiitPublicFooter extends ConsumerWidget {
     final llpinLabel = llpinRaw.isNotEmpty
         ? llpinRaw
         : 'MCA Registered LLP • LLPIN: ${g['llpin'] ?? 'ABZ-3395'}';
-    final email = '${footerCfg['email'] ?? g['email'] ?? 'info@shamiit.com'}';
-    final phone = '${footerCfg['phone'] ?? g['phone_display'] ?? '+91 95484 50539'}';
+    final email = siteData.contactEmail;
+    final phone = siteData.contactPhone;
 
     final quickLinks = (footerCfg['quick_links'] as List<dynamic>? ?? [])
         .whereType<Map>()
@@ -1527,11 +1528,11 @@ class ShamiitPublicFooter extends ConsumerWidget {
         .toList();
     final effectiveSocials = socials.isNotEmpty
         ? socials
-        : const [
+        : [
             {'name': 'LinkedIn', 'href': 'https://www.linkedin.com/company/shamiit', 'icon': 'linkedin'},
             {'name': 'YouTube', 'href': 'https://www.youtube.com/@shamiitltd', 'icon': 'youtube'},
             {'name': 'Facebook', 'href': 'https://www.facebook.com/shamiit', 'icon': 'facebook'},
-            {'name': 'WhatsApp', 'href': 'https://wa.me/919548450539', 'icon': 'whatsapp'},
+            {'name': 'WhatsApp', 'href': siteData.whatsappHref, 'icon': 'whatsapp'},
           ];
 
     final copyrightText = '${footerCfg['copyright_text'] ?? '© 2026 $legalName ($brandName). All rights reserved.'}';
