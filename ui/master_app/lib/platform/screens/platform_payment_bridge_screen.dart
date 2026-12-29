@@ -89,6 +89,9 @@ class _PlatformPaymentBridgeScreenState
       if (mounted && _tabIndex != _tabController.index) {
         setState(() => _tabIndex = _tabController.index);
       }
+      if (!_tabController.indexIsChanging) {
+        syncAdminTabUrl('/platform/payment-bridge', _tabController.index);
+      }
     });
     if (widget.preselectedOrgId != null &&
         widget.preselectedOrgId!.isNotEmpty) {

@@ -536,6 +536,7 @@ class ApplicationCreateRequest(BaseModel):
     email: Optional[str] = None
     phone: Optional[str] = None
     application_code: Optional[str] = None
+    email_verification_token: Optional[str] = None
 
 
 class PersonalDetailsRequest(BaseModel):
@@ -569,15 +570,16 @@ class PersonalDetailsRequest(BaseModel):
 
 
 class SendOtpRequest(BaseModel):
-    application_id: str
+    application_id: Optional[str] = None
     channel: str  # email | mobile
     target_value: str
 
 
 class VerifyOtpRequest(BaseModel):
-    application_id: str
+    application_id: Optional[str] = None
     channel: str  # email | mobile
     otp_code: str
+    target_value: Optional[str] = None
 
 
 class ResumeOtpVerifyRequest(BaseModel):
@@ -592,6 +594,7 @@ class FinancialDetailsRequest(BaseModel):
     business_experience: Optional[str] = ""
     investment_budget: Optional[str] = ""
     funding_type: str  # self_funded | loan
+    draft_save: bool = False
 
 
 class ZoneCheckRequest(BaseModel):
@@ -608,11 +611,13 @@ class ZoneCheckRequest(BaseModel):
 
 class ZoneSelectRequest(ZoneCheckRequest):
     zone_id: Optional[str] = None
+    draft_save: bool = False
 
 
 class PlanSelectRequest(BaseModel):
     application_id: str
     plan_code: str
+    draft_save: bool = False
 
 
 class PaymentInitiateRequest(BaseModel):
@@ -799,21 +804,35 @@ async def create_or_resume_partner_application(
     if reg_type not in ("individual", "business"):
         raise HTTPException(status_code=400, detail="registration_type must be individual or business")
 
+    clean_code = (body.application_code or "").strip()
+    clean_email = (body.email or "").strip().lower()
+    raw_email_ver_tok = (body.email_verification_token or "").strip()
+
+    # Strictly block creating any new empty/unverified DRAFT row in partner_applications
+    if not clean_code:
+        if not clean_email or not _EMAIL_RE.match(clean_email) or not raw_email_ver_tok:
+            raise HTTPException(
+                status_code=403,
+                detail="Email OTP verification is required before creating a partner onboarding draft.",
+            )
+
     year = datetime.now(timezone.utc).year
-    app_code = (body.application_code or "").strip() or f"ESH-{year}-{secrets.token_hex(3).upper()}"
+    app_code = clean_code or f"ESH-{year}-{secrets.token_hex(3).upper()}"
     resume_tok = secrets.token_urlsafe(24)
     provided_tok_hash = _hash_secret(x_onboarding_token.strip()) if x_onboarding_token else ""
+    email_ver_tok_hash = _hash_secret(raw_email_ver_tok) if raw_email_ver_tok else ""
 
     res = await call_sp(
         "fn_partner_app_create_or_resume",
-        "%s, %s, %s, %s, %s, %s",
+        "%s, %s, %s, %s, %s, %s, %s",
         (
             reg_type,
             app_code,
             _hash_secret(resume_tok),
             provided_tok_hash,
-            (body.email or "").strip().lower(),
+            clean_email,
             (body.phone or "").strip(),
+            email_ver_tok_hash,
         ),
     ) or {}
     if not res.get("success"):
@@ -1059,7 +1078,6 @@ async def send_onboarding_otp(
     body: SendOtpRequest,
     x_onboarding_token: Optional[str] = Header(None, alias="X-Onboarding-Token"),
 ):
-    curr = await _authorize_applicant_access(body.application_id, x_onboarding_token)
     ch = body.channel.strip().lower()
     if ch not in ("email", "mobile"):
         raise HTTPException(status_code=400, detail="channel must be 'email' or 'mobile'")
@@ -1070,11 +1088,52 @@ async def send_onboarding_otp(
     if ch == "mobile" and len(re.sub(r"\D+", "", target)) < 10:
         raise HTTPException(status_code=400, detail="Enter a valid 10+ digit mobile number")
 
+    app_id = (body.application_id or "").strip()
     code = f"{secrets.randbelow(900000) + 100000}"
+
+    # Pre-draft Email OTP flow: NO partner_applications row is created until OTP is verified
+    if not app_id:
+        if ch != "email":
+            raise HTTPException(
+                status_code=400,
+                detail="Verify your Email address via OTP first before verifying mobile.",
+            )
+        sp_res = await call_sp(
+            "fn_partner_pre_email_otp_send",
+            "%s, %s, %s::INTEGER",
+            (target.lower(), _hash_secret(code), 25),
+        ) or {}
+        if not sp_res.get("success"):
+            raise HTTPException(
+                status_code=int(sp_res.get("status_code") or 429),
+                detail=sp_res.get("error") or "Please wait before requesting a new OTP",
+            )
+        await _notify_applicant(
+            email=target,
+            phone=None,
+            subject="EduSHAMIIT Partner Verification OTP",
+            message=f"Your Email verification OTP is {code}. Valid for 10 minutes. Do not share this code.",
+            app_code="",
+        )
+        return {
+            "success": True,
+            "message": "Verification OTP dispatched to your email.",
+            "data": {
+                "channel": "email",
+                "masked_target": _mask_email(target),
+                "expires_in_seconds": 600,
+                "cooldown_seconds": 30,
+                "email_fallback_sent": False,
+                "fallback_email_masked": "",
+                "draft_created": False,
+            },
+        }
+
+    curr = await _authorize_applicant_access(app_id, x_onboarding_token)
     sp_res = await call_sp(
         "fn_partner_otp_send",
         "%s::UUID, %s, %s, %s, %s::BOOLEAN, %s::INTEGER",
-        (body.application_id, ch, target, _hash_secret(code), False, 25),
+        (app_id, ch, target, _hash_secret(code), False, 25),
     ) or {}
     if not sp_res.get("success"):
         raise HTTPException(status_code=int(sp_res.get("status_code") or 429), detail=sp_res.get("error") or "Please wait before requesting a new OTP")
@@ -1129,6 +1188,7 @@ async def send_onboarding_otp(
             "cooldown_seconds": 30,
             "email_fallback_sent": email_fallback_sent,
             "fallback_email_masked": fallback_email_masked,
+            "draft_created": True,
         },
     }
 
@@ -1138,15 +1198,45 @@ async def verify_onboarding_otp(
     body: VerifyOtpRequest,
     x_onboarding_token: Optional[str] = Header(None, alias="X-Onboarding-Token"),
 ):
-    await _authorize_applicant_access(body.application_id, x_onboarding_token)
     ch = body.channel.strip().lower()
     if ch not in ("email", "mobile"):
         raise HTTPException(status_code=400, detail="channel must be 'email' or 'mobile'")
 
+    app_id = (body.application_id or "").strip()
+    if not app_id:
+        if ch != "email":
+            raise HTTPException(status_code=400, detail="Verify your Email address via OTP first.")
+        target_email = (body.target_value or "").strip().lower()
+        if not _EMAIL_RE.match(target_email):
+            raise HTTPException(status_code=400, detail="Valid email address is required to verify OTP.")
+        email_ver_tok = secrets.token_urlsafe(24)
+        res = await call_sp(
+            "fn_partner_pre_email_otp_verify",
+            "%s, %s, %s",
+            (target_email, _hash_secret(body.otp_code.strip()), _hash_secret(email_ver_tok)),
+        ) or {}
+        if not res.get("success"):
+            raise HTTPException(
+                status_code=int(res.get("status_code") or 400),
+                detail=res.get("error") or "Invalid OTP code.",
+            )
+        return {
+            "success": True,
+            "data": {
+                "channel": "email",
+                "verified": True,
+                "email_verified": True,
+                "phone_verified": False,
+                "email": target_email,
+                "email_verification_token": email_ver_tok,
+            },
+        }
+
+    await _authorize_applicant_access(app_id, x_onboarding_token)
     res = await call_sp(
         "fn_partner_otp_verify",
         "%s::UUID, %s, %s, %s::BOOLEAN, %s",
-        (body.application_id, ch, _hash_secret(body.otp_code.strip()), False, None),
+        (app_id, ch, _hash_secret(body.otp_code.strip()), False, None),
     ) or {}
     if not res.get("success"):
         raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Invalid OTP code.")
@@ -1170,6 +1260,11 @@ async def upload_partner_onboarding_document(
     x_onboarding_token: Optional[str] = Header(None, alias="X-Onboarding-Token"),
 ):
     curr = await _authorize_applicant_access(app_id, x_onboarding_token)
+    if not curr.get("email_verified"):
+        raise HTTPException(
+            status_code=400,
+            detail="Email OTP verification must be completed before uploading documents.",
+        )
     raw_name = file.filename or "document.pdf"
     ext = os.path.splitext(raw_name.lower())[1]
     if ext not in _ALLOWED_DOC_EXTS:
@@ -1252,6 +1347,7 @@ async def save_partner_financial_details(
                 "business_experience": (body.business_experience or "").strip(),
                 "investment_budget": (body.investment_budget or "").strip(),
                 "funding_type": funding,
+                "draft_save": bool(body.draft_save),
             }),
         ),
     ) or {}
@@ -1302,7 +1398,12 @@ async def select_partner_zone(
 ):
     if not body.application_id:
         raise HTTPException(status_code=400, detail="application_id is required")
-    await _authorize_applicant_access(body.application_id, x_onboarding_token)
+    curr = await _authorize_applicant_access(body.application_id, x_onboarding_token)
+    if not curr.get("email_verified"):
+        raise HTTPException(
+            status_code=400,
+            detail="Email OTP verification must be completed before selecting a zone.",
+        )
 
     zone_id = _safe_uuid(body.zone_id)
     surcharge = 0.0
@@ -1352,6 +1453,7 @@ async def select_partner_zone(
                 "coverage_radius_km": body.coverage_radius_km,
                 "zone_summary": zone_summary,
                 "zone_surcharge": surcharge,
+                "draft_save": bool(body.draft_save),
             }),
         ),
     ) or {}
@@ -1372,6 +1474,11 @@ async def select_partner_plan(
     x_onboarding_token: Optional[str] = Header(None, alias="X-Onboarding-Token"),
 ):
     curr = await _authorize_applicant_access(body.application_id, x_onboarding_token)
+    if not curr.get("email_verified"):
+        raise HTTPException(
+            status_code=400,
+            detail="Email OTP verification must be completed before selecting a plan.",
+        )
     pricing = await _compute_server_pricing(
         plan_code=body.plan_code,
         zone_id=curr.get("zone_id_str"),
@@ -1382,8 +1489,8 @@ async def select_partner_plan(
     reason = f"Selected plan: {pricing['plan_name']} (Total: {pricing['total_payable']})"
     res = await call_sp(
         "fn_partner_plan_select",
-        "%s::UUID, %s::JSONB, %s, %s",
-        (body.application_id, json.dumps(pricing), target_status, reason),
+        "%s::UUID, %s::JSONB, %s, %s, %s::BOOLEAN",
+        (body.application_id, json.dumps(pricing), target_status, reason, bool(body.draft_save)),
     ) or {}
     if not res.get("success"):
         raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Failed to save plan selection")
@@ -2194,6 +2301,33 @@ async def download_partner_application_summary(
     )
 
 
+_UUID_CONFIG_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE)
+_PROTECTED_PARTNER_CONFIG_KEYS = frozenset({
+    "activation_prerequisites",
+    "financial_criteria",
+    "financial_ranges",
+    "loan_terms",
+    "gateway_settings",
+    "onboarding_steps",
+})
+
+
+def _sanitize_partner_settings_rows(raw_rows: Any) -> List[Dict[str, Any]]:
+    """Hide empty accidental UUID test keys so Partners Settings shows clean config keys."""
+    if not isinstance(raw_rows, list):
+        return []
+    out: List[Dict[str, Any]] = []
+    for item in raw_rows:
+        if not isinstance(item, dict):
+            continue
+        k = str(item.get("config_key") or "").strip()
+        v = item.get("config_value")
+        if _UUID_CONFIG_RE.match(k) and (not v or v == {}):
+            continue
+        out.append(item)
+    return out
+
+
 # ===========================================================================
 # 2. ADMIN PARTNER MANAGEMENT HUB (/api/v1/admin/partners/*)
 # ===========================================================================
@@ -2254,7 +2388,7 @@ async def admin_partner_hub_overview(
             "plans": plans if isinstance(plans, dict) else {"plans": [], "versions": []},
             "payments": payments if isinstance(payments, list) else [],
             "outbox": outbox if isinstance(outbox, list) else [],
-            "settings": settings_rows if isinstance(settings_rows, list) else [],
+            "settings": _sanitize_partner_settings_rows(settings_rows),
             "audit_logs": audit_logs if isinstance(audit_logs, list) else [],
         },
     }
@@ -2624,7 +2758,7 @@ async def admin_get_partner_onboarding_settings(
 ):
     _require_hq_admin(actor)
     rows = await call_sp("fn_partner_admin_get_settings")
-    return {"success": True, "data": rows if isinstance(rows, list) else []}
+    return {"success": True, "data": _sanitize_partner_settings_rows(rows)}
 
 
 @router.put("/api/v1/admin/partners/settings/{config_key}")
@@ -2635,13 +2769,39 @@ async def admin_update_partner_onboarding_settings(
     actor: dict = Depends(require_platform_permission("partner.plan.manage")),
 ):
     _require_hq_admin(actor)
+    clean_key = config_key.strip()
+    if not clean_key:
+        raise HTTPException(status_code=400, detail="config_key is required")
     await call_sp(
         "fn_partner_admin_upsert_setting",
         "%s, %s::JSONB, %s::UUID",
-        (config_key.strip(), json.dumps(payload), _safe_uuid(str(actor["id"]))),
+        (clean_key, json.dumps(payload), _safe_uuid(str(actor["id"]))),
     )
-    await record_platform_audit(actor, "PARTNER_SETTINGS_UPDATED", "partner_onboarding_configs", config_key, request=request)
-    return {"success": True, "data": {"config_key": config_key}}
+    await record_platform_audit(actor, "PARTNER_SETTINGS_UPDATED", "partner_onboarding_configs", clean_key, request=request)
+    return {"success": True, "data": {"config_key": clean_key}}
+
+
+@router.delete("/api/v1/admin/partners/settings/{config_key}")
+async def admin_delete_partner_onboarding_setting(
+    config_key: str,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("partner.plan.manage")),
+):
+    from app.services.db_pool import exec_sql
+
+    _require_hq_admin(actor)
+    clean_key = config_key.strip()
+    if not clean_key:
+        raise HTTPException(status_code=400, detail="config_key is required")
+    if clean_key in _PROTECTED_PARTNER_CONFIG_KEYS:
+        raise HTTPException(status_code=400, detail=f"Core configuration key '{clean_key}' cannot be deleted")
+    await exec_sql(
+        "DELETE FROM public.partner_onboarding_configs WHERE config_key = %s",
+        (clean_key,),
+        fetch=False,
+    )
+    await record_platform_audit(actor, "PARTNER_SETTINGS_DELETED", "partner_onboarding_configs", clean_key, request=request)
+    return {"success": True, "data": {"deleted_key": clean_key}}
 
 
 @router.get("/api/v1/admin/partners/audit-logs")

@@ -36,6 +36,7 @@ class PlatformUserCreateRequest(BaseModel):
 
 
 class PlatformUserUpdateRequest(BaseModel):
+    email: Optional[str] = None
     full_name: str
     phone: Optional[str] = None
     department: Optional[str] = "Platform Operations"
@@ -420,13 +421,24 @@ async def update_platform_user(
     if not rows:
         raise HTTPException(status_code=404, detail="Platform user not found")
 
+    old_email = str(rows[0]["email"] or "").strip().lower()
+    raw_new = (body.email or "").strip().lower()
+    target_email = raw_new if raw_new and "@" in raw_new else old_email
+    if target_email != old_email:
+        conflict = await exec_sql(
+            "SELECT id FROM public.platform_users WHERE LOWER(email) = LOWER(%s) AND id <> %s::UUID AND deleted_at IS NULL LIMIT 1",
+            (target_email, user_id),
+        )
+        if conflict:
+            raise HTTPException(status_code=409, detail="Email address is already in use by another platform user")
+
     try:
         res = await call_sp(
             "fn_platform_upsert_user",
             "%s::UUID, %s, %s, %s, %s, %s, %s, %s::BOOLEAN, %s::BOOLEAN, %s::TEXT[], %s::UUID[], %s::UUID",
             (
                 user_id,
-                rows[0]["email"],
+                target_email,
                 body.full_name,
                 body.phone,
                 body.department,
@@ -445,10 +457,27 @@ async def update_platform_user(
     if not isinstance(res, dict) or not res.get("success"):
         raise HTTPException(status_code=400, detail=(res or {}).get("error", "Failed to update platform user"))
 
+    if target_email != old_email:
+        await exec_sql(
+            "UPDATE public.platform_users SET email = %s, updated_by = %s::UUID, updated_at = NOW() WHERE id = %s::UUID",
+            (target_email, actor["id"], user_id),
+            fetch=False,
+        )
+        await exec_sql(
+            "UPDATE public.master_users SET email = %s, updated_at = NOW() WHERE LOWER(email) = LOWER(%s) AND deleted_at IS NULL",
+            (target_email, old_email),
+            fetch=False,
+        )
+        await exec_sql(
+            "UPDATE public.central_identities SET email = %s, updated_at = NOW() WHERE LOWER(email) = LOWER(%s) AND deleted_at IS NULL",
+            (target_email, old_email),
+            fetch=False,
+        )
+
     try:
         await _sync_platform_user_to_master_and_central(
             user_id=user_id,
-            email=rows[0]["email"],
+            email=target_email,
             full_name=body.full_name,
             phone=body.phone,
             department=body.department,

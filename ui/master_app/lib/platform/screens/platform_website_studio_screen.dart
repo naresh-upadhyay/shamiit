@@ -58,6 +58,11 @@ class _PlatformWebsiteStudioScreenState
       vsync: this,
       initialIndex: widget.initialTab.clamp(0, 9),
     );
+    _tabCtrl.addListener(() {
+      if (!_tabCtrl.indexIsChanging) {
+        syncAdminTabUrl('/platform/website', _tabCtrl.index);
+      }
+    });
     _tabSyncSub = listenTabSyncForPath('/platform/website', (tab) {
       if (!mounted) return;
       final target = tab.clamp(0, 9);

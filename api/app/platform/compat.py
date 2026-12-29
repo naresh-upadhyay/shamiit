@@ -2830,6 +2830,16 @@ async def compat_users_update(
     rows = await exec_sql("SELECT email, full_name FROM public.platform_users WHERE id = %s::UUID LIMIT 1", (user_id,))
     if not rows:
         raise HTTPException(status_code=404, detail="Platform user not found")
+    old_email = str(rows[0]["email"] or "").strip().lower()
+    raw_new_email = str(payload.get("email") or "").strip().lower()
+    target_email = raw_new_email if raw_new_email and "@" in raw_new_email else old_email
+    if target_email != old_email:
+        conflict = await exec_sql(
+            "SELECT id FROM public.platform_users WHERE LOWER(email) = LOWER(%s) AND id <> %s::UUID AND deleted_at IS NULL LIMIT 1",
+            (target_email, user_id),
+        )
+        if conflict:
+            raise HTTPException(status_code=409, detail="Email address is already in use by another platform user")
     role_val = str(payload.get("role") or "PLATFORM_SUPPORT").strip()
     status_val = str(payload.get("status") or "active").strip().lower()
     if status_val == "inactive":
@@ -2839,7 +2849,7 @@ async def compat_users_update(
         "%s::UUID, %s, %s, %s, %s, %s, %s, %s::BOOLEAN, %s::BOOLEAN, %s::TEXT[], %s::UUID[], %s::UUID",
         (
             user_id,
-            rows[0]["email"],
+            target_email,
             payload.get("full_name") or rows[0]["full_name"],
             payload.get("phone"),
             payload.get("department") or "Platform Operations",
@@ -2854,8 +2864,24 @@ async def compat_users_update(
     )
     if not isinstance(res, dict) or not res.get("success"):
         raise HTTPException(status_code=400, detail=(res or {}).get("error", "Failed to update platform user"))
+    if target_email != old_email:
+        await exec_sql(
+            "UPDATE public.platform_users SET email = %s, updated_by = %s::UUID, updated_at = NOW() WHERE id = %s::UUID",
+            (target_email, actor["id"], user_id),
+            fetch=False,
+        )
+        await exec_sql(
+            "UPDATE public.master_users SET email = %s, updated_at = NOW() WHERE LOWER(email) = LOWER(%s) AND deleted_at IS NULL",
+            (target_email, old_email),
+            fetch=False,
+        )
+        await exec_sql(
+            "UPDATE public.central_identities SET email = %s, updated_at = NOW() WHERE LOWER(email) = LOWER(%s) AND deleted_at IS NULL",
+            (target_email, old_email),
+            fetch=False,
+        )
     await record_platform_audit(actor, "PLATFORM_USER_UPDATED", "platform_users", user_id, target_user_id=user_id, request=request)
-    return {"success": True, "data": res}
+    return {"success": True, "data": {**res, "email": target_email}}
 
 
 @router.post("/auth/bulk-update")

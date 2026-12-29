@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:shamiit_core/providers/auth_provider.dart' show authProvider;
 import 'package:shamiit_core/providers/master_auth_provider.dart' show MasterAuthState, masterAuthProvider;
 import 'package:shamiit_core/services/api_service.dart' show ApiService;
+import 'package:shamiit_core/utils/tab_url_sync.dart' show clearSyncedTabsExcept, getLastSyncedTab;
 import 'package:master_shamiit_com/platform/platform_providers.dart';
 import 'package:master_shamiit_com/widgets/deferred_screen.dart';
 import 'package:master_shamiit_com/platform/deferred_core_screens.dart' deferred as d_core;
@@ -18,9 +19,45 @@ final platformShellKey = GlobalKey<NavigatorState>(debugLabel: 'platformShell');
 
 class _MasterRouterNotifier extends ChangeNotifier {
   final Ref _ref;
+  String _lastSig = '';
+
   _MasterRouterNotifier(this._ref) {
-    _ref.listen<PlatformAuthState>(platformAuthProvider, (_, __) => notifyListeners());
-    _ref.listen<MasterAuthState>(masterAuthProvider, (_, __) => notifyListeners());
+    _lastSig = _computeSig(
+      _ref.read(platformAuthProvider),
+      _ref.read(masterAuthProvider),
+    );
+    _ref.listen<PlatformAuthState>(platformAuthProvider, (_, next) {
+      _maybeNotify(next, _ref.read(masterAuthProvider));
+    });
+    _ref.listen<MasterAuthState>(masterAuthProvider, (_, next) {
+      _maybeNotify(_ref.read(platformAuthProvider), next);
+    });
+  }
+
+  String _computeSig(PlatformAuthState p, MasterAuthState m) {
+    final pPerms = List<String>.from(p.permissions)..sort();
+    final mPerms = List<String>.from(m.permissions)..sort();
+    return [
+      p.isAuthenticated,
+      p.isLoading,
+      p.isPlatformOwner,
+      p.user?['id']?.toString() ?? '',
+      p.user?['role']?.toString() ?? '',
+      pPerms.join(','),
+      m.isAuthenticated,
+      m.isCompanyOwner,
+      m.user?['id']?.toString() ?? '',
+      m.user?['role']?.toString() ?? '',
+      mPerms.join(','),
+    ].join('|');
+  }
+
+  void _maybeNotify(PlatformAuthState p, MasterAuthState m) {
+    final sig = _computeSig(p, m);
+    if (sig != _lastSig) {
+      _lastSig = sig;
+      notifyListeners();
+    }
   }
 }
 
@@ -133,6 +170,7 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
         final f = state.uri.hasFragment ? '#${state.uri.fragment}' : '';
         return '$cleanPath$q$f';
       }
+      clearSyncedTabsExcept(cleanPath);
       const publicAliases = <String, String>{
         '/book-meeting': '/book-a-meeting',
         '/book': '/book-a-meeting',
@@ -1178,6 +1216,7 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/platform/dashboard',
             pageBuilder: (_, __) => NoTransitionPage(
+              key: const ValueKey('plat_dashboard'),
               child: DeferredScreen(
                 key: const ValueKey('def_d_dash_66'),
                 chunkId: 'd_plat',
@@ -1189,6 +1228,7 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/platform/institutes',
             pageBuilder: (_, __) => NoTransitionPage(
+              key: const ValueKey('plat_institutes'),
               child: DeferredScreen(
                 key: const ValueKey('def_d_insts_67'),
                 chunkId: 'd_plat',
@@ -1200,11 +1240,13 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/platform/partners/hub',
             pageBuilder: (_, state) {
-              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
+              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '') ??
+                  getLastSyncedTab('/platform/partners/hub') ??
+                  0;
               return NoTransitionPage(
-                key: ValueKey('plat_partner_hub_$tab'),
+                key: const ValueKey('plat_partner_hub'),
                 child: DeferredScreen(
-                  key: ValueKey('def_d_partner_hub_$tab'),
+                  key: const ValueKey('def_d_partner_hub'),
                   chunkId: 'd_plat',
                   loader: d_plat.loadLibrary,
                   builder: (_) => d_plat.PlatformPartnerManagementScreen(
@@ -1230,15 +1272,18 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/platform/institutes/:instituteId',
             pageBuilder: (_, state) {
-              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
+              final iid = state.pathParameters['instituteId']!;
+              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '') ??
+                  getLastSyncedTab('/platform/institutes/$iid') ??
+                  0;
               return NoTransitionPage(
-                key: ValueKey('plat_sch_${state.pathParameters['instituteId']}'),
+                key: ValueKey('plat_sch_$iid'),
                 child: DeferredScreen(
                   key: const ValueKey('def_d_inst_det_69'),
                   chunkId: 'd_plat',
                   loader: d_plat.loadLibrary,
                   builder: (_) => d_plat.PlatformInstituteDetailScreen(
-                    instituteId: state.pathParameters['instituteId']!,
+                    instituteId: iid,
                     initialTab: tab,
                   ),
                 ),
@@ -1255,6 +1300,7 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
                 loader: d_plat.loadLibrary,
                 builder: (_) => d_plat.PlatformInstituteDetailScreen(
                   instituteId: state.pathParameters['instituteId']!,
+                  initialTab: 2,
                 ),
               ),
             ),
@@ -1262,6 +1308,7 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/platform/users',
             pageBuilder: (_, __) => NoTransitionPage(
+              key: const ValueKey('plat_users'),
               child: DeferredScreen(
                 key: const ValueKey('def_d_core_71'),
                 chunkId: 'd_core',
@@ -1273,7 +1320,9 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/platform/roles',
             pageBuilder: (_, state) {
-              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
+              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '') ??
+                  getLastSyncedTab('/platform/roles') ??
+                  0;
               return NoTransitionPage(
                 key: const ValueKey('plat_roles'),
                 child: DeferredScreen(
@@ -1341,7 +1390,9 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/platform/analytics',
             pageBuilder: (_, state) {
-              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
+              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '') ??
+                  getLastSyncedTab('/platform/analytics') ??
+                  0;
               return NoTransitionPage(
                 key: const ValueKey('plat_analytics'),
                 child: DeferredScreen(
@@ -1396,8 +1447,11 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/platform/config',
             pageBuilder: (_, state) {
-              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
+              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '') ??
+                  getLastSyncedTab('/platform/config') ??
+                  0;
               return NoTransitionPage(
+                key: const ValueKey('plat_config'),
                 child: DeferredScreen(
                   key: const ValueKey('def_d_config_80'),
                   chunkId: 'd_plat',
@@ -1410,7 +1464,9 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/platform/website',
             pageBuilder: (_, state) {
-              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
+              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '') ??
+                  getLastSyncedTab('/platform/website') ??
+                  0;
               return NoTransitionPage(
                 key: const ValueKey('plat_website_studio'),
                 child: DeferredScreen(
@@ -1425,8 +1481,11 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/platform/system-config',
             pageBuilder: (_, state) {
-              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
+              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '') ??
+                  getLastSyncedTab('/platform/system-config') ??
+                  0;
               return NoTransitionPage(
+                key: const ValueKey('plat_system_config'),
                 child: DeferredScreen(
                   key: const ValueKey('def_d_syscfg_82'),
                   chunkId: 'd_plat',
@@ -1512,10 +1571,12 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/platform/contact-queries',
             pageBuilder: (_, state) {
-              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
+              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '') ??
+                  getLastSyncedTab('/platform/contact-queries') ??
+                  0;
               final queryId = state.uri.queryParameters['query_id'];
               return NoTransitionPage(
-                key: ValueKey('plat_cq_${tab}_${queryId ?? 'all'}'),
+                key: ValueKey('plat_cq_${queryId ?? 'all'}'),
                 child: DeferredScreen(
                   key: const ValueKey('def_d_cqueries_89'),
                   chunkId: 'd_plat',
@@ -1528,8 +1589,11 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/platform/live-chat',
             pageBuilder: (_, state) {
-              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
+              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '') ??
+                  getLastSyncedTab('/platform/live-chat') ??
+                  0;
               return NoTransitionPage(
+                key: const ValueKey('plat_live_chat'),
                 child: DeferredScreen(
                   key: const ValueKey('def_d_lchat_90'),
                   chunkId: 'd_plat',
@@ -1604,10 +1668,12 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/platform/hr/attendance',
             pageBuilder: (_, state) {
-              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '1') ?? 1;
+              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '') ??
+                  getLastSyncedTab('/platform/hr/attendance') ??
+                  1;
               final leaveId = state.uri.queryParameters['leave_id'];
               return NoTransitionPage(
-                key: ValueKey('plat_att_${tab}_${leaveId ?? 'all'}'),
+                key: ValueKey('plat_att_${leaveId ?? 'all'}'),
                 child: DeferredScreen(
                   key: const ValueKey('def_d_core_96'),
                   chunkId: 'd_core',
@@ -1623,6 +1689,7 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/platform/hr/payroll',
             pageBuilder: (_, __) => NoTransitionPage(
+              key: const ValueKey('plat_payroll'),
               child: DeferredScreen(
                 key: const ValueKey('def_d_core_97'),
                 chunkId: 'd_core',
@@ -1635,13 +1702,15 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/platform/finance',
             pageBuilder: (_, state) {
-              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
+              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '') ??
+                  getLastSyncedTab('/platform/finance') ??
+                  0;
               final activeOrgId =
                   ref.read(masterAuthProvider).user?['institute_id']?.toString() ??
                   ref.read(platformAuthProvider).user?['institute_id']?.toString() ??
                   '00000000-0000-0000-0000-000000000001';
               return NoTransitionPage(
-                key: ValueKey('plat_fin_$tab'),
+                key: const ValueKey('plat_fin'),
                 child: DeferredScreen(
                   key: const ValueKey('def_d_fin_98'),
                   chunkId: 'd_plat',
@@ -1657,9 +1726,11 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/platform/offices',
             pageBuilder: (_, state) {
-              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
+              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '') ??
+                  getLastSyncedTab('/platform/offices') ??
+                  0;
               return NoTransitionPage(
-                key: ValueKey('plat_off_$tab'),
+                key: const ValueKey('plat_off'),
                 child: DeferredScreen(
                   key: const ValueKey('def_d_core_99'),
                   chunkId: 'd_core',
@@ -1673,9 +1744,11 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/platform/meetings',
             pageBuilder: (_, state) {
-              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
+              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '') ??
+                  getLastSyncedTab('/platform/meetings') ??
+                  0;
               return NoTransitionPage(
-                key: ValueKey('plat_meet_$tab'),
+                key: const ValueKey('plat_meet'),
                 child: DeferredScreen(
                   key: const ValueKey('def_d_core_100'),
                   chunkId: 'd_core',
@@ -1705,9 +1778,11 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/platform/lms/studio',
             pageBuilder: (_, state) {
-              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
+              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '') ??
+                  getLastSyncedTab('/platform/lms/studio') ??
+                  0;
               return NoTransitionPage(
-                key: ValueKey('plat_lms_studio_$tab'),
+                key: const ValueKey('plat_lms_studio'),
                 child: DeferredScreen(
                   key: const ValueKey('def_d_core_102'),
                   chunkId: 'd_core',
@@ -1739,9 +1814,11 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/platform/modules',
             pageBuilder: (_, state) {
-              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
+              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '') ??
+                  getLastSyncedTab('/platform/modules') ??
+                  0;
               return NoTransitionPage(
-                key: ValueKey('plat_mod_$tab'),
+                key: const ValueKey('plat_mod'),
                 child: DeferredScreen(
                   key: const ValueKey('def_d_core_104'),
                   chunkId: 'd_core',
@@ -1844,8 +1921,11 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/platform/infra',
             pageBuilder: (_, state) {
-              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
+              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '') ??
+                  getLastSyncedTab('/platform/infra') ??
+                  0;
               return NoTransitionPage(
+                key: const ValueKey('plat_infra'),
                 child: DeferredScreen(
                   key: const ValueKey('def_d_core_111'),
                   chunkId: 'd_core',
@@ -1880,9 +1960,11 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/platform/work',
             pageBuilder: (_, state) {
-              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
+              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '') ??
+                  getLastSyncedTab('/platform/work') ??
+                  0;
               return NoTransitionPage(
-                key: ValueKey('plat_work_$tab'),
+                key: const ValueKey('plat_work'),
                 child: DeferredScreen(
                   key: const ValueKey('def_d_core_114'),
                   chunkId: 'd_core',
@@ -1953,12 +2035,15 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
               final tabParam = state.uri.queryParameters['tab'];
               final pUser = ref.read(platformAuthProvider).user ?? ref.read(masterAuthProvider).user;
               return NoTransitionPage(
-                key: ValueKey('plat_xp_${tabParam ?? '0'}'),
+                key: const ValueKey('plat_xp'),
                 child: DeferredScreen(
+                  key: const ValueKey('def_d_xp'),
                   chunkId: 'd_core',
                   loader: d_core.loadLibrary,
                   builder: (_) => d_core.LeaderboardXpScreen(
-                    initialTabIndex: d_core.parseXpTabIndex(tabParam),
+                    initialTabIndex: tabParam != null
+                        ? d_core.parseXpTabIndex(tabParam)
+                        : (getLastSyncedTab('/platform/leaderboard') ?? 0),
                     routeBasePath: '/platform/leaderboard',
                     currentUserId: pUser?['id']?.toString(),
                     currentUserRole: pUser?['role']?.toString() ?? 'company_owner',
@@ -1996,8 +2081,11 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/platform/identity',
             pageBuilder: (context, state) {
-              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
+              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '') ??
+                  getLastSyncedTab('/platform/identity') ??
+                  0;
               return NoTransitionPage(
+                key: const ValueKey('plat_identity'),
                 child: DeferredScreen(
                   key: const ValueKey('def_d_ident_122'),
                   chunkId: 'd_plat',
@@ -2010,8 +2098,11 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/platform/payment-bridge',
             pageBuilder: (context, state) {
-              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
+              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '') ??
+                  getLastSyncedTab('/platform/payment-bridge') ??
+                  0;
               return NoTransitionPage(
+                key: const ValueKey('plat_pay_bridge'),
                 child: DeferredScreen(
                   key: const ValueKey('def_d_pay_123'),
                   chunkId: 'd_plat',
@@ -2027,8 +2118,11 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/platform/sms-gateway',
             pageBuilder: (context, state) {
-              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
+              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '') ??
+                  getLastSyncedTab('/platform/sms-gateway') ??
+                  0;
               return NoTransitionPage(
+                key: const ValueKey('plat_sms_gateway'),
                 child: DeferredScreen(
                   key: const ValueKey('def_d_sms_124'),
                   chunkId: 'd_plat',
@@ -2044,6 +2138,7 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/platform/calendar',
             pageBuilder: (_, __) => NoTransitionPage(
+              key: const ValueKey('plat_calendar'),
               child: DeferredScreen(
                 key: const ValueKey('def_d_core_125'),
                 chunkId: 'd_core',
@@ -2056,9 +2151,11 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
             path: '/platform/announcements',
             pageBuilder: (_, state) {
               final noticeId = state.uri.queryParameters['notice_id'];
-              final tabIdx = int.tryParse(state.uri.queryParameters['tab'] ?? '') ?? 0;
+              final tabIdx = int.tryParse(state.uri.queryParameters['tab'] ?? '') ??
+                  getLastSyncedTab('/platform/announcements') ??
+                  0;
               return NoTransitionPage(
-                key: ValueKey('plat_ann_${noticeId ?? 'all'}_$tabIdx'),
+                key: ValueKey('plat_ann_${noticeId ?? 'all'}'),
                 child: DeferredScreen(
                   key: const ValueKey('def_d_core_126'),
                   chunkId: 'd_core',
@@ -2100,8 +2197,11 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/platform/profile',
             pageBuilder: (_, state) {
-              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '0') ?? 0;
+              final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '') ??
+                  getLastSyncedTab('/platform/profile') ??
+                  0;
               return NoTransitionPage(
+                key: const ValueKey('plat_profile'),
                 child: DeferredScreen(
                   key: const ValueKey('def_d_core_129'),
                   chunkId: 'd_core',

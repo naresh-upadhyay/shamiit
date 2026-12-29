@@ -177,6 +177,78 @@ class _PriorStepsWarningBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final noVerifiedDraft =
+        (sess.applicationId ?? '').isEmpty || !sess.isEmailVerified;
+    if (noVerifiedDraft && currentStep >= 2) {
+      return Container(
+        margin: const EdgeInsets.only(bottom: 14),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFFF7ED),
+          borderRadius: BorderRadius.circular(13),
+          border: Border.all(color: const Color(0xFFFDBA74), width: 1.2),
+        ),
+        child: Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 12,
+          runSpacing: 10,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(
+                  Icons.mark_email_unread_outlined,
+                  color: Color(0xFFC2410C),
+                  size: 20,
+                ),
+                const SizedBox(width: 10),
+                Flexible(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Verify Your Email in Step 1 First',
+                        style: ShamiitPalette.sans(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                          color: const Color(0xFF9A3412),
+                        ),
+                      ),
+                      Text(
+                        'Your onboarding draft is saved only after your email OTP is verified.',
+                        style: ShamiitPalette.sans(
+                          fontSize: 11.5,
+                          color: const Color(0xFF9A3412),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            ElevatedButton.icon(
+              onPressed: () =>
+                  context.go('/partner/onboarding/personal-details'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFEA580C),
+                foregroundColor: Colors.white,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(9),
+                ),
+              ),
+              icon: const Icon(Icons.arrow_back_rounded, size: 15),
+              label: const Text(
+                'Go to Step 1',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
     if ((sess.applicationId ?? '').isEmpty) return const SizedBox.shrink();
     final needStep1 = currentStep >= 2 && !sess.isStep1Complete;
     final needStep2 = currentStep >= 3 && !sess.isStep2Complete;
@@ -745,6 +817,8 @@ class _PartnerPersonalDetailsScreenState
   String? _emailOtpNotice;
   String? _mobileOtpNotice;
   Timer? _cooldownTimer;
+  Timer? _autoSaveTimer;
+  bool _hydrating = false;
 
   // Controllers
   final _fullName = TextEditingController();
@@ -801,27 +875,54 @@ class _PartnerPersonalDetailsScreenState
   @override
   void initState() {
     super.initState();
+    for (final c in [
+      _fullName,
+      _dob,
+      _fatherOrSpouse,
+      _bizName,
+      _authRep,
+      _bizReg,
+      _gstin,
+      _email,
+      _phone,
+      _address,
+      _stateText,
+      _city,
+      _pincode,
+      _pan,
+      _aadhaar,
+    ]) {
+      c.addListener(_scheduleAutoSave);
+    }
     _load();
   }
 
   Future<void> _load() async {
-    await _sess.ensureLoaded(refreshApp: true);
-    await Future.wait([
-      _sess.ensureLookupOptions('GENDER'),
-      _sess.ensureLookupOptions('PARTNER_BUSINESS_TYPE'),
-      _sess.ensureLookupOptions('INDIA_STATE'),
-      _sess.ensureLookupOptions('PARTNER_COUNTRY'),
-      _sess.ensureLookupOptions('INTERNATIONAL_ID_TYPE'),
-    ]);
-    if (widget.preselectedPlanCode != null &&
-        widget.preselectedPlanCode!.isNotEmpty) {
-      await _sess.ensureDraftCreated();
+    _hydrating = true;
+    try {
+      await _sess.ensureLoaded(refreshApp: true);
+      await Future.wait([
+        _sess.ensureLookupOptions('GENDER'),
+        _sess.ensureLookupOptions('PARTNER_BUSINESS_TYPE'),
+        _sess.ensureLookupOptions('INDIA_STATE'),
+        _sess.ensureLookupOptions('PARTNER_COUNTRY'),
+        _sess.ensureLookupOptions('INTERNATIONAL_ID_TYPE'),
+      ]);
+      if (widget.preselectedPlanCode != null &&
+          widget.preselectedPlanCode!.isNotEmpty) {
+        await _sess.setPreselectedPlanCode(widget.preselectedPlanCode);
+      }
+      if (_sess.application.isNotEmpty) {
+        _hydrateFromSession();
+      } else if (_sess.localPreDraft.isNotEmpty) {
+        _hydrateFromMap(_sess.localPreDraft);
+      }
+    } finally {
+      _hydrating = false;
     }
-    _hydrateFromSession();
   }
 
-  void _hydrateFromSession() {
-    final a = _sess.application;
+  void _hydrateFromMap(Map<String, dynamic> a) {
     if (a.isEmpty) return;
     _regType = '${a['registration_type'] ?? 'individual'}';
     _fullName.text = '${a['full_name'] ?? ''}';
@@ -842,7 +943,8 @@ class _PartnerPersonalDetailsScreenState
     final ctry = '${a['country'] ?? 'India'}'.trim();
     _selectedCountry = ctry.isNotEmpty ? ctry : 'India';
     final cCode = '${a['country_code'] ?? ''}'.trim().toUpperCase();
-    _selectedCountryCode = cCode.isNotEmpty ? cCode : _resolveCountryIso(_selectedCountry);
+    _selectedCountryCode =
+        cCode.isNotEmpty ? cCode : _resolveCountryIso(_selectedCountry);
     final ipt = '${a['id_proof_type'] ?? ''}'.trim();
     if (ipt.isNotEmpty) {
       _intlIdType = ipt;
@@ -857,6 +959,138 @@ class _PartnerPersonalDetailsScreenState
     _termsAccepted =
         a['terms_accepted'] == true && a['declarations_accepted'] == true;
     if (mounted) setState(() {});
+  }
+
+  void _hydrateFromSession() {
+    _hydrating = true;
+    try {
+      final a = _sess.application;
+      if (a.isEmpty) {
+        _regType = 'individual';
+        _gender = null;
+        _selectedCountry = 'India';
+        _selectedCountryCode = 'IN';
+        _intlIdType = 'Passport';
+        _selectedState = null;
+        _emailVerified = false;
+        _mobileVerified = false;
+        _termsAccepted = false;
+        _emailOtpSent = false;
+        _mobileOtpSent = false;
+        _emailOtpNotice = null;
+        _mobileOtpNotice = null;
+        for (final c in [
+          _fullName,
+          _dob,
+          _fatherOrSpouse,
+          _bizName,
+          _authRep,
+          _bizReg,
+          _gstin,
+          _email,
+          _phone,
+          _emailOtpCtrl,
+          _mobileOtpCtrl,
+          _address,
+          _stateText,
+          _city,
+          _pincode,
+          _pan,
+          _aadhaar,
+        ]) {
+          c.clear();
+        }
+        if (mounted) setState(() {});
+        return;
+      }
+      _hydrateFromMap(a);
+    } finally {
+      _hydrating = false;
+    }
+  }
+
+  Map<String, dynamic> _buildStep1Payload({required bool lenientForAutoSave}) {
+    final panClean = _pan.text.trim().toUpperCase();
+    final aadhaarClean = _aadhaar.text.trim().toUpperCase();
+    final phoneRaw = _phone.text.trim();
+    final phoneDigits = phoneRaw.replaceAll(RegExp(r'\D'), '');
+    final minPhoneDigits = _isIndia ? 10 : 7;
+    final gstinClean = _gstin.text.trim().toUpperCase();
+    final resolvedState =
+        _isIndia ? (_selectedState ?? '').trim() : _stateText.text.trim();
+
+    final includePhone =
+        !lenientForAutoSave || phoneRaw.isEmpty || phoneDigits.length >= minPhoneDigits;
+    final includePan = panClean.isNotEmpty &&
+        (!lenientForAutoSave ||
+            (_isIndia
+                ? RegExp(r'^[A-Z]{5}[0-9]{4}[A-Z]$').hasMatch(panClean)
+                : panClean.length >= 4));
+    final includeAadhaar = aadhaarClean.isNotEmpty &&
+        (!lenientForAutoSave ||
+            (_isIndia
+                ? aadhaarClean.replaceAll(RegExp(r'\D'), '').length == 12
+                : aadhaarClean.length >= 4));
+    final includeGstin = gstinClean.isEmpty ||
+        !lenientForAutoSave ||
+        (_isIndia
+            ? RegExp(r'^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$')
+                .hasMatch(gstinClean)
+            : gstinClean.length >= 4);
+
+    return {
+      'registration_type': _regType,
+      'full_name': _fullName.text.trim(),
+      'date_of_birth': _dob.text.trim(),
+      'gender': _gender ?? '',
+      'father_or_spouse_name': _fatherOrSpouse.text.trim(),
+      'legal_business_name': _bizName.text.trim(),
+      'business_type': _bizType,
+      'authorized_representative': _authRep.text.trim(),
+      'business_registration_number': _bizReg.text.trim(),
+      if (includeGstin) 'gstin': gstinClean,
+      'email': _email.text.trim(),
+      if (includePhone) 'phone': phoneRaw,
+      'address': _address.text.trim(),
+      'country': _selectedCountry,
+      'country_code': _selectedCountryCode,
+      'id_proof_type': _isIndia ? 'Aadhaar' : _intlIdType,
+      'state': resolvedState,
+      'district': _city.text.trim(),
+      'city': _city.text.trim(),
+      'pincode': _pincode.text.trim(),
+      if (_isIndia) ...{
+        if (includePan) 'pan_number': panClean,
+        if (includeAadhaar) 'aadhaar_number': aadhaarClean,
+      } else ...{
+        if (includePan) 'tax_id_number': panClean,
+        if (includeAadhaar) 'national_id_number': aadhaarClean,
+      },
+      'declarations_accepted': _termsAccepted,
+      'terms_accepted': _termsAccepted,
+    };
+  }
+
+  void _scheduleAutoSave() {
+    if (_hydrating || _saving) return;
+    _autoSaveTimer?.cancel();
+    if (!_emailVerified || !_sess.hasVerifiedDraft) {
+      _autoSaveTimer = Timer(const Duration(milliseconds: 600), () async {
+        if (!mounted || _emailVerified) return;
+        await _sess.saveLocalPreDraft(_buildStep1Payload(lenientForAutoSave: true));
+      });
+      return;
+    }
+    _autoSaveTimer = Timer(const Duration(milliseconds: 1100), () async {
+      if (!mounted || !_emailVerified || !_sess.hasVerifiedDraft || _saving) return;
+      try {
+        await _sess.savePersonalDetails(
+          _buildStep1Payload(lenientForAutoSave: true),
+          draftSave: true,
+          silent: true,
+        );
+      } catch (_) {}
+    });
   }
 
   void _startCooldownTick() {
@@ -892,6 +1126,14 @@ class _PartnerPersonalDetailsScreenState
   Future<void> _sendOtp(String channel) async {
     final target =
         channel == 'email' ? _email.text.trim() : _phone.text.trim();
+    if (channel == 'mobile' && !_emailVerified) {
+      showMasterToast(
+        context,
+        'Please verify your Email address via OTP first before verifying your phone number.',
+        isError: true,
+      );
+      return;
+    }
     if (target.isEmpty) {
       showMasterToast(
         context,
@@ -912,7 +1154,6 @@ class _PartnerPersonalDetailsScreenState
       }
     });
     try {
-      await _sess.ensureDraftCreated(registrationType: _regType);
       final res = await _sess.sendOtp(channel: channel, targetValue: target);
       if (!mounted) return;
       final fbSent = res['email_fallback_sent'] == true;
@@ -968,12 +1209,20 @@ class _PartnerPersonalDetailsScreenState
       }
     });
     try {
-      final res = await _sess.verifyOtp(channel: channel, otpCode: code);
+      final res = await _sess.verifyOtp(
+        channel: channel,
+        otpCode: code,
+        targetValue: channel == 'email' ? _email.text.trim() : null,
+        registrationType: _regType,
+        phone: _phone.text.trim(),
+        initialStep1Payload:
+            channel == 'email' ? _buildStep1Payload(lenientForAutoSave: true) : null,
+      );
       if (!mounted) return;
       FocusManager.instance.primaryFocus?.unfocus();
       setState(() {
-        _emailVerified = res['email_verified'] == true;
-        _mobileVerified = res['phone_verified'] == true;
+        _emailVerified = res['email_verified'] == true || _sess.isEmailVerified;
+        _mobileVerified = res['phone_verified'] == true || _sess.isPhoneVerified;
         if (channel == 'email') {
           _emailOtpNotice = null;
         } else {
@@ -981,7 +1230,11 @@ class _PartnerPersonalDetailsScreenState
         }
       });
       showMasterToast(
-          context, '${channel == 'email' ? 'Email' : 'Mobile'} verified.');
+        context,
+        channel == 'email'
+            ? 'Email verified & draft ${_sess.applicationCode ?? ''} saved. Your progress will now auto-save.'
+            : 'Mobile verified.',
+      );
     } catch (e) {
       if (mounted) showMasterToast(context, e.toString(), isError: true);
     } finally {
@@ -998,6 +1251,14 @@ class _PartnerPersonalDetailsScreenState
   }
 
   Future<void> _uploadKycDoc(String docType) async {
+    if (!_emailVerified || !_sess.hasVerifiedDraft) {
+      showMasterToast(
+        context,
+        'Please verify your Email address via OTP first before attaching KYC documents.',
+        isError: true,
+      );
+      return;
+    }
     final res = await FilePicker.platform.pickFiles(
       type: FileType.custom,
       allowedExtensions: const ['pdf', 'png', 'jpg', 'jpeg', 'webp'],
@@ -1008,7 +1269,6 @@ class _PartnerPersonalDetailsScreenState
     }
     setState(() => _uploadingDoc = true);
     try {
-      await _sess.ensureDraftCreated(registrationType: _regType);
       final f = res.files.first;
       await _sess.uploadDocument(
         bytes: f.bytes!,
@@ -1042,6 +1302,16 @@ class _PartnerPersonalDetailsScreenState
   }
 
   Future<void> _submit({required bool advance}) async {
+    if (!_emailVerified || !_sess.hasVerifiedDraft) {
+      showMasterToast(
+        context,
+        advance
+            ? 'Please verify your Email address via OTP before proceeding.'
+            : 'Please verify your Email address via OTP first to save your draft.',
+        isError: true,
+      );
+      return;
+    }
     if (advance) {
       if (!_formKey.currentState!.validate()) return;
       if (!_termsAccepted) {
@@ -1052,28 +1322,8 @@ class _PartnerPersonalDetailsScreenState
         );
         return;
       }
-      if (!_emailVerified) {
-        showMasterToast(
-          context,
-          'Please verify your Email address via OTP before proceeding.',
-          isError: true,
-        );
-        return;
-      }
-    } else {
-      final minPhoneDigits = _isIndia ? 10 : 7;
-      final phoneDigits = _phone.text.replaceAll(RegExp(r'\D'), '');
-      final hasContact =
-          _email.text.trim().contains('@') || phoneDigits.length >= minPhoneDigits;
-      if (!hasContact) {
-        showMasterToast(
-          context,
-          'Enter at least your email address or valid phone number to save your draft.',
-          isError: true,
-        );
-        return;
-      }
     }
+    _autoSaveTimer?.cancel();
     setState(() => _saving = true);
     try {
       final hasPrevPan =
@@ -1086,8 +1336,6 @@ class _PartnerPersonalDetailsScreenState
               .isNotEmpty;
       final panClean = _pan.text.trim().toUpperCase();
       final aadhaarClean = _aadhaar.text.trim().toUpperCase();
-      final resolvedState =
-          _isIndia ? (_selectedState ?? '').trim() : _stateText.text.trim();
       if (advance) {
         if (_isIndia) {
           if (!hasPrevPan && panClean.isEmpty) {
@@ -1112,37 +1360,10 @@ class _PartnerPersonalDetailsScreenState
         }
       }
 
-      await _sess.savePersonalDetails({
-        'registration_type': _regType,
-        'full_name': _fullName.text.trim(),
-        'date_of_birth': _dob.text.trim(),
-        'gender': _gender ?? '',
-        'father_or_spouse_name': _fatherOrSpouse.text.trim(),
-        'legal_business_name': _bizName.text.trim(),
-        'business_type': _bizType,
-        'authorized_representative': _authRep.text.trim(),
-        'business_registration_number': _bizReg.text.trim(),
-        'gstin': _gstin.text.trim().toUpperCase(),
-        'email': _email.text.trim(),
-        'phone': _phone.text.trim(),
-        'address': _address.text.trim(),
-        'country': _selectedCountry,
-        'country_code': _selectedCountryCode,
-        'id_proof_type': _isIndia ? 'Aadhaar' : _intlIdType,
-        'state': resolvedState,
-        'district': _city.text.trim(),
-        'city': _city.text.trim(),
-        'pincode': _pincode.text.trim(),
-        if (_isIndia) ...{
-          if (panClean.isNotEmpty) 'pan_number': panClean,
-          if (aadhaarClean.isNotEmpty) 'aadhaar_number': aadhaarClean,
-        } else ...{
-          if (panClean.isNotEmpty) 'tax_id_number': panClean,
-          if (aadhaarClean.isNotEmpty) 'national_id_number': aadhaarClean,
-        },
-        'declarations_accepted': _termsAccepted,
-        'terms_accepted': _termsAccepted,
-      }, draftSave: !advance);
+      await _sess.savePersonalDetails(
+        _buildStep1Payload(lenientForAutoSave: !advance),
+        draftSave: !advance,
+      );
       if (!mounted) return;
       if (advance) {
         context.go('/partner/onboarding/financial-details');
@@ -1161,6 +1382,7 @@ class _PartnerPersonalDetailsScreenState
 
   @override
   void dispose() {
+    _autoSaveTimer?.cancel();
     _cooldownTimer?.cancel();
     for (final c in [
       _fullName,
@@ -1260,6 +1482,59 @@ class _PartnerPersonalDetailsScreenState
                   ),
                 ),
               ),
+              const SizedBox(height: 8),
+              Container(
+                width: double.infinity,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: _emailVerified
+                      ? const Color(0xFFECFDF5)
+                      : const Color(0xFFF5F3FF),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: _emailVerified
+                        ? const Color(0xFFA7F3D0)
+                        : _kRefViolet.withValues(alpha: 0.25),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      _emailVerified
+                          ? Icons.cloud_done_rounded
+                          : Icons.verified_user_outlined,
+                      size: 16,
+                      color: _emailVerified
+                          ? const Color(0xFF059669)
+                          : _kRefViolet,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: ListenableBuilder(
+                        listenable: _sess,
+                        builder: (_, __) {
+                          final msg = !_emailVerified
+                              ? 'Verify your Email OTP below to create your draft. Once verified, every step auto-saves automatically.'
+                              : (_sess.autoSaving
+                                  ? 'Email verified • Auto-saving progress...'
+                                  : 'Email verified • Your progress is automatically saved at every step.');
+                          return Text(
+                            msg,
+                            style: ShamiitPalette.sans(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: _emailVerified
+                                  ? const Color(0xFF065F46)
+                                  : _kRefVioletDeep,
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
               const SizedBox(height: 11),
 
               // 2-Card Registration Type Switch matching screenshot
@@ -1269,14 +1544,20 @@ class _PartnerPersonalDetailsScreenState
                   title: 'Personal (Individual Partner)',
                   subtitle: 'Register as an individual / self-employed partner',
                   selected: _regType == 'individual',
-                  onTap: () => setState(() => _regType = 'individual'),
+                  onTap: () {
+                    setState(() => _regType = 'individual');
+                    _scheduleAutoSave();
+                  },
                 ),
                 _radioTileCard(
                   icon: Icons.apartment_rounded,
                   title: 'Business (Company / Organization)',
                   subtitle: 'Register as a company, firm or organization',
                   selected: _regType == 'business',
-                  onTap: () => setState(() => _regType = 'business'),
+                  onTap: () {
+                    setState(() => _regType = 'business');
+                    _scheduleAutoSave();
+                  },
                 ),
               ]),
               const SizedBox(height: 11),
@@ -1332,7 +1613,10 @@ class _PartnerPersonalDetailsScreenState
                             ),
                             items: genderOptions,
                             itemLabel: (g) => g,
-                            onChanged: (v) => setState(() => _gender = v),
+                            onChanged: (v) {
+                              setState(() => _gender = v);
+                              _scheduleAutoSave();
+                            },
                           ),
                         ),
                       ]),
@@ -1368,8 +1652,10 @@ class _PartnerPersonalDetailsScreenState
                             ),
                             items: businessTypeOptions,
                             itemLabel: (t) => t,
-                            onChanged: (v) =>
-                                setState(() => _bizType = v ?? _bizType),
+                            onChanged: (v) {
+                              setState(() => _bizType = v ?? _bizType);
+                              _scheduleAutoSave();
+                            },
                           ),
                         ),
                         _labeledField(
@@ -1484,6 +1770,7 @@ class _PartnerPersonalDetailsScreenState
                                 _stateText.clear();
                               }
                             });
+                            _scheduleAutoSave();
                           },
                           validator: (v) =>
                               (v == null || v.isEmpty) ? 'Required' : null,
@@ -1531,8 +1818,10 @@ class _PartnerPersonalDetailsScreenState
                                 ),
                                 items: stateOptions,
                                 itemLabel: (s) => s,
-                                onChanged: (v) =>
-                                    setState(() => _selectedState = v),
+                                onChanged: (v) {
+                                  setState(() => _selectedState = v);
+                                  _scheduleAutoSave();
+                                },
                                 validator: (v) => (v == null || v.isEmpty)
                                     ? 'Required'
                                     : null,
@@ -1664,7 +1953,10 @@ class _PartnerPersonalDetailsScreenState
                           items: intlIdOptions,
                           itemLabel: (v) => v,
                           onChanged: (v) {
-                            if (v != null) setState(() => _intlIdType = v);
+                            if (v != null) {
+                              setState(() => _intlIdType = v);
+                              _scheduleAutoSave();
+                            }
                           },
                         ),
                       ),
@@ -1761,14 +2053,19 @@ class _PartnerPersonalDetailsScreenState
 
               // Checkbox Declaration Row
               InkWell(
-                onTap: () => setState(() => _termsAccepted = !_termsAccepted),
+                onTap: () {
+                  setState(() => _termsAccepted = !_termsAccepted);
+                  _scheduleAutoSave();
+                },
                 borderRadius: BorderRadius.circular(8),
                 child: Row(
                   children: [
                     Checkbox(
                       value: _termsAccepted,
-                      onChanged: (v) =>
-                          setState(() => _termsAccepted = v == true),
+                      onChanged: (v) {
+                        setState(() => _termsAccepted = v == true);
+                        _scheduleAutoSave();
+                      },
                       activeColor: _kRefViolet,
                     ),
                     Expanded(
@@ -2054,6 +2351,7 @@ class _PartnerFinancialDetailsScreenState
   final _sess = PartnerOnboardingSession.instance;
   final _otherSectorCtrl = TextEditingController();
   bool _saving = false;
+  bool _hydrating = false;
   bool _isBusiness = false;
   String _earningType = 'Personal Income';
   String _incomeRange = '';
@@ -2061,64 +2359,102 @@ class _PartnerFinancialDetailsScreenState
   String _businessCategory = '';
   String _businessExperience = '';
   String _funding = 'self_funded';
+  Timer? _autoSaveTimer;
 
   @override
   void initState() {
     super.initState();
+    _otherSectorCtrl.addListener(_scheduleAutoSave);
     _init();
   }
 
   @override
   void dispose() {
+    _autoSaveTimer?.cancel();
     _otherSectorCtrl.dispose();
     super.dispose();
   }
 
+  void _scheduleAutoSave() {
+    if (_hydrating || _saving || !_sess.hasVerifiedDraft) return;
+    _autoSaveTimer?.cancel();
+    _autoSaveTimer = Timer(const Duration(milliseconds: 900), () async {
+      if (!mounted || _saving || !_sess.hasVerifiedDraft) return;
+      final isOthers = _businessCategory.trim().toLowerCase() == 'others';
+      final effectiveCategory =
+          isOthers ? _otherSectorCtrl.text.trim() : _businessCategory.trim();
+      if (isOthers && effectiveCategory.isEmpty) return;
+      try {
+        await _sess.saveFinancialDetails(
+          {
+            'earning_type': _earningType,
+            'annual_income_range': _isBusiness ? '' : _incomeRange,
+            'annual_turnover_range': _isBusiness ? _turnoverRange : '',
+            'business_category': effectiveCategory,
+            'business_experience': _businessExperience,
+            'investment_budget': '',
+            'funding_type': _funding,
+          },
+          draftSave: true,
+          silent: true,
+        );
+      } catch (_) {}
+    });
+  }
+
   Future<void> _init() async {
-    await _sess.ensureLoaded(refreshApp: true);
-    await Future.wait([
-      _sess.ensureLookupOptions('PARTNER_SALARY_RANGE'),
-      _sess.ensureLookupOptions('PARTNER_TURNOVER_RANGE'),
-      _sess.ensureLookupOptions('PARTNER_BUSINESS_CATEGORY'),
-      _sess.ensureLookupOptions('PARTNER_EXPERIENCE'),
-    ]);
-    final a = _sess.application;
-    final regType = '${a['registration_type'] ?? 'individual'}'.trim().toLowerCase();
-    _isBusiness = regType == 'business';
-    _earningType =
-        _isBusiness ? 'Company / Business Income' : 'Personal Income';
-    final categories = _categoryOptions();
-    if (a.isNotEmpty) {
-      _incomeRange =
-          sanitizeMojibakeLabel('${a['annual_income_range'] ?? ''}');
-      _turnoverRange =
-          sanitizeMojibakeLabel('${a['annual_turnover_range'] ?? ''}');
-      final savedCat = sanitizeMojibakeLabel('${a['business_category'] ?? ''}');
-      if (savedCat.isNotEmpty) {
-        if (categories.any((c) => c.toLowerCase() == savedCat.toLowerCase())) {
-          _businessCategory = categories.firstWhere(
-              (c) => c.toLowerCase() == savedCat.toLowerCase());
-        } else {
-          _businessCategory = 'Others';
-          _otherSectorCtrl.text = savedCat;
+    _hydrating = true;
+    try {
+      await _sess.ensureLoaded(refreshApp: true);
+      await Future.wait([
+        _sess.ensureLookupOptions('PARTNER_SALARY_RANGE'),
+        _sess.ensureLookupOptions('PARTNER_TURNOVER_RANGE'),
+        _sess.ensureLookupOptions('PARTNER_BUSINESS_CATEGORY'),
+        _sess.ensureLookupOptions('PARTNER_EXPERIENCE'),
+      ]);
+      final a = _sess.application;
+      final regType =
+          '${a['registration_type'] ?? 'individual'}'.trim().toLowerCase();
+      _isBusiness = regType == 'business';
+      _earningType =
+          _isBusiness ? 'Company / Business Income' : 'Personal Income';
+      final categories = _categoryOptions();
+      if (a.isNotEmpty) {
+        _incomeRange =
+            sanitizeMojibakeLabel('${a['annual_income_range'] ?? ''}');
+        _turnoverRange =
+            sanitizeMojibakeLabel('${a['annual_turnover_range'] ?? ''}');
+        final savedCat =
+            sanitizeMojibakeLabel('${a['business_category'] ?? ''}');
+        if (savedCat.isNotEmpty) {
+          if (categories
+              .any((c) => c.toLowerCase() == savedCat.toLowerCase())) {
+            _businessCategory = categories.firstWhere(
+                (c) => c.toLowerCase() == savedCat.toLowerCase());
+          } else {
+            _businessCategory = 'Others';
+            _otherSectorCtrl.text = savedCat;
+          }
+        }
+        if ('${a['business_experience'] ?? ''}'.isNotEmpty) {
+          _businessExperience =
+              sanitizeMojibakeLabel('${a['business_experience']}');
+        }
+        if ('${a['funding_type'] ?? ''}'.isNotEmpty) {
+          _funding = '${a['funding_type']}'.trim().toLowerCase();
         }
       }
-      if ('${a['business_experience'] ?? ''}'.isNotEmpty) {
-        _businessExperience =
-            sanitizeMojibakeLabel('${a['business_experience']}');
+      if (_businessCategory.isEmpty && categories.isNotEmpty) {
+        _businessCategory = categories.first;
       }
-      if ('${a['funding_type'] ?? ''}'.isNotEmpty) {
-        _funding = '${a['funding_type']}'.trim().toLowerCase();
+      final expOpts = _sess.lookupOptions('PARTNER_EXPERIENCE');
+      if (_businessExperience.isEmpty && expOpts.isNotEmpty) {
+        _businessExperience = sanitizeMojibakeLabel(expOpts.first.label);
       }
+      if (mounted) setState(() {});
+    } finally {
+      _hydrating = false;
     }
-    if (_businessCategory.isEmpty && categories.isNotEmpty) {
-      _businessCategory = categories.first;
-    }
-    final expOpts = _sess.lookupOptions('PARTNER_EXPERIENCE');
-    if (_businessExperience.isEmpty && expOpts.isNotEmpty) {
-      _businessExperience = sanitizeMojibakeLabel(expOpts.first.label);
-    }
-    if (mounted) setState(() {});
   }
 
   List<String> _lookupOrCfgLabels(String lookupKey, String cfgKey) {
@@ -2170,17 +2506,21 @@ class _PartnerFinancialDetailsScreenState
       );
       return;
     }
+    _autoSaveTimer?.cancel();
     setState(() => _saving = true);
     try {
-      await _sess.saveFinancialDetails({
-        'earning_type': _earningType,
-        'annual_income_range': _isBusiness ? '' : _incomeRange,
-        'annual_turnover_range': _isBusiness ? _turnoverRange : '',
-        'business_category': effectiveCategory,
-        'business_experience': _businessExperience,
-        'investment_budget': '',
-        'funding_type': _funding,
-      });
+      await _sess.saveFinancialDetails(
+        {
+          'earning_type': _earningType,
+          'annual_income_range': _isBusiness ? '' : _incomeRange,
+          'annual_turnover_range': _isBusiness ? _turnoverRange : '',
+          'business_category': effectiveCategory,
+          'business_experience': _businessExperience,
+          'investment_budget': '',
+          'funding_type': _funding,
+        },
+        draftSave: !advance,
+      );
       if (!mounted) return;
       if (advance) {
         context.go('/partner/onboarding/zone-selection');
@@ -2318,8 +2658,10 @@ class _PartnerFinancialDetailsScreenState
                         ),
                         items: turnovers,
                         itemLabel: (e) => e,
-                        onChanged: (v) =>
-                            setState(() => _turnoverRange = v ?? ''),
+                        onChanged: (v) {
+                          setState(() => _turnoverRange = v ?? '');
+                          _scheduleAutoSave();
+                        },
                       ),
                     )
                   else
@@ -2340,8 +2682,10 @@ class _PartnerFinancialDetailsScreenState
                         ),
                         items: incomes,
                         itemLabel: (e) => e,
-                        onChanged: (v) =>
-                            setState(() => _incomeRange = v ?? ''),
+                        onChanged: (v) {
+                          setState(() => _incomeRange = v ?? '');
+                          _scheduleAutoSave();
+                        },
                       ),
                     ),
                 ],
@@ -2384,6 +2728,7 @@ class _PartnerFinancialDetailsScreenState
                               _otherSectorCtrl.clear();
                             }
                           });
+                          _scheduleAutoSave();
                         },
                       ),
                     ),
@@ -2404,8 +2749,11 @@ class _PartnerFinancialDetailsScreenState
                         ),
                         items: experiences,
                         itemLabel: (x) => x,
-                        onChanged: (v) => setState(() =>
-                            _businessExperience = v ?? _businessExperience),
+                        onChanged: (v) {
+                          setState(() =>
+                              _businessExperience = v ?? _businessExperience);
+                          _scheduleAutoSave();
+                        },
                       ),
                     ),
                   ]),
@@ -2445,14 +2793,20 @@ class _PartnerFinancialDetailsScreenState
                       title: 'Self Funded',
                       subtitle: 'I will invest using my own funds',
                       selected: _funding == 'self_funded',
-                      onTap: () => setState(() => _funding = 'self_funded'),
+                      onTap: () {
+                        setState(() => _funding = 'self_funded');
+                        _scheduleAutoSave();
+                      },
                     ),
                     _radioTileCard(
                       icon: Icons.account_balance_rounded,
                       title: 'Loan',
                       subtitle: 'I want to apply for a loan to invest',
                       selected: _funding == 'loan',
-                      onTap: () => setState(() => _funding = 'loan'),
+                      onTap: () {
+                        setState(() => _funding = 'loan');
+                        _scheduleAutoSave();
+                      },
                     ),
                   ]),
                   const SizedBox(height: 12),
@@ -2636,8 +2990,10 @@ class _PartnerZoneSelectionScreenState
   int _radiusKm = 50;
   bool _checking = false;
   bool _saving = false;
+  bool _hydrating = false;
   bool _loadingPlans = true;
   Map<String, dynamic>? _availability;
+  Timer? _autoSaveTimer;
 
   final _country = TextEditingController(text: 'India');
   final _city = TextEditingController();
@@ -2646,10 +3002,49 @@ class _PartnerZoneSelectionScreenState
   @override
   void initState() {
     super.initState();
+    _country.addListener(_scheduleAutoSaveStep3);
+    _city.addListener(_scheduleAutoSaveStep3);
+    _pincode.addListener(_scheduleAutoSaveStep3);
     _init();
   }
 
+  void _scheduleAutoSaveStep3() {
+    if (_hydrating || _saving || !_sess.hasVerifiedDraft) return;
+    _autoSaveTimer?.cancel();
+    _autoSaveTimer = Timer(const Duration(milliseconds: 900), () async {
+      if (!mounted || _saving || !_sess.hasVerifiedDraft) return;
+      try {
+        final zoneValid = !_wantsDedicated ||
+            (_zoneType == 'domestic' && _pincode.text.trim().length >= 4) ||
+            (_zoneType == 'international' &&
+                _country.text.trim().isNotEmpty &&
+                _country.text.trim().toLowerCase() != 'india');
+        if (zoneValid) {
+          await _sess.selectZone(
+            {
+              'wants_dedicated_zone': _wantsDedicated,
+              'zone_type': _zoneType,
+              'country': _zoneType == 'domestic' ? 'India' : _country.text.trim(),
+              'state': _selectedState,
+              'district': '',
+              'city': _city.text.trim(),
+              'pincode': _pincode.text.trim(),
+              'coverage_radius_km': _radiusKm,
+              if (_selectedZoneId != null) 'zone_id': _selectedZoneId,
+            },
+            draftSave: true,
+            silent: true,
+          );
+        }
+        if ((_selectedPlanCode ?? '').isNotEmpty) {
+          await _sess.selectPlan(_selectedPlanCode!, draftSave: true, silent: true);
+        }
+      } catch (_) {}
+    });
+  }
+
   Future<void> _init() async {
+    _hydrating = true;
     setState(() => _loadingPlans = _sess.plans.isEmpty);
     try {
       await _sess.ensureLoaded(refreshApp: true);
@@ -2685,6 +3080,11 @@ class _PartnerZoneSelectionScreenState
       }
     }
     if ((_selectedPlanCode == null || _selectedPlanCode!.isEmpty) &&
+        (_sess.preselectedPlanCode ?? '').isNotEmpty &&
+        _sess.plans.any((p) => '${p['code']}' == _sess.preselectedPlanCode)) {
+      _selectedPlanCode = _sess.preselectedPlanCode;
+    }
+    if ((_selectedPlanCode == null || _selectedPlanCode!.isEmpty) &&
         _sess.plans.isNotEmpty) {
       final rec = _sess.plans.firstWhere(
         (p) => p['is_recommended'] == true,
@@ -2692,6 +3092,7 @@ class _PartnerZoneSelectionScreenState
       );
       _selectedPlanCode = '${rec['code'] ?? ''}';
     }
+    _hydrating = false;
     if (mounted) setState(() => _loadingPlans = false);
   }
 
@@ -2742,11 +3143,7 @@ class _PartnerZoneSelectionScreenState
       );
       return;
     }
-    if (_selectedPlanCode == null || _selectedPlanCode!.isEmpty) {
-      showMasterToast(context, 'Select a partner plan to continue.',
-          isError: true);
-      return;
-    }
+    _autoSaveTimer?.cancel();
     setState(() => _saving = true);
     try {
       await _sess.selectZone({
@@ -2772,6 +3169,7 @@ class _PartnerZoneSelectionScreenState
 
   @override
   void dispose() {
+    _autoSaveTimer?.cancel();
     _country.dispose();
     _city.dispose();
     _pincode.dispose();
@@ -2877,18 +3275,24 @@ class _PartnerZoneSelectionScreenState
                       _InlineRadioPill(
                         label: 'Yes, I want a dedicated zone',
                         selected: _wantsDedicated,
-                        onTap: () => setState(() {
-                          _wantsDedicated = true;
-                          _availability = null;
-                        }),
+                        onTap: () {
+                          setState(() {
+                            _wantsDedicated = true;
+                            _availability = null;
+                          });
+                          _scheduleAutoSaveStep3();
+                        },
                       ),
                       _InlineRadioPill(
                         label: 'No, show all plans',
                         selected: !_wantsDedicated,
-                        onTap: () => setState(() {
-                          _wantsDedicated = false;
-                          _availability = null;
-                        }),
+                        onTap: () {
+                          setState(() {
+                            _wantsDedicated = false;
+                            _availability = null;
+                          });
+                          _scheduleAutoSaveStep3();
+                        },
                       ),
                     ],
                   );
@@ -2944,10 +3348,13 @@ class _PartnerZoneSelectionScreenState
                           leading: const _IndiaFlagIcon(),
                           label: 'India (Domestic)',
                           selected: _zoneType == 'domestic',
-                          onTap: () => setState(() {
-                            _zoneType = 'domestic';
-                            _availability = null;
-                          }),
+                          onTap: () {
+                            setState(() {
+                              _zoneType = 'domestic';
+                              _availability = null;
+                            });
+                            _scheduleAutoSaveStep3();
+                          },
                         ),
                         _InlineRadioPill(
                           leading: const Icon(
@@ -2957,13 +3364,17 @@ class _PartnerZoneSelectionScreenState
                           ),
                           label: 'International',
                           selected: _zoneType == 'international',
-                          onTap: () => setState(() {
-                            _zoneType = 'international';
-                            if (_country.text.trim().toLowerCase() == 'india') {
-                              _country.text = '';
-                            }
-                            _availability = null;
-                          }),
+                          onTap: () {
+                            setState(() {
+                              _zoneType = 'international';
+                              if (_country.text.trim().toLowerCase() ==
+                                  'india') {
+                                _country.text = '';
+                              }
+                              _availability = null;
+                            });
+                            _scheduleAutoSaveStep3();
+                          },
                         ),
                       ],
                     ),
@@ -2989,6 +3400,7 @@ class _PartnerZoneSelectionScreenState
                                 _selectedState = v ?? _selectedState;
                                 _availability = null;
                               });
+                              _scheduleAutoSaveStep3();
                             },
                           ),
                         )
@@ -3020,6 +3432,7 @@ class _PartnerZoneSelectionScreenState
                                   _country.text = v ?? _country.text;
                                   _availability = null;
                                 });
+                                _scheduleAutoSaveStep3();
                               },
                             ),
                           );
@@ -3059,8 +3472,10 @@ class _PartnerZoneSelectionScreenState
                               prefixIcon: Icons.gps_fixed_rounded),
                           items: radiusValues,
                           itemLabel: (r) => radiusLabelMap[r] ?? '$r km',
-                          onChanged: (v) =>
-                              setState(() => _radiusKm = v ?? 50),
+                          onChanged: (v) {
+                            setState(() => _radiusKm = v ?? 50);
+                            _scheduleAutoSaveStep3();
+                          },
                         ),
                       ),
                       Column(
@@ -3193,8 +3608,11 @@ class _PartnerZoneSelectionScreenState
                             icon: _planIcon(i, '${plans[i]['code']}'),
                             selected:
                                 _selectedPlanCode == '${plans[i]['code']}',
-                            onSelect: () => setState(() =>
-                                _selectedPlanCode = '${plans[i]['code']}'),
+                            onSelect: () {
+                              setState(() =>
+                                  _selectedPlanCode = '${plans[i]['code']}');
+                              _scheduleAutoSaveStep3();
+                            },
                           ),
                       ],
                       gap: 14,

@@ -49,6 +49,11 @@ class _PlatformAnalyticsScreenState
       vsync: this,
       initialIndex: _resolvedInitialTab,
     );
+    _tabCtrl.addListener(() {
+      if (!_tabCtrl.indexIsChanging) {
+        syncAdminTabUrl('/platform/analytics', _tabCtrl.index);
+      }
+    });
     _chartMetric = widget.mode == 'usage' ? 'students' : 'mrr_run_rate';
     _load();
   }
@@ -226,16 +231,21 @@ class _PlatformAnalyticsScreenState
             ],
           ),
           const SizedBox(height: 16),
-          if (_loading)
+          if (_loading && _data.isEmpty)
             const Center(
               child: Padding(
                 padding: EdgeInsets.all(56),
                 child: CircularProgressIndicator(),
               ),
             )
-          else if (_error != null)
+          else if (_error != null && _data.isEmpty)
             PlatformErrorState(message: _error!, onRetry: _load)
           else ...[
+            if (_loading)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 10),
+                child: LinearProgressIndicator(minHeight: 2),
+              ),
             _buildExecutiveKpiStrip(kpis, lifecycle, primary),
             const SizedBox(height: 16),
             AnimatedBuilder(

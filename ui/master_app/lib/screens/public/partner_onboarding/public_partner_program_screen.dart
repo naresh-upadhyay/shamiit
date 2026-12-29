@@ -33,7 +33,7 @@ class _PublicPartnerProgramScreenState
 
   void _startWithPlan(String? planCode) async {
     if (planCode != null && planCode.isNotEmpty) {
-      await _sess.ensureDraftCreated();
+      await _sess.setPreselectedPlanCode(planCode);
     }
     if (!mounted) return;
     context.go(

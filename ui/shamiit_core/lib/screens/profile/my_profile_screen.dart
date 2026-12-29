@@ -27,6 +27,7 @@ import '../payment_management/widgets/salary/dialogs/staff_payslip_dialog.dart';
 
 import 'package:shamiit_core/widgets/resizable_table.dart';
 import 'package:shamiit_core/services/system_lookup_service.dart';
+import 'package:shamiit_core/utils/tab_url_sync.dart';
 /// Unified Universal Profile Screen for EduSHAMIIT
 /// Accessible across Admin, Academic (Teacher, Student), and other portals.
 class MyProfileScreen extends ConsumerStatefulWidget {
@@ -176,6 +177,11 @@ class _MyProfileScreenState extends ConsumerState<MyProfileScreen>
       vsync: this,
       initialIndex: widget.initialTab.clamp(0, 6),
     );
+    _tabController.addListener(() {
+      if (!_tabController.indexIsChanging && ApiService.isPlatformMode) {
+        updateTabUrl('/platform/profile', _tabController.index);
+      }
+    });
     final currentAppearance = ref.read(userAppearanceProvider);
     _selectedTheme = normalizeVisualMode(currentAppearance.themeMode);
     _selectedPrimaryColor =

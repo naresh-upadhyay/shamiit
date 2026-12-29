@@ -176,13 +176,16 @@ class _AdminSystemConfigScreenState
   void initState() {
     super.initState();
     _activeTab = widget.initialTab.clamp(0, 8);
-    _tabSyncSub = listenTabSyncForPath('/platform/config', (tab) {
-      if (!mounted) return;
-      final clamped = tab.clamp(0, 8);
-      if (_activeTab != clamped) {
-        setState(() => _activeTab = clamped);
-      }
-    });
+    _tabSyncSub = listenTabSyncForPaths(
+      const ['/platform/system-config', '/platform/config'],
+      (tab) {
+        if (!mounted) return;
+        final clamped = tab.clamp(0, 8);
+        if (_activeTab != clamped) {
+          setState(() => _activeTab = clamped);
+        }
+      },
+    );
     final sid = ref.read(authProvider).userData?['institute_id']?.toString();
     if (!ApiService.isPlatformMode && sid != null && sid.isNotEmpty) {
       _selectedInstituteId = sid;
@@ -1635,7 +1638,7 @@ class _AdminSystemConfigScreenState
             return InkWell(
               onTap: () {
                 setState(() => _activeTab = idx);
-                updateTabUrl('/platform/config', idx);
+                updateTabUrl('/platform/system-config', idx);
               },
               borderRadius: BorderRadius.circular(8),
               child: AnimatedContainer(

@@ -242,6 +242,11 @@ class _HubHttpRequest implements HttpClientRequest {
         },
         'description': 'Partner activation & checkout prerequisites',
       },
+      {
+        'config_key': '0970623f-d4da-487e-ba3d-7cc8e2a389d1',
+        'config_value': <String, dynamic>{},
+        'description': 'Stale test row',
+      },
     ];
 
     final auditData = [
@@ -493,9 +498,13 @@ void main() {
       // Tab 8: Settings (List response from fn_partner_admin_get_settings!)
       await tapHubTab('Settings');
       expect(find.text('Save Onboarding Config'), findsOneWidget);
-      expect(find.text('shamiit@upi'), findsOneWidget);
+      expect(find.text('shamiit@upi'), findsAtLeastNWidgets(1));
+      // Empty UUID junk keys must be filtered out from settings table
+      expect(find.textContaining('0970623f-d4da-487e-ba3d-7cc8e2a389d1'), findsNothing);
 
-      // Test saving Settings cleanly
+      // Update email and save — must stay on Settings tab instead of snapping back
+      final emailField = find.widgetWithText(TextField, 'Partner Desk Support Email');
+      await tester.enterText(emailField, 'desk-updated@edushamiit.com');
       await tester.tap(find.text('Save Onboarding Config'));
       await tester.pumpAndSettle();
       expect(
@@ -503,12 +512,37 @@ void main() {
             .any((p) => p.contains('PUT /api/v1/admin/partners/settings/activation_prerequisites')),
         isTrue,
       );
+      expect(find.text('Save Onboarding Config'), findsOneWidget);
 
       // Tab 9: Audit & Reports
       await tapHubTab('Audit & Reports');
       expect(find.textContaining('Approved KYC & application'), findsOneWidget);
       expect(find.text('Download Applications CSV'), findsOneWidget);
     }
+    }, _HubHttpOverrides());
+  });
+
+  testWidgets(
+      'Partner Management Hub renders cleanly on mobile viewport without overflow',
+      (tester) async {
+    await HttpOverrides.runWithHttpOverrides(() async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            theme: buildMasterTheme(brightness: Brightness.light),
+            home: const Scaffold(
+              body: PlatformPartnerManagementScreen(),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('EduSHAMIIT Partner Management Hub'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     }, _HubHttpOverrides());
   });
 }

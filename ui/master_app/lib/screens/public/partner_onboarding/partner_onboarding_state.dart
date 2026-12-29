@@ -29,15 +29,22 @@ class PartnerOnboardingSession extends ChangeNotifier {
   static const _kTokenKey = 'edushamiit_onb_resume_token';
   static const _kCodeKey = 'edushamiit_onb_app_code';
   static const _kLoanRefKey = 'edushamiit_onb_loan_ref';
+  static const _kLocalPreDraftKey = 'edushamiit_onb_local_pre_draft_v1';
+  static const _kPrePlanKey = 'edushamiit_onb_preselected_plan_v1';
 
   bool initialized = false;
   bool loading = false;
+  bool autoSaving = false;
+  DateTime? lastAutoSavedAt;
   bool staleDraftCleared = false;
   String? applicationId;
   String? resumeToken;
   String? applicationCode;
   String? loanReference;
+  String? preselectedPlanCode;
   String? lastError;
+
+  Map<String, dynamic> localPreDraft = {};
 
   Map<String, dynamic> programData = {};
   Map<String, dynamic> application = {};
@@ -92,6 +99,11 @@ class PartnerOnboardingSession extends ChangeNotifier {
     'ACTIVATION_PENDING',
     'ACTIVE',
   };
+
+  bool get hasVerifiedDraft =>
+      (applicationId ?? '').isNotEmpty &&
+      (resumeToken ?? '').isNotEmpty &&
+      isEmailVerified;
 
   bool get isEmailVerified =>
       progress['email_verified'] == true || application['email_verified'] == true;
@@ -200,6 +212,16 @@ class PartnerOnboardingSession extends ChangeNotifier {
       resumeToken = prefs.getString(_kTokenKey);
       applicationCode = prefs.getString(_kCodeKey);
       loanReference = prefs.getString(_kLoanRefKey);
+      preselectedPlanCode = prefs.getString(_kPrePlanKey);
+      final rawLocal = prefs.getString(_kLocalPreDraftKey);
+      if (rawLocal != null && rawLocal.isNotEmpty) {
+        try {
+          final decoded = jsonDecode(rawLocal);
+          if (decoded is Map) {
+            localPreDraft = decoded.cast<String, dynamic>();
+          }
+        } catch (_) {}
+      }
       initialized = true;
     }
 
@@ -214,6 +236,36 @@ class PartnerOnboardingSession extends ChangeNotifier {
       await reloadDraft();
     }
     notifyListeners();
+  }
+
+  Future<void> setPreselectedPlanCode(String? planCode) async {
+    final clean = (planCode ?? '').trim();
+    preselectedPlanCode = clean.isNotEmpty ? clean : null;
+    final prefs = await SharedPreferences.getInstance();
+    if (preselectedPlanCode != null) {
+      await prefs.setString(_kPrePlanKey, preselectedPlanCode!);
+    } else {
+      await prefs.remove(_kPrePlanKey);
+    }
+    notifyListeners();
+  }
+
+  Future<void> saveLocalPreDraft(Map<String, dynamic> data) async {
+    // Store only non-sensitive form inputs locally in browser before Email OTP verification.
+    final safe = <String, dynamic>{...data};
+    for (final k in const [
+      'pan_number',
+      'aadhaar_number',
+      'tax_id_number',
+      'national_id_number',
+    ]) {
+      safe.remove(k);
+    }
+    localPreDraft = safe;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_kLocalPreDraftKey, jsonEncode(safe));
+    } catch (_) {}
   }
 
   Future<void> _persistIds({
@@ -239,6 +291,10 @@ class PartnerOnboardingSession extends ChangeNotifier {
     resumeToken = null;
     applicationCode = null;
     loanReference = null;
+    preselectedPlanCode = null;
+    localPreDraft = {};
+    lastAutoSavedAt = null;
+    autoSaving = false;
     application = {};
     kyc = {};
     loanApplication = null;
@@ -249,6 +305,8 @@ class PartnerOnboardingSession extends ChangeNotifier {
     await prefs.remove(_kTokenKey);
     await prefs.remove(_kCodeKey);
     await prefs.remove(_kLoanRefKey);
+    await prefs.remove(_kLocalPreDraftKey);
+    await prefs.remove(_kPrePlanKey);
     notifyListeners();
   }
 
@@ -351,7 +409,23 @@ class PartnerOnboardingSession extends ChangeNotifier {
       (programData['support'] as Map?)?['razorpay_enabled'] == true ||
       programData['razorpay_enabled'] == true;
 
-  Future<void> ensureDraftCreated({String registrationType = 'individual'}) async {
+  void _requireDraftSession() {
+    if (applicationId == null ||
+        applicationId!.isEmpty ||
+        resumeToken == null ||
+        resumeToken!.isEmpty) {
+      throw Exception(
+        'Please verify your Email address via OTP before saving or continuing.',
+      );
+    }
+  }
+
+  Future<void> createVerifiedDraft({
+    required String registrationType,
+    required String email,
+    required String emailVerificationToken,
+    String phone = '',
+  }) async {
     await ensureLoaded();
     if (applicationId != null &&
         applicationId!.isNotEmpty &&
@@ -361,6 +435,9 @@ class PartnerOnboardingSession extends ChangeNotifier {
     }
     final res = await MasterApiService().post('/api/v1/partners/applications', {
       'registration_type': registrationType,
+      'email': email.trim(),
+      'email_verification_token': emailVerificationToken.trim(),
+      if (phone.trim().isNotEmpty) 'phone': phone.trim(),
     });
     final data = (res['data'] as Map?)?.cast<String, dynamic>() ?? {};
     final id = (data['id'] ?? '').toString();
@@ -369,6 +446,11 @@ class PartnerOnboardingSession extends ChangeNotifier {
     if (id.isNotEmpty && tok.isNotEmpty) {
       await _persistIds(appId: id, token: tok, appCode: code);
       application = data;
+      localPreDraft = {};
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.remove(_kLocalPreDraftKey);
+      } catch (_) {}
     }
     notifyListeners();
   }
@@ -410,36 +492,66 @@ class PartnerOnboardingSession extends ChangeNotifier {
   Future<Map<String, dynamic>> savePersonalDetails(
     Map<String, dynamic> payload, {
     bool draftSave = false,
+    bool silent = false,
   }) async {
-    await ensureDraftCreated(
-      registrationType: (payload['registration_type'] ?? 'individual').toString(),
-    );
-    final res = await MasterApiService().put(
-      '/api/v1/partners/applications/$applicationId/personal-details',
-      {
-        ...payload,
-        if (draftSave) 'draft_save': true,
-      },
-      extraHeaders: _headers,
-    );
-    await reloadDraft();
-    return (res['data'] as Map?)?.cast<String, dynamic>() ?? {};
+    _requireDraftSession();
+    if (silent) {
+      autoSaving = true;
+      notifyListeners();
+    }
+    try {
+      final res = await MasterApiService().put(
+        '/api/v1/partners/applications/$applicationId/personal-details',
+        {
+          ...payload,
+          if (draftSave) 'draft_save': true,
+        },
+        extraHeaders: _headers,
+      );
+      final data = (res['data'] as Map?)?.cast<String, dynamic>() ?? {};
+      lastAutoSavedAt = DateTime.now();
+      if (!silent) {
+        await reloadDraft();
+      } else if (data.isNotEmpty) {
+        application = {
+          ...application,
+          ...payload,
+          if (data['status'] != null) 'status': data['status'],
+          if (data['current_step'] != null) 'current_step': data['current_step'],
+          if (data['email_verified'] != null)
+            'email_verified': data['email_verified'],
+        };
+        if (data['progress'] is Map) {
+          progress = (data['progress'] as Map).cast<String, dynamic>();
+        }
+      }
+      return data;
+    } finally {
+      if (silent) {
+        autoSaving = false;
+        notifyListeners();
+      }
+    }
   }
 
   Future<Map<String, dynamic>> sendOtp({
     required String channel,
     required String targetValue,
   }) async {
-    await ensureDraftCreated();
+    await ensureLoaded();
+    final hasApp = (applicationId ?? '').isNotEmpty && (resumeToken ?? '').isNotEmpty;
+    if (!hasApp && channel.trim().toLowerCase() != 'email') {
+      throw Exception('Please verify your Email address via OTP first.');
+    }
     final res = await MasterApiService()
         .post(
           '/api/v1/partners/verification/send-otp',
           {
-            'application_id': applicationId,
+            if (hasApp) 'application_id': applicationId,
             'channel': channel,
             'target_value': targetValue,
           },
-          extraHeaders: _headers,
+          extraHeaders: hasApp ? _headers : null,
         )
         .timeout(const Duration(seconds: 15));
     return (res['data'] as Map?)?.cast<String, dynamic>() ?? {};
@@ -448,13 +560,57 @@ class PartnerOnboardingSession extends ChangeNotifier {
   Future<Map<String, dynamic>> verifyOtp({
     required String channel,
     required String otpCode,
+    String? targetValue,
+    String registrationType = 'individual',
+    String phone = '',
+    Map<String, dynamic>? initialStep1Payload,
   }) async {
-    await ensureDraftCreated();
+    await ensureLoaded();
+    final ch = channel.trim().toLowerCase();
+    final hasApp = (applicationId ?? '').isNotEmpty && (resumeToken ?? '').isNotEmpty;
+    if (!hasApp) {
+      if (ch != 'email') {
+        throw Exception('Please verify your Email address via OTP first.');
+      }
+      final emailTarget = (targetValue ?? '').trim();
+      final res = await MasterApiService().post(
+        '/api/v1/partners/verification/verify-otp',
+        {
+          'channel': 'email',
+          'target_value': emailTarget,
+          'otp_code': otpCode,
+        },
+      );
+      final data = (res['data'] as Map?)?.cast<String, dynamic>() ?? {};
+      final verTok = (data['email_verification_token'] ?? '').toString();
+      if (verTok.isNotEmpty) {
+        await createVerifiedDraft(
+          registrationType: registrationType,
+          email: emailTarget,
+          emailVerificationToken: verTok,
+          phone: phone,
+        );
+        if (initialStep1Payload != null && initialStep1Payload.isNotEmpty) {
+          await savePersonalDetails(
+            {
+              ...initialStep1Payload,
+              'registration_type': registrationType,
+              'email': emailTarget,
+            },
+            draftSave: true,
+          );
+        } else {
+          await reloadDraft();
+        }
+      }
+      return data;
+    }
+
     final res = await MasterApiService().post(
       '/api/v1/partners/verification/verify-otp',
       {
         'application_id': applicationId,
-        'channel': channel,
+        'channel': ch,
         'otp_code': otpCode,
       },
       extraHeaders: _headers,
@@ -469,7 +625,7 @@ class PartnerOnboardingSession extends ChangeNotifier {
     required String docType,
     String? docLabel,
   }) async {
-    await ensureDraftCreated();
+    _requireDraftSession();
     final res = await MasterApiService().uploadBytes(
       '/api/v1/partners/applications/$applicationId/documents',
       bytes: bytes,
@@ -485,16 +641,37 @@ class PartnerOnboardingSession extends ChangeNotifier {
   }
 
   Future<Map<String, dynamic>> saveFinancialDetails(
-    Map<String, dynamic> payload,
-  ) async {
-    await ensureDraftCreated();
-    final res = await MasterApiService().put(
-      '/api/v1/partners/financial/$applicationId',
-      payload,
-      extraHeaders: _headers,
-    );
-    await reloadDraft();
-    return (res['data'] as Map?)?.cast<String, dynamic>() ?? {};
+    Map<String, dynamic> payload, {
+    bool draftSave = false,
+    bool silent = false,
+  }) async {
+    _requireDraftSession();
+    if (silent) {
+      autoSaving = true;
+      notifyListeners();
+    }
+    try {
+      final res = await MasterApiService().put(
+        '/api/v1/partners/financial/$applicationId',
+        {
+          ...payload,
+          if (draftSave) 'draft_save': true,
+        },
+        extraHeaders: _headers,
+      );
+      lastAutoSavedAt = DateTime.now();
+      if (!silent) {
+        await reloadDraft();
+      } else {
+        application = {...application, ...payload};
+      }
+      return (res['data'] as Map?)?.cast<String, dynamic>() ?? {};
+    } finally {
+      if (silent) {
+        autoSaving = false;
+        notifyListeners();
+      }
+    }
   }
 
   Future<Map<String, dynamic>> checkZoneAvailability(
@@ -508,33 +685,85 @@ class PartnerOnboardingSession extends ChangeNotifier {
   }
 
   Future<Map<String, dynamic>> selectZone(
-    Map<String, dynamic> payload,
-  ) async {
-    await ensureDraftCreated();
-    final res = await MasterApiService().put(
-      '/api/v1/partners/zones/select',
-      {
-        'application_id': applicationId,
-        ...payload,
-      },
-      extraHeaders: _headers,
-    );
-    await reloadDraft();
-    return (res['data'] as Map?)?.cast<String, dynamic>() ?? {};
+    Map<String, dynamic> payload, {
+    bool draftSave = false,
+    bool silent = false,
+  }) async {
+    _requireDraftSession();
+    if (silent) {
+      autoSaving = true;
+      notifyListeners();
+    }
+    try {
+      final res = await MasterApiService().put(
+        '/api/v1/partners/zones/select',
+        {
+          'application_id': applicationId,
+          ...payload,
+          if (draftSave) 'draft_save': true,
+        },
+        extraHeaders: _headers,
+      );
+      lastAutoSavedAt = DateTime.now();
+      if (!silent) {
+        await reloadDraft();
+      } else {
+        final d = (res['data'] as Map?)?.cast<String, dynamic>() ?? {};
+        application = {
+          ...application,
+          'wants_dedicated_zone': payload['wants_dedicated_zone'] ?? true,
+          'zone_type': payload['zone_type'] ?? 'domestic',
+          'zone_country': payload['country'] ?? 'India',
+          'zone_state': payload['state'] ?? '',
+          'zone_city': payload['city'] ?? '',
+          'zone_pincode': payload['pincode'] ?? '',
+          'coverage_radius_km': payload['coverage_radius_km'] ?? 50,
+          if (d['zone_summary'] != null) 'zone_summary': d['zone_summary'],
+          if (d['zone_id'] != null) 'zone_id': d['zone_id'],
+        };
+      }
+      return (res['data'] as Map?)?.cast<String, dynamic>() ?? {};
+    } finally {
+      if (silent) {
+        autoSaving = false;
+        notifyListeners();
+      }
+    }
   }
 
-  Future<Map<String, dynamic>> selectPlan(String planCode) async {
-    await ensureDraftCreated();
-    final res = await MasterApiService().put(
-      '/api/v1/partners/plans/select',
-      {
-        'application_id': applicationId,
-        'plan_code': planCode,
-      },
-      extraHeaders: _headers,
-    );
-    await reloadDraft();
-    return (res['data'] as Map?)?.cast<String, dynamic>() ?? {};
+  Future<Map<String, dynamic>> selectPlan(
+    String planCode, {
+    bool draftSave = false,
+    bool silent = false,
+  }) async {
+    _requireDraftSession();
+    if (silent) {
+      autoSaving = true;
+      notifyListeners();
+    }
+    try {
+      final res = await MasterApiService().put(
+        '/api/v1/partners/plans/select',
+        {
+          'application_id': applicationId,
+          'plan_code': planCode,
+          if (draftSave) 'draft_save': true,
+        },
+        extraHeaders: _headers,
+      );
+      lastAutoSavedAt = DateTime.now();
+      if (!silent) {
+        await reloadDraft();
+      } else {
+        application = {...application, 'plan_code': planCode};
+      }
+      return (res['data'] as Map?)?.cast<String, dynamic>() ?? {};
+    } finally {
+      if (silent) {
+        autoSaving = false;
+        notifyListeners();
+      }
+    }
   }
 
   Future<Map<String, dynamic>> loadPaymentGatewayOptions() async {
@@ -553,7 +782,7 @@ class PartnerOnboardingSession extends ChangeNotifier {
     String? cardHolderName,
     String? cardNetworkHint,
   }) async {
-    await ensureDraftCreated();
+    _requireDraftSession();
     final res = await MasterApiService().post(
       '/api/v1/partners/payments/initiate',
       {
@@ -572,7 +801,7 @@ class PartnerOnboardingSession extends ChangeNotifier {
   }
 
   Future<Map<String, dynamic>> checkPaymentStatus(String paymentId) async {
-    await ensureDraftCreated();
+    _requireDraftSession();
     final pid = Uri.encodeComponent(paymentId.trim());
     final aid = Uri.encodeComponent(applicationId ?? '');
     final res = await MasterApiService().get(
@@ -595,7 +824,7 @@ class PartnerOnboardingSession extends ChangeNotifier {
     String? gatewaySignature,
     String? upiReference,
   }) async {
-    await ensureDraftCreated();
+    _requireDraftSession();
     final res = await MasterApiService().post(
       '/api/v1/partners/payments/verify',
       {
@@ -618,7 +847,7 @@ class PartnerOnboardingSession extends ChangeNotifier {
     double? requestedFinancingAmount,
     String? notes,
   }) async {
-    await ensureDraftCreated();
+    _requireDraftSession();
     final res = await MasterApiService().post(
       '/api/v1/partners/loans/submit',
       {

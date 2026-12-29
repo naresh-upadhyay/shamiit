@@ -66,28 +66,31 @@ def test_international_onboarding_and_portal_locked_payment_methods_e2e():
 
     try:
         with TestClient(app) as client:
-            # 1. Create draft
+            # 1. Insert verified email challenge via DB hash and create verified draft
+            email_intl = f"intl_{suffix}@example.com"
+            ver_tok = f"ver_{suffix}"
+            from app.routers.partner_onboarding import _hash_secret
+            exec_sql_sync(
+                """
+                INSERT INTO public.partner_email_verification_challenges
+                    (email, otp_hash, status, verification_token_hash, expires_at, verified_at)
+                VALUES (%s, %s, 'verified', %s, NOW() + INTERVAL '1 hour', NOW());
+                """,
+                (email_intl, _hash_secret("482913"), _hash_secret(ver_tok)),
+                fetch=False,
+            )
             cr = client.post(
                 "/api/v1/partners/applications",
-                json={"registration_type": "individual"},
+                json={
+                    "registration_type": "individual",
+                    "email": email_intl,
+                    "email_verification_token": ver_tok,
+                },
             )
             assert cr.status_code == 200, cr.text
             app_id = cr.json()["data"]["id"]
             tok = cr.json()["data"]["resume_token"]
             hdr = {"X-Onboarding-Token": tok}
-
-            # 2. Verify email via OTP directly on DB hash (no external SMTP needed)
-            otp_plain = "482913"
-            from app.routers.partner_onboarding import _hash_secret
-            exec_sql_sync(
-                """
-                UPDATE public.partner_applications
-                SET email = %s, email_verified = TRUE, updated_at = NOW()
-                WHERE id = %s::uuid;
-                """,
-                (f"intl_{suffix}@example.com", app_id),
-                fetch=False,
-            )
 
             # 3. Save International Step 1 (United States, Passport, EIN Tax ID, US Phone, Postal ZIP)
             s1 = client.put(
@@ -293,20 +296,30 @@ def test_partner_activation_welcome_email_sent_at_most_once():
     partner_id = None
     try:
         with TestClient(app) as client:
+            email = f"once_{suffix}@example.com"
+            ver_tok2 = f"ver2_{suffix}"
+            from app.routers.partner_onboarding import _hash_secret
+            exec_sql_sync(
+                """
+                INSERT INTO public.partner_email_verification_challenges
+                    (email, otp_hash, status, verification_token_hash, expires_at, verified_at)
+                VALUES (%s, %s, 'verified', %s, NOW() + INTERVAL '1 hour', NOW());
+                """,
+                (email, _hash_secret("112233"), _hash_secret(ver_tok2)),
+                fetch=False,
+            )
             cr = client.post(
                 "/api/v1/partners/applications",
-                json={"registration_type": "individual"},
+                json={
+                    "registration_type": "individual",
+                    "email": email,
+                    "email_verification_token": ver_tok2,
+                },
             )
-            assert cr.status_code == 200
+            assert cr.status_code == 200, cr.text
             app_id = cr.json()["data"]["id"]
             tok = cr.json()["data"]["resume_token"]
             hdr = {"X-Onboarding-Token": tok}
-            email = f"once_{suffix}@example.com"
-            exec_sql_sync(
-                "UPDATE public.partner_applications SET email = %s, email_verified = TRUE WHERE id = %s::uuid;",
-                (email, app_id),
-                fetch=False,
-            )
             assert client.put(
                 f"/api/v1/partners/applications/{app_id}/personal-details",
                 headers=hdr,

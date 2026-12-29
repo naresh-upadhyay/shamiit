@@ -87,6 +87,9 @@ class _PlatformSmsGatewayScreenState
       if (mounted && _tabIndex != _tabController.index) {
         setState(() => _tabIndex = _tabController.index);
       }
+      if (!_tabController.indexIsChanging) {
+        syncAdminTabUrl('/platform/sms-gateway', _tabController.index);
+      }
     });
     if (widget.preselectedOrgId != null &&
         widget.preselectedOrgId!.isNotEmpty) {

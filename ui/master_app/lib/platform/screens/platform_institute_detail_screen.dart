@@ -83,6 +83,11 @@ class _PlatformInstituteDetailScreenState
       vsync: this,
       initialIndex: widget.initialTab.clamp(0, _tabs.length - 1),
     );
+    _tabCtrl.addListener(() {
+      if (!_tabCtrl.indexIsChanging) {
+        syncAdminTabUrl('/platform/institutes/${widget.instituteId}', _tabCtrl.index);
+      }
+    });
     _load();
   }
 

@@ -48,6 +48,11 @@ class _PlatformConfigScreenState extends ConsumerState<PlatformConfigScreen>
       vsync: this,
       initialIndex: widget.initialTab.clamp(0, 5),
     );
+    _tabCtrl.addListener(() {
+      if (!_tabCtrl.indexIsChanging) {
+        syncAdminTabUrl('/platform/config', _tabCtrl.index);
+      }
+    });
     _load();
   }
 

@@ -1,8 +1,11 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:shamiit_core/shamiit_core.dart';
 
 import '../../screens/public/partner_onboarding/partner_onboarding_state.dart';
@@ -28,8 +31,22 @@ class PlatformPartnerManagementScreen extends StatefulWidget {
 class _PlatformPartnerManagementScreenState
     extends State<PlatformPartnerManagementScreen>
     with SingleTickerProviderStateMixin {
+  static const _hubRoute = '/platform/partners/hub';
+  static final _uuidKeyRegex = RegExp(
+    r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+  );
+  static const _protectedConfigKeys = <String>{
+    'activation_prerequisites',
+    'financial_criteria',
+    'financial_ranges',
+    'loan_terms',
+    'gateway_settings',
+    'onboarding_steps',
+  };
+
   late final TabController _tabCtrl;
   bool _loading = true;
+  bool _hasLoadedOnce = false;
   bool _exportingCsv = false;
   bool _retryingOutbox = false;
 
@@ -68,18 +85,11 @@ class _PlatformPartnerManagementScreenState
   final _loanSearch = TextEditingController();
   String _loanStatusFilter = 'all';
 
-  // Zone filters
-  final _zoneSearch = TextEditingController();
-  String _zoneAvailFilter = 'all';
-
   // Payment filters
   String _paymentStatusFilter = 'all';
 
   // Activation filter
   String _activationFilter = 'pending'; // pending | active | all
-
-  // Audit log filter
-  final _auditSearch = TextEditingController();
 
   // Settings controllers
   final _vpaCtrl = TextEditingController(text: 'edushamiit.partner@upi');
@@ -107,7 +117,14 @@ class _PlatformPartnerManagementScreenState
     super.initState();
     final idx = widget.initialTab.clamp(0, _tabs.length - 1);
     _tabCtrl = TabController(length: _tabs.length, vsync: this, initialIndex: idx);
+    _tabCtrl.addListener(_onTabChanged);
     _loadAll();
+  }
+
+  void _onTabChanged() {
+    if (!mounted || _tabCtrl.indexIsChanging) return;
+    syncAdminTabUrl(_hubRoute, _tabCtrl.index);
+    setState(() {});
   }
 
   @override
@@ -123,12 +140,11 @@ class _PlatformPartnerManagementScreenState
 
   @override
   void dispose() {
+    _tabCtrl.removeListener(_onTabChanged);
     _tabCtrl.dispose();
     _appSearch.dispose();
     _kycSearch.dispose();
     _loanSearch.dispose();
-    _zoneSearch.dispose();
-    _auditSearch.dispose();
     _vpaCtrl.dispose();
     _gstCtrl.dispose();
     _slaCtrl.dispose();
@@ -173,22 +189,29 @@ class _PlatformPartnerManagementScreenState
     final map = <String, Map<String, dynamic>>{};
     final rows = <Map<String, dynamic>>[];
 
+    bool isEmptyUuidJunk(String key, Map<String, dynamic> val) {
+      return _uuidKeyRegex.hasMatch(key) && val.isEmpty;
+    }
+
     if (raw is List) {
       for (final item in raw.whereType<Map>()) {
         final row = Map<String, dynamic>.from(item);
-        rows.add(row);
         final key = '${row['config_key'] ?? ''}'.trim();
-        final val = row['config_value'];
-        if (key.isNotEmpty) {
-          map[key] = val is Map ? Map<String, dynamic>.from(val) : {'value': val};
-        }
+        final rawVal = row['config_value'];
+        final val = rawVal is Map
+            ? Map<String, dynamic>.from(rawVal)
+            : <String, dynamic>{if (rawVal != null) 'value': rawVal};
+        if (key.isEmpty || isEmptyUuidJunk(key, val)) continue;
+        rows.add(row);
+        map[key] = val;
       }
     } else if (raw is Map) {
       for (final entry in raw.entries) {
         final key = '${entry.key}'.trim();
         final val = entry.value is Map
             ? Map<String, dynamic>.from(entry.value as Map)
-            : <String, dynamic>{'value': entry.value};
+            : <String, dynamic>{if (entry.value != null) 'value': entry.value};
+        if (key.isEmpty || isEmptyUuidJunk(key, val)) continue;
         map[key] = val;
         rows.add({'config_key': key, 'config_value': val});
       }
@@ -291,7 +314,10 @@ class _PlatformPartnerManagementScreenState
     }
 
     if (mounted) {
-      setState(() => _loading = false);
+      setState(() {
+        _loading = false;
+        _hasLoadedOnce = true;
+      });
     }
   }
 
@@ -470,100 +496,251 @@ class _PlatformPartnerManagementScreenState
     );
   }
 
+  int? _tabCountBadge(int tabIndex) {
+    final kpis = _castMap(_dash['kpis']);
+    switch (tabIndex) {
+      case 1:
+        return (kpis['pending_applications'] as num?)?.toInt();
+      case 2:
+        return (kpis['under_kyc_verification'] as num?)?.toInt();
+      case 3:
+        return (kpis['pending_loan_applications'] as num?)?.toInt();
+      case 6:
+        return (kpis['pending_payments'] as num?)?.toInt();
+      case 7:
+        return _apps.where((a) {
+          final st = '${a['status'] ?? ''}'.toUpperCase();
+          return st != 'DRAFT' && st != 'ACTIVE';
+        }).length;
+      default:
+        return null;
+    }
+  }
+
+  Widget _responsiveKpiWrap(List<Widget> cards) {
+    return LayoutBuilder(
+      builder: (ctx, c) {
+        final w = c.maxWidth;
+        final cols = w >= 1200 ? 4 : (w >= 760 ? 2 : 1);
+        final cardW = cols == 1 ? w : (w - (cols - 1) * 12) / cols;
+        return Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          children: cards.map((card) => SizedBox(width: cardW, child: card)).toList(),
+        );
+      },
+    );
+  }
+
+  Widget _miniActionButton({
+    required String label,
+    required IconData icon,
+    required VoidCallback? onPressed,
+    bool filled = false,
+    Color? color,
+  }) {
+    if (filled) {
+      return FilledButton.icon(
+        onPressed: onPressed,
+        icon: Icon(icon, size: 14),
+        label: Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+        style: FilledButton.styleFrom(
+          backgroundColor: color,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          minimumSize: const Size(0, 30),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
+      );
+    }
+    return OutlinedButton.icon(
+      onPressed: onPressed,
+      icon: Icon(icon, size: 14, color: color),
+      label: Text(
+        label,
+        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: color),
+      ),
+      style: OutlinedButton.styleFrom(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        minimumSize: const Size(0, 30),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        side: color != null ? BorderSide(color: color.withValues(alpha: 0.45)) : null,
+      ),
+    );
+  }
+
+  Widget _boolBadge(bool ok, String label) {
+    final c = ok ? const Color(0xFF10B981) : const Color(0xFFF59E0B);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+      decoration: BoxDecoration(
+        color: c.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: c.withValues(alpha: 0.35)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(ok ? Icons.check_circle_rounded : Icons.schedule_rounded, size: 11, color: c),
+          const SizedBox(width: 4),
+          Text(label, style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: c)),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final dark = Theme.of(context).brightness == Brightness.dark;
+    final size = MediaQuery.sizeOf(context);
+    final isCompactViewport = size.width < 900 || size.height < 760;
+    final pad = size.width < 700 ? 12.0 : 20.0;
+
+    final header = PlatformPageHeader(
+      eyebrow: 'B2B Channel Governance',
+      title: 'EduSHAMIIT Partner Management Hub',
+      subtitle:
+          'Applications, KYC review, financing approvals, territories, plans, billing reconciliation & audit logs.',
+      icon: Icons.hub_rounded,
+      isLoading: _loading,
+      onRefresh: _loadAll,
+      actions: [
+        PlatformPageHeader.secondaryButton(
+          context: context,
+          onPressed: () => context.go('/platform/institutes'),
+          icon: Icons.apartment_rounded,
+          label: 'Partner Directory',
+        ),
+        PlatformPageHeader.secondaryButton(
+          context: context,
+          onPressed: () => context.go('/platform/subscriptions'),
+          icon: Icons.receipt_long_rounded,
+          label: 'Subscriptions & Invoices',
+        ),
+        PlatformPageHeader.primaryButton(
+          onPressed: _loading ? null : _loadAll,
+          icon: Icons.refresh_rounded,
+          label: 'Refresh Hub',
+        ),
+      ],
+    );
+
+    final tabBarBox = Container(
+      decoration: BoxDecoration(
+        color: dark ? const Color(0xFF141B2D) : Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: dark
+              ? Colors.white.withValues(alpha: 0.08)
+              : cs.outlineVariant.withValues(alpha: 0.45),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: dark ? 0.22 : 0.03),
+            blurRadius: 10,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: TabBar(
+        controller: _tabCtrl,
+        isScrollable: true,
+        tabAlignment: TabAlignment.start,
+        dividerColor: Colors.transparent,
+        indicatorWeight: 3,
+        tabs: [
+          for (var i = 0; i < _tabs.length; i++)
+            Builder(builder: (_) {
+              final badge = _tabCountBadge(i);
+              return Tab(
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(_tabs[i].$1, size: 16),
+                    const SizedBox(width: 6),
+                    Text(_tabs[i].$2),
+                    if (badge != null && badge > 0) ...[
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                        decoration: BoxDecoration(
+                          color: cs.primary.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          '$badge',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w800,
+                            color: cs.primary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              );
+            }),
+        ],
+      ),
+    );
+
+    final bodyContent = (_loading && !_hasLoadedOnce)
+        ? const Center(child: CircularProgressIndicator())
+        : TabBarView(
+            physics: const NeverScrollableScrollPhysics(),
+            controller: _tabCtrl,
+            children: [
+              _buildDashboardTab(cs),
+              _buildApplicationsTab(cs),
+              _buildKycTab(cs),
+              _buildLoansTab(cs),
+              _buildZonesTab(cs),
+              _buildPlansTab(cs),
+              _buildPaymentsTab(cs),
+              _buildActivationTab(cs),
+              _buildSettingsTab(cs),
+              _buildAuditReportsTab(cs),
+            ],
+          );
+
+    if (isCompactViewport) {
+      final minBodyH = math.max(540.0, size.height - pad * 2 - 200);
+      return SingleChildScrollView(
+        padding: EdgeInsets.all(pad),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            header,
+            const SizedBox(height: 12),
+            tabBarBox,
+            if (_loading && _hasLoadedOnce)
+              const Padding(
+                padding: EdgeInsets.only(top: 6),
+                child: LinearProgressIndicator(minHeight: 2),
+              ),
+            const SizedBox(height: 12),
+            SizedBox(height: minBodyH, child: bodyContent),
+          ],
+        ),
+      );
+    }
 
     return Padding(
-      padding: const EdgeInsets.all(20),
+      padding: EdgeInsets.all(pad),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Wrap(
-            spacing: 12,
-            runSpacing: 10,
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'EduSHAMIIT Partner Management Hub',
-                    style: Theme.of(context)
-                        .textTheme
-                        .headlineSmall
-                        ?.copyWith(fontWeight: FontWeight.w800),
-                  ),
-                  Text(
-                    'Applications, KYC review, financing approvals, territories, plans, billing reconciliation & audit logs.',
-                    style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13),
-                  ),
-                ],
-              ),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  OutlinedButton.icon(
-                    onPressed: () => context.go('/platform/institutes'),
-                    icon: const Icon(Icons.apartment_rounded, size: 17),
-                    label: const Text('Partner Directory'),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: () => context.go('/platform/subscriptions'),
-                    icon: const Icon(Icons.receipt_long_rounded, size: 17),
-                    label: const Text('Subscriptions & Invoices'),
-                  ),
-                  ElevatedButton.icon(
-                    onPressed: _loading ? null : _loadAll,
-                    icon: const Icon(Icons.refresh_rounded, size: 17),
-                    label: const Text('Refresh Hub'),
-                  ),
-                ],
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Container(
-            decoration: BoxDecoration(
-              color: dark ? cs.surfaceContainerHighest : cs.surface,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.4)),
+          header,
+          const SizedBox(height: 12),
+          tabBarBox,
+          if (_loading && _hasLoadedOnce)
+            const Padding(
+              padding: EdgeInsets.only(top: 6),
+              child: LinearProgressIndicator(minHeight: 2),
             ),
-            child: TabBar(
-              controller: _tabCtrl,
-              isScrollable: true,
-              tabAlignment: TabAlignment.start,
-              tabs: _tabs
-                  .map((t) => Tab(
-                        icon: Icon(t.$1, size: 17),
-                        text: t.$2,
-                      ))
-                  .toList(),
-            ),
-          ),
-          const SizedBox(height: 16),
-          Expanded(
-            child: _loading
-                ? const Center(child: CircularProgressIndicator())
-                : TabBarView(
-                    controller: _tabCtrl,
-                    children: [
-                      _buildDashboardTab(cs),
-                      _buildApplicationsTab(cs),
-                      _buildKycTab(cs),
-                      _buildLoansTab(cs),
-                      _buildZonesTab(cs),
-                      _buildPlansTab(cs),
-                      _buildPaymentsTab(cs),
-                      _buildActivationTab(cs),
-                      _buildSettingsTab(cs),
-                      _buildAuditReportsTab(cs),
-                    ],
-                  ),
-          ),
+          const SizedBox(height: 12),
+          Expanded(child: bodyContent),
         ],
       ),
     );
@@ -573,213 +750,212 @@ class _PlatformPartnerManagementScreenState
   // Tab 0 — Dashboard KPIs & Charts
   // -------------------------------------------------------------------------
   Widget _buildDashboardTab(ColorScheme cs) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
     final kpis = _castMap(_dash['kpis']);
     final trend = _castList(_dash['trends'] ?? _dash['daily_trend']);
     final planDist = _castList(_dash['plan_distribution']);
     final geoDist =
         _castList(_dash['geographic_distribution'] ?? _dash['geo_distribution']);
 
+    final totalApps = (_appsTotal > 0 ? _appsTotal : _apps.length);
+    final totalPlanCount = planDist.fold<num>(0, (s, e) => s + ((e['count'] as num?) ?? 0));
+    final totalGeoCount = geoDist.fold<num>(0, (s, e) => s + ((e['count'] as num?) ?? 0));
+
     final metricCards = [
-      ('Total Partners', '${kpis['total_partners'] ?? 0}', Icons.groups_rounded, Colors.indigo, null),
-      ('Active Partners', '${kpis['active_partners'] ?? 0}', Icons.verified_rounded, Colors.green, 7),
-      ('Suspended Partners', '${kpis['suspended_partners'] ?? 0}', Icons.pause_circle_outline, Colors.orange, null),
-      ('Pending Applications', '${kpis['pending_applications'] ?? 0}', Icons.pending_actions_rounded, Colors.deepPurple, 1),
-      ('Under KYC Review', '${kpis['under_kyc_verification'] ?? 0}', Icons.badge_outlined, Colors.teal, 2),
-      ('Pending Loans', '${kpis['pending_loan_applications'] ?? 0}', Icons.account_balance_rounded, Colors.amber, 3),
-      ('Approved Loans', '${kpis['approved_loans'] ?? 0}', Icons.check_circle_outline, Colors.lightGreen, 3),
-      ('Rejected Apps', '${kpis['rejected_applications'] ?? 0}', Icons.cancel_outlined, Colors.redAccent, 1),
-      ('Pending Payments', '${kpis['pending_payments'] ?? 0}', Icons.hourglass_top_rounded, Colors.cyan, 6),
-      ('Partner Revenue', PartnerOnboardingSession.formatInr((kpis['total_partner_revenue'] as num?) ?? 0), Icons.currency_rupee_rounded, Colors.purple, 6),
-      ('Zone Occupancy', '${kpis['zones_assigned'] ?? 0} / ${kpis['total_zones'] ?? 0}', Icons.map_outlined, Colors.blue, 4),
-      ('Provisioning Failures', '${kpis['provisioning_failures'] ?? 0}', Icons.sync_problem_rounded, Colors.deepOrange, 7),
+      ('Total Partners', '${kpis['total_partners'] ?? 0}', 'Active + onboarded network', Icons.groups_rounded, const Color(0xFF6366F1), 7),
+      ('Active Partners', '${kpis['active_partners'] ?? 0}', 'Live licensed tenants', Icons.verified_rounded, const Color(0xFF10B981), 7),
+      ('Partner Revenue', PartnerOnboardingSession.formatInr((kpis['total_partner_revenue'] as num?) ?? 0), 'Verified collections', Icons.currency_rupee_rounded, const Color(0xFF8B5CF6), 6),
+      ('Zone Occupancy', '${kpis['zones_assigned'] ?? 0} / ${kpis['total_zones'] ?? 0}', 'Territories allocated', Icons.map_outlined, const Color(0xFF0EA5E9), 4),
+      ('Pending Applications', '${kpis['pending_applications'] ?? 0}', 'In onboarding funnel', Icons.pending_actions_rounded, const Color(0xFF7C3AED), 1),
+      ('Under KYC Review', '${kpis['under_kyc_verification'] ?? 0}', 'Docs & PAN verification', Icons.badge_outlined, const Color(0xFF14B8A6), 2),
+      ('Pending Loans', '${kpis['pending_loan_applications'] ?? 0}', 'Financing desk queue', Icons.account_balance_rounded, const Color(0xFFF59E0B), 3),
+      ('Approved Loans', '${kpis['approved_loans'] ?? 0}', 'Sanctioned cases', Icons.check_circle_outline, const Color(0xFF22C55E), 3),
+      ('Pending Payments', '${kpis['pending_payments'] ?? 0}', 'Awaiting reconciliation', Icons.hourglass_top_rounded, const Color(0xFF06B6D4), 6),
+      ('Provisioning Failures', '${kpis['provisioning_failures'] ?? 0}', 'Outbox retries needed', Icons.sync_problem_rounded, const Color(0xFFF97316), 7),
+      ('Suspended Partners', '${kpis['suspended_partners'] ?? 0}', 'Restricted accounts', Icons.pause_circle_outline, const Color(0xFFEF4444), null),
+      ('Rejected Apps', '${kpis['rejected_applications'] ?? 0}', 'Closed applications', Icons.cancel_outlined, const Color(0xFF64748B), 1),
     ];
 
     return SingleChildScrollView(
+      padding: const EdgeInsets.only(bottom: 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _sectionBanner('dashboard', _loadAll),
-          Wrap(
-            spacing: 12,
-            runSpacing: 12,
-            children: metricCards
-                .map(
-                  (m) => SizedBox(
-                    width: 210,
-                    child: Card(
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(12),
-                        onTap: m.$5 == null ? null : () => _tabCtrl.animateTo(m.$5!),
-                        child: Padding(
-                          padding: const EdgeInsets.all(14),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Icon(m.$3, color: m.$4, size: 22),
-                                  if (m.$5 != null)
-                                    Icon(Icons.arrow_forward_rounded,
-                                        size: 14, color: cs.onSurfaceVariant),
-                                ],
+          _responsiveKpiWrap([
+            for (final m in metricCards)
+              InkWell(
+                onTap: m.$6 == null ? null : () => _tabCtrl.animateTo(m.$6!),
+                borderRadius: BorderRadius.circular(14),
+                child: PlatformKpiCard(
+                  label: m.$1,
+                  value: m.$2,
+                  sublabel: m.$3,
+                  icon: m.$4,
+                  color: m.$5,
+                ),
+              ),
+          ]),
+          const SizedBox(height: 16),
+          LayoutBuilder(
+            builder: (ctx, c) {
+              final isWide = c.maxWidth >= 980;
+              final chartCard = PlatformSectionCard(
+                title: '14-Day Applications & Activations Trend',
+                subtitle: 'Daily onboarding intake vs activated partner tenants',
+                trailing: [
+                  _legendDot(cs.primary, 'Applications'),
+                  _legendDot(const Color(0xFF10B981), 'Activations'),
+                ],
+                child: SizedBox(
+                  height: 230,
+                  child: trend.isEmpty
+                      ? const Center(child: Text('No trend data recorded yet.'))
+                      : BarChart(
+                          BarChartData(
+                            gridData: const FlGridData(show: true),
+                            borderData: FlBorderData(show: false),
+                            titlesData: FlTitlesData(
+                              topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                              rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                              bottomTitles: AxisTitles(
+                                sideTitles: SideTitles(
+                                  showTitles: true,
+                                  getTitlesWidget: (v, _) {
+                                    final i = v.toInt();
+                                    if (i < 0 || i >= trend.length) {
+                                      return const SizedBox.shrink();
+                                    }
+                                    return Padding(
+                                      padding: const EdgeInsets.only(top: 4),
+                                      child: Text('${trend[i]['day'] ?? ''}',
+                                          style: const TextStyle(fontSize: 10)),
+                                    );
+                                  },
+                                ),
                               ),
-                              const SizedBox(height: 8),
-                              Text(
-                                m.$2,
-                                style: const TextStyle(
-                                    fontSize: 22, fontWeight: FontWeight.w800),
-                              ),
-                              Text(
-                                m.$1,
-                                style: TextStyle(
-                                    fontSize: 12.5, color: cs.onSurfaceVariant),
-                              ),
+                            ),
+                            barGroups: [
+                              for (var i = 0; i < trend.length; i++)
+                                BarChartGroupData(
+                                  x: i,
+                                  barRods: [
+                                    BarChartRodData(
+                                      toY: ((trend[i]['applications'] as num?) ?? 0).toDouble(),
+                                      color: cs.primary,
+                                      width: 10,
+                                      borderRadius: BorderRadius.circular(4),
+                                    ),
+                                    BarChartRodData(
+                                      toY: ((trend[i]['activations'] as num?) ?? 0).toDouble(),
+                                      color: const Color(0xFF10B981),
+                                      width: 10,
+                                      borderRadius: BorderRadius.circular(4),
+                                    ),
+                                  ],
+                                ),
                             ],
                           ),
                         ),
-                      ),
-                    ),
-                  ),
-                )
-                .toList(),
-          ),
-          const SizedBox(height: 18),
-          Wrap(
-            spacing: 16,
-            runSpacing: 16,
-            children: [
-              SizedBox(
-                width: 560,
-                height: 280,
-                child: Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Wrap(
-                          spacing: 12,
-                          runSpacing: 6,
-                          alignment: WrapAlignment.spaceBetween,
-                          crossAxisAlignment: WrapCrossAlignment.center,
+                ),
+              );
+
+              final breakdownCard = PlatformSectionCard(
+                title: 'Plan & Territory Pipeline Breakdown',
+                subtitle: '$totalApps tracked application(s) across ${geoDist.length} region(s)',
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Plan Distribution',
+                        style: GoogleFonts.dmSans(fontWeight: FontWeight.w700, fontSize: 13)),
+                    const SizedBox(height: 8),
+                    if (planDist.isEmpty)
+                      const Text('No plan selections recorded yet.')
+                    else
+                      for (final p in planDist) ...[
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            const Text(
-                              '14-Day Applications & Activations Trend',
-                              style: TextStyle(fontWeight: FontWeight.w700),
+                            Expanded(
+                              child: Text('${p['plan_code'] ?? 'unselected'}',
+                                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12.5)),
                             ),
-                            Wrap(
-                              spacing: 10,
-                              children: [
-                                _legendDot(cs.primary, 'Applications'),
-                                _legendDot(Colors.green, 'Activations'),
-                              ],
+                            Text(
+                              '${p['count'] ?? 0} (${PartnerOnboardingSession.formatInr((p['pipeline_value'] as num?) ?? 0)})',
+                              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
                             ),
                           ],
                         ),
-                        const SizedBox(height: 12),
-                        Expanded(
-                          child: trend.isEmpty
-                              ? const Center(child: Text('No trend data recorded yet.'))
-                              : BarChart(
-                                  BarChartData(
-                                    gridData: const FlGridData(show: true),
-                                    titlesData: FlTitlesData(
-                                      topTitles: const AxisTitles(
-                                          sideTitles: SideTitles(showTitles: false)),
-                                      rightTitles: const AxisTitles(
-                                          sideTitles: SideTitles(showTitles: false)),
-                                      bottomTitles: AxisTitles(
-                                        sideTitles: SideTitles(
-                                          showTitles: true,
-                                          getTitlesWidget: (v, _) {
-                                            final i = v.toInt();
-                                            if (i < 0 ||
-                                                i >= trend.length ||
-                                                i % 3 != 0) {
-                                              return const SizedBox.shrink();
-                                            }
-                                            return Text('${trend[i]['day'] ?? ''}',
-                                                style: const TextStyle(fontSize: 10));
-                                          },
-                                        ),
-                                      ),
-                                    ),
-                                    barGroups: [
-                                      for (var i = 0; i < trend.length; i++)
-                                        BarChartGroupData(
-                                          x: i,
-                                          barRods: [
-                                            BarChartRodData(
-                                              toY: ((trend[i]['applications'] as num?) ??
-                                                      0)
-                                                  .toDouble(),
-                                              color: cs.primary,
-                                              width: 8,
-                                            ),
-                                            BarChartRodData(
-                                              toY: ((trend[i]['activations'] as num?) ??
-                                                      0)
-                                                  .toDouble(),
-                                              color: Colors.green,
-                                              width: 8,
-                                            ),
-                                          ],
-                                        ),
-                                    ],
+                        const SizedBox(height: 4),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(4),
+                          child: LinearProgressIndicator(
+                            value: totalPlanCount > 0
+                                ? (((p['count'] as num?) ?? 0) / totalPlanCount).clamp(0.0, 1.0)
+                                : 0,
+                            minHeight: 6,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                      ],
+                    const Divider(height: 20),
+                    Text('Geographic Distribution',
+                        style: GoogleFonts.dmSans(fontWeight: FontWeight.w700, fontSize: 13)),
+                    const SizedBox(height: 8),
+                    if (geoDist.isEmpty)
+                      const Text('No regional distribution recorded yet.')
+                    else
+                      for (final g in geoDist.take(6))
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text('${g['region'] ?? 'Unassigned'}',
+                                    style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12.5)),
+                              ),
+                              SizedBox(
+                                width: 90,
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(4),
+                                  child: LinearProgressIndicator(
+                                    value: totalGeoCount > 0
+                                        ? (((g['count'] as num?) ?? 0) / totalGeoCount).clamp(0.0, 1.0)
+                                        : 0,
+                                    minHeight: 6,
+                                    color: const Color(0xFF0EA5E9),
+                                    backgroundColor: dark ? Colors.white10 : const Color(0xFFE2E8F0),
                                   ),
                                 ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              SizedBox(
-                width: 380,
-                child: Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text('Plan Distribution',
-                            style: TextStyle(fontWeight: FontWeight.w700)),
-                        const SizedBox(height: 10),
-                        if (planDist.isEmpty)
-                          const Text('No plan selections recorded yet.')
-                        else
-                          for (final p in planDist)
-                            ListTile(
-                              dense: true,
-                              contentPadding: EdgeInsets.zero,
-                              title: Text('${p['plan_code'] ?? 'unselected'}'),
-                              trailing: Text(
-                                '${p['count'] ?? 0} (${PartnerOnboardingSession.formatInr((p['pipeline_value'] as num?) ?? 0)})',
-                                style: const TextStyle(fontWeight: FontWeight.w700),
                               ),
-                            ),
-                        const Divider(),
-                        const Text('Geographic Distribution',
-                            style: TextStyle(fontWeight: FontWeight.w700)),
-                        const SizedBox(height: 6),
-                        if (geoDist.isEmpty)
-                          const Text('No regional distribution recorded yet.')
-                        else
-                          for (final g in geoDist.take(6))
-                            ListTile(
-                              dense: true,
-                              contentPadding: EdgeInsets.zero,
-                              title: Text('${g['region'] ?? 'Unassigned'}'),
-                              trailing: Text('${g['count'] ?? 0}',
-                                  style: const TextStyle(fontWeight: FontWeight.w700)),
-                            ),
-                      ],
-                    ),
-                  ),
+                              const SizedBox(width: 8),
+                              Text('${g['count'] ?? 0}',
+                                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5)),
+                            ],
+                          ),
+                        ),
+                  ],
                 ),
-              ),
-            ],
+              );
+
+              if (!isWide) {
+                return Column(
+                  children: [
+                    chartCard,
+                    const SizedBox(height: 14),
+                    breakdownCard,
+                  ],
+                );
+              }
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(flex: 6, child: chartCard),
+                  const SizedBox(width: 14),
+                  Expanded(flex: 4, child: breakdownCard),
+                ],
+              );
+            },
           ),
         ],
       ),
@@ -822,145 +998,227 @@ class _PlatformPartnerManagementScreenState
 
   Widget _buildApplicationsTab(ColorScheme cs) {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _sectionBanner('applications', () => _reloadApps()),
-        Wrap(
-          spacing: 10,
-          runSpacing: 10,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            SizedBox(
-              width: 260,
-              child: TextField(
-                controller: _appSearch,
-                onSubmitted: (_) => _reloadApps(page: 1),
-                decoration: const InputDecoration(
-                  hintText: 'Search code, applicant, email...',
-                  prefixIcon: Icon(Icons.search),
-                  isDense: true,
-                  border: OutlineInputBorder(),
-                ),
-              ),
-            ),
-            AppSearchableDropdown<String>.fromMenuItems(
-              value: _appRegFilter,
-              compact: true,
-              hint: 'Registration Type',
-              items: _lookupMenuItems('PARTNER_REG_TYPE', 'All Types', const [
-                DropdownMenuItem(value: 'individual', child: Text('Individual')),
-                DropdownMenuItem(value: 'company', child: Text('Company / LLP')),
-                DropdownMenuItem(value: 'business', child: Text('Business')),
-              ]),
-              onChanged: (v) {
-                setState(() => _appRegFilter = v ?? 'all');
-                _reloadApps(page: 1);
-              },
-            ),
-            AppSearchableDropdown<String>.fromMenuItems(
-              value: _appFundFilter,
-              compact: true,
-              hint: 'Funding Type',
-              items: _lookupMenuItems('PARTNER_FUNDING_TYPE', 'All Funding', const [
-                DropdownMenuItem(value: 'self_funded', child: Text('Self-Funded')),
-                DropdownMenuItem(value: 'loan', child: Text('Financing / Loan')),
-              ]),
-              onChanged: (v) {
-                setState(() => _appFundFilter = v ?? 'all');
-                _reloadApps(page: 1);
-              },
-            ),
-            AppSearchableDropdown<String>.fromMenuItems(
-              value: _appStatusFilter,
-              compact: true,
-              hint: 'Application Status',
-              items: _lookupMenuItems(
-                'PARTNER_APPLICATION_STATUS',
-                'All Statuses',
-                const [
-                  DropdownMenuItem(value: 'PENDING', child: Text('Pending')),
-                  DropdownMenuItem(value: 'UNDER_REVIEW', child: Text('Under Review')),
-                  DropdownMenuItem(value: 'APPROVED', child: Text('Approved / Active')),
-                  DropdownMenuItem(value: 'REJECTED', child: Text('Rejected')),
-                  DropdownMenuItem(value: 'INCOMPLETE', child: Text('Incomplete Drafts')),
-                ],
-              ),
-              onChanged: (v) {
-                setState(() => _appStatusFilter = v ?? 'all');
-                _reloadApps(page: 1);
-              },
-            ),
-            ElevatedButton.icon(
-              onPressed: () => _reloadApps(page: 1),
-              icon: const Icon(Icons.filter_alt_rounded, size: 16),
-              label: const Text('Apply'),
-            ),
-            Text(
-              'Showing ${_apps.length} of $_appsTotal',
-              style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12.5),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
         Expanded(
-          child: _apps.isEmpty
-              ? const Center(child: Text('No partner applications match filters.'))
-              : ListView.separated(
-                  itemCount: _apps.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 8),
-                  itemBuilder: (_, i) {
-                    final a = _apps[i];
-                    final appId = '${a['id'] ?? ''}';
-                    final isHighlighted = widget.initialAppId != null &&
-                        widget.initialAppId == appId;
-                    return Card(
-                      shape: isHighlighted
-                          ? RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
-                              side: BorderSide(color: cs.primary, width: 1.8),
-                            )
-                          : null,
-                      child: ListTile(
-                        title: Wrap(
-                          spacing: 8,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            Text(
-                              '${a['application_code']} • ${a['applicant_name']}',
-                              style: const TextStyle(fontWeight: FontWeight.w700),
-                            ),
-                            _statusChip('${a['status'] ?? 'DRAFT'}'),
-                          ],
-                        ),
-                        subtitle: Text(
-                          '${a['registration_type']} • ${a['funding_type']} • ${a['plan_code'] ?? 'No Plan'} • ${a['zone_summary'] ?? 'No Zone'}\n'
-                          '${a['email'] ?? ''} • KYC: ${a['kyc_status'] ?? 'pending'} • Payable: ${PartnerOnboardingSession.formatInr((a['total_payable'] as num?) ?? 0)}',
-                        ),
-                        isThreeLine: true,
-                        trailing: Wrap(
-                          spacing: 6,
-                          children: [
-                            OutlinedButton.icon(
-                              onPressed: () => _openAppDetailDialog(appId),
-                              icon: const Icon(Icons.visibility_outlined, size: 16),
-                              label: const Text('Inspect'),
-                            ),
-                            OutlinedButton(
-                              onPressed: () => _openAppReviewDialog(a),
-                              child: const Text('Review / Notes'),
-                            ),
-                            if ('${a['partner_id'] ?? ''}'.isNotEmpty)
-                              TextButton(
-                                onPressed: () => context
-                                    .go('/platform/institutes/${a['partner_id']}'),
-                                child: const Text('Open Partner'),
-                              ),
-                          ],
-                        ),
-                      ),
-                    );
+          child: CommonGrid<Map<String, dynamic>>(
+            title: 'Partner Applications Pipeline ($_appsTotal)',
+            items: _apps,
+            loading: _loading && !_hasLoadedOnce,
+            itemKey: (a) => '${a['id'] ?? a['application_code']}',
+            onRefresh: () => _reloadApps(page: _appsPage),
+            searchHint: 'Search code, applicant, email, zone...',
+            searchMatcher: (a) =>
+                '${a['application_code']} ${a['applicant_name']} ${a['email']} ${a['plan_code']} ${a['zone_summary']} ${a['status']}',
+            extraCommandFilters: [
+              SizedBox(
+                width: 170,
+                child: AppSearchableDropdown<String>.fromMenuItems(
+                  value: _appRegFilter,
+                  compact: true,
+                  hint: 'Registration Type',
+                  items: _lookupMenuItems('PARTNER_REG_TYPE', 'All Types', const [
+                    DropdownMenuItem(value: 'individual', child: Text('Individual')),
+                    DropdownMenuItem(value: 'company', child: Text('Company / LLP')),
+                    DropdownMenuItem(value: 'business', child: Text('Business')),
+                  ]),
+                  onChanged: (v) {
+                    setState(() => _appRegFilter = v ?? 'all');
+                    _reloadApps(page: 1);
                   },
                 ),
+              ),
+              SizedBox(
+                width: 170,
+                child: AppSearchableDropdown<String>.fromMenuItems(
+                  value: _appFundFilter,
+                  compact: true,
+                  hint: 'Funding Type',
+                  items: _lookupMenuItems('PARTNER_FUNDING_TYPE', 'All Funding', const [
+                    DropdownMenuItem(value: 'self_funded', child: Text('Self-Funded')),
+                    DropdownMenuItem(value: 'loan', child: Text('Financing / Loan')),
+                  ]),
+                  onChanged: (v) {
+                    setState(() => _appFundFilter = v ?? 'all');
+                    _reloadApps(page: 1);
+                  },
+                ),
+              ),
+              SizedBox(
+                width: 190,
+                child: AppSearchableDropdown<String>.fromMenuItems(
+                  value: _appStatusFilter,
+                  compact: true,
+                  hint: 'Application Status',
+                  items: _lookupMenuItems(
+                    'PARTNER_APPLICATION_STATUS',
+                    'All Statuses',
+                    const [
+                      DropdownMenuItem(value: 'PENDING', child: Text('Pending')),
+                      DropdownMenuItem(value: 'UNDER_REVIEW', child: Text('Under Review')),
+                      DropdownMenuItem(value: 'APPROVED', child: Text('Approved / Active')),
+                      DropdownMenuItem(value: 'REJECTED', child: Text('Rejected')),
+                      DropdownMenuItem(value: 'INCOMPLETE', child: Text('Incomplete Drafts')),
+                    ],
+                  ),
+                  onChanged: (v) {
+                    setState(() => _appStatusFilter = v ?? 'all');
+                    _reloadApps(page: 1);
+                  },
+                ),
+              ),
+            ],
+            columns: [
+              CommonGridColumn(
+                label: 'Application & Applicant',
+                width: 245,
+                compare: (a, b) => '${a['application_code'] ?? ''}'.compareTo('${b['application_code'] ?? ''}'),
+                cellBuilder: (a) {
+                  final isHi = widget.initialAppId != null && widget.initialAppId == '${a['id'] ?? ''}';
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        '${a['application_code'] ?? '-'} • ${a['applicant_name'] ?? '-'}',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: isHi ? cs.primary : null,
+                        ),
+                      ),
+                      Text(
+                        '${a['email'] ?? '-'}',
+                        style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+                      ),
+                    ],
+                  );
+                },
+              ),
+              CommonGridColumn(
+                label: 'Type & Funding',
+                width: 145,
+                compare: (a, b) => '${a['funding_type'] ?? ''}'.compareTo('${b['funding_type'] ?? ''}'),
+                cellBuilder: (a) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('${a['registration_type'] ?? '-'}'.toUpperCase(),
+                        style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
+                    Text('${a['funding_type'] ?? '-'}',
+                        style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant)),
+                  ],
+                ),
+              ),
+              CommonGridColumn(
+                label: 'Plan & Territory',
+                width: 185,
+                compare: (a, b) => '${a['plan_code'] ?? ''}'.compareTo('${b['plan_code'] ?? ''}'),
+                cellBuilder: (a) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('${a['plan_code'] ?? 'No Plan'}',
+                        style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
+                    Text('${a['zone_summary'] ?? 'No Zone'}',
+                        style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant)),
+                  ],
+                ),
+              ),
+              CommonGridColumn(
+                label: 'Checks',
+                width: 190,
+                cellBuilder: (a) => Wrap(
+                  spacing: 4,
+                  runSpacing: 4,
+                  children: [
+                    _boolBadge(a['email_verified'] == true, 'Email'),
+                    _boolBadge(a['phone_verified'] == true, 'Phone'),
+                    _statusChip('KYC ${a['kyc_status'] ?? 'pending'}'),
+                  ],
+                ),
+              ),
+              CommonGridColumn(
+                label: 'Payable',
+                width: 125,
+                compare: (a, b) => ((a['total_payable'] as num?) ?? 0).compareTo((b['total_payable'] as num?) ?? 0),
+                cellBuilder: (a) => Text(
+                  PartnerOnboardingSession.formatInr((a['total_payable'] as num?) ?? 0),
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ),
+              CommonGridColumn(
+                label: 'Status',
+                width: 165,
+                compare: (a, b) => '${a['status'] ?? ''}'.compareTo('${b['status'] ?? ''}'),
+                cellBuilder: (a) => _statusChip('${a['status'] ?? 'DRAFT'}'),
+              ),
+              CommonGridColumn(
+                label: 'Actions',
+                width: 260,
+                resizable: false,
+                cellBuilder: (a) => Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    _miniActionButton(
+                      label: 'Inspect',
+                      icon: Icons.visibility_outlined,
+                      onPressed: () => _openAppDetailDialog('${a['id'] ?? ''}'),
+                    ),
+                    _miniActionButton(
+                      label: 'Review / Notes',
+                      icon: Icons.rate_review_outlined,
+                      onPressed: () => _openAppReviewDialog(a),
+                    ),
+                    if ('${a['partner_id'] ?? ''}'.isNotEmpty)
+                      _miniActionButton(
+                        label: 'Open Partner',
+                        icon: Icons.open_in_new_rounded,
+                        filled: true,
+                        onPressed: () => context.go('/platform/institutes/${a['partner_id']}'),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+            mobileCardBuilder: (ctx, a) => PlatformSectionCard(
+              title: '${a['application_code']} • ${a['applicant_name']}',
+              subtitle:
+                  '${a['registration_type']} • ${a['funding_type']} • ${a['plan_code'] ?? 'No Plan'} • ${a['zone_summary'] ?? 'No Zone'}',
+              trailing: [_statusChip('${a['status'] ?? 'DRAFT'}')],
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('${a['email'] ?? ''} • Payable: ${PartnerOnboardingSession.formatInr((a['total_payable'] as num?) ?? 0)}'),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      _miniActionButton(
+                        label: 'Inspect',
+                        icon: Icons.visibility_outlined,
+                        onPressed: () => _openAppDetailDialog('${a['id'] ?? ''}'),
+                      ),
+                      _miniActionButton(
+                        label: 'Review / Notes',
+                        icon: Icons.rate_review_outlined,
+                        onPressed: () => _openAppReviewDialog(a),
+                      ),
+                      if ('${a['partner_id'] ?? ''}'.isNotEmpty)
+                        _miniActionButton(
+                          label: 'Open Partner',
+                          icon: Icons.open_in_new_rounded,
+                          filled: true,
+                          onPressed: () => context.go('/platform/institutes/${a['partner_id']}'),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
         ),
         if (_appsTotal > _appsPageSize)
           Padding(
@@ -969,8 +1227,7 @@ class _PlatformPartnerManagementScreenState
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
                 OutlinedButton(
-                  onPressed:
-                      _appsPage > 1 ? () => _reloadApps(page: _appsPage - 1) : null,
+                  onPressed: _appsPage > 1 ? () => _reloadApps(page: _appsPage - 1) : null,
                   child: const Text('Previous'),
                 ),
                 Padding(
@@ -1045,101 +1302,155 @@ class _PlatformPartnerManagementScreenState
   // Tab 2 — KYC Verification
   // -------------------------------------------------------------------------
   Widget _buildKycTab(ColorScheme cs) {
+    final verifiedCnt = _kycRows.where((k) => '${k['verification_status']}' == 'verified').length;
+    final pendingCnt = _kycRows.where((k) => '${k['verification_status'] ?? 'pending'}' == 'pending').length;
+
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _sectionBanner('kyc', _reloadKyc),
-        Wrap(
-          spacing: 10,
-          runSpacing: 10,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            SizedBox(
-              width: 260,
-              child: TextField(
-                controller: _kycSearch,
-                onSubmitted: (_) => _reloadKyc(),
-                decoration: const InputDecoration(
-                  hintText: 'Search code, applicant, PAN...',
-                  prefixIcon: Icon(Icons.search),
-                  isDense: true,
-                  border: OutlineInputBorder(),
-                ),
-              ),
-            ),
-            AppSearchableDropdown<String>.fromMenuItems(
-              value: _kycStatusFilter,
-              compact: true,
-              hint: 'KYC Status',
-              items: const [
-                DropdownMenuItem(value: 'all', child: Text('All KYC Statuses')),
-                DropdownMenuItem(value: 'pending', child: Text('Pending')),
-                DropdownMenuItem(value: 'verified', child: Text('Verified')),
-                DropdownMenuItem(
-                    value: 'resubmit_required', child: Text('Resubmit Required')),
-                DropdownMenuItem(value: 'rejected', child: Text('Rejected')),
-              ],
-              onChanged: (v) {
-                setState(() => _kycStatusFilter = v ?? 'all');
-                _reloadKyc();
-              },
-            ),
-            ElevatedButton.icon(
-              onPressed: _reloadKyc,
-              icon: const Icon(Icons.search_rounded, size: 16),
-              label: const Text('Filter'),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
         Expanded(
-          child: _kycRows.isEmpty
-              ? const Center(child: Text('No KYC verification records found.'))
-              : ListView.separated(
-                  itemCount: _kycRows.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 8),
-                  itemBuilder: (_, i) {
-                    final k = _kycRows[i];
-                    return Card(
-                      child: ListTile(
-                        title: Wrap(
-                          spacing: 8,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            Text(
-                              '${k['application_code']} • ${k['applicant_name']} (${k['registration_type']})',
-                              style: const TextStyle(fontWeight: FontWeight.w700),
-                            ),
-                            _statusChip('${k['verification_status'] ?? 'pending'}'),
-                          ],
-                        ),
-                        subtitle: Text(
-                          'PAN: ${k['pan_masked'] ?? 'N/A'} • Aadhaar: XXXX-${k['aadhaar_last4'] ?? '****'} • GSTIN: ${k['gstin'] ?? 'N/A'} • Reg#: ${k['business_reg_number'] ?? 'N/A'}\n'
-                          'Notes: ${k['public_notes'] ?? 'None'}',
-                        ),
-                        isThreeLine: true,
-                        trailing: Wrap(
-                          spacing: 6,
-                          children: [
-                            OutlinedButton(
-                              onPressed: () =>
-                                  _openAppDetailDialog('${k['application_id'] ?? ''}'),
-                              child: const Text('Docs'),
-                            ),
-                            OutlinedButton(
-                              onPressed: () => _openKycDecisionDialog(k),
-                              child: const Text('Decision / Notes'),
-                            ),
-                            ElevatedButton(
-                              onPressed: () => _decideKyc('${k['id']}', 'approve'),
-                              child: const Text('Approve KYC'),
-                            ),
-                          ],
-                        ),
-                      ),
-                    );
+          child: CommonGrid<Map<String, dynamic>>(
+            title: 'KYC Document Verification Queue (${_kycRows.length}) • $pendingCnt Pending • $verifiedCnt Verified',
+            items: _kycRows,
+            loading: _loading && !_hasLoadedOnce,
+            itemKey: (k) => '${k['id'] ?? k['application_code']}',
+            onRefresh: _reloadKyc,
+            searchHint: 'Search code, applicant, PAN, GSTIN...',
+            searchMatcher: (k) =>
+                '${k['application_code']} ${k['applicant_name']} ${k['pan_masked']} ${k['gstin']} ${k['business_reg_number']} ${k['verification_status']}',
+            extraCommandFilters: [
+              SizedBox(
+                width: 190,
+                child: AppSearchableDropdown<String>.fromMenuItems(
+                  value: _kycStatusFilter,
+                  compact: true,
+                  hint: 'KYC Status',
+                  items: const [
+                    DropdownMenuItem(value: 'all', child: Text('All KYC Statuses')),
+                    DropdownMenuItem(value: 'pending', child: Text('Pending')),
+                    DropdownMenuItem(value: 'verified', child: Text('Verified')),
+                    DropdownMenuItem(value: 'resubmit_required', child: Text('Resubmit Required')),
+                    DropdownMenuItem(value: 'rejected', child: Text('Rejected')),
+                  ],
+                  onChanged: (v) {
+                    setState(() => _kycStatusFilter = v ?? 'all');
+                    _reloadKyc();
                   },
                 ),
+              ),
+            ],
+            columns: [
+              CommonGridColumn(
+                label: 'Application & Applicant',
+                width: 240,
+                compare: (a, b) => '${a['application_code'] ?? ''}'.compareTo('${b['application_code'] ?? ''}'),
+                cellBuilder: (k) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('${k['application_code']} • ${k['applicant_name']}',
+                        style: const TextStyle(fontWeight: FontWeight.w700)),
+                    Text('${k['registration_type'] ?? '-'}'.toUpperCase(),
+                        style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant)),
+                  ],
+                ),
+              ),
+              CommonGridColumn(
+                label: 'Tax & Identity Numbers',
+                width: 230,
+                cellBuilder: (k) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('PAN: ${k['pan_masked'] ?? 'N/A'} • Aadhaar: XXXX-${k['aadhaar_last4'] ?? '****'}',
+                        style: GoogleFonts.jetBrainsMono(fontSize: 11.5, fontWeight: FontWeight.w600)),
+                    Text('GSTIN: ${k['gstin'] ?? 'N/A'} • Reg#: ${k['business_reg_number'] ?? 'N/A'}',
+                        style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant)),
+                  ],
+                ),
+              ),
+              CommonGridColumn(
+                label: 'Verification Status',
+                width: 155,
+                compare: (a, b) => '${a['verification_status'] ?? ''}'.compareTo('${b['verification_status'] ?? ''}'),
+                cellBuilder: (k) => _statusChip('${k['verification_status'] ?? 'pending'}'),
+              ),
+              CommonGridColumn(
+                label: 'Reviewer Notes',
+                width: 220,
+                cellBuilder: (k) => Text(
+                  '${k['public_notes'] ?? 'Awaiting verification'}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12),
+                ),
+              ),
+              CommonGridColumn(
+                label: 'Actions',
+                width: 290,
+                resizable: false,
+                cellBuilder: (k) => Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    _miniActionButton(
+                      label: 'Docs',
+                      icon: Icons.folder_open_rounded,
+                      onPressed: () => _openAppDetailDialog('${k['application_id'] ?? ''}'),
+                    ),
+                    _miniActionButton(
+                      label: 'Decision / Notes',
+                      icon: Icons.edit_note_rounded,
+                      onPressed: () => _openKycDecisionDialog(k),
+                    ),
+                    _miniActionButton(
+                      label: 'Approve KYC',
+                      icon: Icons.verified_user_rounded,
+                      filled: true,
+                      color: const Color(0xFF10B981),
+                      onPressed: () => _decideKyc('${k['id']}', 'approve'),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            mobileCardBuilder: (ctx, k) => PlatformSectionCard(
+              title: '${k['application_code']} • ${k['applicant_name']}',
+              subtitle: 'PAN: ${k['pan_masked'] ?? 'N/A'} • GSTIN: ${k['gstin'] ?? 'N/A'}',
+              trailing: [_statusChip('${k['verification_status'] ?? 'pending'}')],
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Notes: ${k['public_notes'] ?? 'None'}', style: const TextStyle(fontSize: 12)),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      _miniActionButton(
+                        label: 'Docs',
+                        icon: Icons.folder_open_rounded,
+                        onPressed: () => _openAppDetailDialog('${k['application_id'] ?? ''}'),
+                      ),
+                      _miniActionButton(
+                        label: 'Decision / Notes',
+                        icon: Icons.edit_note_rounded,
+                        onPressed: () => _openKycDecisionDialog(k),
+                      ),
+                      _miniActionButton(
+                        label: 'Approve KYC',
+                        icon: Icons.verified_user_rounded,
+                        filled: true,
+                        color: const Color(0xFF10B981),
+                        onPressed: () => _decideKyc('${k['id']}', 'approve'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
         ),
       ],
     );
@@ -1186,112 +1497,180 @@ class _PlatformPartnerManagementScreenState
   // Tab 3 — Loan Applications
   // -------------------------------------------------------------------------
   Widget _buildLoansTab(ColorScheme cs) {
+    final totalFin = _loans.fold<double>(
+      0,
+      (s, l) => s + ((l['requested_financing_amount'] as num?) ?? 0).toDouble(),
+    );
+
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _sectionBanner('loans', _reloadLoans),
-        Wrap(
-          spacing: 10,
-          runSpacing: 10,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            SizedBox(
-              width: 260,
-              child: TextField(
-                controller: _loanSearch,
-                onSubmitted: (_) => _reloadLoans(),
-                decoration: const InputDecoration(
-                  hintText: 'Search loan ref, app code, name...',
-                  prefixIcon: Icon(Icons.search),
-                  isDense: true,
-                  border: OutlineInputBorder(),
-                ),
-              ),
-            ),
-            AppSearchableDropdown<String>.fromMenuItems(
-              value: _loanStatusFilter,
-              compact: true,
-              hint: 'Loan Status',
-              items: const [
-                DropdownMenuItem(value: 'all', child: Text('All Loan Statuses')),
-                DropdownMenuItem(value: 'SUBMITTED', child: Text('Submitted')),
-                DropdownMenuItem(value: 'UNDER_REVIEW', child: Text('Under Review')),
-                DropdownMenuItem(
-                    value: 'DOCUMENTS_REQUIRED', child: Text('Documents Required')),
-                DropdownMenuItem(value: 'APPROVED', child: Text('Approved')),
-                DropdownMenuItem(value: 'REJECTED', child: Text('Rejected')),
-              ],
-              onChanged: (v) {
-                setState(() => _loanStatusFilter = v ?? 'all');
-                _reloadLoans();
-              },
-            ),
-            ElevatedButton.icon(
-              onPressed: _reloadLoans,
-              icon: const Icon(Icons.search_rounded, size: 16),
-              label: const Text('Filter'),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
         Expanded(
-          child: _loans.isEmpty
-              ? const Center(child: Text('No partner loan applications submitted.'))
-              : ListView.separated(
-                  itemCount: _loans.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 8),
-                  itemBuilder: (_, i) {
-                    final l = _loans[i];
-                    final isHighlighted = widget.initialLoanId != null &&
-                        (widget.initialLoanId == '${l['id'] ?? ''}' ||
-                            widget.initialLoanId == '${l['loan_reference'] ?? ''}');
-                    return Card(
-                      shape: isHighlighted
-                          ? RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
-                              side: BorderSide(color: cs.primary, width: 1.8),
-                            )
-                          : null,
-                      child: ListTile(
-                        title: Wrap(
-                          spacing: 8,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            Text(
-                              '${l['loan_reference']} • ${l['applicant_name']}',
-                              style: const TextStyle(fontWeight: FontWeight.w700),
-                            ),
-                            _statusChip('${l['status'] ?? 'SUBMITTED'}'),
-                          ],
-                        ),
-                        subtitle: Text(
-                          'App: ${l['application_code'] ?? ''} • Plan: ${l['plan_code']} • Zone: ${l['zone_summary']}\n'
-                          'Financing: ${PartnerOnboardingSession.formatInr((l['requested_financing_amount'] as num?) ?? 0)} • Income/Turnover: ${l['annual_income_or_turnover'] ?? 'N/A'} • Budget: ${l['investment_budget'] ?? 'N/A'}',
-                        ),
-                        isThreeLine: true,
-                        trailing: Wrap(
-                          spacing: 6,
-                          children: [
-                            OutlinedButton(
-                              onPressed: () =>
-                                  _openAppDetailDialog('${l['application_id'] ?? ''}'),
-                              child: const Text('Inspect'),
-                            ),
-                            OutlinedButton(
-                              onPressed: () => _openLoanDecisionDialog(l),
-                              child: const Text('Review'),
-                            ),
-                            ElevatedButton(
-                              onPressed: () =>
-                                  _openLoanDecisionDialog(l, presetAction: 'approve'),
-                              child: const Text('Approve Loan'),
-                            ),
-                          ],
-                        ),
-                      ),
-                    );
+          child: CommonGrid<Map<String, dynamic>>(
+            title: 'Partner Financing & Loan Desk (${_loans.length}) • Requested: ${PartnerOnboardingSession.formatInr(totalFin)}',
+            items: _loans,
+            loading: _loading && !_hasLoadedOnce,
+            itemKey: (l) => '${l['id'] ?? l['loan_reference']}',
+            onRefresh: _reloadLoans,
+            searchHint: 'Search loan ref, app code, applicant...',
+            searchMatcher: (l) =>
+                '${l['loan_reference']} ${l['application_code']} ${l['applicant_name']} ${l['plan_code']} ${l['zone_summary']} ${l['status']}',
+            extraCommandFilters: [
+              SizedBox(
+                width: 195,
+                child: AppSearchableDropdown<String>.fromMenuItems(
+                  value: _loanStatusFilter,
+                  compact: true,
+                  hint: 'Loan Status',
+                  items: const [
+                    DropdownMenuItem(value: 'all', child: Text('All Loan Statuses')),
+                    DropdownMenuItem(value: 'SUBMITTED', child: Text('Submitted')),
+                    DropdownMenuItem(value: 'UNDER_REVIEW', child: Text('Under Review')),
+                    DropdownMenuItem(value: 'DOCUMENTS_REQUIRED', child: Text('Documents Required')),
+                    DropdownMenuItem(value: 'APPROVED', child: Text('Approved')),
+                    DropdownMenuItem(value: 'REJECTED', child: Text('Rejected')),
+                  ],
+                  onChanged: (v) {
+                    setState(() => _loanStatusFilter = v ?? 'all');
+                    _reloadLoans();
                   },
                 ),
+              ),
+            ],
+            columns: [
+              CommonGridColumn(
+                label: 'Loan Ref & Applicant',
+                width: 245,
+                compare: (a, b) => '${a['loan_reference'] ?? ''}'.compareTo('${b['loan_reference'] ?? ''}'),
+                cellBuilder: (l) {
+                  final isHi = widget.initialLoanId != null &&
+                      (widget.initialLoanId == '${l['id'] ?? ''}' ||
+                          widget.initialLoanId == '${l['loan_reference'] ?? ''}');
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text('${l['loan_reference']} • ${l['applicant_name']}',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w700,
+                            color: isHi ? cs.primary : null,
+                          )),
+                      Text('App: ${l['application_code'] ?? '-'}',
+                          style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant)),
+                    ],
+                  );
+                },
+              ),
+              CommonGridColumn(
+                label: 'Plan & Territory',
+                width: 195,
+                cellBuilder: (l) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('${l['plan_code'] ?? '-'}',
+                        style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
+                    Text('${l['zone_summary'] ?? '-'}',
+                        style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant)),
+                  ],
+                ),
+              ),
+              CommonGridColumn(
+                label: 'Financing',
+                width: 140,
+                compare: (a, b) => ((a['requested_financing_amount'] as num?) ?? 0)
+                    .compareTo((b['requested_financing_amount'] as num?) ?? 0),
+                cellBuilder: (l) => Text(
+                  PartnerOnboardingSession.formatInr((l['requested_financing_amount'] as num?) ?? 0),
+                  style: const TextStyle(fontWeight: FontWeight.w800),
+                ),
+              ),
+              CommonGridColumn(
+                label: 'Income & Budget',
+                width: 185,
+                cellBuilder: (l) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('Income: ${l['annual_income_or_turnover'] ?? 'N/A'}',
+                        style: const TextStyle(fontSize: 12)),
+                    Text('Budget: ${l['investment_budget'] ?? 'N/A'}',
+                        style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant)),
+                  ],
+                ),
+              ),
+              CommonGridColumn(
+                label: 'Status',
+                width: 155,
+                compare: (a, b) => '${a['status'] ?? ''}'.compareTo('${b['status'] ?? ''}'),
+                cellBuilder: (l) => _statusChip('${l['status'] ?? 'SUBMITTED'}'),
+              ),
+              CommonGridColumn(
+                label: 'Actions',
+                width: 280,
+                resizable: false,
+                cellBuilder: (l) => Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    _miniActionButton(
+                      label: 'Inspect',
+                      icon: Icons.visibility_outlined,
+                      onPressed: () => _openAppDetailDialog('${l['application_id'] ?? ''}'),
+                    ),
+                    _miniActionButton(
+                      label: 'Review',
+                      icon: Icons.rate_review_outlined,
+                      onPressed: () => _openLoanDecisionDialog(l),
+                    ),
+                    _miniActionButton(
+                      label: 'Approve Loan',
+                      icon: Icons.check_circle_outline_rounded,
+                      filled: true,
+                      color: const Color(0xFF10B981),
+                      onPressed: () => _openLoanDecisionDialog(l, presetAction: 'approve'),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            mobileCardBuilder: (ctx, l) => PlatformSectionCard(
+              title: '${l['loan_reference']} • ${l['applicant_name']}',
+              subtitle: 'Plan: ${l['plan_code']} • Zone: ${l['zone_summary']}',
+              trailing: [_statusChip('${l['status'] ?? 'SUBMITTED'}')],
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Financing: ${PartnerOnboardingSession.formatInr((l['requested_financing_amount'] as num?) ?? 0)} • Budget: ${l['investment_budget'] ?? 'N/A'}'),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      _miniActionButton(
+                        label: 'Inspect',
+                        icon: Icons.visibility_outlined,
+                        onPressed: () => _openAppDetailDialog('${l['application_id'] ?? ''}'),
+                      ),
+                      _miniActionButton(
+                        label: 'Review',
+                        icon: Icons.rate_review_outlined,
+                        onPressed: () => _openLoanDecisionDialog(l),
+                      ),
+                      _miniActionButton(
+                        label: 'Approve Loan',
+                        icon: Icons.check_circle_outline_rounded,
+                        filled: true,
+                        color: const Color(0xFF10B981),
+                        onPressed: () => _openLoanDecisionDialog(l, presetAction: 'approve'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
         ),
       ],
     );
@@ -1329,118 +1708,134 @@ class _PlatformPartnerManagementScreenState
   // Tab 4 — Zone Management
   // -------------------------------------------------------------------------
   Widget _buildZonesTab(ColorScheme cs) {
-    final q = _zoneSearch.text.trim().toLowerCase();
-    final filteredZones = _zones.where((z) {
-      if (_zoneAvailFilter != 'all' &&
-          '${z['availability_status'] ?? ''}'.toLowerCase() !=
-              _zoneAvailFilter.toLowerCase()) {
-        return false;
-      }
-      if (q.isEmpty) return true;
-      return '${z['zone_code'] ?? ''} ${z['zone_name'] ?? ''} ${z['state'] ?? ''} ${z['city'] ?? ''} ${z['pincode'] ?? ''}'
-          .toLowerCase()
-          .contains(q);
-    }).toList();
+    final availCount = _zones.where((z) => '${z['availability_status']}'.toLowerCase() == 'available').length;
+    final assignedCount = _zones.where((z) => '${z['availability_status']}'.toLowerCase() == 'assigned').length;
 
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _sectionBanner('zones', _loadAll),
-        Wrap(
-          spacing: 10,
-          runSpacing: 10,
-          alignment: WrapAlignment.spaceBetween,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            Wrap(
-              spacing: 10,
-              runSpacing: 10,
-              children: [
-                SizedBox(
-                  width: 240,
-                  child: TextField(
-                    controller: _zoneSearch,
-                    onChanged: (_) => setState(() {}),
-                    decoration: const InputDecoration(
-                      hintText: 'Filter code, name, state, pincode...',
-                      prefixIcon: Icon(Icons.search),
-                      isDense: true,
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                ),
-                AppSearchableDropdown<String>.fromMenuItems(
-                  value: _zoneAvailFilter,
-                  compact: true,
-                  hint: 'Availability',
-                  items: _lookupMenuItems(
-                    'PARTNER_ZONE_AVAILABILITY',
-                    'All Zones',
-                    const [
-                      DropdownMenuItem(value: 'available', child: Text('Available')),
-                      DropdownMenuItem(value: 'reserved', child: Text('Reserved')),
-                      DropdownMenuItem(value: 'assigned', child: Text('Assigned')),
-                      DropdownMenuItem(value: 'blocked', child: Text('Blocked')),
-                    ],
-                  ),
-                  onChanged: (v) => setState(() => _zoneAvailFilter = v ?? 'all'),
-                ),
-              ],
-            ),
-            ElevatedButton.icon(
-              onPressed: () => _openZoneDialog(),
-              icon: const Icon(Icons.add_location_alt_rounded, size: 17),
-              label: const Text('Create / Edit Zone'),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
         Expanded(
-          child: filteredZones.isEmpty
-              ? const Center(child: Text('No partner territories configured.'))
-              : ListView.separated(
-                  itemCount: filteredZones.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 8),
-                  itemBuilder: (_, i) {
-                    final z = filteredZones[i];
-                    final assignedName = '${z['assigned_partner_name'] ?? ''}'.trim();
-                    return Card(
-                      child: ListTile(
-                        title: Wrap(
-                          spacing: 8,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            Text(
-                              '${z['zone_code']} • ${z['zone_name']}',
-                              style: const TextStyle(fontWeight: FontWeight.w700),
-                            ),
-                            _statusChip('${z['availability_status'] ?? 'available'}'),
-                          ],
-                        ),
-                        subtitle: Text(
-                          '${z['zone_type']} • ${z['country']}, ${z['state']} ${z['city'] ?? ''} ${z['pincode']} • Radius: ${z['coverage_radius_km'] ?? 50}km'
-                          '${assignedName.isNotEmpty ? '\nAssigned Partner: $assignedName' : ''}',
-                        ),
-                        isThreeLine: assignedName.isNotEmpty,
-                        trailing: Wrap(
-                          spacing: 8,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            Text(
-                              PartnerOnboardingSession.formatInr(
-                                  (z['zone_surcharge'] as num?) ?? 0),
-                              style: const TextStyle(fontWeight: FontWeight.w700),
-                            ),
-                            OutlinedButton(
-                              onPressed: () => _openZoneDialog(existing: z),
-                              child: const Text('Edit'),
-                            ),
-                          ],
-                        ),
-                      ),
-                    );
-                  },
+          child: CommonGrid<Map<String, dynamic>>(
+            title: 'Partner Territories & Zones (${_zones.length}) • $availCount Available • $assignedCount Assigned',
+            items: _zones,
+            loading: _loading && !_hasLoadedOnce,
+            itemKey: (z) => '${z['id'] ?? z['zone_code']}',
+            onRefresh: _loadAll,
+            searchHint: 'Search zone code, name, state, pincode...',
+            searchMatcher: (z) =>
+                '${z['zone_code']} ${z['zone_name']} ${z['country']} ${z['state']} ${z['city']} ${z['pincode']} ${z['assigned_partner_name']}',
+            filters: [
+              CommonGridFilter<Map<String, dynamic>>(
+                label: 'Availability',
+                options: const ['available', 'reserved', 'assigned', 'blocked'],
+                filterFn: (z, opt) => '${z['availability_status'] ?? ''}'.toLowerCase() == opt,
+              ),
+              CommonGridFilter<Map<String, dynamic>>(
+                label: 'Type',
+                options: const ['domestic', 'international'],
+                filterFn: (z, opt) => '${z['zone_type'] ?? ''}'.toLowerCase() == opt,
+              ),
+            ],
+            extraCommandActions: [
+              PlatformPageHeader.primaryButton(
+                onPressed: () => _openZoneDialog(),
+                icon: Icons.add_location_alt_rounded,
+                label: 'Create / Edit Zone',
+              ),
+            ],
+            columns: [
+              CommonGridColumn(
+                label: 'Zone Code & Name',
+                width: 230,
+                compare: (a, b) => '${a['zone_code'] ?? ''}'.compareTo('${b['zone_code'] ?? ''}'),
+                cellBuilder: (z) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('${z['zone_code']} • ${z['zone_name']}',
+                        style: const TextStyle(fontWeight: FontWeight.w700)),
+                    Text('${z['zone_type'] ?? 'domestic'}'.toUpperCase(),
+                        style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant)),
+                  ],
                 ),
+              ),
+              CommonGridColumn(
+                label: 'Geography',
+                width: 230,
+                compare: (a, b) => '${a['state'] ?? ''}'.compareTo('${b['state'] ?? ''}'),
+                cellBuilder: (z) => Text(
+                  '${z['country'] ?? 'India'}, ${z['state'] ?? ''} ${z['city'] ?? ''} (${z['pincode'] ?? '-'})',
+                  style: const TextStyle(fontSize: 12),
+                ),
+              ),
+              CommonGridColumn(
+                label: 'Radius',
+                width: 95,
+                compare: (a, b) => ((a['coverage_radius_km'] as num?) ?? 0).compareTo((b['coverage_radius_km'] as num?) ?? 0),
+                cellBuilder: (z) => Text('${z['coverage_radius_km'] ?? 50} km',
+                    style: const TextStyle(fontWeight: FontWeight.w600)),
+              ),
+              CommonGridColumn(
+                label: 'Surcharge',
+                width: 125,
+                compare: (a, b) => ((a['zone_surcharge'] as num?) ?? 0).compareTo((b['zone_surcharge'] as num?) ?? 0),
+                cellBuilder: (z) => Text(
+                  PartnerOnboardingSession.formatInr((z['zone_surcharge'] as num?) ?? 0),
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ),
+              CommonGridColumn(
+                label: 'Availability',
+                width: 135,
+                compare: (a, b) => '${a['availability_status'] ?? ''}'.compareTo('${b['availability_status'] ?? ''}'),
+                cellBuilder: (z) => _statusChip('${z['availability_status'] ?? 'available'}'),
+              ),
+              CommonGridColumn(
+                label: 'Assigned Partner',
+                width: 190,
+                cellBuilder: (z) => Text(
+                  '${z['assigned_partner_name'] ?? ''}'.trim().isEmpty
+                      ? 'Unassigned'
+                      : '${z['assigned_partner_name']}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: '${z['assigned_partner_name'] ?? ''}'.trim().isEmpty
+                        ? cs.onSurfaceVariant
+                        : null,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              CommonGridColumn(
+                label: 'Action',
+                width: 100,
+                resizable: false,
+                cellBuilder: (z) => _miniActionButton(
+                  label: 'Edit',
+                  icon: Icons.edit_outlined,
+                  onPressed: () => _openZoneDialog(existing: z),
+                ),
+              ),
+            ],
+            mobileCardBuilder: (ctx, z) => PlatformSectionCard(
+              title: '${z['zone_code']} • ${z['zone_name']}',
+              subtitle: '${z['country']}, ${z['state']} ${z['city'] ?? ''} (${z['pincode'] ?? '-'})',
+              trailing: [_statusChip('${z['availability_status'] ?? 'available'}')],
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text('${PartnerOnboardingSession.formatInr((z['zone_surcharge'] as num?) ?? 0)} • ${z['coverage_radius_km'] ?? 50} km',
+                      style: const TextStyle(fontWeight: FontWeight.w700)),
+                  _miniActionButton(
+                    label: 'Edit',
+                    icon: Icons.edit_outlined,
+                    onPressed: () => _openZoneDialog(existing: z),
+                  ),
+                ],
+              ),
+            ),
+          ),
         ),
       ],
     );
@@ -1467,73 +1862,151 @@ class _PlatformPartnerManagementScreenState
   // -------------------------------------------------------------------------
   Widget _buildPlansTab(ColorScheme cs) {
     return SingleChildScrollView(
+      padding: const EdgeInsets.only(bottom: 16),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _sectionBanner('plans', _loadAll),
-          Wrap(
-            spacing: 12,
-            runSpacing: 8,
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              const Text('Active & Configured Partner Plans',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
-              ElevatedButton.icon(
-                onPressed: () => _openPlanDialog(),
-                icon: const Icon(Icons.add_rounded, size: 17),
-                label: const Text('Create / Version Plan'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          if (_plans.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 20),
-              child: Text('No partner plans configured yet.'),
-            )
-          else
-            for (final p in _plans)
-              Card(
-                margin: const EdgeInsets.only(bottom: 8),
-                child: ListTile(
-                  title: Wrap(
-                    spacing: 8,
-                    crossAxisAlignment: WrapCrossAlignment.center,
+          SizedBox(
+            height: 360,
+            child: CommonGrid<Map<String, dynamic>>(
+              title: 'Active & Configured Partner Plans (${_plans.length})',
+              items: _plans,
+              loading: _loading && !_hasLoadedOnce,
+              itemKey: (p) => '${p['id'] ?? p['code']}',
+              onRefresh: _loadAll,
+              searchHint: 'Search plan name, code, tier...',
+              searchMatcher: (p) => '${p['name']} ${p['code']} ${p['plan_tier']}',
+              extraCommandActions: [
+                PlatformPageHeader.primaryButton(
+                  onPressed: () => _openPlanDialog(),
+                  icon: Icons.add_rounded,
+                  label: 'Create / Version Plan',
+                ),
+              ],
+              columns: [
+                CommonGridColumn(
+                  label: 'Plan & Version',
+                  width: 230,
+                  compare: (a, b) => '${a['name'] ?? ''}'.compareTo('${b['name'] ?? ''}'),
+                  cellBuilder: (p) => Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(
-                        '${p['name']} (${p['code']}) • v${p['version_number'] ?? 1}',
-                        style: const TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                      _statusChip(p['is_active'] == false ? 'INACTIVE' : 'ACTIVE'),
+                      Text('${p['name']} • v${p['version_number'] ?? 1}',
+                          style: const TextStyle(fontWeight: FontWeight.w700)),
+                      Text('${p['code']}',
+                          style: GoogleFonts.jetBrainsMono(fontSize: 11.5, color: cs.onSurfaceVariant)),
                     ],
                   ),
-                  subtitle: Text(
-                    'One-Time: ${PartnerOnboardingSession.formatInr((p['one_time_fee'] as num?) ?? 0)} • '
-                    'Monthly: ${PartnerOnboardingSession.formatInr((p['monthly_fee'] as num?) ?? 0)} • '
-                    'GST: ${p['tax_rate_pct'] ?? 18}% • Rev Share: ${p['default_revenue_share_pct']}% • '
-                    'Limits: ${p['max_institutes']} inst / ${p['max_students'] ?? 5000} students',
+                ),
+                CommonGridColumn(
+                  label: 'One-Time Fee',
+                  width: 135,
+                  compare: (a, b) => ((a['one_time_fee'] as num?) ?? 0).compareTo((b['one_time_fee'] as num?) ?? 0),
+                  cellBuilder: (p) => Text(
+                    PartnerOnboardingSession.formatInr((p['one_time_fee'] as num?) ?? 0),
+                    style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
-                  trailing: OutlinedButton(
+                ),
+                CommonGridColumn(
+                  label: 'Monthly / Annual',
+                  width: 170,
+                  cellBuilder: (p) => Text(
+                    '${PartnerOnboardingSession.formatInr((p['monthly_fee'] as num?) ?? 0)} / ${PartnerOnboardingSession.formatInr((p['annual_fee'] as num?) ?? 0)}',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                ),
+                CommonGridColumn(
+                  label: 'GST & Rev Share',
+                  width: 150,
+                  cellBuilder: (p) => Text(
+                    'GST ${p['tax_rate_pct'] ?? 18}% • Rev ${p['default_revenue_share_pct'] ?? 15}%',
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                  ),
+                ),
+                CommonGridColumn(
+                  label: 'License Quotas',
+                  width: 185,
+                  cellBuilder: (p) => Text(
+                    '${p['max_institutes'] ?? 25} inst • ${p['max_students'] ?? 5000} students',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                ),
+                CommonGridColumn(
+                  label: 'Status',
+                  width: 115,
+                  cellBuilder: (p) => _statusChip(p['is_active'] == false ? 'INACTIVE' : 'ACTIVE'),
+                ),
+                CommonGridColumn(
+                  label: 'Action',
+                  width: 130,
+                  resizable: false,
+                  cellBuilder: (p) => _miniActionButton(
+                    label: 'Edit Version',
+                    icon: Icons.edit_outlined,
                     onPressed: () => _openPlanDialog(existing: p),
-                    child: const Text('Edit Version'),
+                  ),
+                ),
+              ],
+              mobileCardBuilder: (ctx, p) => PlatformSectionCard(
+                title: '${p['name']} (${p['code']}) • v${p['version_number'] ?? 1}',
+                subtitle: 'One-Time: ${PartnerOnboardingSession.formatInr((p['one_time_fee'] as num?) ?? 0)} • Monthly: ${PartnerOnboardingSession.formatInr((p['monthly_fee'] as num?) ?? 0)}',
+                trailing: [_statusChip(p['is_active'] == false ? 'INACTIVE' : 'ACTIVE')],
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: _miniActionButton(
+                    label: 'Edit Version',
+                    icon: Icons.edit_outlined,
+                    onPressed: () => _openPlanDialog(existing: p),
                   ),
                 ),
               ),
-          const SizedBox(height: 18),
-          const Text('Immutable Plan Version History',
-              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
-          const SizedBox(height: 8),
-          if (_planVersions.isEmpty)
-            const Text('No version snapshots recorded yet.')
-          else
-            for (final v in _planVersions.take(20))
-              ListTile(
+            ),
+          ),
+          const SizedBox(height: 16),
+          SizedBox(
+            height: 310,
+            child: CommonGrid<Map<String, dynamic>>(
+              title: 'Immutable Plan Version History (${_planVersions.length})',
+              items: _planVersions,
+              itemKey: (v) => '${v['id'] ?? '${v['plan_code']}_${v['version_number']}'}',
+              searchHint: 'Search plan code, summary...',
+              searchMatcher: (v) => '${v['plan_code']} ${v['change_summary']}',
+              columns: [
+                CommonGridColumn(
+                  label: 'Plan Code',
+                  width: 190,
+                  compare: (a, b) => '${a['plan_code'] ?? ''}'.compareTo('${b['plan_code'] ?? ''}'),
+                  cellBuilder: (v) => Text('${v['plan_code']}',
+                      style: GoogleFonts.jetBrainsMono(fontWeight: FontWeight.w700, fontSize: 12)),
+                ),
+                CommonGridColumn(
+                  label: 'Version',
+                  width: 110,
+                  compare: (a, b) => ((a['version_number'] as num?) ?? 0).compareTo((b['version_number'] as num?) ?? 0),
+                  cellBuilder: (v) => _statusChip('v${v['version_number']}'),
+                ),
+                CommonGridColumn(
+                  label: 'Change Summary',
+                  width: 340,
+                  cellBuilder: (v) => Text('${v['change_summary'] ?? 'Initial version'}'),
+                ),
+                CommonGridColumn(
+                  label: 'Recorded At',
+                  width: 210,
+                  cellBuilder: (v) => Text('${v['created_at'] ?? '-'}',
+                      style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant)),
+                ),
+              ],
+              mobileCardBuilder: (ctx, v) => ListTile(
                 dense: true,
                 leading: const Icon(Icons.history_rounded, size: 18),
                 title: Text('${v['plan_code']} • v${v['version_number']}'),
                 subtitle: Text('${v['change_summary'] ?? ''} • ${v['created_at']}'),
               ),
+            ),
+          ),
         ],
       ),
     );
@@ -1559,101 +2032,221 @@ class _PlatformPartnerManagementScreenState
   // Tab 6 — Payments & Reconciliation
   // -------------------------------------------------------------------------
   Widget _buildPaymentsTab(ColorScheme cs) {
+    final totalSettled = _payments
+        .where((p) => '${p['status']}'.toLowerCase() == 'successful')
+        .fold<double>(0, (s, p) => s + ((p['total_amount'] as num?) ?? 0).toDouble());
+    final pendingVerify = _payments
+        .where((p) => '${p['status']}'.toLowerCase().contains('pending'))
+        .length;
+    final totalRefunded = _payments.fold<double>(
+      0,
+      (s, p) => s + ((p['refund_amount'] as num?) ?? 0).toDouble(),
+    );
+
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _sectionBanner('payments', _reloadPayments),
-        Wrap(
-          spacing: 10,
-          runSpacing: 10,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            AppSearchableDropdown<String>.fromMenuItems(
-              value: _paymentStatusFilter,
-              compact: true,
-              hint: 'Payment Status',
-              items: const [
-                DropdownMenuItem(value: 'all', child: Text('All Payments')),
-                DropdownMenuItem(value: 'pending', child: Text('Pending')),
-                DropdownMenuItem(
-                    value: 'pending_verification',
-                    child: Text('Pending Verification')),
-                DropdownMenuItem(value: 'successful', child: Text('Successful')),
-                DropdownMenuItem(value: 'failed', child: Text('Failed')),
-                DropdownMenuItem(value: 'refunded', child: Text('Refunded')),
-                DropdownMenuItem(
-                    value: 'partially_refunded',
-                    child: Text('Partially Refunded')),
-              ],
-              onChanged: (v) {
-                setState(() => _paymentStatusFilter = v ?? 'all');
-                _reloadPayments();
-              },
-            ),
-            ElevatedButton.icon(
-              onPressed: _reloadPayments,
-              icon: const Icon(Icons.refresh_rounded, size: 16),
-              label: const Text('Reload'),
-            ),
-          ],
-        ),
+        _responsiveKpiWrap([
+          PlatformKpiCard(
+            label: 'Settled Partner Fees',
+            value: PartnerOnboardingSession.formatInr(totalSettled),
+            sublabel: 'Verified gateway collections',
+            icon: Icons.verified_rounded,
+            color: const Color(0xFF10B981),
+          ),
+          PlatformKpiCard(
+            label: 'Pending Verification',
+            value: '$pendingVerify',
+            sublabel: 'Require UTR / admin check',
+            icon: Icons.hourglass_top_rounded,
+            color: const Color(0xFFF59E0B),
+          ),
+          PlatformKpiCard(
+            label: 'Total Transactions',
+            value: '${_payments.length}',
+            sublabel: 'Partner billing ledger rows',
+            icon: Icons.receipt_long_rounded,
+            color: cs.primary,
+          ),
+          PlatformKpiCard(
+            label: 'Total Refunded',
+            value: PartnerOnboardingSession.formatInr(totalRefunded),
+            sublabel: 'Reconciled reversals',
+            icon: Icons.replay_circle_filled_rounded,
+            color: const Color(0xFFEF4444),
+          ),
+        ]),
         const SizedBox(height: 12),
         Expanded(
-          child: _payments.isEmpty
-              ? const Center(child: Text('No partner payment transactions logged yet.'))
-              : ListView.separated(
-                  itemCount: _payments.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 8),
-                  itemBuilder: (_, i) {
-                    final p = _payments[i];
-                    final status = '${p['status'] ?? 'pending'}';
-                    final refId = '${p['gateway_payment_id'] ?? p['gateway_order_id'] ?? p['upi_reference'] ?? 'N/A'}';
-                    return Card(
-                      child: ListTile(
-                        title: Wrap(
-                          spacing: 8,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            Text(
-                              '${p['transaction_ref']} • ${PartnerOnboardingSession.formatInr((p['total_amount'] as num?) ?? 0)}',
-                              style: const TextStyle(fontWeight: FontWeight.w700),
-                            ),
-                            _statusChip(status),
-                          ],
-                        ),
-                        subtitle: Text(
-                          '${p['application_code']} (${p['applicant_name'] ?? ''}) • ${p['payment_method']} (${p['gateway_name']}) • Ref: $refId\n'
-                          'Base: ${PartnerOnboardingSession.formatInr((p['base_amount'] as num?) ?? 0)} • Tax: ${PartnerOnboardingSession.formatInr((p['tax_amount'] as num?) ?? 0)} • Refunded: ${PartnerOnboardingSession.formatInr((p['refund_amount'] as num?) ?? 0)}',
-                        ),
-                        isThreeLine: true,
-                        trailing: Wrap(
-                          spacing: 6,
-                          children: [
-                            if (status != 'successful' && status != 'refunded') ...[
-                              OutlinedButton(
-                                onPressed: () =>
-                                    _openPaymentReconcileDialog(p, 'fail'),
-                                style: OutlinedButton.styleFrom(
-                                    foregroundColor: Colors.red),
-                                child: const Text('Mark Failed'),
-                              ),
-                              ElevatedButton(
-                                onPressed: () =>
-                                    _openPaymentReconcileDialog(p, 'verify'),
-                                child: const Text('Verify & Activate'),
-                              ),
-                            ] else if (status == 'successful')
-                              OutlinedButton(
-                                onPressed: () =>
-                                    _openPaymentReconcileDialog(p, 'refund'),
-                                child: const Text('Record Refund'),
-                              ),
-                          ],
-                        ),
-                      ),
-                    );
+          child: CommonGrid<Map<String, dynamic>>(
+            title: 'Partner Payments & Settlement Ledger (${_payments.length})',
+            items: _payments,
+            loading: _loading && !_hasLoadedOnce,
+            itemKey: (p) => '${p['id'] ?? p['transaction_ref']}',
+            onRefresh: _reloadPayments,
+            searchHint: 'Search txn ref, app code, applicant, gateway ref...',
+            searchMatcher: (p) =>
+                '${p['transaction_ref']} ${p['application_code']} ${p['applicant_name']} ${p['gateway_payment_id']} ${p['upi_reference']} ${p['payment_method']} ${p['status']}',
+            extraCommandFilters: [
+              SizedBox(
+                width: 210,
+                child: AppSearchableDropdown<String>.fromMenuItems(
+                  value: _paymentStatusFilter,
+                  compact: true,
+                  hint: 'Payment Status',
+                  items: const [
+                    DropdownMenuItem(value: 'all', child: Text('All Payments')),
+                    DropdownMenuItem(value: 'pending', child: Text('Pending')),
+                    DropdownMenuItem(value: 'pending_verification', child: Text('Pending Verification')),
+                    DropdownMenuItem(value: 'successful', child: Text('Successful')),
+                    DropdownMenuItem(value: 'failed', child: Text('Failed')),
+                    DropdownMenuItem(value: 'refunded', child: Text('Refunded')),
+                    DropdownMenuItem(value: 'partially_refunded', child: Text('Partially Refunded')),
+                  ],
+                  onChanged: (v) {
+                    setState(() => _paymentStatusFilter = v ?? 'all');
+                    _reloadPayments();
                   },
                 ),
+              ),
+            ],
+            columns: [
+              CommonGridColumn(
+                label: 'Txn Ref & Applicant',
+                width: 235,
+                compare: (a, b) => '${a['transaction_ref'] ?? ''}'.compareTo('${b['transaction_ref'] ?? ''}'),
+                cellBuilder: (p) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('${p['transaction_ref'] ?? '-'}',
+                        style: GoogleFonts.jetBrainsMono(fontWeight: FontWeight.w700, fontSize: 12)),
+                    Text('${p['application_code'] ?? '-'} • ${p['applicant_name'] ?? ''}',
+                        style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant)),
+                  ],
+                ),
+              ),
+              CommonGridColumn(
+                label: 'Gateway & Reference',
+                width: 215,
+                cellBuilder: (p) {
+                  final refId = '${p['gateway_payment_id'] ?? p['gateway_order_id'] ?? p['upi_reference'] ?? 'N/A'}';
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text('${p['payment_method'] ?? '-'} (${p['gateway_name'] ?? '-'})'.toUpperCase(),
+                          style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 11.5)),
+                      Text('Ref: $refId',
+                          style: GoogleFonts.jetBrainsMono(fontSize: 11, color: cs.onSurfaceVariant)),
+                    ],
+                  );
+                },
+              ),
+              CommonGridColumn(
+                label: 'Total Amount',
+                width: 155,
+                compare: (a, b) => ((a['total_amount'] as num?) ?? 0).compareTo((b['total_amount'] as num?) ?? 0),
+                cellBuilder: (p) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      PartnerOnboardingSession.formatInr((p['total_amount'] as num?) ?? 0),
+                      style: const TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                    Text(
+                      'Base ${PartnerOnboardingSession.formatInr((p['base_amount'] as num?) ?? 0)} + Tax ${PartnerOnboardingSession.formatInr((p['tax_amount'] as num?) ?? 0)}',
+                      style: TextStyle(fontSize: 10.5, color: cs.onSurfaceVariant),
+                    ),
+                  ],
+                ),
+              ),
+              CommonGridColumn(
+                label: 'Refunded',
+                width: 115,
+                cellBuilder: (p) => Text(
+                  PartnerOnboardingSession.formatInr((p['refund_amount'] as num?) ?? 0),
+                  style: const TextStyle(fontSize: 12),
+                ),
+              ),
+              CommonGridColumn(
+                label: 'Status',
+                width: 155,
+                compare: (a, b) => '${a['status'] ?? ''}'.compareTo('${b['status'] ?? ''}'),
+                cellBuilder: (p) => _statusChip('${p['status'] ?? 'pending'}'),
+              ),
+              CommonGridColumn(
+                label: 'Actions',
+                width: 245,
+                resizable: false,
+                cellBuilder: (p) {
+                  final status = '${p['status'] ?? 'pending'}';
+                  return Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      if (status != 'successful' && status != 'refunded') ...[
+                        _miniActionButton(
+                          label: 'Mark Failed',
+                          icon: Icons.close_rounded,
+                          color: Colors.red,
+                          onPressed: () => _openPaymentReconcileDialog(p, 'fail'),
+                        ),
+                        _miniActionButton(
+                          label: 'Verify & Activate',
+                          icon: Icons.verified_rounded,
+                          filled: true,
+                          color: const Color(0xFF10B981),
+                          onPressed: () => _openPaymentReconcileDialog(p, 'verify'),
+                        ),
+                      ] else if (status == 'successful')
+                        _miniActionButton(
+                          label: 'Record Refund',
+                          icon: Icons.replay_rounded,
+                          onPressed: () => _openPaymentReconcileDialog(p, 'refund'),
+                        ),
+                    ],
+                  );
+                },
+              ),
+            ],
+            mobileCardBuilder: (ctx, p) {
+              final status = '${p['status'] ?? 'pending'}';
+              return PlatformSectionCard(
+                title: '${p['transaction_ref']} • ${PartnerOnboardingSession.formatInr((p['total_amount'] as num?) ?? 0)}',
+                subtitle: '${p['application_code']} (${p['applicant_name'] ?? ''}) • ${p['payment_method']}',
+                trailing: [_statusChip(status)],
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    if (status != 'successful' && status != 'refunded') ...[
+                      _miniActionButton(
+                        label: 'Mark Failed',
+                        icon: Icons.close_rounded,
+                        color: Colors.red,
+                        onPressed: () => _openPaymentReconcileDialog(p, 'fail'),
+                      ),
+                      _miniActionButton(
+                        label: 'Verify & Activate',
+                        icon: Icons.verified_rounded,
+                        filled: true,
+                        color: const Color(0xFF10B981),
+                        onPressed: () => _openPaymentReconcileDialog(p, 'verify'),
+                      ),
+                    ] else if (status == 'successful')
+                      _miniActionButton(
+                        label: 'Record Refund',
+                        icon: Icons.replay_rounded,
+                        onPressed: () => _openPaymentReconcileDialog(p, 'refund'),
+                      ),
+                  ],
+                ),
+              );
+            },
+          ),
         ),
       ],
     );
@@ -1696,96 +2289,128 @@ class _PlatformPartnerManagementScreenState
       return true;
     }).toList();
 
+    final awaitingCount = _apps.where((a) => '${a['status']}' != 'DRAFT' && '${a['status']}' != 'ACTIVE').length;
+    final activeCount = _apps.where((a) => '${a['status']}' == 'ACTIVE').length;
+    final failedOutbox = _outbox.where((o) {
+      final st = '${o['status'] ?? ''}'.toLowerCase();
+      return st.contains('fail') || st.contains('dead');
+    }).length;
+
     return SingleChildScrollView(
+      padding: const EdgeInsets.only(bottom: 16),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _sectionBanner('outbox', _reloadOutbox),
-          Wrap(
-            spacing: 10,
-            runSpacing: 10,
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              SegmentedButton<String>(
-                segments: const [
-                  ButtonSegment(value: 'pending', label: Text('Awaiting Activation')),
-                  ButtonSegment(value: 'active', label: Text('Active Partners')),
-                  ButtonSegment(value: 'all', label: Text('All Non-Draft')),
-                ],
-                selected: {_activationFilter},
-                onSelectionChanged: (s) =>
-                    setState(() => _activationFilter = s.first),
-              ),
-              ElevatedButton.icon(
-                onPressed: _retryingOutbox
-                    ? null
-                    : () async {
-                        setState(() => _retryingOutbox = true);
-                        try {
-                          final res = await ApiService().post(
-                            '/v1/admin/partners/provisioning-outbox/retry',
-                            {},
-                          );
-                          if (!mounted) return;
-                          final processed =
-                              (res['data']?['processed'] ?? 0).toString();
-                          showMasterToast(
-                            context,
-                            'Provisioning outbox processed $processed item(s).',
-                          );
-                          await _reloadOutbox();
-                        } catch (e) {
-                          if (mounted) {
-                            showMasterToast(context, e.toString(), isError: true);
-                          }
-                        } finally {
-                          if (mounted) setState(() => _retryingOutbox = false);
-                        }
-                      },
-                icon: const Icon(Icons.replay_rounded, size: 17),
-                label: Text(_retryingOutbox
-                    ? 'Retrying Outbox...'
-                    : 'Retry Provisioning Outbox'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          if (ready.isEmpty)
-            const Card(
-              child: Padding(
-                padding: EdgeInsets.all(20),
-                child: Center(
-                    child: Text('No applications match the selected activation filter.')),
-              ),
-            )
-          else
-            for (final a in ready)
-              Card(
-                margin: const EdgeInsets.only(bottom: 8),
-                child: ListTile(
-                  title: Wrap(
-                    spacing: 8,
-                    crossAxisAlignment: WrapCrossAlignment.center,
+          _responsiveKpiWrap([
+            PlatformKpiCard(
+              label: 'Awaiting Activation',
+              value: '$awaitingCount',
+              sublabel: 'Paid / approved pipeline',
+              icon: Icons.bolt_rounded,
+              color: const Color(0xFFF59E0B),
+            ),
+            PlatformKpiCard(
+              label: 'Active Partners',
+              value: '$activeCount',
+              sublabel: 'Provisioned & live',
+              icon: Icons.verified_rounded,
+              color: const Color(0xFF10B981),
+            ),
+            PlatformKpiCard(
+              label: 'Outbox Queue',
+              value: '${_outbox.length}',
+              sublabel: 'Provisioning dispatch tasks',
+              icon: Icons.sync_rounded,
+              color: cs.primary,
+            ),
+            PlatformKpiCard(
+              label: 'Outbox Failures',
+              value: '$failedOutbox',
+              sublabel: failedOutbox == 0 ? 'All sync healthy' : 'Requires retry',
+              icon: Icons.warning_amber_rounded,
+              color: failedOutbox == 0 ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+            ),
+          ]),
+          const SizedBox(height: 14),
+          SizedBox(
+            height: 360,
+            child: CommonGrid<Map<String, dynamic>>(
+              title: 'Partner Activation Pipeline (${ready.length})',
+              items: ready,
+              itemKey: (a) => '${a['id'] ?? a['application_code']}',
+              onRefresh: _loadAll,
+              searchHint: 'Search code, applicant, status...',
+              searchMatcher: (a) => '${a['application_code']} ${a['applicant_name']} ${a['funding_type']} ${a['status']}',
+              extraCommandFilters: [
+                SegmentedButton<String>(
+                  segments: const [
+                    ButtonSegment(value: 'pending', label: Text('Awaiting Activation')),
+                    ButtonSegment(value: 'active', label: Text('Active Partners')),
+                    ButtonSegment(value: 'all', label: Text('All Non-Draft')),
+                  ],
+                  selected: {_activationFilter},
+                  onSelectionChanged: (s) => setState(() => _activationFilter = s.first),
+                ),
+              ],
+              columns: [
+                CommonGridColumn(
+                  label: 'Application & Applicant',
+                  width: 245,
+                  compare: (a, b) => '${a['application_code'] ?? ''}'.compareTo('${b['application_code'] ?? ''}'),
+                  cellBuilder: (a) => Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(
-                        '${a['application_code']} • ${a['applicant_name']}',
-                        style: const TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                      _statusChip('${a['status'] ?? ''}'),
+                      Text('${a['application_code']} • ${a['applicant_name']}',
+                          style: const TextStyle(fontWeight: FontWeight.w700)),
+                      Text('${a['email'] ?? '-'}',
+                          style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant)),
                     ],
                   ),
-                  subtitle: Text(
-                    'Email Verified: ${a['email_verified']} • Mobile Verified: ${a['phone_verified']} • '
-                    'KYC: ${a['kyc_status'] ?? 'pending'} • Funding: ${a['funding_type']}',
+                ),
+                CommonGridColumn(
+                  label: 'Prerequisites',
+                  width: 205,
+                  cellBuilder: (a) => Wrap(
+                    spacing: 4,
+                    runSpacing: 4,
+                    children: [
+                      _boolBadge(a['email_verified'] == true, 'Email'),
+                      _boolBadge(a['phone_verified'] == true, 'Mobile'),
+                      _statusChip('KYC ${a['kyc_status'] ?? 'pending'}'),
+                    ],
                   ),
-                  trailing: '${a['status']}' == 'ACTIVE'
-                      ? ElevatedButton(
-                          onPressed: () =>
-                              context.go('/platform/institutes/${a['partner_id']}'),
-                          child: const Text('Manage Partner'),
+                ),
+                CommonGridColumn(
+                  label: 'Funding & Plan',
+                  width: 170,
+                  cellBuilder: (a) => Text(
+                    '${a['funding_type'] ?? '-'} • ${a['plan_code'] ?? '-'}',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                ),
+                CommonGridColumn(
+                  label: 'Status',
+                  width: 170,
+                  compare: (a, b) => '${a['status'] ?? ''}'.compareTo('${b['status'] ?? ''}'),
+                  cellBuilder: (a) => _statusChip('${a['status'] ?? ''}'),
+                ),
+                CommonGridColumn(
+                  label: 'Action',
+                  width: 185,
+                  resizable: false,
+                  cellBuilder: (a) => '${a['status']}' == 'ACTIVE'
+                      ? _miniActionButton(
+                          label: 'Manage Partner',
+                          icon: Icons.open_in_new_rounded,
+                          onPressed: () => context.go('/platform/institutes/${a['partner_id']}'),
                         )
-                      : ElevatedButton.icon(
+                      : _miniActionButton(
+                          label: 'Activate Now',
+                          icon: Icons.bolt_rounded,
+                          filled: true,
+                          color: const Color(0xFF10B981),
                           onPressed: () async {
                             try {
                               await ApiService().post(
@@ -1793,56 +2418,133 @@ class _PlatformPartnerManagementScreenState
                                 {},
                               );
                               if (!mounted) return;
-                              showMasterToast(
-                                  context, 'Partner activated idempotently.');
+                              showMasterToast(context, 'Partner activated idempotently.');
                               _loadAll();
                             } catch (e) {
-                              if (mounted) {
-                                showMasterToast(context, e.toString(),
-                                    isError: true);
-                              }
+                              if (mounted) showMasterToast(context, e.toString(), isError: true);
                             }
                           },
-                          icon: const Icon(Icons.bolt_rounded, size: 17),
-                          label: const Text('Activate Now'),
+                        ),
+                ),
+              ],
+              mobileCardBuilder: (ctx, a) => PlatformSectionCard(
+                title: '${a['application_code']} • ${a['applicant_name']}',
+                subtitle: 'KYC: ${a['kyc_status'] ?? 'pending'} • Funding: ${a['funding_type']}',
+                trailing: [_statusChip('${a['status'] ?? ''}')],
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: '${a['status']}' == 'ACTIVE'
+                      ? _miniActionButton(
+                          label: 'Manage Partner',
+                          icon: Icons.open_in_new_rounded,
+                          onPressed: () => context.go('/platform/institutes/${a['partner_id']}'),
+                        )
+                      : _miniActionButton(
+                          label: 'Activate Now',
+                          icon: Icons.bolt_rounded,
+                          filled: true,
+                          color: const Color(0xFF10B981),
+                          onPressed: () async {
+                            try {
+                              await ApiService().post('/v1/admin/partners/activation/${a['id']}', {});
+                              if (!mounted) return;
+                              showMasterToast(context, 'Partner activated idempotently.');
+                              _loadAll();
+                            } catch (e) {
+                              if (mounted) showMasterToast(context, e.toString(), isError: true);
+                            }
+                          },
                         ),
                 ),
               ),
-          const SizedBox(height: 18),
-          const Text(
-            'Provisioning Outbox Queue',
-            style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
+            ),
           ),
-          const SizedBox(height: 8),
-          if (_outbox.isEmpty)
-            const Card(
-              child: Padding(
-                padding: EdgeInsets.all(16),
-                child: Text('No provisioning outbox tasks recorded.'),
-              ),
-            )
-          else
-            for (final o in _outbox.take(30))
-              Card(
-                margin: const EdgeInsets.only(bottom: 6),
-                child: ListTile(
-                  dense: true,
-                  title: Wrap(
-                    spacing: 8,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Text(
-                        '${o['task_type'] ?? 'sync'} • Partner ${o['partner_id'] ?? ''}',
-                        style: const TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                      _statusChip('${o['status'] ?? 'pending'}'),
-                    ],
-                  ),
-                  subtitle: Text(
-                    'Attempts: ${o['attempts'] ?? 0} • ${o['last_error'] ?? 'OK'} • ${o['updated_at'] ?? o['created_at'] ?? ''}',
+          const SizedBox(height: 16),
+          SizedBox(
+            height: 340,
+            child: CommonGrid<Map<String, dynamic>>(
+              title: 'Provisioning Outbox Queue',
+              items: _outbox,
+              itemKey: (o) => '${o['id'] ?? '${o['task_type']}_${o['partner_id']}'}',
+              onRefresh: _reloadOutbox,
+              searchHint: 'Search task type, partner ID, error...',
+              searchMatcher: (o) => '${o['task_type']} ${o['partner_id']} ${o['status']} ${o['last_error']}',
+              extraCommandActions: [
+                ElevatedButton.icon(
+                  onPressed: _retryingOutbox
+                      ? null
+                      : () async {
+                          setState(() => _retryingOutbox = true);
+                          try {
+                            final res = await ApiService().post(
+                              '/v1/admin/partners/provisioning-outbox/retry',
+                              {},
+                            );
+                            if (!mounted) return;
+                            final processed = (res['data']?['processed'] ?? 0).toString();
+                            showMasterToast(context, 'Provisioning outbox processed $processed item(s).');
+                            await _reloadOutbox();
+                          } catch (e) {
+                            if (mounted) showMasterToast(context, e.toString(), isError: true);
+                          } finally {
+                            if (mounted) setState(() => _retryingOutbox = false);
+                          }
+                        },
+                  icon: const Icon(Icons.replay_rounded, size: 17),
+                  label: Text(_retryingOutbox ? 'Retrying Outbox...' : 'Retry Provisioning Outbox'),
+                ),
+              ],
+              columns: [
+                CommonGridColumn(
+                  label: 'Task Type',
+                  width: 210,
+                  compare: (a, b) => '${a['task_type'] ?? ''}'.compareTo('${b['task_type'] ?? ''}'),
+                  cellBuilder: (o) => Text('${o['task_type'] ?? 'sync'}',
+                      style: GoogleFonts.jetBrainsMono(fontWeight: FontWeight.w700, fontSize: 12)),
+                ),
+                CommonGridColumn(
+                  label: 'Partner ID',
+                  width: 240,
+                  cellBuilder: (o) => Text('${o['partner_id'] ?? '-'}',
+                      style: GoogleFonts.jetBrainsMono(fontSize: 11.5, color: cs.onSurfaceVariant)),
+                ),
+                CommonGridColumn(
+                  label: 'Attempts',
+                  width: 95,
+                  compare: (a, b) => ((a['attempts'] as num?) ?? 0).compareTo((b['attempts'] as num?) ?? 0),
+                  cellBuilder: (o) => Text('${o['attempts'] ?? 0}',
+                      style: const TextStyle(fontWeight: FontWeight.w700)),
+                ),
+                CommonGridColumn(
+                  label: 'Diagnostics',
+                  width: 260,
+                  cellBuilder: (o) => Text(
+                    '${o['last_error'] ?? 'OK'}',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12),
                   ),
                 ),
+                CommonGridColumn(
+                  label: 'Status',
+                  width: 130,
+                  cellBuilder: (o) => _statusChip('${o['status'] ?? 'pending'}'),
+                ),
+                CommonGridColumn(
+                  label: 'Updated At',
+                  width: 190,
+                  cellBuilder: (o) => Text('${o['updated_at'] ?? o['created_at'] ?? '-'}',
+                      style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant)),
+                ),
+              ],
+              mobileCardBuilder: (ctx, o) => PlatformSectionCard(
+                title: '${o['task_type'] ?? 'sync'} • Partner ${o['partner_id'] ?? ''}',
+                subtitle: 'Attempts: ${o['attempts'] ?? 0} • ${o['last_error'] ?? 'OK'}',
+                trailing: [_statusChip('${o['status'] ?? 'pending'}')],
+                child: const SizedBox.shrink(),
               ),
+            ),
+          ),
         ],
       ),
     );
@@ -1855,79 +2557,18 @@ class _PlatformPartnerManagementScreenState
     final prereq = _settingsMap['activation_prerequisites'] ?? const {};
 
     return SingleChildScrollView(
+      padding: const EdgeInsets.only(bottom: 16),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _sectionBanner('settings', _loadAll),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Partner Activation Prerequisites & Payment Config',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-                  ),
-                  const SizedBox(height: 14),
-                  TextField(
-                    controller: _vpaCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Merchant UPI VPA',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _gstCtrl,
-                          keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(
-                            labelText: 'Default GST Rate (%)',
-                            border: OutlineInputBorder(),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: TextField(
-                          controller: _slaCtrl,
-                          keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(
-                            labelText: 'Loan Review SLA (Days)',
-                            border: OutlineInputBorder(),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _supportPhoneCtrl,
-                          decoration: const InputDecoration(
-                            labelText: 'Partner Desk Support Phone',
-                            border: OutlineInputBorder(),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: TextField(
-                          controller: _supportEmailCtrl,
-                          decoration: const InputDecoration(
-                            labelText: 'Partner Desk Support Email',
-                            border: OutlineInputBorder(),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
+          LayoutBuilder(
+            builder: (ctx, c) {
+              final wide = c.maxWidth >= 960;
+              final formCard = PlatformSectionCard(
+                title: 'Partner Activation Prerequisites & Payment Config',
+                subtitle: 'Controls UPI checkout, GST invoicing, loan SLA, and Partner Support contact links',
+                trailing: [
                   ElevatedButton.icon(
                     onPressed: _savingSettings
                         ? null
@@ -1939,67 +2580,269 @@ class _PlatformPartnerManagementScreenState
                                 {
                                   ...prereq,
                                   'upi_vpa': _vpaCtrl.text.trim(),
-                                  'gst_rate_pct':
-                                      double.tryParse(_gstCtrl.text.trim()) ?? 18,
-                                  'loan_review_sla_days':
-                                      int.tryParse(_slaCtrl.text.trim()) ?? 3,
+                                  'gst_rate_pct': double.tryParse(_gstCtrl.text.trim()) ?? 18,
+                                  'loan_review_sla_days': int.tryParse(_slaCtrl.text.trim()) ?? 3,
                                   'support_phone': _supportPhoneCtrl.text.trim(),
                                   'support_email': _supportEmailCtrl.text.trim(),
                                 },
                               );
                               if (!mounted) return;
                               showMasterToast(context, 'Settings saved.');
-                              _loadAll();
+                              await _loadAll();
                             } catch (e) {
-                              if (mounted) {
-                                showMasterToast(context, e.toString(),
-                                    isError: true);
-                              }
+                              if (mounted) showMasterToast(context, e.toString(), isError: true);
                             } finally {
-                              if (mounted) {
-                                setState(() => _savingSettings = false);
-                              }
+                              if (mounted) setState(() => _savingSettings = false);
                             }
                           },
                     icon: const Icon(Icons.save_rounded, size: 17),
-                    label: Text(
-                        _savingSettings ? 'Saving...' : 'Save Onboarding Config'),
+                    label: Text(_savingSettings ? 'Saving...' : 'Save Onboarding Config'),
                   ),
                 ],
-              ),
-            ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    TextField(
+                      controller: _vpaCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Merchant UPI VPA',
+                        prefixIcon: Icon(Icons.qr_code_2_rounded),
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _gstCtrl,
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(
+                              labelText: 'Default GST Rate (%)',
+                              prefixIcon: Icon(Icons.percent_rounded),
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: TextField(
+                            controller: _slaCtrl,
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(
+                              labelText: 'Loan Review SLA (Days)',
+                              prefixIcon: Icon(Icons.schedule_rounded),
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _supportPhoneCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'Partner Desk Support Phone',
+                              prefixIcon: Icon(Icons.phone_outlined),
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: TextField(
+                            controller: _supportEmailCtrl,
+                            keyboardType: TextInputType.emailAddress,
+                            decoration: const InputDecoration(
+                              labelText: 'Partner Desk Support Email',
+                              prefixIcon: Icon(Icons.mail_outline_rounded),
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              );
+
+              final summaryCard = PlatformSectionCard(
+                title: 'Program Configuration Health',
+                subtitle: 'Live settings applied across onboarding & portal emails',
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _kvInfoRow('Active Config Keys', '${_settingsRows.length}'),
+                    _kvInfoRow('Settlement VPA', _vpaCtrl.text.trim()),
+                    _kvInfoRow('Partner Support Email', _supportEmailCtrl.text.trim()),
+                    _kvInfoRow('Partner Support Phone', _supportPhoneCtrl.text.trim()),
+                    _kvInfoRow('GST Tax Rate', '${_gstCtrl.text.trim()}%'),
+                    _kvInfoRow('Loan SLA Target', '${_slaCtrl.text.trim()} day(s)'),
+                  ],
+                ),
+              );
+
+              if (!wide) {
+                return Column(
+                  children: [
+                    formCard,
+                    const SizedBox(height: 14),
+                    summaryCard,
+                  ],
+                );
+              }
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(flex: 7, child: formCard),
+                  const SizedBox(width: 14),
+                  Expanded(flex: 4, child: summaryCard),
+                ],
+              );
+            },
           ),
-          if (_settingsRows.isNotEmpty) ...[
-            const SizedBox(height: 16),
-            const Text(
-              'All Stored Partner Configuration Keys',
-              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
-            ),
-            const SizedBox(height: 8),
-            for (final row in _settingsRows)
-              Card(
-                margin: const EdgeInsets.only(bottom: 8),
-                child: ListTile(
-                  title: Text(
-                    '${row['config_key']}',
-                    style: const TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                  subtitle: Text(
-                    '${row['description'] ?? ''}\n${jsonEncode(row['config_value'])}',
-                    maxLines: 3,
+          const SizedBox(height: 16),
+          SizedBox(
+            height: 360,
+            child: CommonGrid<Map<String, dynamic>>(
+              title: 'All Stored Partner Configuration Keys (${_settingsRows.length})',
+              items: _settingsRows,
+              itemKey: (r) => '${r['config_key']}',
+              onRefresh: _loadAll,
+              searchHint: 'Search config key, description, JSON...',
+              searchMatcher: (r) => '${r['config_key']} ${r['description']} ${jsonEncode(r['config_value'])}',
+              columns: [
+                CommonGridColumn(
+                  label: 'Configuration Key',
+                  width: 240,
+                  compare: (a, b) => '${a['config_key'] ?? ''}'.compareTo('${b['config_key'] ?? ''}'),
+                  cellBuilder: (r) {
+                    final key = '${r['config_key'] ?? ''}';
+                    final isCore = _protectedConfigKeys.contains(key);
+                    return Row(
+                      children: [
+                        Icon(isCore ? Icons.lock_outline_rounded : Icons.tune_rounded,
+                            size: 15, color: isCore ? cs.primary : cs.onSurfaceVariant),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            key,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.jetBrainsMono(fontWeight: FontWeight.w700, fontSize: 12),
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+                CommonGridColumn(
+                  label: 'Description',
+                  width: 240,
+                  cellBuilder: (r) => Text(
+                    '${r['description'] ?? 'Partner configuration object'}',
+                    maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                  ),
-                  isThreeLine: true,
-                  trailing: OutlinedButton(
-                    onPressed: () => _openJsonSettingDialog(row),
-                    child: const Text('Edit JSON'),
+                    style: const TextStyle(fontSize: 12),
                   ),
                 ),
-              ),
-          ],
+                CommonGridColumn(
+                  label: 'JSON Value',
+                  width: 310,
+                  cellBuilder: (r) => Text(
+                    jsonEncode(r['config_value']),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.jetBrainsMono(fontSize: 11.5, color: cs.onSurfaceVariant),
+                  ),
+                ),
+                CommonGridColumn(
+                  label: 'Actions',
+                  width: 205,
+                  resizable: false,
+                  cellBuilder: (r) {
+                    final key = '${r['config_key'] ?? ''}';
+                    final isCore = _protectedConfigKeys.contains(key);
+                    return Wrap(
+                      spacing: 6,
+                      children: [
+                        _miniActionButton(
+                          label: 'Edit JSON',
+                          icon: Icons.data_object_rounded,
+                          onPressed: () => _openJsonSettingDialog(r),
+                        ),
+                        if (!isCore)
+                          _miniActionButton(
+                            label: 'Delete',
+                            icon: Icons.delete_outline_rounded,
+                            color: Colors.red,
+                            onPressed: () => _deleteConfigKey(key),
+                          ),
+                      ],
+                    );
+                  },
+                ),
+              ],
+              mobileCardBuilder: (ctx, r) {
+                final key = '${r['config_key'] ?? ''}';
+                final isCore = _protectedConfigKeys.contains(key);
+                return PlatformSectionCard(
+                  title: key,
+                  subtitle: '${r['description'] ?? ''}\n${jsonEncode(r['config_value'])}',
+                  trailing: [
+                    _miniActionButton(
+                      label: 'Edit JSON',
+                      icon: Icons.data_object_rounded,
+                      onPressed: () => _openJsonSettingDialog(r),
+                    ),
+                    if (!isCore)
+                      _miniActionButton(
+                        label: 'Delete',
+                        icon: Icons.delete_outline_rounded,
+                        color: Colors.red,
+                        onPressed: () => _deleteConfigKey(key),
+                      ),
+                  ],
+                  child: const SizedBox.shrink(),
+                );
+              },
+            ),
+          ),
         ],
       ),
     );
+  }
+
+  Widget _kvInfoRow(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: Row(
+        children: [
+          Expanded(child: Text(label, style: const TextStyle(fontSize: 12.5, color: Colors.grey))),
+          Flexible(
+            child: Text(
+              value.isEmpty ? '-' : value,
+              textAlign: TextAlign.right,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _deleteConfigKey(String configKey) async {
+    try {
+      await ApiService().delete('/v1/admin/partners/settings/$configKey');
+      if (!mounted) return;
+      showMasterToast(context, 'Deleted config key $configKey.');
+      await _loadAll();
+    } catch (e) {
+      if (mounted) showMasterToast(context, e.toString(), isError: true);
+    }
   }
 
   Future<void> _openJsonSettingDialog(Map<String, dynamic> row) async {
@@ -2015,7 +2858,7 @@ class _PlatformPartnerManagementScreenState
       );
       if (!mounted) return;
       showMasterToast(context, 'Updated ${row['config_key']}.');
-      _loadAll();
+      await _loadAll();
     } catch (e) {
       if (mounted) showMasterToast(context, e.toString(), isError: true);
     }
@@ -2025,91 +2868,100 @@ class _PlatformPartnerManagementScreenState
   // Tab 9 — Audit Logs & Authenticated CSV Reports Export
   // -------------------------------------------------------------------------
   Widget _buildAuditReportsTab(ColorScheme cs) {
-    final q = _auditSearch.text.trim().toLowerCase();
-    final filteredLogs = _auditLogs.where((log) {
-      if (q.isEmpty) return true;
-      return '${log['application_code'] ?? ''} ${log['actor_email'] ?? ''} ${log['new_status'] ?? ''} ${log['reason'] ?? ''}'
-          .toLowerCase()
-          .contains(q);
-    }).toList();
-
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _sectionBanner('audit', _loadAll),
-        Wrap(
-          spacing: 10,
-          runSpacing: 10,
-          alignment: WrapAlignment.spaceBetween,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            SizedBox(
-              width: 280,
-              child: TextField(
-                controller: _auditSearch,
-                onChanged: (_) => setState(() {}),
-                decoration: const InputDecoration(
-                  hintText: 'Filter by app code, actor, status...',
-                  prefixIcon: Icon(Icons.search),
-                  isDense: true,
-                  border: OutlineInputBorder(),
+        Expanded(
+          child: CommonGrid<Map<String, dynamic>>(
+            title: 'Immutable Partner Lifecycle Audit & Export (${_auditLogs.length})',
+            items: _auditLogs,
+            loading: _loading && !_hasLoadedOnce,
+            itemKey: (log) => '${log['id'] ?? '${log['application_code']}_${log['created_at']}'}',
+            onRefresh: _loadAll,
+            searchHint: 'Filter by app code, actor, transition, reason...',
+            searchMatcher: (log) =>
+                '${log['application_code']} ${log['actor_email']} ${log['actor_role']} ${log['previous_status']} ${log['new_status']} ${log['reason']}',
+            extraCommandActions: [
+              ElevatedButton.icon(
+                onPressed: _exportingCsv
+                    ? null
+                    : () async {
+                        setState(() => _exportingCsv = true);
+                        try {
+                          final csv = await ApiService()
+                              .getString('/v1/admin/partners/reports/export');
+                          await getDownloadHelper().downloadBytes(
+                            utf8.encode(csv),
+                            'partner_applications_report.csv',
+                          );
+                          if (!mounted) return;
+                          showMasterToast(context, 'Partner applications CSV downloaded.');
+                        } catch (e) {
+                          if (mounted) showMasterToast(context, e.toString(), isError: true);
+                        } finally {
+                          if (mounted) setState(() => _exportingCsv = false);
+                        }
+                      },
+                icon: const Icon(Icons.download_rounded, size: 17),
+                label: Text(_exportingCsv ? 'Downloading CSV...' : 'Download Applications CSV'),
+              ),
+            ],
+            columns: [
+              CommonGridColumn(
+                label: 'Application',
+                width: 175,
+                compare: (a, b) => '${a['application_code'] ?? ''}'.compareTo('${b['application_code'] ?? ''}'),
+                cellBuilder: (log) => Text('${log['application_code'] ?? '-'}',
+                    style: GoogleFonts.jetBrainsMono(fontWeight: FontWeight.w700, fontSize: 12)),
+              ),
+              CommonGridColumn(
+                label: 'Transition',
+                width: 245,
+                cellBuilder: (log) => Text(
+                  '${log['previous_status'] ?? 'INIT'} → ${log['new_status'] ?? '-'}',
+                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
                 ),
               ),
-            ),
-            ElevatedButton.icon(
-              onPressed: _exportingCsv
-                  ? null
-                  : () async {
-                      setState(() => _exportingCsv = true);
-                      try {
-                        final csv = await ApiService()
-                            .getString('/v1/admin/partners/reports/export');
-                        await getDownloadHelper().downloadBytes(
-                          utf8.encode(csv),
-                          'partner_applications_report.csv',
-                        );
-                        if (!mounted) return;
-                        showMasterToast(
-                            context, 'Partner applications CSV downloaded.');
-                      } catch (e) {
-                        if (mounted) {
-                          showMasterToast(context, e.toString(), isError: true);
-                        }
-                      } finally {
-                        if (mounted) setState(() => _exportingCsv = false);
-                      }
-                    },
-              icon: const Icon(Icons.download_rounded, size: 17),
-              label: Text(_exportingCsv
-                  ? 'Downloading CSV...'
-                  : 'Download Applications CSV'),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        Expanded(
-          child: filteredLogs.isEmpty
-              ? const Center(child: Text('No partner status audit transitions yet.'))
-              : ListView.separated(
-                  itemCount: filteredLogs.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 6),
-                  itemBuilder: (_, i) {
-                    final log = filteredLogs[i];
-                    return Card(
-                      child: ListTile(
-                        leading: const Icon(Icons.history_rounded),
-                        title: Text(
-                          '${log['application_code']} • ${log['previous_status'] ?? 'INIT'} → ${log['new_status']}',
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                        subtitle: Text(
-                          '${log['actor_email']} (${log['actor_role']}) • ${log['reason']}\n${log['created_at']}',
-                        ),
-                        isThreeLine: true,
-                      ),
-                    );
-                  },
+              CommonGridColumn(
+                label: 'Actor & Role',
+                width: 225,
+                compare: (a, b) => '${a['actor_email'] ?? ''}'.compareTo('${b['actor_email'] ?? ''}'),
+                cellBuilder: (log) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('${log['actor_email'] ?? 'System'}',
+                        style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
+                    Text('${log['actor_role'] ?? '-'}',
+                        style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant)),
+                  ],
                 ),
+              ),
+              CommonGridColumn(
+                label: 'Reason / Audit Note',
+                width: 290,
+                cellBuilder: (log) => Text(
+                  '${log['reason'] ?? '-'}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12),
+                ),
+              ),
+              CommonGridColumn(
+                label: 'Timestamp',
+                width: 195,
+                compare: (a, b) => '${a['created_at'] ?? ''}'.compareTo('${b['created_at'] ?? ''}'),
+                cellBuilder: (log) => Text('${log['created_at'] ?? '-'}',
+                    style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant)),
+              ),
+            ],
+            mobileCardBuilder: (ctx, log) => PlatformSectionCard(
+              title: '${log['application_code']} • ${log['previous_status'] ?? 'INIT'} → ${log['new_status']}',
+              subtitle: '${log['actor_email']} (${log['actor_role']}) • ${log['reason']}',
+              child: Text('${log['created_at'] ?? '-'}', style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant)),
+            ),
+          ),
         ),
       ],
     );

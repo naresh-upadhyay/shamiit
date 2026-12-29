@@ -192,11 +192,70 @@ def test_partner_onboarding_self_funded_loan_zone_plan_and_security(monkeypatch)
             zone_ids.append(test_zone_id)
 
             # =====================================================================
-            # SCENARIO A: Self-Funded Individual Partner + OTP Lockout + Signed Webhook
+            # SCENARIO A: Self-Funded Individual Partner + Pre-Draft Email OTP Gate + Lockout + Signed Webhook
             # =====================================================================
-            c1 = client.post("/api/v1/partners/applications", json={"registration_type": "individual"})
+            # 0. Creating an empty draft WITHOUT verified email MUST fail closed (403)
+            unver_c = client.post("/api/v1/partners/applications", json={"registration_type": "individual"})
+            assert unver_c.status_code == 403, unver_c.text
+
+            # Send Pre-Draft Email OTP -> must succeed with draft_created=False and zero DB draft rows
+            s_pre = client.post(
+                "/api/v1/partners/verification/send-otp",
+                json={"channel": "email", "target_value": email_sf},
+            )
+            assert s_pre.status_code == 200, s_pre.text
+            assert s_pre.json()["data"].get("draft_created") is False
+            assert "otp" not in json.dumps(s_pre.json()["data"]).lower()
+            no_draft_row = exec_one_sync(
+                "SELECT id FROM public.partner_applications WHERE LOWER(email) = LOWER(%s);",
+                (email_sf,),
+            )
+            assert no_draft_row is None, "Pre-draft email OTP must NOT create partner_applications row"
+
+            # Verify Pre-Draft OTP Brute-Force Lockout (5 wrong tries -> 429)
+            for _attempt in range(4):
+                w = client.post(
+                    "/api/v1/partners/verification/verify-otp",
+                    json={"channel": "email", "target_value": email_sf, "otp_code": "000000"},
+                )
+                assert w.status_code == 400
+            lock = client.post(
+                "/api/v1/partners/verification/verify-otp",
+                json={"channel": "email", "target_value": email_sf, "otp_code": "000000"},
+            )
+            assert lock.status_code == 429, lock.text
+
+            # Clear cooldown on pre-draft challenge to issue fresh OTP and verify real OTP code
+            exec_sql_sync(
+                "UPDATE public.partner_email_verification_challenges SET created_at = NOW() - INTERVAL '1 minute' WHERE LOWER(email) = LOWER(%s);",
+                (email_sf,),
+                fetch=False,
+            )
+            s_pre2 = client.post(
+                "/api/v1/partners/verification/send-otp",
+                json={"channel": "email", "target_value": email_sf},
+            )
+            assert s_pre2.status_code == 200, s_pre2.text
+            real_email_otp = captured_otps[f"email:{email_sf.lower()}"]
+            v_pre = client.post(
+                "/api/v1/partners/verification/verify-otp",
+                json={"channel": "email", "target_value": email_sf, "otp_code": real_email_otp},
+            )
+            assert v_pre.status_code == 200 and v_pre.json()["data"]["email_verified"] is True
+            em_ver_tok = v_pre.json()["data"]["email_verification_token"]
+
+            # Create verified draft now using email_verification_token
+            c1 = client.post(
+                "/api/v1/partners/applications",
+                json={
+                    "registration_type": "individual",
+                    "email": email_sf,
+                    "email_verification_token": em_ver_tok,
+                },
+            )
             assert c1.status_code == 200, c1.text
             app1 = c1.json()["data"]
+            assert app1.get("email_verified") is True
             app1_id = app1["id"]
             app1_tok = app1["resume_token"]
             app1_hdrs = {"X-Onboarding-Token": app1_tok}
@@ -241,49 +300,7 @@ def test_partner_onboarding_self_funded_loan_zone_plan_and_security(monkeypatch)
             kyc_db = exec_one_sync("SELECT pan_masked, aadhaar_last4 FROM public.partner_kyc_records WHERE application_id = %s::uuid;", (app1_id,))
             assert kyc_db and kyc_db["aadhaar_last4"] == "2345" and kyc_db["pan_masked"].startswith("ABCDE****")
 
-            # Send Email OTP + Verify Brute-Force Lockout (5 wrong tries -> 429)
-            s_em = client.post(
-                "/api/v1/partners/verification/send-otp",
-                headers=app1_hdrs,
-                json={"application_id": app1_id, "channel": "email", "target_value": email_sf},
-            )
-            assert s_em.status_code == 200, s_em.text
-            assert "otp" not in json.dumps(s_em.json()["data"]).lower()
-            for attempt in range(4):
-                w = client.post(
-                    "/api/v1/partners/verification/verify-otp",
-                    headers=app1_hdrs,
-                    json={"application_id": app1_id, "channel": "email", "otp_code": "000000"},
-                )
-                assert w.status_code == 400
-            lock = client.post(
-                "/api/v1/partners/verification/verify-otp",
-                headers=app1_hdrs,
-                json={"application_id": app1_id, "channel": "email", "otp_code": "000000"},
-            )
-            assert lock.status_code == 429, lock.text
-
-            # Clear cooldown on last OTP row to issue fresh OTP and verify real OTP code
-            exec_sql_sync(
-                "UPDATE public.partner_onboarding_otps SET created_at = NOW() - INTERVAL '1 minute' WHERE application_id = %s::uuid;",
-                (app1_id,),
-                fetch=False,
-            )
-            s_em2 = client.post(
-                "/api/v1/partners/verification/send-otp",
-                headers=app1_hdrs,
-                json={"application_id": app1_id, "channel": "email", "target_value": email_sf},
-            )
-            assert s_em2.status_code == 200, s_em2.text
-            real_email_otp = captured_otps[f"email:{email_sf.lower()}"]
-            v_em = client.post(
-                "/api/v1/partners/verification/verify-otp",
-                headers=app1_hdrs,
-                json={"application_id": app1_id, "channel": "email", "otp_code": real_email_otp},
-            )
-            assert v_em.status_code == 200 and v_em.json()["data"]["email_verified"] is True
-
-            # Mobile OTP
+            # Mobile OTP (optional verification on verified draft)
             s_mob = client.post(
                 "/api/v1/partners/verification/send-otp",
                 headers=app1_hdrs,
@@ -412,8 +429,21 @@ def test_partner_onboarding_self_funded_loan_zone_plan_and_security(monkeypatch)
             # =====================================================================
             # SCENARIO B: Business Loan Applicant -> Admin Doc Request -> Upload -> Approve -> Activate
             # =====================================================================
-            c2 = client.post("/api/v1/partners/applications", json={"registration_type": "business"})
-            assert c2.status_code == 200
+            assert client.post("/api/v1/partners/verification/send-otp", json={"channel": "email", "target_value": email_loan}).status_code == 200
+            v_em2 = client.post(
+                "/api/v1/partners/verification/verify-otp",
+                json={"channel": "email", "target_value": email_loan, "otp_code": captured_otps[f"email:{email_loan.lower()}"]},
+            )
+            assert v_em2.status_code == 200, v_em2.text
+            c2 = client.post(
+                "/api/v1/partners/applications",
+                json={
+                    "registration_type": "business",
+                    "email": email_loan,
+                    "email_verification_token": v_em2.json()["data"]["email_verification_token"],
+                },
+            )
+            assert c2.status_code == 200, c2.text
             app2_id = c2.json()["data"]["id"]
             app2_hdrs = {"X-Onboarding-Token": c2.json()["data"]["resume_token"]}
             app_ids.append(app2_id)
@@ -441,9 +471,7 @@ def test_partner_onboarding_self_funded_loan_zone_plan_and_security(monkeypatch)
             )
             assert p2.status_code == 200, p2.text
 
-            # Verify OTPs quickly via captured hooks
-            assert client.post("/api/v1/partners/verification/send-otp", headers=app2_hdrs, json={"application_id": app2_id, "channel": "email", "target_value": email_loan}).status_code == 200
-            assert client.post("/api/v1/partners/verification/verify-otp", headers=app2_hdrs, json={"application_id": app2_id, "channel": "email", "otp_code": captured_otps[f"email:{email_loan.lower()}"]}).status_code == 200
+            # Verify Mobile OTP
             assert client.post("/api/v1/partners/verification/send-otp", headers=app2_hdrs, json={"application_id": app2_id, "channel": "mobile", "target_value": phone_loan}).status_code == 200
             assert client.post("/api/v1/partners/verification/verify-otp", headers=app2_hdrs, json={"application_id": app2_id, "channel": "mobile", "otp_code": captured_otps[f"mobile:{phone_loan}"]}).status_code == 200
 
@@ -663,8 +691,21 @@ def test_smart_collect_virtual_account_and_webhook_e2e(monkeypatch):
 
     try:
         with TestClient(app) as client:
-            c = client.post("/api/v1/partners/applications", json={"registration_type": "individual"})
-            assert c.status_code == 200
+            assert client.post("/api/v1/partners/verification/send-otp", json={"channel": "email", "target_value": email_va}).status_code == 200
+            v_em3 = client.post(
+                "/api/v1/partners/verification/verify-otp",
+                json={"channel": "email", "target_value": email_va, "otp_code": captured_otps[f"email:{email_va.lower()}"]},
+            )
+            assert v_em3.status_code == 200, v_em3.text
+            c = client.post(
+                "/api/v1/partners/applications",
+                json={
+                    "registration_type": "individual",
+                    "email": email_va,
+                    "email_verification_token": v_em3.json()["data"]["email_verification_token"],
+                },
+            )
+            assert c.status_code == 200, c.text
             aid = c.json()["data"]["id"]
             hdr = {"X-Onboarding-Token": c.json()["data"]["resume_token"]}
             app_ids.append(aid)
@@ -687,8 +728,6 @@ def test_smart_collect_virtual_account_and_webhook_e2e(monkeypatch):
                     "terms_accepted": True,
                 },
             ).status_code == 200
-            assert client.post("/api/v1/partners/verification/send-otp", headers=hdr, json={"application_id": aid, "channel": "email", "target_value": email_va}).status_code == 200
-            assert client.post("/api/v1/partners/verification/verify-otp", headers=hdr, json={"application_id": aid, "channel": "email", "otp_code": captured_otps[f"email:{email_va.lower()}"]}).status_code == 200
             assert client.post("/api/v1/partners/verification/send-otp", headers=hdr, json={"application_id": aid, "channel": "mobile", "target_value": phone_va}).status_code == 200
             assert client.post("/api/v1/partners/verification/verify-otp", headers=hdr, json={"application_id": aid, "channel": "mobile", "otp_code": captured_otps[f"mobile:{phone_va}"]}).status_code == 200
 
@@ -767,14 +806,36 @@ def test_incomplete_draft_tracking_mobile_fallback_and_resume_otp_e2e(monkeypatc
 
     try:
         with TestClient(app) as client:
-            c = client.post("/api/v1/partners/applications", json={"registration_type": "individual"})
+            # 0. Without email OTP verification, draft cannot be created
+            assert client.post("/api/v1/partners/applications", json={"registration_type": "individual"}).status_code == 403
+
+            # Verify Email OTP BEFORE creating draft
+            assert client.post(
+                "/api/v1/partners/verification/send-otp",
+                json={"channel": "email", "target_value": email_inc},
+            ).status_code == 200
+            v_em_pre = client.post(
+                "/api/v1/partners/verification/verify-otp",
+                json={"channel": "email", "target_value": email_inc, "otp_code": captured_otps[f"email:{email_inc}"]},
+            )
+            assert v_em_pre.status_code == 200 and v_em_pre.json()["data"]["email_verified"] is True
+
+            c = client.post(
+                "/api/v1/partners/applications",
+                json={
+                    "registration_type": "individual",
+                    "email": email_inc,
+                    "phone": phone_inc,
+                    "email_verification_token": v_em_pre.json()["data"]["email_verification_token"],
+                },
+            )
             assert c.status_code == 200, c.text
             aid = c.json()["data"]["id"]
             app_code = c.json()["data"]["application_code"]
             hdr = {"X-Onboarding-Token": c.json()["data"]["resume_token"]}
             app_ids.append(aid)
 
-            # 1. Partial draft save works cleanly without requiring full address/PAN/consents
+            # 1. Partial draft save works cleanly while email is verified without requiring full address/PAN/consents
             p_partial = client.put(
                 f"/api/v1/partners/applications/{aid}/personal-details",
                 headers=hdr,
@@ -790,8 +851,23 @@ def test_incomplete_draft_tracking_mobile_fallback_and_resume_otp_e2e(monkeypatc
             assert p_partial.json()["data"]["current_step"] == 1
             assert p_partial.json()["data"]["progress"]["is_incomplete"] is True
 
-            # 2. Verify Email OTP only -> status becomes PHONE_VERIFICATION_PENDING
-            # Save full Step 1 details while Email OTP is still pending (phone verification is optional)
+            # 2. Public Tracker reports true incomplete KYC state + zero raw PII leak
+            trk = client.get(f"/api/v1/partners/tracking/{app_code}")
+            assert trk.status_code == 200, trk.text
+            trk_data = trk.json()["data"]
+            assert f"Partial Partner {suffix}" not in json.dumps(trk_data)
+            assert email_inc not in json.dumps(trk_data)
+            assert trk_data["application"]["status"] == "KYC_PENDING"
+            prog = trk_data["progress"]
+            assert prog["is_incomplete"] is True
+            assert prog["email_verified"] is True
+            assert prog["phone_verified"] is False
+            assert prog["step1_details_done"] is False
+            assert prog["step1_done"] is False
+            assert prog["first_incomplete_step"] == 1
+            assert prog["resume_route"] == "/partner/onboarding/personal-details"
+
+            # Save full Step 1 details (completes Step 1 cleanly without requiring phone OTP)
             p_full = client.put(
                 f"/api/v1/partners/applications/{aid}/personal-details",
                 headers=hdr,
@@ -812,38 +888,7 @@ def test_incomplete_draft_tracking_mobile_fallback_and_resume_otp_e2e(monkeypatc
                 },
             )
             assert p_full.status_code == 200, p_full.text
-            assert p_full.json()["data"]["status"] == "EMAIL_VERIFICATION_PENDING"
-            assert p_full.json()["data"]["current_step"] == 1
-
-            # 3. Public Tracker reports true incomplete state + zero raw PII leak
-            trk = client.get(f"/api/v1/partners/tracking/{app_code}")
-            assert trk.status_code == 200, trk.text
-            trk_data = trk.json()["data"]
-            assert "Private Sector 99 Road" not in json.dumps(trk_data)
-            assert email_inc not in json.dumps(trk_data)
-            assert trk_data["application"]["status"] == "EMAIL_VERIFICATION_PENDING"
-            prog = trk_data["progress"]
-            assert prog["is_incomplete"] is True
-            assert prog["email_verified"] is False
-            assert prog["phone_verified"] is False
-            assert prog["step1_details_done"] is True
-            assert prog["step1_done"] is False
-            assert prog["first_incomplete_step"] == 1
-            assert prog["resume_route"] == "/partner/onboarding/personal-details"
-            assert any("Email" in m for m in prog["missing_items"])
-
-            # Verify Email OTP (and confirm Step 1 completes without requiring phone OTP)
-            assert client.post(
-                "/api/v1/partners/verification/send-otp",
-                headers=hdr,
-                json={"application_id": aid, "channel": "email", "target_value": email_inc},
-            ).status_code == 200
-            v_em = client.post(
-                "/api/v1/partners/verification/verify-otp",
-                headers=hdr,
-                json={"application_id": aid, "channel": "email", "otp_code": captured_otps[f"email:{email_inc}"]},
-            )
-            assert v_em.status_code == 200 and v_em.json()["data"]["email_verified"] is True
+            assert p_full.json()["data"]["current_step"] == 2
 
             trk_after_em = client.get(f"/api/v1/partners/tracking/{app_code}").json()["data"]["progress"]
             assert trk_after_em["step1_done"] is True
@@ -885,7 +930,13 @@ def test_incomplete_draft_tracking_mobile_fallback_and_resume_otp_e2e(monkeypatc
             )
             assert re_save.status_code == 200, re_save.text
 
-            # 6. Financial Step 2 succeeds WITHOUT phone OTP verification!
+            # 6. Financial Step 2 silent draft_save stays on Step 2, then final submit advances to Step 3 WITHOUT phone OTP!
+            f_auto = client.put(
+                f"/api/v1/partners/financial/{aid}",
+                headers=hdr2,
+                json={"earning_type": "Salaried", "annual_income_range": "10-25L", "funding_type": "self_funded", "draft_save": True},
+            )
+            assert f_auto.status_code == 200 and f_auto.json()["data"]["current_step"] == 2
             assert client.put(
                 f"/api/v1/partners/financial/{aid}",
                 headers=hdr2,
