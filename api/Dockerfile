@@ -6,7 +6,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     ca-certificates \
     && (curl -fsSL https://antigravity.google/cli/install.sh | bash || true) \
-    && if [ -f /root/.gemini/bin/agy ]; then ln -sf /root/.gemini/bin/agy /usr/local/bin/agy; fi \
+    && if [ -f /root/.local/bin/agy ]; then cp /root/.local/bin/agy /usr/local/bin/agy && chmod 755 /usr/local/bin/agy; fi \
+    && if [ -f /root/.gemini/bin/agy ]; then cp /root/.gemini/bin/agy /usr/local/bin/agy && chmod 755 /usr/local/bin/agy; fi \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .

@@ -313,44 +313,57 @@ class _AiChatScreenState extends ConsumerState<AiChatScreen>
         color: _cardBg,
         border: Border(bottom: BorderSide(color: _borderCol)),
       ),
-      child: Row(
-        children: [
-          if (showBack) ...[
-            IconButton(
-              icon:
-                  Icon(Icons.arrow_back_rounded, color: _textPrimary, size: 20),
-              onPressed: () => safeGoBack(context, dashboardFallback(context)),
-              tooltip: 'Back',
-            ),
-          ],
-          if (showLeftMenuButton) ...[
-            IconButton(
-              icon: Icon(Icons.menu_rounded, color: _textPrimary, size: 20),
-              onPressed: () => _scaffoldKey.currentState?.openDrawer(),
-              tooltip: 'Conversations',
-            ),
-            const SizedBox(width: 4),
-          ],
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final isCompact = constraints.maxWidth < 900;
+          final showPlatformControls =
+              widget.launchedFrom == 'platform' || ApiService.isPlatformMode;
 
-          // Robot icon inside light blue square
-          Container(
-            width: 42,
-            height: 42,
-            decoration: BoxDecoration(
-              color:
-                  _isDark ? const Color(0xFF1E293B) : const Color(0xFFEFF6FF),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(
-                  color: _isDark
-                      ? const Color(0xFF334155)
-                      : const Color(0xFFBFDBFE)),
-            ),
-            child: const Center(
-              child:
-                  Icon(Icons.smart_toy_rounded, color: _primaryBlue, size: 24),
-            ),
-          ),
-          const SizedBox(width: 12),
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  if (showBack) ...[
+                    IconButton(
+                      icon: Icon(Icons.arrow_back_rounded,
+                          color: _textPrimary, size: 20),
+                      onPressed: () =>
+                          safeGoBack(context, dashboardFallback(context)),
+                      tooltip: 'Back',
+                    ),
+                  ],
+                  if (showLeftMenuButton) ...[
+                    IconButton(
+                      icon: Icon(Icons.menu_rounded,
+                          color: _textPrimary, size: 20),
+                      onPressed: () => _scaffoldKey.currentState?.openDrawer(),
+                      tooltip: 'Conversations',
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+
+                  // Robot icon inside light blue square
+                  Container(
+                    width: isCompact ? 36 : 42,
+                    height: isCompact ? 36 : 42,
+                    decoration: BoxDecoration(
+                      color: _isDark
+                          ? const Color(0xFF1E293B)
+                          : const Color(0xFFEFF6FF),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                          color: _isDark
+                              ? const Color(0xFF334155)
+                              : const Color(0xFFBFDBFE)),
+                    ),
+                    child: Center(
+                      child: Icon(Icons.smart_toy_rounded,
+                          color: _primaryBlue, size: isCompact ? 20 : 24),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
 
           // Title & Subtitle
           Expanded(
@@ -416,14 +429,182 @@ class _AiChatScreenState extends ConsumerState<AiChatScreen>
             ),
           ),
 
-          if (showRightMenuButton)
-            IconButton(
-              icon: const Icon(Icons.dashboard_customize_outlined,
-                  color: _primaryBlue, size: 22),
-              onPressed: () => _scaffoldKey.currentState?.openEndDrawer(),
-              tooltip: 'Quick Actions & AI Tools',
+                  if (!isCompact && showPlatformControls) ...[
+                    const SizedBox(width: 8),
+                    _buildOpModeSelector(chatState),
+                    const SizedBox(width: 8),
+                    _buildAiModeSelector(chatState),
+                  ],
+
+                  if (showRightMenuButton)
+                    IconButton(
+                      icon: const Icon(Icons.dashboard_customize_outlined,
+                          color: _primaryBlue, size: 22),
+                      onPressed: () =>
+                          _scaffoldKey.currentState?.openEndDrawer(),
+                      tooltip: 'Quick Actions & AI Tools',
+                    ),
+                ],
+              ),
+              if (isCompact && showPlatformControls) ...[
+                const SizedBox(height: 8),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _buildOpModeSelector(chatState),
+                      const SizedBox(width: 8),
+                      _buildAiModeSelector(chatState),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildOpModeSelector(AiChatState chatState) {
+    final opMode = chatState.aiOpMode;
+    const options = <Map<String, dynamic>>[
+      {'id': 'read', 'label': 'Read', 'color': Color(0xFF0284C7)},
+      {'id': 'read_write', 'label': 'Read+Write', 'color': Color(0xFFD97706)},
+      {'id': 'delete', 'label': 'Delete', 'color': Color(0xFFDC2626)},
+      {'id': 'all', 'label': 'All', 'color': Color(0xFF7C3AED)},
+    ];
+    final current = options.firstWhere(
+      (o) => o['id'] == opMode,
+      orElse: () => options.first,
+    );
+    final activeColor = current['color'] as Color;
+
+    return Tooltip(
+      message: 'AI Operation Permission (still enforced by your account RBAC)',
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        decoration: BoxDecoration(
+          color: activeColor.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: activeColor.withValues(alpha: 0.45)),
+        ),
+        child: DropdownButtonHideUnderline(
+          child: DropdownButton<String>(
+            value: opMode,
+            isDense: true,
+            icon: Icon(Icons.keyboard_arrow_down_rounded, size: 16, color: activeColor),
+            style: TextStyle(
+              fontFamily: AppFonts.body,
+              fontSize: 11.5,
+              fontWeight: FontWeight.w700,
+              color: activeColor,
             ),
-        ],
+            items: options.map((opt) {
+              final c = opt['color'] as Color;
+              return DropdownMenuItem<String>(
+                value: opt['id'] as String,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      opt['id'] == 'read'
+                          ? Icons.visibility_rounded
+                          : (opt['id'] == 'read_write'
+                              ? Icons.edit_note_rounded
+                              : (opt['id'] == 'delete'
+                                  ? Icons.delete_outline_rounded
+                                  : Icons.admin_panel_settings_rounded)),
+                      size: 14,
+                      color: c,
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      opt['label'] as String,
+                      style: TextStyle(
+                        fontFamily: AppFonts.body,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: c,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }).toList(),
+            onChanged: (v) {
+              if (v != null) {
+                ref.read(aiChatProvider.notifier).setAiOpMode(v);
+              }
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAiModeSelector(AiChatState chatState) {
+    final mode = chatState.aiProviderMode;
+    const options = <Map<String, String>>[
+      {'id': 'auto', 'label': 'Auto'},
+      {'id': 'antigravity', 'label': 'Antigravity'},
+      {'id': 'apis', 'label': 'APIs'},
+    ];
+
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: _isDark ? const Color(0xFF0F172A) : const Color(0xFFF1F5F9),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: _borderCol,
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: options.map((opt) {
+          final id = opt['id']!;
+          final selected = mode == id;
+          final activeColor = id == 'antigravity'
+              ? const Color(0xFF10B981)
+              : (id == 'apis' ? const Color(0xFF6366F1) : _primaryBlue);
+          return InkWell(
+            onTap: () => ref.read(aiChatProvider.notifier).setAiProviderMode(id),
+            borderRadius: BorderRadius.circular(7),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                color: selected
+                    ? (id == 'auto' ? _primaryBlue : activeColor)
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(7),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    id == 'antigravity'
+                        ? Icons.terminal_rounded
+                        : (id == 'apis' ? Icons.vpn_key_rounded : Icons.auto_awesome_rounded),
+                    size: 13,
+                    color: selected ? Colors.white : _textMuted,
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    opt['label']!,
+                    style: TextStyle(
+                      fontFamily: AppFonts.body,
+                      fontSize: 11.5,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                      color: selected ? Colors.white : _textMuted,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }).toList(),
       ),
     );
   }

@@ -28,8 +28,13 @@ class AntigravityLoginCompleteRequest(BaseModel):
 
 class AntigravityTestPromptRequest(BaseModel):
     prompt: str = "Reply with exactly: ANTIGRAVITY_OK"
-    effort: str = "low"
+    effort: Optional[str] = None
     model: Optional[str] = None
+
+
+class AntigravityConfigUpdateRequest(BaseModel):
+    model: str
+    effort: str = "low"
 
 
 @router.get("/status")
@@ -40,6 +45,36 @@ async def get_antigravity_status(
 ):
     data = await agy_svc.get_status(force_refresh=refresh, include_usage=include_usage)
     return {"success": True, "data": data}
+
+
+@router.get("/models")
+async def get_antigravity_models(
+    _: dict = Depends(require_platform_permission("platform.security.read")),
+):
+    data = await agy_svc.get_available_models()
+    return {"success": True, "data": data}
+
+
+@router.put("/config")
+@router.post("/config")
+async def update_antigravity_config(
+    body: AntigravityConfigUpdateRequest,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.configuration.manage")),
+):
+    try:
+        cfg = agy_svc.set_model_config(body.model, body.effort)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    await record_platform_audit(
+        actor,
+        "ANTIGRAVITY_CONFIG_UPDATED",
+        "antigravity_cli",
+        None,
+        request=request,
+        metadata=cfg,
+    )
+    return {"success": True, "data": cfg}
 
 
 @router.post("/install/start")

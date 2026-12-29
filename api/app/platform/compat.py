@@ -2515,26 +2515,63 @@ async def compat_ai_feedback(msg_id: str, payload: dict, _: dict = Depends(get_p
     return await call_sp("fn_platform_compat_ai_feedback", "%s::UUID, %s::INT", (msg_id, int(payload.get("rating") or 0)))
 
 
+@router.get("/chat/download/{file_name}")
+@router.get("/chat/media/{file_name}")
+async def compat_ai_media(file_name: str, request: Request):
+    """Serve generated AI chat images and downloadable files safely for Platform AI Chat."""
+    from fastapi.responses import FileResponse
+
+    safe_name = os.path.basename(file_name or "")
+    if not safe_name or safe_name != file_name:
+        raise HTTPException(status_code=400, detail="Invalid file name")
+
+    media_dirs = [
+        os.path.abspath(os.path.join(os.getcwd(), "assets", "generated_files")),
+        os.path.abspath(os.path.join(os.getcwd(), "assets", "generated_images")),
+        os.path.abspath(os.path.join(os.getcwd(), "assets", "uploads")),
+    ]
+    is_download = "/chat/download/" in str(request.url.path)
+    for d in media_dirs:
+        candidate = os.path.abspath(os.path.join(d, safe_name))
+        if candidate.startswith(d) and os.path.isfile(candidate):
+            if is_download:
+                return FileResponse(candidate, filename=safe_name)
+            return FileResponse(candidate)
+    raise HTTPException(status_code=404, detail="File not found")
+
+
 @router.post("/chat/message")
 async def compat_ai_stream(payload: dict, actor: dict = Depends(get_platform_user)):
+    import asyncio
     import re
-    from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+    from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
     from app.agents.router import get_candidate_chain
+    from app.services.platform_ai_tools import build_platform_ai_tools
     from app.services.ai_security import (
         SPOTLIGHT_SYSTEM_GUARD,
         detect_direct_prompt_injection,
         log_ai_security_event,
         redact_sensitive_output,
         sanitize_untrusted_text,
+        validate_tool_call_request,
         wrap_untrusted_user_query,
     )
 
     prompt = str(payload.get("message") or "").strip()
-    if not prompt:
-        raise HTTPException(status_code=400, detail="Message is required")
+    doc_b64 = payload.get("doc_b64")
+    doc_name = payload.get("doc_name")
+    image_b64 = payload.get("image_b64")
+    if not prompt and not doc_b64 and not image_b64:
+        raise HTTPException(status_code=400, detail="Message, image, or document is required")
     if len(prompt) > 32000:
         raise HTTPException(status_code=400, detail="Message exceeds maximum allowed length")
     session_id = _safe_uuid(payload.get("session_id")) or str(uuid.uuid4())
+    ai_mode = str(payload.get("ai_mode") or "auto").strip().lower()
+    if ai_mode not in ("auto", "antigravity", "apis"):
+        ai_mode = "auto"
+    op_mode = str(payload.get("op_mode") or "read").strip().lower()
+    if op_mode not in ("read", "read_write", "delete", "all"):
+        op_mode = "read"
 
     inj_hit = detect_direct_prompt_injection(prompt, mode="internal")
     if inj_hit:
@@ -2573,33 +2610,95 @@ async def compat_ai_stream(payload: dict, actor: dict = Depends(get_platform_use
             clean_h, _ = sanitize_untrusted_text(content, label="chat_history", max_chars=4000, wrap_spotlight=False)
             recent_msgs.append(HumanMessage(content=clean_h))
 
+    tools, granted_names, denied_names = build_platform_ai_tools(actor, op_mode=op_mode)
+    tool_map = {t.name: t for t in tools}
+
+    uploaded_context_block = ""
+    if doc_b64 or image_b64:
+        from app.services.file_reader_service import extract_uploaded_file
+
+        extracted = await extract_uploaded_file(doc_b64=doc_b64, doc_name=doc_name, image_b64=image_b64)
+        raw_file_text = str(extracted.get("content") or extracted.get("error") or "").strip()
+        if raw_file_text:
+            clean_file_text, _ = sanitize_untrusted_text(
+                raw_file_text,
+                label=f"uploaded_file:{extracted.get('filename', 'file')}",
+                max_chars=24000,
+                wrap_spotlight=True,
+            )
+            uploaded_context_block = f"\n\n[UPLOADED FILE ({extracted.get('filename', 'file')})]\n{clean_file_text}"
+
+    user_perms_text = (
+        "ALL PLATFORM PERMISSIONS (Platform Owner)"
+        if actor.get("is_platform_owner")
+        else (", ".join(sorted(set(actor.get("permissions") or []))) or "Basic Read Access Only")
+    )
+
     system_prompt = (
         "You are SHAMIIT Cloud AI, the executive Platform Owner assistant for SHAMI Innovation & Technologies LLP (shamiit.com).\n"
         f"Current authenticated operator: {actor.get('full_name', 'Platform Owner')} ({actor.get('email', '')}).\n"
+        f"Operator RBAC Permissions: {user_perms_text}\n"
+        f"Current AI Operation Permission Mode: `{op_mode}` (read | read_write | delete | all).\n"
+        "SECURITY & RBAC RULE: You can ONLY execute tools in your Granted Tools list below, which is the intersection of the operator's RBAC permissions and the selected AI Operation Mode. "
+        "If an operation is denied because `op_mode` is `read`, tell the user to switch the header permission mode; if it is denied because the operator lacks RBAC permission, refuse clearly and state that their account lacks permission.\n"
         "You answer conversationally, concisely, and accurately in markdown.\n"
         "- Never invent student PII or academic class/homework data (you only oversee SaaS tenant operations, subscriptions, billing, infrastructure, compliance, and platform governance).\n"
         "- For greetings or casual conversation, respond warmly and briefly without dumping unrequested tables or canned reports.\n"
-        "- When the user asks about metrics, use these live verified platform numbers:\n"
+        f"- Granted Tools: {', '.join(granted_names)}\n"
+        + (f"- Unavailable/Denied Tools (due to op_mode or RBAC): {', '.join(denied_names)}\n" if denied_names else "")
+        + "- Whenever the user asks to generate/draw/create an image, ALWAYS call `generate_image` and include the returned markdown `![title](url)` directly in your final response.\n"
+        "- Whenever the user asks to create/export/download any file (PDF, Excel, Word, PPT, CSV, JSON, HTML, TXT, etc.), ALWAYS call `generate_file` and include the returned markdown download link `[Download filename](url)` directly in your final response.\n"
+        "- When the user uploads a file (Excel, CSV, PDF, Word, PowerPoint, JSON, TXT, or Image), read its extracted contents carefully and perform the requested analysis or permitted write action (e.g. `bulk_add_users_from_file` if granted).\n"
+        "- When the user asks about metrics, use these live verified platform numbers or call the appropriate tool:\n"
         f"  * Total Institutes: {kpis.get('total_institutes', 0)} (Active: {kpis.get('active_institutes', 0)}, Trial: {kpis.get('trial_institutes', 0)}, Suspended: {kpis.get('suspended_institutes', 0)})\n"
         f"  * MRR: ₹{kpis.get('mrr', 0)}, ARR: ₹{kpis.get('arr', 0)}\n"
         f"  * Ecosystem Footprint: {kpis.get('total_students', 0)} students, {kpis.get('total_teachers', 0)} teachers\n"
         f"  * Operations: {kpis.get('open_tickets', 0)} open tickets, {kpis.get('active_support_sessions', 0)} active support sessions.\n\n"
         + SPOTLIGHT_SYSTEM_GUARD
     )
-    wrapped_prompt, _ = wrap_untrusted_user_query(prompt)
+    wrapped_prompt, _ = wrap_untrusted_user_query((prompt or f"Analyze uploaded file {doc_name or ''}".strip()) + uploaded_context_block)
     lc_messages = [SystemMessage(content=system_prompt), *recent_msgs, HumanMessage(content=wrapped_prompt)]
 
     async def _stream():
+        from app.services.antigravity_cli_service import (
+            AntigravityAuthError,
+            AntigravityCliChatModel,
+            get_model_config,
+            is_antigravity_ready,
+        )
+
         yield f"event: info\ndata: {json.dumps({'type': 'info', 'content': 'connected', 'session_id': session_id})}\n\n"
-        yield f"event: scratchpad\ndata: {json.dumps({'type': 'scratchpad', 'stage': 'tool_done', 'title': 'Connected to Platform AI Engine', 'detail': 'Loaded live SaaS telemetry context', 'session_id': session_id})}\n\n"
 
         full_reply = ""
         last_error = None
         candidates = []
+        used_antigravity = False
         try:
-            candidates = get_candidate_chain(user_id=str(actor.get("id") or ""))
+            if ai_mode in ("auto", "antigravity") and await is_antigravity_ready():
+                agy_cfg = get_model_config()
+                candidates = [{
+                    "provider": "Antigravity CLI",
+                    "model": f"{agy_cfg['model']} ({agy_cfg['effort']})",
+                    "llm": AntigravityCliChatModel(
+                        model_name=agy_cfg["model"],
+                        effort=agy_cfg["effort"],
+                        session_id=session_id,
+                    ),
+                }]
+                used_antigravity = True
+            elif ai_mode == "antigravity":
+                last_error = "Antigravity CLI is not logged in. Open Platform Vault -> Antigravity CLI (OAuth) to sign in."
+            else:
+                candidates = get_candidate_chain(user_id=str(actor.get("id") or ""))
         except Exception as e:
             last_error = str(e)
+
+        engine_detail = (
+            f"Using {candidates[0]['provider']}: {candidates[0]['model']}"
+            if candidates
+            else "Loaded live SaaS telemetry context"
+        )
+        yield f"event: scratchpad\ndata: {json.dumps({'type': 'scratchpad', 'stage': 'tool_done', 'title': 'Connected to Platform AI Engine', 'detail': engine_detail, 'session_id': session_id})}\n\n"
 
         in_think = False
         pending = ""
@@ -2631,23 +2730,73 @@ async def compat_ai_stream(payload: dict, actor: dict = Depends(get_platform_use
                     i = idx + 8
             return "".join(out)
 
-        for cand in candidates:
+        idx = 0
+        while idx < len(candidates):
+            cand = candidates[idx]
+            idx += 1
             llm = cand.get("llm")
             if llm is None:
                 continue
             buf_reply = ""
             try:
-                async for chunk in llm.astream(lc_messages):
-                    raw_c = getattr(chunk, "content", "")
-                    if isinstance(raw_c, list):
-                        raw_c = "".join(str(p.get("text", "") if isinstance(p, dict) else p) for p in raw_c)
-                    txt = _strip_think_chunk(str(raw_c or ""))
-                    if txt:
-                        buf_reply += txt
-                        yield f"event: text\ndata: {json.dumps({'type': 'text', 'content': txt, 'session_id': session_id})}\n\n"
+                llm_with_tools = llm.bind_tools(tools) if tools else llm
+                conv = list(lc_messages)
+                for _turn in range(5):
+                    llm_task = asyncio.create_task(llm_with_tools.ainvoke(conv))
+                    while not llm_task.done():
+                        done, _ = await asyncio.wait({llm_task}, timeout=10.0)
+                        if not done:
+                            yield f"event: info\ndata: {json.dumps({'type': 'info', 'content': 'working', 'session_id': session_id})}\n\n"
+                    ai_resp = await llm_task
+                    conv.append(ai_resp)
+                    tcalls = getattr(ai_resp, "tool_calls", None) or []
+                    if not tcalls:
+                        raw_c = getattr(ai_resp, "content", "")
+                        if isinstance(raw_c, list):
+                            raw_c = "".join(str(p.get("text", "") if isinstance(p, dict) else p) for p in raw_c)
+                        txt = _strip_think_chunk(str(raw_c or "")).strip()
+                        if txt:
+                            buf_reply = txt
+                            yield f"event: text\ndata: {json.dumps({'type': 'text', 'content': txt, 'session_id': session_id})}\n\n"
+                        break
+
+                    for tc in tcalls:
+                        tname = tc.get("name")
+                        targs = tc.get("args") or {}
+                        tid = tc.get("id") or f"call_{_turn}"
+                        yield f"event: scratchpad\ndata: {json.dumps({'type': 'scratchpad', 'stage': 'tool', 'title': f'Running {tname}', 'detail': json.dumps(targs, ensure_ascii=False)[:120], 'session_id': session_id})}\n\n"
+                        val_err = validate_tool_call_request(tname, targs, allowed_tool_names=tool_map.keys())
+                        tfn = tool_map.get(tname)
+                        if val_err or tfn is None:
+                            tool_result = json.dumps({"authorized": False, "error": val_err or f"Tool '{tname}' not permitted."})
+                        else:
+                            try:
+                                tool_task = asyncio.create_task(tfn.ainvoke(targs))
+                                while not tool_task.done():
+                                    done, _ = await asyncio.wait({tool_task}, timeout=10.0)
+                                    if not done:
+                                        yield f"event: info\ndata: {json.dumps({'type': 'info', 'content': 'working', 'session_id': session_id})}\n\n"
+                                raw_res = await tool_task
+                                if tname in ("generate_image", "generate_file"):
+                                    tool_result = str(raw_res)
+                                else:
+                                    tool_result, _ = sanitize_untrusted_text(
+                                        str(raw_res), label="tool_result", max_chars=8000, wrap_spotlight=True
+                                    )
+                            except Exception as te:
+                                tool_result = json.dumps({"authorized": True, "error": f"Tool error: {str(te)}"})
+                        conv.append(ToolMessage(content=str(tool_result), tool_call_id=tid))
                 if buf_reply.strip():
                     full_reply = buf_reply.strip()
                     break
+            except AntigravityAuthError as exc:
+                last_error = f"{cand.get('provider')}/{cand.get('model')}: {exc}"
+                if ai_mode == "auto" and used_antigravity:
+                    try:
+                        candidates.extend(get_candidate_chain(user_id=str(actor.get("id") or "")))
+                    except Exception:
+                        pass
+                continue
             except Exception as exc:
                 last_error = f"{cand.get('provider')}/{cand.get('model')}: {exc}"
                 if buf_reply.strip():

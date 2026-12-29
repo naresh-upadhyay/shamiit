@@ -18,7 +18,6 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
   List<dynamic> _secrets = [];
   List<dynamic> _aiProviders = [];
   Map<String, dynamic>? _antigravityStatus;
-  bool _antigravityLoading = false;
   bool _isLoading = true;
   dynamic _selectedSecret;
 
@@ -193,10 +192,10 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
           _aiProviders = aiRes['data'] as List<dynamic>;
         }
       } catch (_) {}
-      await _fetchAntigravityStatus();
       final res = await ApiService().get(
           '/admin/vault/secrets?sort_by=$_sortBy&sort_dir=$_sortDir',
           useCache: false);
+      if (!mounted) return;
       if (res['success'] == true) {
         setState(() {
           _secrets = res['data'] as List<dynamic>? ?? [];
@@ -221,6 +220,7 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
         }
       }
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _isLoading = false;
       });
@@ -377,9 +377,6 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
 
   Future<void> _fetchAntigravityStatus({bool refresh = false}) async {
     if (!ApiService.isPlatformMode) return;
-    if (mounted) {
-      setState(() => _antigravityLoading = true);
-    }
     try {
       final res = await ApiService().get(
         '/platform/antigravity/status?refresh=$refresh&include_usage=true',
@@ -388,14 +385,10 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
       if (mounted && res['success'] == true && res['data'] is Map) {
         setState(() {
           _antigravityStatus = Map<String, dynamic>.from(res['data'] as Map);
-          _antigravityLoading = false;
         });
         return;
       }
     } catch (_) {}
-    if (mounted) {
-      setState(() => _antigravityLoading = false);
-    }
   }
 
   Widget _buildAntigravityChip(
@@ -403,14 +396,22 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
     final loggedIn = _antigravityStatus?['logged_in'] == true;
     final installed = _antigravityStatus?['installed'] == true;
     final email = '${_antigravityStatus?['email'] ?? ''}'.trim();
+    final modelCfg = (_antigravityStatus?['model_config'] is Map)
+        ? Map<String, dynamic>.from(_antigravityStatus!['model_config'] as Map)
+        : const <String, dynamic>{};
+    final activeModel = '${modelCfg['model'] ?? ''}'.trim();
+    final activeEffort = '${modelCfg['effort'] ?? ''}'.trim();
+    final cfgSuffix = activeModel.isNotEmpty
+        ? ' • $activeModel${activeEffort.isNotEmpty ? ' ($activeEffort)' : ''}'
+        : '';
     final statusColor = loggedIn
         ? const Color(0xFF10B981)
         : (installed ? const Color(0xFFF59E0B) : accentColor);
-    final subtitle = _antigravityLoading
-        ? 'Checking CLI...'
+    final subtitle = _antigravityStatus == null
+        ? 'Click to configure & verify'
         : loggedIn
-            ? (email.isNotEmpty ? '$email • Primary (No API Key)' : 'Connected • Primary')
-            : (installed ? 'Not Logged In • Click to Login' : 'VPS CLI • Manage Auth');
+            ? (email.isNotEmpty ? '$email$cfgSuffix' : 'Connected$cfgSuffix')
+            : (installed ? 'Not Logged In • Click to Login' : 'VPS CLI • Click to Install');
 
     return InkWell(
       onTap: _showAntigravityAuthDialog,
@@ -459,8 +460,18 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
   }
 
   Future<void> _showAntigravityAuthDialog() async {
-    await _fetchAntigravityStatus(refresh: true);
     if (!mounted) return;
+
+    List<Map<String, String>> baseModels = [
+      {'id': 'gemini-4-hydrogen', 'label': 'Gemini Hydrogen'},
+      {'id': 'gemini-helium', 'label': 'Gemini Helium'},
+    ];
+    List<String> effortOptions = ['low', 'medium', 'high', 'xhigh'];
+    final initCfg = (_antigravityStatus?['model_config'] is Map)
+        ? Map<String, dynamic>.from(_antigravityStatus!['model_config'] as Map)
+        : <String, dynamic>{};
+    String selectedModel = '${initCfg['model'] ?? 'gemini-4-hydrogen'}';
+    String selectedEffort = '${initCfg['effort'] ?? 'low'}';
 
     final codeController = TextEditingController();
     final testPromptController = TextEditingController(text: 'Reply with exactly: ANTIGRAVITY_OK');
@@ -468,7 +479,8 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
     String? loginUrl;
     String? actionMessage;
     bool isError = false;
-    bool isBusy = false;
+    bool isBusy = true;
+    bool initialLoadTriggered = false;
     Map<String, dynamic>? testResult;
     String installState = 'idle';
     String installProgressLabel = '';
@@ -480,6 +492,51 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
       builder: (dialogCtx) {
         return StatefulBuilder(
           builder: (ctx, setDialogState) {
+            if (!initialLoadTriggered) {
+              initialLoadTriggered = true;
+              Future.microtask(() async {
+                try {
+                  final results = await Future.wait([
+                    ApiService().get('/platform/antigravity/status?refresh=false&include_usage=true', useCache: false),
+                    ApiService().get('/platform/antigravity/models', useCache: false),
+                  ]);
+                  final stRes = results[0];
+                  final mRes = results[1];
+                  if (mounted && stRes['success'] == true && stRes['data'] is Map) {
+                    setState(() {
+                      _antigravityStatus = Map<String, dynamic>.from(stRes['data'] as Map);
+                    });
+                  }
+                  if (mRes['success'] == true && mRes['data'] is Map) {
+                    final mData = Map<String, dynamic>.from(mRes['data'] as Map);
+                    if (mData['base_models'] is List && (mData['base_models'] as List).isNotEmpty) {
+                      baseModels = (mData['base_models'] as List)
+                          .whereType<Map>()
+                          .map((e) => {'id': '${e['id'] ?? ''}', 'label': '${e['label'] ?? e['id'] ?? ''}'})
+                          .where((e) => e['id']!.isNotEmpty)
+                          .toList();
+                    }
+                    if (mData['efforts'] is List && (mData['efforts'] as List).isNotEmpty) {
+                      effortOptions = (mData['efforts'] as List).map((e) => '$e').toList();
+                    }
+                    if (mData['config'] is Map) {
+                      final cfg = Map<String, dynamic>.from(mData['config'] as Map);
+                      if ('${cfg['model'] ?? ''}'.isNotEmpty) selectedModel = '${cfg['model']}';
+                      if ('${cfg['effort'] ?? ''}'.isNotEmpty) selectedEffort = '${cfg['effort']}';
+                    }
+                    if (!baseModels.any((m) => m['id'] == selectedModel)) {
+                      baseModels.insert(0, {'id': selectedModel, 'label': selectedModel});
+                    }
+                    if (!effortOptions.contains(selectedEffort)) {
+                      selectedEffort = effortOptions.first;
+                    }
+                  }
+                } catch (_) {}
+                if (ctx.mounted) {
+                  setDialogState(() => isBusy = false);
+                }
+              });
+            }
             final isDark = Theme.of(ctx).brightness == Brightness.dark;
             final bg = isDark ? const Color(0xFF141824) : Colors.white;
             final cardBg = isDark ? const Color(0xFF1C2233) : const Color(0xFFF8FAFC);
@@ -724,6 +781,42 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
               }
             }
 
+            Future<void> saveModelConfig() async {
+              setDialogState(() {
+                isBusy = true;
+                isError = false;
+                actionMessage = null;
+              });
+              try {
+                final res = await ApiService().put('/platform/antigravity/config', {
+                  'model': selectedModel,
+                  'effort': selectedEffort,
+                });
+                final saved = (res['data'] is Map)
+                    ? Map<String, dynamic>.from(res['data'] as Map)
+                    : {'model': selectedModel, 'effort': selectedEffort};
+                if (mounted && _antigravityStatus != null) {
+                  setState(() {
+                    _antigravityStatus = {
+                      ..._antigravityStatus!,
+                      'model_config': saved,
+                    };
+                  });
+                }
+                setDialogState(() {
+                  isBusy = false;
+                  isError = false;
+                  actionMessage = 'Saved active model: ${saved['model']} (effort: ${saved['effort']}).';
+                });
+              } catch (e) {
+                setDialogState(() {
+                  isBusy = false;
+                  isError = true;
+                  actionMessage = 'Failed to save model config: $e';
+                });
+              }
+            }
+
             Future<void> runTestPrompt() async {
               setDialogState(() {
                 isBusy = true;
@@ -736,7 +829,8 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
                   'prompt': testPromptController.text.trim().isEmpty
                       ? 'Reply with exactly: ANTIGRAVITY_OK'
                       : testPromptController.text.trim(),
-                  'effort': 'low',
+                  'model': selectedModel,
+                  'effort': selectedEffort,
                 });
                 final data = (res['data'] is Map) ? Map<String, dynamic>.from(res['data'] as Map) : <String, dynamic>{};
                 setDialogState(() {
@@ -1025,6 +1119,69 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
                       ],
                       const SizedBox(height: 14),
                       Text(
+                        'Model & Thinking Effort (Active for AI Chat & Tests)',
+                        style: GoogleFonts.dmSans(fontSize: 12.5, fontWeight: FontWeight.w700, color: textPrimary),
+                      ),
+                      const SizedBox(height: 6),
+                      Row(
+                        children: [
+                          Expanded(
+                            flex: 3,
+                            child: DropdownButtonFormField<String>(
+                              initialValue: selectedModel,
+                              isExpanded: true,
+                              decoration: const InputDecoration(
+                                labelText: 'Model',
+                                isDense: true,
+                                border: OutlineInputBorder(),
+                              ),
+                              items: baseModels
+                                  .map((m) => DropdownMenuItem<String>(
+                                        value: m['id'],
+                                        child: Text('${m['label']} (${m['id']})', overflow: TextOverflow.ellipsis),
+                                      ))
+                                  .toList(),
+                              onChanged: isBusy
+                                  ? null
+                                  : (v) {
+                                      if (v != null) setDialogState(() => selectedModel = v);
+                                    },
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            flex: 2,
+                            child: DropdownButtonFormField<String>(
+                              initialValue: selectedEffort,
+                              isExpanded: true,
+                              decoration: const InputDecoration(
+                                labelText: 'Thinking Effort',
+                                isDense: true,
+                                border: OutlineInputBorder(),
+                              ),
+                              items: effortOptions
+                                  .map((eff) => DropdownMenuItem<String>(
+                                        value: eff,
+                                        child: Text(eff.toUpperCase()),
+                                      ))
+                                  .toList(),
+                              onChanged: isBusy
+                                  ? null
+                                  : (v) {
+                                      if (v != null) setDialogState(() => selectedEffort = v);
+                                    },
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          ElevatedButton.icon(
+                            onPressed: isBusy ? null : saveModelConfig,
+                            icon: const Icon(Icons.save_rounded, size: 16),
+                            label: const Text('Save'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                      Text(
                         'Test Antigravity Prompt',
                         style: GoogleFonts.dmSans(fontSize: 12.5, fontWeight: FontWeight.w700, color: textPrimary),
                       ),
@@ -1068,7 +1225,7 @@ class _VaultSecretsScreenState extends State<VaultSecretsScreen> {
                               ),
                               if (testResult!['usage'] is Map)
                                 Text(
-                                  'Tokens: ${(testResult!['usage'] as Map)['total_tokens'] ?? '?'}',
+                                  'Model: ${testResult!['model'] ?? selectedModel} (${testResult!['effort'] ?? selectedEffort}) • Tokens: ${(testResult!['usage'] as Map)['total_tokens'] ?? '?'}',
                                   style: GoogleFonts.jetBrainsMono(fontSize: 10, color: textSecondary),
                                 ),
                             ],

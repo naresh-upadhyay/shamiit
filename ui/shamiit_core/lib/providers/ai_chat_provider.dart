@@ -127,6 +127,8 @@ class AiChatState {
   final List<Map<String, dynamic>> connectedModules;
   final String searchQuery;
   final bool isArchivedView;
+  final String aiProviderMode; // 'auto' | 'antigravity' | 'apis'
+  final String aiOpMode; // 'read' | 'read_write' | 'delete' | 'all'
 
   const AiChatState({
     required this.messages,
@@ -146,6 +148,8 @@ class AiChatState {
     this.connectedModules = const [],
     this.searchQuery = '',
     this.isArchivedView = false,
+    this.aiProviderMode = 'auto',
+    this.aiOpMode = 'read',
     this.error,
   });
 
@@ -222,6 +226,8 @@ class AiChatState {
     List<Map<String, dynamic>>? connectedModules,
     String? searchQuery,
     bool? isArchivedView,
+    String? aiProviderMode,
+    String? aiOpMode,
   }) =>
       AiChatState(
         messages: messages ?? this.messages,
@@ -241,6 +247,8 @@ class AiChatState {
         connectedModules: connectedModules ?? this.connectedModules,
         searchQuery: searchQuery ?? this.searchQuery,
         isArchivedView: isArchivedView ?? this.isArchivedView,
+        aiProviderMode: aiProviderMode ?? this.aiProviderMode,
+        aiOpMode: aiOpMode ?? this.aiOpMode,
         error: error,
       );
 }
@@ -253,9 +261,32 @@ class AiChatNotifier extends StateNotifier<AiChatState> {
   final Map<String, List<ChatMessage>> _sessionMessagesCache = {};
   final Map<String, bool> _activeStreamingSessions = {};
   final Map<String, String> _activeSessionTitles = {};
+  final Map<String, String> _sessionAiModes = {};
+  final Map<String, String> _sessionOpModes = {};
 
   AiChatNotifier() : super(AiChatState.initial()) {
     _initChat();
+  }
+
+  void setAiProviderMode(String mode) {
+    final norm = (mode == 'antigravity' || mode == 'apis') ? mode : 'auto';
+    if (state.sessionId.isNotEmpty) {
+      _sessionAiModes[state.sessionId] = norm;
+    }
+    if (state.aiProviderMode != norm) {
+      state = state.copyWith(aiProviderMode: norm);
+    }
+  }
+
+  void setAiOpMode(String mode) {
+    const allowed = {'read', 'read_write', 'delete', 'all'};
+    final norm = allowed.contains(mode) ? mode : 'read';
+    if (state.sessionId.isNotEmpty) {
+      _sessionOpModes[state.sessionId] = norm;
+    }
+    if (state.aiOpMode != norm) {
+      state = state.copyWith(aiOpMode: norm);
+    }
   }
 
   Future<void> _initChat() async {
@@ -459,13 +490,19 @@ class AiChatNotifier extends StateNotifier<AiChatState> {
     // Cache current session messages before switching
     if (state.sessionId.isNotEmpty && state.messages.isNotEmpty) {
       _sessionMessagesCache[state.sessionId] = List<ChatMessage>.from(state.messages);
+      _sessionAiModes[state.sessionId] = state.aiProviderMode;
+      _sessionOpModes[state.sessionId] = state.aiOpMode;
     }
 
     final cachedMessages = _sessionMessagesCache[sessionId];
     final isStreamingActive = _activeStreamingSessions[sessionId] == true;
+    final restoredMode = _sessionAiModes[sessionId] ?? 'auto';
+    final restoredOpMode = _sessionOpModes[sessionId] ?? 'read';
 
     state = state.copyWith(
       sessionId: sessionId,
+      aiProviderMode: restoredMode,
+      aiOpMode: restoredOpMode,
       activeTitle: title ?? _activeSessionTitles[sessionId] ?? state.activeTitle,
       activeSubtitle: subtitle ?? 'Institute management assistance and queries.',
       messages: cachedMessages != null && cachedMessages.isNotEmpty
@@ -815,6 +852,8 @@ class AiChatNotifier extends StateNotifier<AiChatState> {
         body: {
           'message': text.trim(),
           'session_id': originatingSessionId,
+          'ai_mode': state.aiProviderMode,
+          'op_mode': state.aiOpMode,
           if (launchedFrom != null) 'context': launchedFrom,
         },
         onChunk: (chunk) {
@@ -902,7 +941,7 @@ class AiChatNotifier extends StateNotifier<AiChatState> {
       );
 
       // Wait for stream to finish or timeout
-      await completer.future.timeout(const Duration(seconds: 90), onTimeout: () {
+      await completer.future.timeout(const Duration(seconds: 180), onTimeout: () {
         if (!completer.isCompleted) completer.complete();
       });
 
@@ -1048,6 +1087,8 @@ class AiChatNotifier extends StateNotifier<AiChatState> {
           'message': text.trim().isNotEmpty ? text.trim() : 'Describe this image',
           'session_id': originatingSessionId,
           'image_b64': imageB64,
+          'ai_mode': state.aiProviderMode,
+          'op_mode': state.aiOpMode,
           if (launchedFrom != null) 'context': launchedFrom,
         },
         onChunk: (chunk) {
@@ -1135,7 +1176,7 @@ class AiChatNotifier extends StateNotifier<AiChatState> {
       );
 
       // Wait for stream to finish or timeout
-      await completer.future.timeout(const Duration(seconds: 90), onTimeout: () {
+      await completer.future.timeout(const Duration(seconds: 180), onTimeout: () {
         if (!completer.isCompleted) completer.complete();
       });
 
@@ -1454,6 +1495,8 @@ class AiChatNotifier extends StateNotifier<AiChatState> {
           'session_id': originatingSessionId,
           'doc_b64': docB64,
           'doc_name': docFile.name,
+          'ai_mode': state.aiProviderMode,
+          'op_mode': state.aiOpMode,
           if (imageB64 != null) 'image_b64': imageB64,
           if (launchedFrom != null) 'context': launchedFrom,
         },
@@ -1542,7 +1585,7 @@ class AiChatNotifier extends StateNotifier<AiChatState> {
       );
 
       // Wait for stream to finish or timeout
-      await completer.future.timeout(const Duration(seconds: 90), onTimeout: () {
+      await completer.future.timeout(const Duration(seconds: 180), onTimeout: () {
         if (!completer.isCompleted) completer.complete();
       });
 
