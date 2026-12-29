@@ -101,6 +101,7 @@ _PUBLIC_PATH_PREFIXES = (
 
 _DESTRUCTIVE_WRITE_SUBSTRINGS = (
     "/logout",
+    "/antigravity/",
     "/infra/services/control",
     "/infra/containers/",
     "/infra/terminal/",

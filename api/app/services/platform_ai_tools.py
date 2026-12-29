@@ -159,7 +159,11 @@ PLATFORM_TOOL_SPECS: List[Dict[str, Any]] = [
 VALID_OP_MODES = ("read", "read_write", "delete", "all")
 
 
-def build_platform_ai_tools(actor: Dict[str, Any], op_mode: str = "read") -> Tuple[List[Any], List[str], List[str]]:
+def build_platform_ai_tools(
+    actor: Dict[str, Any],
+    op_mode: str = "read",
+    include_generative_tools: bool = False,
+) -> Tuple[List[Any], List[str], List[str]]:
     """
     Build strictly permission-gated tools for the logged-in Master user,
     intersecting the user's RBAC permissions with the selected `op_mode`
@@ -443,8 +447,9 @@ def build_platform_ai_tools(actor: Dict[str, Any], op_mode: str = "read") -> Tup
             "markdown": f"![{title}]({platform_url})",
         })
 
-    granted_tools.append(generate_image)
-    granted_names.append("generate_image")
+    if include_generative_tools:
+        granted_tools.append(generate_image)
+        granted_names.append("generate_image")
 
     @tool
     async def generate_file(
@@ -468,8 +473,9 @@ def build_platform_ai_tools(actor: Dict[str, Any], op_mode: str = "read") -> Tup
         )
         return _json_dumps(res)
 
-    granted_tools.append(generate_file)
-    granted_names.append("generate_file")
+    if include_generative_tools:
+        granted_tools.append(generate_file)
+        granted_names.append("generate_file")
 
     @tool
     async def get_ui_navigation_guide(topic: str = "") -> str:
@@ -624,7 +630,7 @@ def build_platform_ai_tools(actor: Dict[str, Any], op_mode: str = "read") -> Tup
 
         granted_tools.extend([upsert_platform_user, bulk_add_users_from_file])
         granted_names.extend(["upsert_platform_user", "bulk_add_users_from_file"])
-    else:
+    elif mode != "read":
         denied_names.extend(["upsert_platform_user", "bulk_add_users_from_file"])
 
     if allow_delete and actor_has_any_permission(actor, ("platform.users.manage",)):
@@ -669,7 +675,7 @@ def build_platform_ai_tools(actor: Dict[str, Any], op_mode: str = "read") -> Tup
 
         granted_tools.append(delete_platform_user)
         granted_names.append("delete_platform_user")
-    else:
+    elif mode != "read":
         denied_names.append("delete_platform_user")
 
     return granted_tools, granted_names, denied_names

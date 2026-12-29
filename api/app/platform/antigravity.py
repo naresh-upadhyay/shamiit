@@ -34,7 +34,7 @@ class AntigravityLoginCompleteRequest(BaseModel):
 
 
 class AntigravityTestPromptRequest(BaseModel):
-    prompt: str = "Reply with exactly: ANTIGRAVITY_OK"
+    prompt: str = ""
     effort: Optional[str] = None
     model: Optional[str] = None
     scope: str = "private"
