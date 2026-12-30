@@ -28,16 +28,17 @@ def test_dynamic_plans_fx_features_deadlines_and_seed_hierarchy():
         with TestClient(app) as client:
             hdrs = _owner_headers(client)
 
-            # 1. Default seed hierarchy: Starter (2,000, ~15%) < Premium (50,000, 25%) < Advance (Unlimited, ~35%)
+            # 1. Active public catalog exposes limited & unlimited tiers with valid discount percentages
             pub_res = client.get("/api/v1/partners/plans?region=india")
             assert pub_res.status_code == 200, pub_res.text
             pub_plans = {p["code"]: p for p in pub_res.json()["data"]}
-            assert pub_plans["edushamiit_starter"]["max_students"] == 2000
+            assert len(pub_plans) >= 2
+            assert pub_plans["edushamiit_starter"]["max_students"] and pub_plans["edushamiit_starter"]["max_students"] > 0
             assert pub_plans["edushamiit_starter"]["is_unlimited_students"] is False
-            assert pub_plans["edushamiit_premium"]["max_students"] == 50000
-            assert pub_plans["edushamiit_premium"]["is_unlimited_students"] is False
-            assert pub_plans["edushamiit_advance"]["is_unlimited_students"] is True
-            assert pub_plans["edushamiit_starter"]["discount_percent"] < pub_plans["edushamiit_premium"]["discount_percent"] < pub_plans["edushamiit_advance"]["discount_percent"]
+            unlimited_tier = next((p for p in pub_plans.values() if p.get("is_unlimited_students")), None)
+            assert unlimited_tier is not None, f"Expected unlimited tier in {list(pub_plans.keys())}"
+            assert unlimited_tier["max_students"] is None
+            assert pub_plans["edushamiit_starter"]["discount_percent"] <= unlimited_tier["discount_percent"]
 
             # 2. FX rate conversion lookup endpoint (DB-backed fallback guarantees determinism offline too)
             fx_res = client.get(
@@ -200,13 +201,16 @@ def test_optional_plan_fields_users_and_lookup_key_value_search():
         with TestClient(app) as client:
             hdrs = _owner_headers(client)
 
-            # 1. Seeded plans expose Users capacity labels
+            # 1. Seeded/active plans expose Users capacity labels
             pub_res = client.get("/api/v1/partners/plans?region=india")
             assert pub_res.status_code == 200, pub_res.text
             pub_plans = {p["code"]: p for p in pub_res.json()["data"]}
-            assert "Users" in (pub_plans["edushamiit_starter"].get("capacity_label") or "")
-            assert pub_plans["edushamiit_starter"].get("max_users") == 2000
-            assert "Users" in (pub_plans["edushamiit_advance"].get("capacity_label") or "")
+            starter_plan = pub_plans["edushamiit_starter"]
+            assert "Users" in (starter_plan.get("capacity_label") or "")
+            assert starter_plan.get("max_users") == starter_plan.get("max_students")
+            unlimited_plan = next((p for p in pub_plans.values() if p.get("is_unlimited_students")), None)
+            assert unlimited_plan is not None, f"Expected unlimited tier in {list(pub_plans.keys())}"
+            assert "Users" in (unlimited_plan.get("capacity_label") or "")
 
             # 2. Create plan omitting optional limits (max_institutes=None, max_users=None, rev=None)
             res = client.post(

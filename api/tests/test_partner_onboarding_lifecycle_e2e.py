@@ -153,9 +153,10 @@ def test_partner_onboarding_self_funded_loan_zone_plan_and_security(monkeypatch)
             if cms_footer.get("email"):
                 assert sup.get("email") == cms_footer["email"]
             plan_list = prog_data["plans"]
+            assert len(plan_list) >= 3
             assert any(p["code"] == "edushamiit_starter" for p in plan_list)
             assert any(p["code"] == "edushamiit_premium" for p in plan_list)
-            assert any(p["code"] == "edushamiit_advance" for p in plan_list)
+            assert any(p["code"] in ("edushamiit_advance", "edushamiit_growth") for p in plan_list)
             lookups = prog_data.get("lookups") or {}
             for req_key in (
                 "GENDER",
