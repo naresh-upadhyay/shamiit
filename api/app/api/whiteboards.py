@@ -60,10 +60,15 @@ async def exec_sql(sql: str, params: tuple = (), fetch: bool = True):
     return await _pooled_exec_sql(sql, params, fetch=fetch)
 
 
+def _wb_user_id(user: Dict[str, Any]) -> str:
+    """Resolve the profiles/auth.users UUID (avoids FK 404 when master_users.id != auth_user_id)."""
+    return str(user.get("auth_user_id") or user.get("id") or "")
+
+
 async def _check_permission(whiteboard_id: str, institute_id: str, user: Dict[str, Any]) -> Dict[str, Any]:
     rows = await exec_sql(
         "SELECT public.sp_get_whiteboard_user_permission(%s::UUID, %s::UUID, %s::UUID, %s::TEXT) AS perm;",
-        (whiteboard_id, institute_id, user["id"], user.get("role", "student")),
+        (whiteboard_id, institute_id, _wb_user_id(user), user.get("role", "student")),
     )
     perm = rows[0]["perm"] if rows and rows[0].get("perm") else {"allowed": False, "permission": "NONE"}
     if not perm.get("allowed"):
@@ -392,7 +397,7 @@ async def list_whiteboards(
 ):
     rows = await exec_sql(
         "SELECT public.sp_list_whiteboards(%s::UUID, %s::UUID, %s::UUID) AS items;",
-        (institute_id, session_id, user["id"]),
+        (institute_id, session_id, _wb_user_id(user)),
     )
     items = rows[0]["items"] if rows and rows[0].get("items") is not None else []
     return {"success": True, "data": items}
@@ -415,7 +420,7 @@ async def create_whiteboard(
 
     rows = await exec_sql(
         "SELECT public.sp_create_whiteboard(%s::UUID, %s::UUID, %s::UUID, %s::TEXT, %s::TEXT, %s::BOOLEAN, %s::TEXT) AS data;",
-        (institute_id, session_id, user["id"], title, template_type, collab, description),
+        (institute_id, session_id, _wb_user_id(user), title, template_type, collab, description),
     )
     if not rows or not rows[0].get("data"):
         raise HTTPException(status_code=400, detail="Failed to create whiteboard")
@@ -431,7 +436,7 @@ async def get_whiteboard(
     await _check_permission(whiteboard_id, institute_id, user)
     rows = await exec_sql(
         "SELECT public.sp_get_whiteboard_full(%s::UUID, %s::UUID, %s::UUID) AS data;",
-        (whiteboard_id, institute_id, user["id"]),
+        (whiteboard_id, institute_id, _wb_user_id(user)),
     )
     if not rows or not rows[0].get("data"):
         raise HTTPException(status_code=404, detail="Whiteboard not found")
@@ -463,7 +468,7 @@ async def update_whiteboard(
         (
             whiteboard_id,
             institute_id,
-            user["id"],
+            _wb_user_id(user),
             payload.get("title"),
             payload.get("collaboration_enabled"),
             payload.get("presentation_mode"),
@@ -480,7 +485,7 @@ async def update_whiteboard(
         whiteboard_id=whiteboard_id,
         institution_id=institute_id,
         session_id=str(wb.get("session_id")) if wb.get("session_id") else None,
-        user_id=user["id"],
+        user_id=_wb_user_id(user),
         event_type="permission.changed",
         revision=wb.get("current_revision"),
         payload={
@@ -510,7 +515,7 @@ async def delete_whiteboard(
     )
     await exec_sql(
         "SELECT public.sp_log_whiteboard_audit(%s::UUID, %s::UUID, %s::UUID, 'whiteboard.deleted', '{}'::jsonb);",
-        (whiteboard_id, institute_id, user["id"]),
+        (whiteboard_id, institute_id, _wb_user_id(user)),
         fetch=False,
     )
     return {"success": True, "message": "Whiteboard archived"}
@@ -572,9 +577,9 @@ async def duplicate_whiteboard(
                         institute_id,
                         new_title,
                         src.get("description") or "",
-                        user["id"],
-                        user["id"],
-                        user["id"],
+                        _wb_user_id(user),
+                        _wb_user_id(user),
+                        _wb_user_id(user),
                         bool(src.get("teacher_only_mode", False)),
                         bool(src.get("collaboration_enabled", True)),
                         bool(src.get("presentation_mode", False)),
@@ -588,7 +593,7 @@ async def duplicate_whiteboard(
                     VALUES (%s::UUID, %s::UUID, %s::UUID, 'OWNER', %s::UUID)
                     ON CONFLICT DO NOTHING;
                     """,
-                    (new_wb_id, institute_id, user["id"], user["id"]),
+                    (new_wb_id, institute_id, _wb_user_id(user), _wb_user_id(user)),
                 )
 
                 cur.execute(
@@ -608,7 +613,7 @@ async def duplicate_whiteboard(
                         INSERT INTO public.whiteboard_pages (id, whiteboard_id, institute_id, title, page_order, background_type, created_by)
                         VALUES (%s::UUID, %s::UUID, %s::UUID, '1. Drawing Canvas', 1, 'plain', %s::UUID);
                         """,
-                        (str(uuid.uuid4()), new_wb_id, institute_id, user["id"]),
+                        (str(uuid.uuid4()), new_wb_id, institute_id, _wb_user_id(user)),
                     )
                 else:
                     for p in pages:
@@ -634,7 +639,7 @@ async def duplicate_whiteboard(
                                 json.dumps(p.get("background_config") or {}),
                                 json.dumps(p.get("canvas_config") or {"width": 2400, "height": 1600}),
                                 bool(p.get("is_locked", False)),
-                                user["id"],
+                                _wb_user_id(user),
                             ),
                         )
 
@@ -670,17 +675,17 @@ async def duplicate_whiteboard(
                                 json.dumps(obj.get("object_data") or {}),
                                 int(obj.get("z_index") or 0),
                                 bool(obj.get("is_locked", False)),
-                                user["id"],
+                                _wb_user_id(user),
                             ),
                         )
 
                 cur.execute(
                     "SELECT public.sp_log_whiteboard_audit(%s::UUID, %s::UUID, %s::UUID, 'whiteboard.duplicated', %s::jsonb);",
-                    (new_wb_id, institute_id, user["id"], json.dumps({"source_whiteboard_id": whiteboard_id})),
+                    (new_wb_id, institute_id, _wb_user_id(user), json.dumps({"source_whiteboard_id": whiteboard_id})),
                 )
                 cur.execute(
                     "SELECT public.sp_get_whiteboard_full(%s::UUID, %s::UUID, %s::UUID) AS data;",
-                    (new_wb_id, institute_id, user["id"]),
+                    (new_wb_id, institute_id, _wb_user_id(user)),
                 )
                 row = cur.fetchone()
                 conn.commit()
@@ -710,7 +715,7 @@ async def list_pages(
     await _check_permission(whiteboard_id, institute_id, user)
     rows = await exec_sql(
         "SELECT public.sp_get_whiteboard_full(%s::UUID, %s::UUID, %s::UUID)->'pages' AS pages;",
-        (whiteboard_id, institute_id, user["id"]),
+        (whiteboard_id, institute_id, _wb_user_id(user)),
     )
     return {"success": True, "data": (rows[0]["pages"] if rows else []) or []}
 
@@ -731,7 +736,7 @@ async def create_page(
         (
             whiteboard_id,
             institute_id,
-            user["id"],
+            _wb_user_id(user),
             payload.get("title"),
             payload.get("background_type", "plain"),
             json.dumps(payload.get("background_config", {})),
@@ -742,7 +747,7 @@ async def create_page(
         whiteboard_id=whiteboard_id,
         institution_id=institute_id,
         session_id=None,
-        user_id=user["id"],
+        user_id=_wb_user_id(user),
         page_id=str(page["id"]),
         event_type="page.created",
         payload={"page": page},
@@ -768,7 +773,7 @@ async def update_page(
             page_id,
             whiteboard_id,
             institute_id,
-            user["id"],
+            _wb_user_id(user),
             payload.get("title"),
             payload.get("background_type"),
             json.dumps(payload["background_config"]) if payload.get("background_config") is not None else None,
@@ -780,7 +785,7 @@ async def update_page(
         whiteboard_id=whiteboard_id,
         institution_id=institute_id,
         session_id=None,
-        user_id=user["id"],
+        user_id=_wb_user_id(user),
         page_id=page_id,
         event_type="page.updated",
         payload={"page": page},
@@ -801,7 +806,7 @@ async def delete_page(
 
     rows = await exec_sql(
         "SELECT public.sp_delete_whiteboard_page(%s::UUID, %s::UUID, %s::UUID, %s::UUID) AS deleted;",
-        (page_id, whiteboard_id, institute_id, user["id"]),
+        (page_id, whiteboard_id, institute_id, _wb_user_id(user)),
     )
     if not rows or not rows[0].get("deleted"):
         raise HTTPException(status_code=400, detail="Cannot delete the last remaining page")
@@ -810,7 +815,7 @@ async def delete_page(
         whiteboard_id=whiteboard_id,
         institution_id=institute_id,
         session_id=None,
-        user_id=user["id"],
+        user_id=_wb_user_id(user),
         page_id=page_id,
         event_type="page.deleted",
         payload={"page_id": page_id},
@@ -831,13 +836,13 @@ async def reorder_pages(
     page_ids = payload.get("page_ids") or []
     await exec_sql(
         "SELECT public.sp_reorder_whiteboard_pages(%s::UUID, %s::UUID, %s::UUID, %s::UUID[]);",
-        (whiteboard_id, institute_id, user["id"], page_ids),
+        (whiteboard_id, institute_id, _wb_user_id(user), page_ids),
     )
     await whiteboard_ws_manager.broadcast_event(
         whiteboard_id=whiteboard_id,
         institution_id=institute_id,
         session_id=None,
-        user_id=user["id"],
+        user_id=_wb_user_id(user),
         event_type="page.updated",
         payload={"reordered_page_ids": page_ids},
     )
@@ -857,7 +862,7 @@ async def duplicate_page(
 
     rows = await exec_sql(
         "SELECT public.sp_duplicate_whiteboard_page(%s::UUID, %s::UUID, %s::UUID, %s::UUID) AS page;",
-        (page_id, whiteboard_id, institute_id, user["id"]),
+        (page_id, whiteboard_id, institute_id, _wb_user_id(user)),
     )
     if not rows or not rows[0].get("page"):
         raise HTTPException(status_code=404, detail="Source page not found")
@@ -866,7 +871,7 @@ async def duplicate_page(
         whiteboard_id=whiteboard_id,
         institution_id=institute_id,
         session_id=None,
-        user_id=user["id"],
+        user_id=_wb_user_id(user),
         page_id=str(page["id"]),
         event_type="page.created",
         payload={"page": page},
@@ -911,7 +916,7 @@ async def apply_operation(
             whiteboard_id,
             page_id,
             institute_id,
-            user["id"],
+            _wb_user_id(user),
             op_id,
             op_type,
             obj_id,
@@ -936,7 +941,7 @@ async def apply_operation(
             whiteboard_id=whiteboard_id,
             institution_id=institute_id,
             session_id=None,
-            user_id=user["id"],
+            user_id=_wb_user_id(user),
             page_id=page_id,
             operation_id=op_id,
             revision=res.get("revision"),
@@ -999,7 +1004,7 @@ async def create_snapshot(
         (
             whiteboard_id,
             institute_id,
-            user["id"],
+            _wb_user_id(user),
             payload.get("version_name"),
             payload.get("is_checkpoint", False),
         ),
@@ -1065,7 +1070,7 @@ async def update_permissions(
         (
             whiteboard_id,
             institute_id,
-            user["id"],
+            _wb_user_id(user),
             payload.get("target_user_id"),
             payload.get("target_role"),
             payload.get("permission_type", "VIEW"),
@@ -1077,7 +1082,7 @@ async def update_permissions(
         whiteboard_id=whiteboard_id,
         institution_id=institute_id,
         session_id=None,
-        user_id=user["id"],
+        user_id=_wb_user_id(user),
         event_type="permission.changed",
         payload={
             "target_user_id": payload.get("target_user_id"),
@@ -1160,7 +1165,7 @@ async def upload_asset(
             whiteboard_id,
             page_id,
             institute_id,
-            user["id"],
+            _wb_user_id(user),
             storage_key,
             file.filename or "asset",
             mime,
@@ -1269,7 +1274,7 @@ async def create_named_version(
         raise HTTPException(status_code=403, detail="Edit permission required to save version checkpoint")
     rows = await exec_sql(
         "SELECT public.sp_create_whiteboard_snapshot(%s::UUID, %s::UUID, %s::UUID, %s::TEXT, %s::BOOLEAN) AS ver;",
-        (whiteboard_id, institute_id, user["id"], payload.get("version_name") or "Named Checkpoint", True),
+        (whiteboard_id, institute_id, _wb_user_id(user), payload.get("version_name") or "Named Checkpoint", True),
     )
     return {"success": True, "data": rows[0]["ver"]}
 
@@ -1286,7 +1291,7 @@ async def restore_version(
         raise HTTPException(status_code=403, detail="Only host/teacher can restore a version")
     rows = await exec_sql(
         "SELECT public.sp_restore_whiteboard_version(%s::UUID, %s::UUID, %s::UUID, %s::UUID) AS data;",
-        (whiteboard_id, version_id, institute_id, user["id"]),
+        (whiteboard_id, version_id, institute_id, _wb_user_id(user)),
     )
     if not rows or not rows[0].get("data"):
         raise HTTPException(status_code=404, detail="Version not found")
@@ -1295,7 +1300,7 @@ async def restore_version(
         whiteboard_id=whiteboard_id,
         institution_id=institute_id,
         session_id=str(data.get("session_id")) if data.get("session_id") else None,
-        user_id=user["id"],
+        user_id=_wb_user_id(user),
         event_type="whiteboard.saved",
         revision=data.get("current_revision"),
         payload={"restored": True, "whiteboard": data},
@@ -1342,7 +1347,7 @@ async def share_whiteboard(
         (
             whiteboard_id,
             institute_id,
-            user["id"],
+            _wb_user_id(user),
             share_type,
             target_id,
             payload.get("target_label", "Class 10 - A"),
@@ -1354,7 +1359,7 @@ async def share_whiteboard(
         await _upsert_shared_user_permission(
             whiteboard_id=whiteboard_id,
             institute_id=institute_id,
-            granter_id=user["id"],
+            granter_id=_wb_user_id(user),
             target_user_id=target_id,
             access_level=access_level,
             capabilities=capabilities,
@@ -1437,7 +1442,7 @@ async def share_whiteboard_batch(
                 label = f"{class_name} - {sec_name}{audience_suffix}"
                 rows = await exec_sql(
                     "SELECT public.sp_share_whiteboard(%s::UUID, %s::UUID, %s::UUID, 'section', %s::UUID, %s::TEXT, %s::TEXT, %s::TIMESTAMPTZ) AS share;",
-                    (whiteboard_id, institute_id, user["id"], sec_id, label, access_level, expires_at),
+                    (whiteboard_id, institute_id, _wb_user_id(user), sec_id, label, access_level, expires_at),
                 )
                 if rows and rows[0].get("share"):
                     created_shares.append(rows[0]["share"])
@@ -1445,7 +1450,7 @@ async def share_whiteboard_batch(
             label = f"{class_name} (All Sections){audience_suffix}"
             rows = await exec_sql(
                 "SELECT public.sp_share_whiteboard(%s::UUID, %s::UUID, %s::UUID, 'class', %s::UUID, %s::TEXT, %s::TEXT, %s::TIMESTAMPTZ) AS share;",
-                (whiteboard_id, institute_id, user["id"], class_id, label, access_level, expires_at),
+                (whiteboard_id, institute_id, _wb_user_id(user), class_id, label, access_level, expires_at),
             )
             if rows and rows[0].get("share"):
                 created_shares.append(rows[0]["share"])
@@ -1502,7 +1507,7 @@ async def share_whiteboard_batch(
             target_label = f"{name} ({subtitle})" if subtitle else name
             rows = await exec_sql(
                 "SELECT public.sp_share_whiteboard(%s::UUID, %s::UUID, %s::UUID, %s::TEXT, %s::UUID, %s::TEXT, %s::TEXT, %s::TIMESTAMPTZ) AS share;",
-                (whiteboard_id, institute_id, user["id"], stype, uid or None, target_label, access_level, expires_at),
+                (whiteboard_id, institute_id, _wb_user_id(user), stype, uid or None, target_label, access_level, expires_at),
             )
             if rows and rows[0].get("share"):
                 created_shares.append(rows[0]["share"])
@@ -1512,7 +1517,7 @@ async def share_whiteboard_batch(
         target_label = (payload.get("target_label") or "Authorized Institutional Link").strip()
         rows = await exec_sql(
             "SELECT public.sp_share_whiteboard(%s::UUID, %s::UUID, %s::UUID, 'link', NULL, %s::TEXT, %s::TEXT, %s::TIMESTAMPTZ) AS share;",
-            (whiteboard_id, institute_id, user["id"], target_label, access_level, expires_at),
+            (whiteboard_id, institute_id, _wb_user_id(user), target_label, access_level, expires_at),
         )
         if rows and rows[0].get("share"):
             created_shares.append(rows[0]["share"])
@@ -1521,7 +1526,7 @@ async def share_whiteboard_batch(
         await _upsert_shared_user_permission(
             whiteboard_id=whiteboard_id,
             institute_id=institute_id,
-            granter_id=user["id"],
+            granter_id=_wb_user_id(user),
             target_user_id=uid,
             access_level=access_level,
             capabilities=capabilities,
@@ -1532,7 +1537,7 @@ async def share_whiteboard_batch(
             whiteboard_id=whiteboard_id,
             institution_id=institute_id,
             session_id=None,
-            user_id=user["id"],
+            user_id=_wb_user_id(user),
             event_type="permission.changed",
             payload={"shared_user_count": len(granted_user_ids), "access_level": access_level},
         )
@@ -1606,7 +1611,7 @@ async def export_whiteboard(
     await _check_permission(whiteboard_id, institute_id, user)
     rows = await exec_sql(
         "SELECT public.sp_get_whiteboard_full(%s::UUID, %s::UUID, %s::UUID) AS data;",
-        (whiteboard_id, institute_id, user["id"]),
+        (whiteboard_id, institute_id, _wb_user_id(user)),
     )
     if not rows or not rows[0].get("data"):
         raise HTTPException(status_code=404, detail="Whiteboard not found")
@@ -1638,7 +1643,7 @@ async def export_whiteboard(
 
     rec_rows = await exec_sql(
         "SELECT public.sp_record_whiteboard_export(%s::UUID, %s::UUID, %s::UUID, %s::TEXT, %s::TEXT, %s::TEXT, 'READY') AS exp;",
-        (whiteboard_id, institute_id, user["id"], fmt, scope, export_key),
+        (whiteboard_id, institute_id, _wb_user_id(user), fmt, scope, export_key),
     )
     exp = rec_rows[0]["exp"]
     exp["download_url"] = f"/api/whiteboards/{whiteboard_id}/export/{exp['id']}"

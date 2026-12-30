@@ -508,6 +508,7 @@ async def get_current_user(request: Request) -> dict:
                     raise HTTPException(status_code=401, detail="Session expired or revoked")
         user = {
             "id": cached.get("sub"),
+            "auth_user_id": cached.get("auth_user_id"),
             "institute_id": cached.get("institute_id"),
             "role": cached.get("role"),
             "class": cached.get("class"),

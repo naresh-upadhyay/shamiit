@@ -917,6 +917,11 @@ async def start_live_class(
     return {"success": True, "message": "Class started successfully", "session_id": live_class_id}
 
 
+def _profile_user_id(user: Dict[str, Any]) -> str:
+    """Resolve the profiles/auth.users UUID (avoids FK 404 when master_users.id != auth_user_id)."""
+    return str(user.get("auth_user_id") or user.get("id") or "")
+
+
 async def _count_livekit_other_participants(room_name: str, exclude_user_id: Optional[str] = None) -> int:
     """Count non-egress active WebRTC participants currently connected in the LiveKit room."""
     livekit_url = os.environ.get("LIVEKIT_URL", "http://master-livekit:7880")
@@ -926,7 +931,7 @@ async def _count_livekit_other_participants(room_name: str, exclude_user_id: Opt
     admin_claims = {
         "iss": api_key,
         "sub": "admin_backend",
-        "video": {"roomCreate": True, "roomAdmin": True, "roomList": True},
+        "video": {"roomCreate": True, "roomAdmin": True, "roomList": True, "room": room_name},
         "exp": now + 120,
     }
     admin_token = jwt.encode(admin_claims, api_secret, algorithm="HS256")
@@ -1180,9 +1185,10 @@ async def heartbeat_live_class_participant(
             return {"success": True, "session_ended": True, "status": st}
 
     role = str(user.get("role") or "student").strip().lower()
+    actor_uid = _profile_user_id(user)
     await exec_sql(
         "SELECT public.sp_register_live_class_participant(%s::UUID, %s::UUID, %s::UUID, %s::TEXT);",
-        (live_class_id, user["id"], institute_id, role),
+        (live_class_id, actor_uid, institute_id, role),
         fetch=False,
     )
     return {"success": True, "session_ended": False}
@@ -1196,9 +1202,10 @@ async def student_leave_live_class(
     institute_id=Depends(require_institute_id),
 ):
     """Disconnect a host or student cleanly; auto-end the class if nobody remains in the meeting."""
+    actor_uid = _profile_user_id(user)
     rows = await exec_sql(
         "SELECT public.sp_student_leave_live_class(%s::UUID, %s::UUID, %s::UUID) AS data;",
-        (live_class_id, user["id"], institute_id),
+        (live_class_id, actor_uid, institute_id),
     )
     # Also ensure leave_time is closed if SP or race missed it
     await exec_sql(
@@ -1207,11 +1214,11 @@ async def student_leave_live_class(
         SET leave_time = COALESCE(leave_time, NOW()), last_leave_at = NOW(), updated_at = NOW()
         WHERE live_class_id = %s AND user_id = %s AND leave_time IS NULL;
         """,
-        (live_class_id, user["id"]),
+        (live_class_id, actor_uid),
         fetch=False,
     )
 
-    remaining = await _count_remaining_active_participants(live_class_id, exclude_user_id=str(user["id"]))
+    remaining = await _count_remaining_active_participants(live_class_id, exclude_user_id=actor_uid)
 
     if remaining <= 0:
         # Nobody left in the meeting -> auto-end cleanly
@@ -1270,9 +1277,10 @@ async def record_participant_event(
     if payload.get("is_rejoin"):
         event_type = "REJOIN"
 
+    actor_uid = _profile_user_id(user)
     rows = await exec_sql(
         "SELECT public.sp_record_participant_connection_event(%s::UUID, %s::UUID, %s::TEXT, NOW(), %s::JSONB) AS data;",
-        (live_class_id, user["id"], event_type, json.dumps(payload))
+        (live_class_id, actor_uid, event_type, json.dumps(payload))
     )
     return {"success": True, "data": rows[0]["data"] if rows else {}}
 
