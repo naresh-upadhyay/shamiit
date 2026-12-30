@@ -732,6 +732,58 @@ def test_real_uploaded_documents_open_own_content_across_formats_and_invalidate_
             prev_png = client.get(f"/api/documents/{png_id}/preview?token={admin_token}")
             assert prev_png.status_code == 200
             assert prev_png.content == png_bytes
+
+            # Collaborative Studio endpoints (/collab/info, /collab/comments, resolve, /collab/versions, /collab/share + /collab/shares)
+            info_res = client.get(f"/api/documents/{doc_a_id}/collab/info?token={admin_token}")
+            assert info_res.status_code == 200, info_res.text
+            assert info_res.json()["access_level"] == "owner"
+
+            c_add = client.post(
+                f"/api/documents/{doc_a_id}/collab/comments?token={admin_token}",
+                json={"comment_text": f"Need approval signature {suffix}", "quote_text": "Alpha V2"},
+            )
+            assert c_add.status_code == 200, c_add.text
+            cid = c_add.json()["comment"]["id"]
+
+            c_list = client.get(f"/api/documents/{doc_a_id}/collab/comments?token={admin_token}")
+            assert c_list.status_code == 200
+            assert any(c["id"] == cid and "Alpha V2" in c["quote_text"] for c in c_list.json()["comments"])
+
+            c_res = client.patch(
+                f"/api/documents/{doc_a_id}/collab/comments/{cid}/resolve?token={admin_token}",
+                json={"resolved": True},
+            )
+            assert c_res.status_code == 200, c_res.text
+            assert c_res.json()["comment"]["is_resolved"] is True
+
+            ver_list = client.get(f"/api/documents/{doc_a_id}/collab/versions?token={admin_token}")
+            assert ver_list.status_code == 200, ver_list.text
+            assert len(ver_list.json()["versions"]) >= 1
+
+            sh_create = client.post(
+                f"/api/documents/{doc_a_id}/collab/share?token={admin_token}",
+                json={"permission_level": "Commenter", "is_public": True},
+            )
+            assert sh_create.status_code == 200, sh_create.text
+            share_url = sh_create.json()["share_url"]
+            assert f"/api/documents/{doc_a_id}/editor?token=" in share_url
+            share_tok = share_url.split("token=")[-1]
+
+            # Guest public Commenter token can view info & post comments, cannot overwrite file
+            guest_cm = client.post(
+                f"/api/documents/{doc_a_id}/collab/comments?token={share_tok}",
+                json={"comment_text": f"External commenter note {suffix}"},
+            )
+            assert guest_cm.status_code == 200, guest_cm.text
+            guest_edit_denied = client.post(
+                f"/api/documents/{doc_a_id}/collab/edit?token={share_tok}",
+                json={"content": "<p>Unauthorized overwrite</p>"},
+            )
+            assert guest_edit_denied.status_code == 403
+
+            sh_list = client.get(f"/api/documents/{doc_a_id}/collab/shares?token={admin_token}")
+            assert sh_list.status_code == 200, sh_list.text
+            assert len(sh_list.json()["shares"]) >= 1
     finally:
         for did in created_doc_ids:
             exec_sql_sync("DELETE FROM public.user_documents WHERE id = %s::uuid;", (did,), fetch=False)

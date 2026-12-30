@@ -212,3 +212,112 @@ def test_is_valid_cached_state_rejects_poisoned_or_placeholder_states():
     assert collab_editor.DocumentCollabHub._is_valid_cached_state({"type": "document", "content": "PK\x03\x04word/numbering.xml"}, "document") is False
     assert collab_editor.DocumentCollabHub._is_valid_cached_state({"type": "document", "content": "\ufffd\ufffd\ufffd\ufffd"}, "document") is False
     assert collab_editor.DocumentCollabHub._is_valid_cached_state({"type": "document", "content": "<p>Real content</p>"}, "document") is True
+
+
+def test_rich_docx_headers_footers_footnotes_ol_textbox_and_non_clipping_viewport(tmp_path):
+    doc_path = str(tmp_path / "rich_spec.docx")
+    content_types = '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"></Types>'
+    rels = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rIdH1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/>'
+        '<Relationship Id="rIdF1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>'
+        '<Relationship Id="rIdN1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>'
+        '<Relationship Id="rIdFN1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes" Target="footnotes.xml"/>'
+        '</Relationships>'
+    )
+    numbering_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        '<w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/></w:lvl></w:abstractNum>'
+        '<w:num w:numId="7"><w:abstractNumId w:val="1"/></w:num>'
+        '</w:numbering>'
+    )
+    header_xml = '<?xml version="1.0" encoding="UTF-8"?><w:hdr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t>CONFIDENTIAL HEADER</w:t></w:r></w:p></w:hdr>'
+    footer_xml = '<?xml version="1.0" encoding="UTF-8"?><w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:r><w:t>PAGE FOOTER NOTICE</w:t></w:r></w:p></w:ftr>'
+    footnotes_xml = '<?xml version="1.0" encoding="UTF-8"?><w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:footnote w:id="1"><w:p><w:r><w:t>Footnote verification text</w:t></w:r></w:p></w:footnote></w:footnotes>'
+    document_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        '<w:body>'
+        '<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="7"/></w:numPr></w:pPr><w:r><w:t>First ordered step</w:t></w:r></w:p>'
+        '<w:p><w:r><w:pict><v:shape xmlns:v="urn:schemas-microsoft-com:vml"><w:txbxContent><w:p><w:r><w:t>TextBox Callout</w:t></w:r></w:p></w:txbxContent></v:shape></w:pict></w:r></w:p>'
+        '</w:body></w:document>'
+    )
+    with zipfile.ZipFile(doc_path, "w") as zf:
+        zf.writestr("[Content_Types].xml", content_types)
+        zf.writestr("word/_rels/document.xml.rels", rels)
+        zf.writestr("word/numbering.xml", numbering_xml)
+        zf.writestr("word/header1.xml", header_xml)
+        zf.writestr("word/footer1.xml", footer_xml)
+        zf.writestr("word/footnotes.xml", footnotes_xml)
+        zf.writestr("word/document.xml", document_xml)
+
+    parsed_html, is_ph = collab_editor.parse_docx_file_result(doc_path, "Rich Spec")
+    assert is_ph is False
+    assert "CONFIDENTIAL HEADER" in parsed_html
+    assert "PAGE FOOTER NOTICE" in parsed_html
+    assert "Footnote verification text" in parsed_html
+    assert "<ol" in parsed_html and "First ordered step" in parsed_html
+    assert "TextBox Callout" in parsed_html
+
+    rendered = collab_editor.render_collaborative_document_html(
+        doc={"id": "785ec212-e95a-4a15-93e0-f0dd805a6aa6", "title": "Rich Spec", "file_name": "rich_spec.docx", "file_type": "DOCX", "version_number": 1},
+        initial_data={"type": "document", "content": parsed_html},
+        current_user={"id": "u1", "full_name": "Tester"},
+        token="tok",
+    )
+    assert "display: block;" in rendered
+    assert "background: #FFFFFF !important;" in rendered
+    assert "toggleSideDrawer('comments')" in rendered
+    assert "openShareModal()" in rendered
+
+
+def test_rich_pptx_images_tables_and_xlsx_styles(tmp_path):
+    pptx_path = str(tmp_path / "rich_deck.pptx")
+    png_b64 = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0\x00\x00\x03\x01\x01\x00\x18\xdd\x8d\xb0\x00\x00\x00\x00IEND\xaeB`\x82"
+    slide_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+        'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        '<p:cSld><p:spTree>'
+        '<p:sp><p:txBody><a:p><a:r><a:t>Visual Slide</a:t></a:r></a:p></p:txBody></p:sp>'
+        '<p:pic><p:blipFill><a:blip r:embed="rIdImg1"/></p:blipFill></p:pic>'
+        '<p:graphicFrame><a:graphic><a:graphicData><a:tbl>'
+        '<a:tr><a:tc><a:txBody><a:p><a:r><a:t>ColA</a:t></a:r></a:p></a:txBody></a:tc></a:tr>'
+        '</a:tbl></a:graphicData></a:graphic></p:graphicFrame>'
+        '</p:spTree></p:cSld></p:sld>'
+    )
+    slide_rels = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rIdImg1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image1.png"/>'
+        '</Relationships>'
+    )
+    with zipfile.ZipFile(pptx_path, "w") as zf:
+        zf.writestr("ppt/slides/slide1.xml", slide_xml)
+        zf.writestr("ppt/slides/_rels/slide1.xml.rels", slide_rels)
+        zf.writestr("ppt/media/image1.png", png_b64)
+
+    slides, is_ph = collab_editor.parse_pptx_file_result(pptx_path, "Deck")
+    assert is_ph is False
+    assert slides[0]["images"] and slides[0]["images"][0]["data_uri"].startswith("data:image/png;base64,")
+    assert slides[0]["tables"] == [[["ColA"]]]
+
+    import openpyxl
+    from openpyxl.styles import Font
+    xlsx_path = str(tmp_path / "rich_sheet.xlsx")
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Budget"
+    ws["A1"] = "Revenue"
+    ws["A1"].font = Font(bold=True, color="FF2563EB")
+    ws["B1"] = 1500
+    wb.save(xlsx_path)
+
+    parsed = collab_editor.parse_file_to_sheets(xlsx_path, "XLSX")
+    sheets = parsed["sheets"]
+    assert sheets[0]["name"] == "Budget"
+    assert sheets[0]["styles"]["0,0"]["b"] == 1
+    assert sheets[0]["styles"]["0,0"]["fg"] == "#2563EB"
