@@ -137,6 +137,9 @@ class _PlatformSubscriptionsScreenState
       if (_tabCtrl.index != target) _tabCtrl.animateTo(target);
     });
     _load();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) ref.read(platformLookupsProvider.notifier).load();
+    });
   }
 
   @override
@@ -374,6 +377,10 @@ class _PlatformSubscriptionsScreenState
   }
 
   Future<void> _openPlanDialog({Map<String, dynamic>? existing}) async {
+    if (ref.read(platformLookupsProvider).optionsFor('PLAN_TYPE').isEmpty) {
+      await ref.read(platformLookupsProvider.notifier).load();
+      if (!mounted) return;
+    }
     final isEdit = existing != null;
     final nameCtrl = TextEditingController(text: '${existing?['name'] ?? ''}');
     final codeCtrl = TextEditingController(text: '${existing?['code'] ?? ''}');
@@ -389,25 +396,50 @@ class _PlatformSubscriptionsScreenState
     final curInrCtrl = TextEditingController(text: '${existing?['current_price_inr'] ?? existing?['price_per_year'] ?? 49990}');
     final actUsdCtrl = TextEditingController(text: '${existing?['actual_price_usd'] ?? 699}');
     final curUsdCtrl = TextEditingController(text: '${existing?['current_price_usd'] ?? 599}');
-    final actPrimCtrl = TextEditingController(text: '${existing?['actual_price'] ?? existing?['actual_price_inr'] ?? 58990}');
-    final curPrimCtrl = TextEditingController(text: '${existing?['current_price'] ?? existing?['current_price_inr'] ?? 49990}');
+    final actPrimCtrl = TextEditingController(text: '${existing?['actual_price'] ?? (planCurrency == 'INR' ? (existing?['actual_price_inr'] ?? 58990) : (existing?['actual_price_usd'] ?? 699))}');
+    final curPrimCtrl = TextEditingController(text: '${existing?['current_price'] ?? (planCurrency == 'INR' ? (existing?['current_price_inr'] ?? 49990) : (existing?['current_price_usd'] ?? 599))}');
 
-    final taxCtrl = TextEditingController(text: '${existing?['tax_rate_pct'] ?? 18}');
-    final rawRev = existing?['default_revenue_share_pct'];
-    final revCtrl = TextEditingController(text: rawRev == null ? '' : '$rawRev');
-    final instCtrl = TextEditingController(text: '${existing?['max_institutes'] ?? 25}');
-    final rawMaxStu = existing?['max_students'];
-    final stuCtrl = TextEditingController(text: rawMaxStu == null ? '2000' : '$rawMaxStu');
-    final teaCtrl = TextEditingController(text: '${existing?['max_teachers'] ?? 50}');
-    final stoCtrl = TextEditingController(text: '${existing?['max_storage_mb'] ?? 5120}');
-    final graceCtrl = TextEditingController(text: '${existing?['grace_period_days'] ?? 7}');
-    final trialCtrl = TextEditingController(text: '${existing?['trial_days'] ?? 14}');
-    final supportCtrl = TextEditingController(text: '${existing?['support_level'] ?? 'Priority Support'}');
+    String optField(String key) {
+      if (!isEdit) return '';
+      final v = existing[key];
+      return v == null ? '' : '$v';
+    }
+
+    final taxCtrl = TextEditingController(text: optField('tax_rate_pct'));
+    final revCtrl = TextEditingController(text: optField('default_revenue_share_pct'));
+    final instCtrl = TextEditingController(text: optField('max_institutes'));
+    final rawUsersVal = isEdit ? (existing['max_users'] ?? existing['max_students']) : null;
+    final stuCtrl = TextEditingController(text: rawUsersVal == null ? '' : '$rawUsersVal');
+    final teaCtrl = TextEditingController(text: optField('max_teachers'));
+    final stoCtrl = TextEditingController(text: optField('max_storage_mb'));
+    final graceCtrl = TextEditingController(text: optField('grace_period_days'));
+    final trialCtrl = TextEditingController(text: optField('trial_days'));
+    final supportCtrl = TextEditingController(text: optField('support_level'));
     final summaryCtrl = TextEditingController(text: isEdit ? 'Updated yearly plan configuration' : 'Initial yearly plan');
-    String planType = '${existing?['plan_type'] ?? 'partner'}';
+    String planType = '${existing?['plan_type'] ?? 'partner'}'.trim().toLowerCase();
+    final rawCatOpts = ref.read(platformLookupsProvider).optionsFor('PLAN_TYPE');
+    final lookupCatOpts = rawCatOpts.isNotEmpty
+        ? rawCatOpts
+        : const [
+            PlatformLookupItem(id: 'partner', code: 'partner', label: 'Partner Plan'),
+            PlatformLookupItem(id: 'erp', code: 'erp', label: 'ERP Subscription'),
+            PlatformLookupItem(id: 'mail', code: 'mail', label: 'Mail Server Subscription'),
+          ];
+    final categoryItems = <String>[
+      for (final o in lookupCatOpts)
+        if (o.code.trim().isNotEmpty) o.code.trim().toLowerCase(),
+    ];
+    if (!categoryItems.contains(planType)) {
+      categoryItems.add(planType);
+    }
+    String categoryLabel(String code) {
+      final hit = lookupCatOpts.where((e) => e.code.trim().toLowerCase() == code.toLowerCase());
+      return hit.isNotEmpty ? hit.first.label : code.toUpperCase();
+    }
+
     bool isRecommended = existing?['is_recommended'] == true;
     bool exclusiveZone = existing?['exclusive_zone_eligible'] == true;
-    bool isUnlimitedStudents = existing?['is_unlimited_students'] == true || (isEdit && rawMaxStu == null);
+    bool isUnlimitedStudents = existing?['is_unlimited_students'] == true;
     bool autoConvertFx = true;
     bool fxLoading = false;
     String fxBanner = '1 USD ≈ ${_formatMoney(_fxRate('USD', 'INR'), currency: 'INR')}';
@@ -471,8 +503,12 @@ class _PlatformSubscriptionsScreenState
           curPrimCtrl.text = curInrCtrl.text;
         }
       } else {
-        final ap = double.tryParse(actPrimCtrl.text) ?? (double.tryParse(actUsdCtrl.text) ?? 0);
-        final cp = double.tryParse(curPrimCtrl.text) ?? (double.tryParse(curUsdCtrl.text) ?? 0);
+        final ap = src == 'USD' && planCurrency == 'INR'
+            ? (double.tryParse(actUsdCtrl.text) ?? 0)
+            : (double.tryParse(actPrimCtrl.text) ?? (double.tryParse(actUsdCtrl.text) ?? 0));
+        final cp = src == 'USD' && planCurrency == 'INR'
+            ? (double.tryParse(curUsdCtrl.text) ?? 0)
+            : (double.tryParse(curPrimCtrl.text) ?? (double.tryParse(curUsdCtrl.text) ?? 0));
         final rInr = _fxRate(src, 'INR');
         final rUsd = _fxRate(src, 'USD');
         if (ap > 0) actInrCtrl.text = (ap * rInr).toStringAsFixed(0);
@@ -495,51 +531,54 @@ class _PlatformSubscriptionsScreenState
           final ai = double.tryParse(actInrCtrl.text) ?? 0;
           final ci = double.tryParse(curInrCtrl.text) ?? 0;
           final discInr = (ai > 0 && ci < ai) ? (((ai - ci) / ai) * 100).toStringAsFixed(1) : '0';
-          final ap = double.tryParse(actPrimCtrl.text) ?? 0;
-          final cp = double.tryParse(curPrimCtrl.text) ?? 0;
-          final discPrim = (ap > 0 && cp < ap) ? (((ap - cp) / ap) * 100).toStringAsFixed(1) : '0';
+          final secCurr = planCurrency == 'INR' ? 'USD' : planCurrency;
+          final secAct = secCurr == 'USD' ? (double.tryParse(actUsdCtrl.text) ?? 0) : (double.tryParse(actPrimCtrl.text) ?? 0);
+          final secCur = secCurr == 'USD' ? (double.tryParse(curUsdCtrl.text) ?? 0) : (double.tryParse(curPrimCtrl.text) ?? 0);
+          final discSec = (secAct > 0 && secCur < secAct) ? (((secAct - secCur) / secAct) * 100).toStringAsFixed(1) : '0';
 
           return AlertDialog(
-            insetPadding: const ResponsiveInsetPadding(maxWidth: 740),
+            insetPadding: const ResponsiveInsetPadding(maxWidth: 820),
             title: Text(isEdit ? 'Edit Yearly Plan • ${existing['name']} (v${existing['version_number'] ?? 1})' : 'Create Yearly Partner Plan', style: GoogleFonts.outfit(fontWeight: FontWeight.w700)),
             content: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 740),
+              constraints: const BoxConstraints(maxWidth: 820),
               child: SizedBox(
                 width: double.maxFinite,
                 child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(2, 16, 6, 4),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Row(children: [
-                        Expanded(flex: 2, child: TextField(controller: nameCtrl, decoration: complianceInputDecoration(ctx, 'Plan Name *'))),
-                        const SizedBox(width: 8),
-                        Expanded(flex: 2, child: TextField(controller: codeCtrl, decoration: complianceInputDecoration(ctx, 'Slug Code *'))),
-                        const SizedBox(width: 8),
-                        SizedBox(
-                          width: 125,
+                        Expanded(flex: 2, child: TextField(controller: nameCtrl, decoration: complianceInputDecoration(ctx, 'Plan Name *', hint: 'e.g. Starter Plan'))),
+                        const SizedBox(width: 10),
+                        Expanded(flex: 2, child: TextField(controller: codeCtrl, decoration: complianceInputDecoration(ctx, 'Slug Code *', hint: 'e.g. edushamiit_starter'))),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          flex: 2,
                           child: AppSearchableDropdown<String>(
-                            label: 'Category',
-                            value: const {'partner', 'erp', 'mail'}.contains(planType) ? planType : 'partner',
-                            items: const ['partner', 'erp', 'mail'],
-                            itemLabel: (v) => v.toUpperCase(),
+                            label: 'Category *',
+                            value: categoryItems.contains(planType) ? planType : categoryItems.first,
+                            items: categoryItems,
+                            itemLabel: categoryLabel,
                             compact: false,
                             pinAllOption: false,
                             onChanged: (v) => setS(() => planType = v ?? planType),
                           ),
                         ),
                       ]),
-                      const SizedBox(height: 10),
+                      const SizedBox(height: 12),
                       Row(children: [
-                        Expanded(flex: 2, child: TextField(controller: descCtrl, decoration: complianceInputDecoration(ctx, 'Value Proposition Description'))),
-                        const SizedBox(width: 8),
-                        Expanded(child: TextField(controller: offerCtrl, decoration: complianceInputDecoration(ctx, 'Offer Ribbon (e.g. Save $discInr% Yearly)'))),
+                        Expanded(flex: 2, child: TextField(controller: descCtrl, decoration: complianceInputDecoration(ctx, 'Value Proposition Description (Optional)', hint: 'Leave blank to hide on public pages'))),
+                        const SizedBox(width: 10),
+                        Expanded(child: TextField(controller: offerCtrl, decoration: complianceInputDecoration(ctx, 'Offer Ribbon (Opt)', hint: 'Save $discInr% Yearly'))),
                       ]),
-                      const SizedBox(height: 10),
+                      const SizedBox(height: 12),
                       Row(children: [
                         Expanded(
+                          flex: 2,
                           child: AppSearchableDropdown<String>(
-                            label: 'Target Market',
+                            label: 'Market Region',
                             value: marketRegion,
                             items: const ['all', 'india', 'international'],
                             itemLabel: (v) => v == 'all' ? 'All Markets' : (v == 'india' ? 'India Only' : 'International'),
@@ -558,10 +597,11 @@ class _PlatformSubscriptionsScreenState
                             },
                           ),
                         ),
-                        const SizedBox(width: 8),
+                        const SizedBox(width: 10),
                         Expanded(
+                          flex: 2,
                           child: AppSearchableDropdown<String>(
-                            label: 'Primary Currency',
+                            label: 'Currency',
                             value: currencyChoices.contains(planCurrency) ? planCurrency : 'USD',
                             items: currencyChoices,
                             itemLabel: (v) => '$v (${_currencySymbolFor(v).trim()})',
@@ -574,12 +614,12 @@ class _PlatformSubscriptionsScreenState
                             },
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        Expanded(child: TextField(controller: countryNameCtrl, decoration: complianceInputDecoration(ctx, 'Country Name (Optional)', hint: 'e.g. UAE / Global'))),
-                        const SizedBox(width: 8),
-                        SizedBox(width: 90, child: TextField(controller: countryCodeCtrl, textCapitalization: TextCapitalization.characters, decoration: complianceInputDecoration(ctx, 'ISO', hint: 'AE'))),
+                        const SizedBox(width: 10),
+                        Expanded(flex: 2, child: TextField(controller: countryNameCtrl, decoration: complianceInputDecoration(ctx, 'Country (Opt)', hint: 'UAE / Global'))),
+                        const SizedBox(width: 10),
+                        SizedBox(width: 84, child: TextField(controller: countryCodeCtrl, textCapitalization: TextCapitalization.characters, decoration: complianceInputDecoration(ctx, 'ISO', hint: 'AE'))),
                       ]),
-                      const SizedBox(height: 10),
+                      const SizedBox(height: 12),
                       Container(
                         padding: const EdgeInsets.all(12),
                         decoration: BoxDecoration(
@@ -597,7 +637,7 @@ class _PlatformSubscriptionsScreenState
                               crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
                                 Text(
-                                  'Yearly Pricing • INR: $discInr% Off | $planCurrency: $discPrim% Off ($fxBanner)',
+                                  'Yearly Pricing • INR: $discInr% Off | $secCurr: $discSec% Off ($fxBanner)',
                                   style: GoogleFonts.dmSans(fontWeight: FontWeight.w700, fontSize: 12.5),
                                 ),
                                 Wrap(
@@ -638,38 +678,44 @@ class _PlatformSubscriptionsScreenState
                                 ),
                               ],
                             ),
-                            const SizedBox(height: 8),
+                            const SizedBox(height: 10),
                             Row(children: [
                               Expanded(child: TextField(controller: actInrCtrl, keyboardType: TextInputType.number, onChanged: (_) => syncAutoConversion(setS, sourceCurr: 'INR'), decoration: complianceInputDecoration(ctx, 'Actual Price (INR) *'))),
-                              const SizedBox(width: 8),
+                              const SizedBox(width: 10),
                               Expanded(child: TextField(controller: curInrCtrl, keyboardType: TextInputType.number, onChanged: (_) => syncAutoConversion(setS, sourceCurr: 'INR'), decoration: complianceInputDecoration(ctx, 'Discounted (INR) *'))),
-                              const SizedBox(width: 8),
-                              Expanded(child: TextField(controller: actPrimCtrl, keyboardType: TextInputType.number, onChanged: (_) { if (planCurrency != 'INR') syncAutoConversion(setS, sourceCurr: planCurrency); else setS(() {}); }, decoration: complianceInputDecoration(ctx, 'Actual ($planCurrency) *'))),
-                              const SizedBox(width: 8),
-                              Expanded(child: TextField(controller: curPrimCtrl, keyboardType: TextInputType.number, onChanged: (_) { if (planCurrency != 'INR') syncAutoConversion(setS, sourceCurr: planCurrency); else setS(() {}); }, decoration: complianceInputDecoration(ctx, 'Discounted ($planCurrency) *'))),
+                              const SizedBox(width: 10),
+                              if (planCurrency == 'INR') ...[
+                                Expanded(child: TextField(controller: actUsdCtrl, keyboardType: TextInputType.number, onChanged: (_) => syncAutoConversion(setS, sourceCurr: 'USD'), decoration: complianceInputDecoration(ctx, 'Actual (USD)'))),
+                                const SizedBox(width: 10),
+                                Expanded(child: TextField(controller: curUsdCtrl, keyboardType: TextInputType.number, onChanged: (_) => syncAutoConversion(setS, sourceCurr: 'USD'), decoration: complianceInputDecoration(ctx, 'Discounted (USD)'))),
+                              ] else ...[
+                                Expanded(child: TextField(controller: actPrimCtrl, keyboardType: TextInputType.number, onChanged: (_) => syncAutoConversion(setS, sourceCurr: planCurrency), decoration: complianceInputDecoration(ctx, 'Actual ($planCurrency) *'))),
+                                const SizedBox(width: 10),
+                                Expanded(child: TextField(controller: curPrimCtrl, keyboardType: TextInputType.number, onChanged: (_) => syncAutoConversion(setS, sourceCurr: planCurrency), decoration: complianceInputDecoration(ctx, 'Discounted ($planCurrency) *'))),
+                              ],
                             ]),
                           ],
                         ),
                       ),
-                      const SizedBox(height: 10),
+                      const SizedBox(height: 12),
                       Row(children: [
-                        Expanded(child: TextField(controller: instCtrl, keyboardType: TextInputType.number, decoration: complianceInputDecoration(ctx, 'Max Institutes'))),
-                        const SizedBox(width: 8),
-                        Expanded(child: TextField(controller: stuCtrl, enabled: !isUnlimitedStudents, keyboardType: TextInputType.number, decoration: complianceInputDecoration(ctx, isUnlimitedStudents ? 'Student Capacity (∞)' : 'Student Capacity *'))),
-                        const SizedBox(width: 8),
-                        Expanded(child: TextField(controller: taxCtrl, keyboardType: TextInputType.number, decoration: complianceInputDecoration(ctx, 'GST %'))),
-                        const SizedBox(width: 8),
-                        Expanded(child: TextField(controller: revCtrl, keyboardType: TextInputType.number, decoration: complianceInputDecoration(ctx, 'Rev Share % (Optional)', hint: 'Blank = None'))),
+                        Expanded(child: TextField(controller: instCtrl, keyboardType: TextInputType.number, decoration: complianceInputDecoration(ctx, 'Max Institutes (Opt)', hint: 'Blank = Hide'))),
+                        const SizedBox(width: 10),
+                        Expanded(child: TextField(controller: stuCtrl, enabled: !isUnlimitedStudents, keyboardType: TextInputType.number, decoration: complianceInputDecoration(ctx, isUnlimitedStudents ? 'Users Capacity (∞)' : 'Users Capacity (Opt)', hint: isUnlimitedStudents ? 'Unlimited' : 'Blank = Hide'))),
+                        const SizedBox(width: 10),
+                        Expanded(child: TextField(controller: taxCtrl, keyboardType: TextInputType.number, decoration: complianceInputDecoration(ctx, 'GST % (Opt)', hint: 'Blank = None'))),
+                        const SizedBox(width: 10),
+                        Expanded(child: TextField(controller: revCtrl, keyboardType: TextInputType.number, decoration: complianceInputDecoration(ctx, 'Rev Share % (Opt)', hint: 'Blank = Hide'))),
                       ]),
                       const SizedBox(height: 10),
                       Row(children: [
-                        Expanded(child: TextField(controller: trialCtrl, keyboardType: TextInputType.number, decoration: complianceInputDecoration(ctx, 'Trial Days'))),
-                        const SizedBox(width: 8),
-                        Expanded(child: TextField(controller: graceCtrl, keyboardType: TextInputType.number, decoration: complianceInputDecoration(ctx, 'Grace Days'))),
-                        const SizedBox(width: 8),
-                        Expanded(child: TextField(controller: teaCtrl, keyboardType: TextInputType.number, decoration: complianceInputDecoration(ctx, 'Max Staff'))),
-                        const SizedBox(width: 8),
-                        Expanded(child: TextField(controller: stoCtrl, keyboardType: TextInputType.number, decoration: complianceInputDecoration(ctx, 'Storage MB'))),
+                        Expanded(child: TextField(controller: trialCtrl, keyboardType: TextInputType.number, decoration: complianceInputDecoration(ctx, 'Trial Days (Opt)', hint: 'Optional'))),
+                        const SizedBox(width: 10),
+                        Expanded(child: TextField(controller: graceCtrl, keyboardType: TextInputType.number, decoration: complianceInputDecoration(ctx, 'Grace Days (Opt)', hint: 'Optional'))),
+                        const SizedBox(width: 10),
+                        Expanded(child: TextField(controller: teaCtrl, keyboardType: TextInputType.number, decoration: complianceInputDecoration(ctx, 'Max Staff (Opt)', hint: 'Optional'))),
+                        const SizedBox(width: 10),
+                        Expanded(child: TextField(controller: stoCtrl, keyboardType: TextInputType.number, decoration: complianceInputDecoration(ctx, 'Storage MB (Opt)', hint: 'Optional'))),
                       ]),
                       const SizedBox(height: 10),
                       Row(children: [
@@ -719,7 +765,7 @@ class _PlatformSubscriptionsScreenState
                       Wrap(spacing: 12, children: [
                         Row(mainAxisSize: MainAxisSize.min, children: [Checkbox(value: isRecommended, onChanged: (v) => setS(() => isRecommended = v ?? false)), const Text('Recommended')]),
                         Row(mainAxisSize: MainAxisSize.min, children: [Checkbox(value: exclusiveZone, onChanged: (v) => setS(() => exclusiveZone = v ?? false)), const Text('Exclusive Zone')]),
-                        Row(mainAxisSize: MainAxisSize.min, children: [Checkbox(value: isUnlimitedStudents, onChanged: (v) => setS(() => isUnlimitedStudents = v ?? false)), const Text('Unlimited Students Capacity')]),
+                        Row(mainAxisSize: MainAxisSize.min, children: [Checkbox(value: isUnlimitedStudents, onChanged: (v) => setS(() => isUnlimitedStudents = v ?? false)), const Text('Unlimited Users Capacity')]),
                       ]),
                       const Divider(height: 20),
                       Text('Dynamic Plan Features (Full CRUD — Custom per Plan)', style: GoogleFonts.dmSans(fontWeight: FontWeight.w700, fontSize: 13)),
@@ -812,10 +858,24 @@ class _PlatformSubscriptionsScreenState
               ElevatedButton.icon(
                 onPressed: () async {
                   try {
-                    final maxStu = isUnlimitedStudents ? null : (int.tryParse(stuCtrl.text) ?? 2000);
-                    final maxTea = int.tryParse(teaCtrl.text) ?? 50;
-                    final maxSto = int.tryParse(stoCtrl.text) ?? 5120;
-                    final revVal = revCtrl.text.trim().isEmpty ? null : double.tryParse(revCtrl.text.trim());
+                    int? parseOptInt(String raw) {
+                      final t = raw.trim();
+                      return t.isEmpty ? null : int.tryParse(t);
+                    }
+                    double? parseOptDbl(String raw) {
+                      final t = raw.trim();
+                      return t.isEmpty ? null : double.tryParse(t);
+                    }
+
+                    final maxUsers = isUnlimitedStudents ? null : parseOptInt(stuCtrl.text);
+                    final maxTea = parseOptInt(teaCtrl.text);
+                    final maxSto = parseOptInt(stoCtrl.text);
+                    final maxInst = parseOptInt(instCtrl.text);
+                    final revVal = parseOptDbl(revCtrl.text);
+                    final taxVal = parseOptDbl(taxCtrl.text);
+                    final trialDays = parseOptInt(trialCtrl.text);
+                    final graceDays = parseOptInt(graceCtrl.text);
+                    final supLvl = supportCtrl.text.trim().isEmpty ? null : supportCtrl.text.trim();
                     final cleanCustomFeatures = [
                       for (var i = 0; i < customFeatures.length; i++)
                         if ('${customFeatures[i]['feature_name'] ?? ''}'.trim().isNotEmpty)
@@ -836,7 +896,7 @@ class _PlatformSubscriptionsScreenState
                           'feature_key': f['feature_key'],
                           'is_enabled': f['value_type'] == 'limit' ? true : enabledFeatures.contains(f['feature_key']),
                           'limit_value': f['feature_key'] == 'limit.max_students'
-                              ? (maxStu ?? 999999)
+                              ? (isUnlimitedStudents ? 999999 : maxUsers)
                               : (f['feature_key'] == 'limit.max_teachers'
                                   ? maxTea
                                   : (f['feature_key'] == 'limit.max_storage_mb' ? maxSto : null)),
@@ -853,25 +913,25 @@ class _PlatformSubscriptionsScreenState
                       'currency': planCurrency,
                       'country_name': countryNameCtrl.text.trim().isEmpty ? null : countryNameCtrl.text.trim(),
                       'country_code': countryCodeCtrl.text.trim().isEmpty ? null : countryCodeCtrl.text.trim().toUpperCase(),
-                      'actual_price': double.tryParse(actPrimCtrl.text) ?? 0,
-                      'current_price': double.tryParse(curPrimCtrl.text) ?? 0,
+                      'actual_price': planCurrency == 'INR' ? (double.tryParse(actInrCtrl.text) ?? 0) : (double.tryParse(actPrimCtrl.text) ?? 0),
+                      'current_price': planCurrency == 'INR' ? (double.tryParse(curInrCtrl.text) ?? 0) : (double.tryParse(curPrimCtrl.text) ?? 0),
                       'description': descCtrl.text.trim(),
                       'offer_text': offerCtrl.text.trim().isEmpty ? null : offerCtrl.text.trim(),
                       'actual_price_inr': double.tryParse(actInrCtrl.text) ?? 0,
                       'current_price_inr': double.tryParse(curInrCtrl.text) ?? 0,
                       'actual_price_usd': actUsdVal,
                       'current_price_usd': curUsdVal,
-                      'tax_rate_pct': double.tryParse(taxCtrl.text) ?? 18,
+                      'tax_rate_pct': taxVal,
                       'default_revenue_share_pct': revVal,
-                      'trial_days': int.tryParse(trialCtrl.text) ?? 14,
-                      'grace_period_days': int.tryParse(graceCtrl.text) ?? 7,
-                      'max_institutes': int.tryParse(instCtrl.text) ?? 25,
-                      'max_students': maxStu,
+                      'trial_days': trialDays,
+                      'grace_period_days': graceDays,
+                      'max_institutes': maxInst,
+                      'max_students': maxUsers,
                       'is_unlimited_students': isUnlimitedStudents,
                       'max_teachers': maxTea,
-                      'max_users': (maxStu ?? 100000) + maxTea + 100,
+                      'max_users': maxUsers,
                       'max_storage_mb': maxSto,
-                      'support_level': supportCtrl.text.trim(),
+                      'support_level': supLvl,
                       'exclusive_zone_eligible': exclusiveZone,
                       'is_recommended': isRecommended,
                       'is_active': existing?['is_active'] != false,
@@ -922,7 +982,7 @@ class _PlatformSubscriptionsScreenState
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setS) => AlertDialog(
           insetPadding: const ResponsiveInsetPadding(maxWidth: 540),
-          title: Text(existing != null ? 'Edit Student Pricing Tier' : 'Add Student Capacity Pricing Tier', style: GoogleFonts.outfit(fontWeight: FontWeight.w700)),
+          title: Text(existing != null ? 'Edit Users Pricing Tier' : 'Add Users Capacity Pricing Tier', style: GoogleFonts.outfit(fontWeight: FontWeight.w700)),
           content: SizedBox(
             width: 520,
             child: SingleChildScrollView(
@@ -943,20 +1003,20 @@ class _PlatformSubscriptionsScreenState
                   ),
                   const SizedBox(height: 10),
                   Row(children: [
-                    Expanded(child: TextField(controller: labelCtrl, decoration: complianceInputDecoration(ctx, 'Tier Label * (e.g. Up to 2,000 Students)'))),
+                    Expanded(child: TextField(controller: labelCtrl, decoration: complianceInputDecoration(ctx, 'Tier Label * (e.g. Up to 2,000 Users)'))),
                     const SizedBox(width: 8),
-                    Expanded(child: TextField(controller: codeCtrl, decoration: complianceInputDecoration(ctx, 'Tier Code (e.g. students_2000)'))),
+                    Expanded(child: TextField(controller: codeCtrl, decoration: complianceInputDecoration(ctx, 'Tier Code (e.g. users_2000)'))),
                   ]),
                   const SizedBox(height: 10),
                   Row(children: [
-                    Expanded(child: TextField(controller: maxStuCtrl, enabled: !isUnlimited, keyboardType: TextInputType.number, decoration: complianceInputDecoration(ctx, 'Max Students'))),
+                    Expanded(child: TextField(controller: maxStuCtrl, enabled: !isUnlimited, keyboardType: TextInputType.number, decoration: complianceInputDecoration(ctx, 'Max Users'))),
                     const SizedBox(width: 8),
                     Expanded(child: TextField(controller: sortCtrl, keyboardType: TextInputType.number, decoration: complianceInputDecoration(ctx, 'Sort Order'))),
                     const SizedBox(width: 8),
                     Checkbox(value: isUnlimited, onChanged: (v) => setS(() {
                       isUnlimited = v ?? false;
-                      if (isUnlimited && labelCtrl.text.trim().isEmpty) labelCtrl.text = 'Unlimited Students';
-                      if (isUnlimited && codeCtrl.text.trim().isEmpty) codeCtrl.text = 'students_unlimited';
+                      if (isUnlimited && labelCtrl.text.trim().isEmpty) labelCtrl.text = 'Unlimited Users';
+                      if (isUnlimited && codeCtrl.text.trim().isEmpty) codeCtrl.text = 'users_unlimited';
                     })),
                     const Text('Unlimited'),
                   ]),
@@ -2216,6 +2276,15 @@ class _PlatformSubscriptionsScreenState
   }
 
   Widget _buildPlansTab(bool isDark, Color primary) {
+    final lookupState = ref.watch(platformLookupsProvider);
+    final rawPlanCatOpts = lookupState.optionsFor('PLAN_TYPE');
+    final planCategoryOpts = rawPlanCatOpts.isNotEmpty
+        ? rawPlanCatOpts
+        : const [
+            PlatformLookupItem(id: 'partner', code: 'partner', label: 'Partner Plan'),
+            PlatformLookupItem(id: 'erp', code: 'erp', label: 'ERP Subscription'),
+            PlatformLookupItem(id: 'mail', code: 'mail', label: 'Mail Server Subscription'),
+          ];
     final visiblePlans = _plans.where((p) {
       if (_planCatalogFilter == 'all') return true;
       return '${p['plan_type'] ?? 'partner'}'.toLowerCase() == _planCatalogFilter;
@@ -2247,8 +2316,12 @@ class _PlatformSubscriptionsScreenState
               runSpacing: 6,
               children: [
                 ChoiceChip(selected: _planCatalogFilter == 'all', label: Text('All Yearly Plans (${_plans.length})'), onSelected: (_) => setState(() => _planCatalogFilter = 'all')),
-                ChoiceChip(selected: _planCatalogFilter == 'partner', label: const Text('Partner Tiers'), onSelected: (_) => setState(() => _planCatalogFilter = 'partner')),
-                ChoiceChip(selected: _planCatalogFilter == 'mail', label: const Text('Mail Add-ons'), onSelected: (_) => setState(() => _planCatalogFilter = 'mail')),
+                for (final opt in planCategoryOpts)
+                  ChoiceChip(
+                    selected: _planCatalogFilter == opt.code.trim().toLowerCase(),
+                    label: Text(opt.label),
+                    onSelected: (_) => setState(() => _planCatalogFilter = opt.code.trim().toLowerCase()),
+                  ),
               ],
             ),
             Wrap(
@@ -2259,7 +2332,7 @@ class _PlatformSubscriptionsScreenState
                 ChoiceChip(selected: _marketRegion == 'international', label: const Text('International (USD)'), onSelected: (_) => setState(() => _marketRegion = 'international')),
                 ChoiceChip(selected: _plansViewMode == 'grid', label: const Text('Grid'), onSelected: (_) => setState(() => _plansViewMode = 'grid')),
                 ChoiceChip(selected: _plansViewMode == 'cards', label: const Text('Cards'), onSelected: (_) => setState(() => _plansViewMode = 'cards')),
-                ChoiceChip(selected: _plansViewMode == 'tiers', label: Text('Student Tiers (${allStudentTiers.length})'), onSelected: (_) => setState(() => _plansViewMode = 'tiers')),
+                ChoiceChip(selected: _plansViewMode == 'tiers', label: Text('Users Tiers (${allStudentTiers.length})'), onSelected: (_) => setState(() => _plansViewMode = 'tiers')),
                 ChoiceChip(selected: _plansViewMode == 'versions', label: Text('History (${_planVersions.length})'), onSelected: (_) => setState(() => _plansViewMode = 'versions')),
                 ChoiceChip(selected: _plansViewMode == 'matrix', label: const Text('Matrix'), onSelected: (_) => setState(() => _plansViewMode = 'matrix')),
               ],
@@ -2270,7 +2343,7 @@ class _PlatformSubscriptionsScreenState
         Expanded(
           child: _plansViewMode == 'tiers'
               ? CommonGrid<Map<String, dynamic>>(
-                  title: 'Student-Capacity Yearly Pricing Tiers (2,000 / 5,000 / 10,000 / Unlimited)',
+                  title: 'Users-Capacity Yearly Pricing Tiers (2,000 / 5,000 / 10,000 / Unlimited)',
                   items: allStudentTiers,
                   itemKey: (t) => '${t['id'] ?? '${t['plan_code']}_${t['tier_code']}'}',
                   loading: _loading,
@@ -2281,7 +2354,7 @@ class _PlatformSubscriptionsScreenState
                       PlatformPageHeader.primaryButton(
                         onPressed: () => _openStudentTierDialog(),
                         icon: Icons.add_rounded,
-                        label: 'Add Student Tier',
+                        label: 'Add Users Tier',
                       ),
                   ],
                   columns: [
@@ -2298,14 +2371,14 @@ class _PlatformSubscriptionsScreenState
                       ),
                     ),
                     CommonGridColumn(
-                      label: 'Student Capacity',
+                      label: 'Users Capacity',
                       width: 185,
                       cellBuilder: (t) => Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           Text('${t['tier_label'] ?? ''}', style: const TextStyle(fontWeight: FontWeight.w700)),
-                          Text(t['is_unlimited'] == true ? 'UNLIMITED SEATS' : 'Max ${t['max_students'] ?? 0} students', style: const TextStyle(fontSize: 11, color: Colors.grey)),
+                          Text(t['is_unlimited'] == true ? 'UNLIMITED USERS' : 'Max ${t['max_students'] ?? 0} users', style: const TextStyle(fontSize: 11, color: Colors.grey)),
                         ],
                       ),
                     ),
@@ -2506,18 +2579,29 @@ class _PlatformSubscriptionsScreenState
                               label: 'Capacity & Limits',
                               width: 195,
                               cellBuilder: (p) {
-                                final isUnlim = p['is_unlimited_students'] == true || p['max_students'] == null;
-                                final stuLabel = isUnlim ? 'Unlimited Students' : '${p['max_students']} Students';
-                                return Text('${p['max_institutes'] ?? 25} inst • $stuLabel', maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12));
+                                final parts = <String>[];
+                                if (p['max_institutes'] != null) parts.add('${p['max_institutes']} inst');
+                                final uCount = p['max_users'] ?? p['max_students'];
+                                if (p['is_unlimited_students'] == true) {
+                                  parts.add('Unlimited Users');
+                                } else if (uCount != null) {
+                                  parts.add('$uCount Users');
+                                }
+                                return Text(parts.isEmpty ? 'Not Specified' : parts.join(' • '), maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12));
                               },
                             ),
                             CommonGridColumn(
                               label: 'GST & RevShare',
                               width: 150,
                               cellBuilder: (p) {
+                                final tax = p['tax_rate_pct'];
                                 final rev = p['default_revenue_share_pct'];
+                                final parts = <String>[
+                                  if (tax != null) 'GST $tax%',
+                                  if (rev != null) 'Rev $rev%',
+                                ];
                                 return Text(
-                                  rev != null ? 'GST ${p['tax_rate_pct'] ?? 18}% • Rev $rev%' : 'GST ${p['tax_rate_pct'] ?? 18}% • No RevShare',
+                                  parts.isEmpty ? '—' : parts.join(' • '),
                                   style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
                                 );
                               },
@@ -2556,7 +2640,7 @@ class _PlatformSubscriptionsScreenState
                                     if (_canUpdateSubs)
                                       IconButton(tooltip: 'Edit Yearly Plan & Tiers', icon: const Icon(Icons.edit_outlined, size: 17), onPressed: () => _openPlanDialog(existing: p)),
                                     if (_canCreateSubs) ...[
-                                      IconButton(tooltip: 'Add Student Tier', icon: const Icon(Icons.groups_outlined, size: 17, color: Color(0xFF3B82F6)), onPressed: () => _openStudentTierDialog(preselectedPlanId: '${p['id']}')),
+                                      IconButton(tooltip: 'Add Users Tier', icon: const Icon(Icons.groups_outlined, size: 17, color: Color(0xFF3B82F6)), onPressed: () => _openStudentTierDialog(preselectedPlanId: '${p['id']}')),
                                       IconButton(tooltip: 'Clone Plan', icon: const Icon(Icons.copy_rounded, size: 17), onPressed: () => _clonePlan(p)),
                                     ],
                                     if (_canUpdateSubs)
@@ -2609,7 +2693,10 @@ class _PlatformSubscriptionsScreenState
     final customFeats = (p['custom_features'] as List<dynamic>? ?? []).whereType<Map>().toList();
     final pFeatures = (p['plan_features'] as List<dynamic>? ?? []).whereType<Map>().toList();
     final revShare = p['default_revenue_share_pct'];
-    final isUnlimStu = p['is_unlimited_students'] == true || p['max_students'] == null;
+    final uCount = p['max_users'] ?? p['max_students'];
+    final isUnlimUsers = p['is_unlimited_students'] == true;
+    final maxInstVal = p['max_institutes'];
+    final descTxt = '${p['description'] ?? ''}'.trim();
     final isPopular = p['is_recommended'] == true || '${p['code']}'.toLowerCase().contains('premium');
 
     return Container(
@@ -2670,8 +2757,10 @@ class _PlatformSubscriptionsScreenState
               Text('/ year', style: GoogleFonts.dmSans(fontSize: 12, color: Colors.grey)),
             ],
           ),
-          const SizedBox(height: 6),
-          Text('${p['description'] ?? 'Multi-tenant yearly partner license'}', maxLines: 2, overflow: TextOverflow.ellipsis, style: GoogleFonts.dmSans(fontSize: 12, color: Colors.grey)),
+          if (descTxt.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(descTxt, maxLines: 2, overflow: TextOverflow.ellipsis, style: GoogleFonts.dmSans(fontSize: 12, color: Colors.grey)),
+          ],
           const SizedBox(height: 10),
           InkWell(
             onTap: () {
@@ -2683,8 +2772,12 @@ class _PlatformSubscriptionsScreenState
               runSpacing: 6,
               children: [
                 _tag('${p['institutes_count'] ?? 0} Partners →', primary),
-                _tag(isUnlimStu ? 'Unlimited Students' : 'Up to ${p['max_students']} Students', const Color(0xFF6366F1)),
-                _tag('${p['max_institutes'] ?? 25} Institutes', const Color(0xFF06B6D4)),
+                if (isUnlimUsers)
+                  _tag('Unlimited Users', const Color(0xFF6366F1))
+                else if (uCount is num && uCount > 0)
+                  _tag('Up to $uCount Users', const Color(0xFF6366F1)),
+                if (maxInstVal is num && maxInstVal > 0)
+                  _tag('$maxInstVal Institutes', const Color(0xFF06B6D4)),
                 if (revShare != null && (revShare as num) > 0)
                   _tag('$revShare% RevShare', const Color(0xFF10B981)),
                 if ('${p['expires_at'] ?? ''}'.isNotEmpty)
@@ -3391,7 +3484,7 @@ class _PlatformSubscriptionsScreenState
           ),
         ),
         CommonGridColumn(
-          label: 'Plan & Student Tier',
+          label: 'Plan & Users Tier',
           width: 175,
           cellBuilder: (p) => Column(
             crossAxisAlignment: CrossAxisAlignment.start,

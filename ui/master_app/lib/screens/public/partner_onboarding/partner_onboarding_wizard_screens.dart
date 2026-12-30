@@ -3638,10 +3638,10 @@ class _PartnerZoneSelectionScreenState
             ],
             const SizedBox(height: 14),
 
-            // Section 2: Yearly Partner Plans, Student Capacity Tiers & Live Pricing + Coupons
+            // Section 2: Yearly Partner Plans, Users Capacity Tiers & Live Pricing + Coupons
             _lavenderSection(
               icon: Icons.layers_outlined,
-              title: 'Select Your Yearly Plan, Student Capacity & Coupon',
+              title: 'Select Your Yearly Plan, Users Capacity & Coupon',
               subtitle:
                   'Annual Partner Licensing (INR for India / USD for International) tailored to zone: $zonePreview.',
               child: plans.isEmpty
@@ -4069,11 +4069,27 @@ class _PlanTierCard extends StatelessWidget {
     final discPct = (plan[isIntl ? 'international_discount_pct' : 'india_discount_pct'] as num?) ??
         (plan['discount_percent'] as num?) ??
         0;
-    final isUnlim = plan['is_unlimited_students'] == true || plan['max_students'] == null;
-    final capacityLabel = '${plan['capacity_label'] ?? (isUnlim ? 'Unlimited Students' : 'Up to ${plan['max_students']} Students')}';
+    final uCount = plan['max_users'] ?? plan['max_students'];
+    final isUnlim = plan['is_unlimited_students'] == true;
+    final rawCap = '${plan['capacity_label'] ?? ''}'.trim();
+    final capacityLabel = rawCap.isNotEmpty
+        ? rawCap
+        : (isUnlim
+            ? 'Unlimited Users'
+            : (uCount is num && uCount > 0 ? 'Up to $uCount Users' : ''));
+    final maxInst = plan['max_institutes'];
+    final hasInst = maxInst is num && maxInst > 0;
     final revRaw = plan['revenue_share_pct'];
     final hasRev = revRaw is num && revRaw > 0;
     final countryName = '${plan['country_name'] ?? ''}'.trim();
+    final descText = '${plan['description'] ?? ''}'.trim();
+    final tierMetaParts = <String>[
+      if (capacityLabel.isNotEmpty) capacityLabel,
+      if (hasInst) 'Up to $maxInst Institutes',
+      discPct > 0 ? '${discPct.toStringAsFixed(0)}% Off' : 'Yearly',
+      if (hasRev) '$revRaw% Rev',
+      if (countryName.isNotEmpty) countryName,
+    ];
     final benefits =
         ((plan['benefits'] as List?) ?? []).map((e) => e.toString()).toList();
     return InkWell(
@@ -4138,13 +4154,14 @@ class _PlanTierCard extends StatelessWidget {
                               color: selected ? _kRefVioletDeep : _kRefInk,
                             ),
                           ),
-                          Text(
-                            '${plan['description'] ?? ''}',
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: ShamiitPalette.sans(
-                                fontSize: 10.8, color: _kRefMuted),
-                          ),
+                          if (descText.isNotEmpty)
+                            Text(
+                              descText,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: ShamiitPalette.sans(
+                                  fontSize: 10.8, color: _kRefMuted),
+                            ),
                         ],
                       ),
                     ),
@@ -4197,7 +4214,7 @@ class _PlanTierCard extends StatelessWidget {
                           ),
                         ),
                         Text(
-                          '$capacityLabel • ${discPct > 0 ? '${discPct.toStringAsFixed(0)}% Off' : 'Yearly'}${hasRev ? ' • $revRaw% Rev' : ''}${countryName.isNotEmpty ? ' • $countryName' : ''}',
+                          tierMetaParts.join(' • '),
                           style: ShamiitPalette.sans(
                               fontSize: 10.5, color: _kRefVioletDeep, fontWeight: FontWeight.w700),
                         ),
@@ -5596,7 +5613,8 @@ class _PartnerPaymentActivationScreenState
                         ),
                       const Divider(height: 20),
                       _PriceRow('Billing Cycle', 'Yearly Plan'),
-                      _PriceRow('Student Capacity', studentTierLabel),
+                      if (studentTierLabel.trim().isNotEmpty && studentTierLabel != 'Yearly License')
+                        _PriceRow('Users Capacity', studentTierLabel),
                       if (actualAmt > base)
                         _PriceRow(
                             'Actual Price',

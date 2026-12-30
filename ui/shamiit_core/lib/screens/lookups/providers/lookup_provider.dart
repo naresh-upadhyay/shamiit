@@ -16,6 +16,7 @@ class LookupState {
 
   final String selectedTab; // 'all', 'active', 'inactive', 'system', 'custom'
   final String searchQuery;
+  final String valuesSearchQuery;
   final String statusFilter; // '', 'ACTIVE', 'INACTIVE'
   final String createdByFilter; // 'all', 'my_keys', 'others', 'system'
   final String keyTypeFilter; // '', 'SYSTEM', 'CUSTOM'
@@ -49,6 +50,7 @@ class LookupState {
     this.isOwner = false,
     this.selectedTab = 'all',
     this.searchQuery = '',
+    this.valuesSearchQuery = '',
     this.statusFilter = '',
     this.createdByFilter = 'all',
     this.keyTypeFilter = '',
@@ -81,6 +83,7 @@ class LookupState {
     bool? isOwner,
     String? selectedTab,
     String? searchQuery,
+    String? valuesSearchQuery,
     String? statusFilter,
     String? createdByFilter,
     String? keyTypeFilter,
@@ -112,6 +115,7 @@ class LookupState {
       isOwner: isOwner ?? this.isOwner,
       selectedTab: selectedTab ?? this.selectedTab,
       searchQuery: searchQuery ?? this.searchQuery,
+      valuesSearchQuery: valuesSearchQuery ?? this.valuesSearchQuery,
       statusFilter: statusFilter ?? this.statusFilter,
       createdByFilter: createdByFilter ?? this.createdByFilter,
       keyTypeFilter: keyTypeFilter ?? this.keyTypeFilter,
@@ -211,9 +215,16 @@ class LookupNotifier extends StateNotifier<LookupState> {
       final stats = detailRes['stats'] as LookupStatsModel;
       final usage = detailRes['usage'] as LookupUsageModel;
 
-      // 2. Fetch Key Values
+      // 2. Fetch Key Values (auto-filter matching values if key matched via value search)
+      final q = state.searchQuery.trim().toLowerCase();
+      final matchedKeyDirectly = q.isEmpty ||
+          key.keyName.toLowerCase().contains(q) ||
+          key.keyCode.toLowerCase().contains(q) ||
+          (key.description).toLowerCase().contains(q);
+      final initialValSearch = matchedKeyDirectly ? '' : state.searchQuery.trim();
       final valuesRes = await _service.getLookupValues(
         keyId,
+        search: initialValSearch,
         sortBy: state.valuesSortBy,
         sortOrder: state.valuesSortOrder,
         page: state.valuesPage,
@@ -227,6 +238,7 @@ class LookupNotifier extends StateNotifier<LookupState> {
         stats: stats,
         usage: usage,
         values: values,
+        valuesSearchQuery: initialValSearch,
         isOwner: isOwner,
         valuesTotalRecords: valuesRes['totalRecords'] ?? 0,
         valuesTotalPages: valuesRes['totalPages'] ?? 1,
@@ -245,12 +257,13 @@ class LookupNotifier extends StateNotifier<LookupState> {
   /// Load Values for current key
   Future<void> loadValues({String? search, String? status, int? page}) async {
     if (state.selectedKey == null) return;
-    state = state.copyWith(isValuesLoading: true, clearError: true);
+    final effectiveSearch = search ?? state.valuesSearchQuery;
+    state = state.copyWith(isValuesLoading: true, valuesSearchQuery: effectiveSearch, clearError: true);
     try {
       final p = page ?? state.valuesPage;
       final res = await _service.getLookupValues(
         state.selectedKey!.id,
-        search: search ?? '',
+        search: effectiveSearch,
         status: status ?? '',
         sortBy: state.valuesSortBy,
         sortOrder: state.valuesSortOrder,

@@ -190,3 +190,96 @@ def test_dynamic_plans_fx_features_deadlines_and_seed_hierarchy():
     finally:
         for code in created_codes:
             exec_sql_sync("DELETE FROM public.subscription_plans WHERE code = %s;", (code,), fetch=False)
+
+
+def test_optional_plan_fields_users_and_lookup_key_value_search():
+    suffix = secrets.token_hex(4)
+    opt_code = f"opt_plan_{suffix}"
+
+    try:
+        with TestClient(app) as client:
+            hdrs = _owner_headers(client)
+
+            # 1. Seeded plans expose Users capacity labels
+            pub_res = client.get("/api/v1/partners/plans?region=india")
+            assert pub_res.status_code == 200, pub_res.text
+            pub_plans = {p["code"]: p for p in pub_res.json()["data"]}
+            assert "Users" in (pub_plans["edushamiit_starter"].get("capacity_label") or "")
+            assert pub_plans["edushamiit_starter"].get("max_users") == 2000
+            assert "Users" in (pub_plans["edushamiit_advance"].get("capacity_label") or "")
+
+            # 2. Create plan omitting optional limits (max_institutes=None, max_users=None, rev=None)
+            res = client.post(
+                "/api/platform/subscriptions/plans",
+                headers=hdrs,
+                json={
+                    "name": f"Minimal Optional Plan {suffix}",
+                    "code": opt_code,
+                    "plan_type": "partner",
+                    "market_region": "all",
+                    "currency": "INR",
+                    "actual_price": 25000,
+                    "current_price": 20000,
+                    "actual_price_inr": 25000,
+                    "current_price_inr": 20000,
+                    "max_institutes": None,
+                    "max_students": None,
+                    "max_users": None,
+                    "is_unlimited_students": False,
+                    "default_revenue_share_pct": None,
+                    "tax_rate_pct": None,
+                    "support_level": None,
+                },
+            )
+            assert res.status_code == 200, res.text
+
+            db_row = exec_one_sync(
+                """
+                SELECT max_institutes, max_students, max_users, default_revenue_share_pct, tax_rate_pct, support_level
+                FROM public.subscription_plans WHERE code = %s;
+                """,
+                (opt_code,),
+            )
+            assert db_row is not None
+            assert db_row["max_institutes"] is None
+            assert db_row["max_students"] is None
+            assert db_row["max_users"] is None
+            assert db_row["default_revenue_share_pct"] is None
+            assert db_row["tax_rate_pct"] is None
+            assert db_row["support_level"] is None
+
+            pub_after = {p["code"]: p for p in client.get("/api/v1/partners/plans?region=india").json()["data"]}
+            opt_pub = pub_after[opt_code]
+            assert opt_pub.get("max_institutes") is None
+            assert opt_pub.get("max_users") is None
+            assert opt_pub.get("capacity_label") is None
+            assert opt_pub.get("revenue_share_pct") is None
+
+            # 3. PLAN_TYPE lookup key contains Partner Plan, ERP Subscription, Mail Server Subscription
+            lk_all = client.get("/api/platform/lookups", headers=hdrs)
+            assert lk_all.status_code == 200, lk_all.text
+            keys = lk_all.json().get("data", {}).get("keys", [])
+            plan_type_key = next((k for k in keys if (k.get("key_code") or "").upper() == "PLAN_TYPE"), None)
+            assert plan_type_key is not None, "PLAN_TYPE lookup key missing"
+            val_codes = {(v.get("code") or "").lower() for v in (plan_type_key.get("values") or [])}
+            assert {"partner", "erp", "mail"}.issubset(val_codes)
+
+            # 4. Lookup Key Value search matches lookup VALUE names/codes as well as keys
+            lk_search = client.get("/api/platform/compat/lookups?search=Partner Plan&page_size=50", headers=hdrs)
+            assert lk_search.status_code == 200, lk_search.text
+            srch_body = lk_search.json()
+            raw_data = srch_body.get("data")
+            matched_keys = (
+                raw_data
+                if isinstance(raw_data, list)
+                else (
+                    (raw_data or {}).get("items")
+                    or (raw_data or {}).get("keys")
+                    or srch_body.get("items")
+                    or srch_body.get("keys")
+                    or []
+                )
+            )
+            assert any((k.get("key_code") or "").upper() == "PLAN_TYPE" for k in matched_keys), lk_search.text
+    finally:
+        exec_sql_sync("DELETE FROM public.subscription_plans WHERE code = %s;", (opt_code,), fetch=False)

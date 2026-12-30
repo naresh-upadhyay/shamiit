@@ -49,7 +49,7 @@ class _LookupFilterBarState extends ConsumerState<LookupFilterBar> {
               },
               style: const TextStyle(fontSize: 13),
               decoration: InputDecoration(
-                hintText: 'Search lookup keys...',
+                hintText: 'Search keys & values...',
                 hintStyle: TextStyle(
                   fontSize: 13,
                   color: isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8),

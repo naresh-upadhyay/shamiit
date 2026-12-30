@@ -1254,12 +1254,28 @@ class _CompanyHomeScreenState extends ConsumerState<CompanyHomeScreen> {
                                       p['discount_percent'] ??
                                       0);
                               final discPct = (rawDisc is num) ? rawDisc.toDouble() : double.tryParse('$rawDisc') ?? 0;
-                              final isUnlim = p['is_unlimited_students'] == true || p['max_students'] == null;
-                              final capacityLabel = '${p['capacity_label'] ?? (isUnlim ? 'Unlimited Students' : 'Up to ${p['max_students']} Students')}';
+                              final uCount = p['max_users'] ?? p['max_students'];
+                              final isUnlim = p['is_unlimited_students'] == true;
+                              final rawCap = '${p['capacity_label'] ?? ''}'.trim();
+                              final capacityLabel = rawCap.isNotEmpty
+                                  ? rawCap
+                                  : (isUnlim
+                                      ? 'Unlimited Users'
+                                      : (uCount is num && uCount > 0 ? 'Up to $uCount Users' : ''));
+                              final maxInst = p['max_institutes'];
+                              final hasInst = maxInst is num && maxInst > 0;
                               final revRaw = p['revenue_share_pct'];
                               final hasRev = revRaw is num && revRaw > 0;
                               final offerText = '${p['offer_text'] ?? ''}'.trim();
                               final countryLabel = '${p['country_name'] ?? ''}'.trim();
+                              final descText = '${p['description'] ?? ''}'.trim();
+                              final metaParts = <String>[
+                                if (capacityLabel.isNotEmpty) capacityLabel,
+                                if (hasInst) 'Up to $maxInst Institutes',
+                                if (hasRev) '$revRaw% Partner Rev Share',
+                                if (countryLabel.isNotEmpty) countryLabel,
+                                'Yearly Plan',
+                              ];
                               return SizedBox(
                                 width: cw,
                                 child: Container(
@@ -1303,17 +1319,19 @@ class _CompanyHomeScreenState extends ConsumerState<CompanyHomeScreen> {
                                       ),
                                       const SizedBox(height: 8),
                                       Text(
-                                        '$capacityLabel${hasRev ? ' • $revRaw% Partner Rev Share' : ''}${countryLabel.isNotEmpty ? ' • $countryLabel' : ''} • Yearly Plan',
+                                        metaParts.join(' • '),
                                         style: ShamiitPalette.sans(
                                             fontSize: 12.2,
                                             fontWeight: FontWeight.w700,
                                             color: ShamiitPalette.ink),
                                       ),
-                                      const SizedBox(height: 6),
-                                      Text('${p['description'] ?? ''}',
-                                          style: ShamiitPalette.sans(
-                                              fontSize: 13,
-                                              color: ShamiitPalette.inkMuted)),
+                                      if (descText.isNotEmpty) ...[
+                                        const SizedBox(height: 6),
+                                        Text(descText,
+                                            style: ShamiitPalette.sans(
+                                                fontSize: 13,
+                                                color: ShamiitPalette.inkMuted)),
+                                      ],
                                       const SizedBox(height: 14),
                                       ShamiitRouteLink(
                                         route: '/partner/onboarding/personal-details',

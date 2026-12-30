@@ -398,7 +398,7 @@ class _PublicPartnerProgramScreenState
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'Select Your Market & Student Capacity Tier',
+                      'Select Your Market & Users Capacity',
                       style: ShamiitPalette.serif(
                         fontSize: isMobile ? 26 : 34,
                         color: Colors.white,
@@ -406,7 +406,7 @@ class _PublicPartnerProgramScreenState
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      'Annual-only B2B partner licenses with transparent volume discounts based on maximum student capacity. Exact pricing & coupon checkout unlock during Step 3 of Onboarding.',
+                      'Annual-only B2B partner licenses with transparent volume discounts based on users capacity. Exact pricing & coupon checkout unlock during Step 3 of Onboarding.',
                       style: ShamiitPalette.sans(
                           fontSize: 14, color: Colors.white70),
                     ),
@@ -519,7 +519,8 @@ class _PublicPartnerProgramScreenState
                           final benefits = ((p['benefits'] as List?) ?? [])
                               .map((e) => e.toString())
                               .toList();
-                          final maxInst = p['max_institutes'] ?? 25;
+                          final maxInst = p['max_institutes'];
+                          final hasInst = maxInst is num && maxInst > 0;
                           final revRaw = p['revenue_share_pct'];
                           final hasRev = revRaw is num && revRaw > 0;
                           final discRaw = _marketRegion == 'international'
@@ -532,12 +533,34 @@ class _PublicPartnerProgramScreenState
                           final discPct = (discRaw is num)
                               ? discRaw.toDouble()
                               : double.tryParse('$discRaw') ?? 0.0;
-                          final isUnlim = p['is_unlimited_students'] == true || p['max_students'] == null;
-                          final capacityLabel =
-                              '${p['capacity_label'] ?? (isUnlim ? 'Unlimited Students' : 'Up to ${p['max_students']} Students')}';
+                          final uCount = p['max_users'] ?? p['max_students'];
+                          final isUnlim = p['is_unlimited_students'] == true;
+                          final rawCap = '${p['capacity_label'] ?? ''}'.trim();
+                          final capacityLabel = rawCap.isNotEmpty
+                              ? rawCap
+                              : (isUnlim
+                                  ? 'Unlimited Users'
+                                  : (uCount is num && uCount > 0
+                                      ? 'Up to $uCount Users'
+                                      : ''));
                           final countryLabel = '${p['country_name'] ?? ''}'.trim();
                           final offerTxt = '${p['offer_text'] ?? ''}'.trim();
+                          final descTxt = '${p['description'] ?? ''}'.trim();
                           final discExp = '${p['discount_expires_at'] ?? ''}'.split('T').first;
+                          final subParts = <String>[
+                            if (capacityLabel.isNotEmpty) capacityLabel,
+                            _marketRegion == 'international'
+                                ? (countryLabel.isNotEmpty
+                                    ? '$countryLabel (${p['currency'] ?? 'USD'}) Yearly'
+                                    : 'International Yearly Plan')
+                                : 'India Yearly Plan',
+                          ];
+                          final metaLine = <String>[
+                            'Yearly License Only',
+                            if (hasRev) '$revRaw% Rev Share',
+                            if (hasInst) 'Up to $maxInst Institutes',
+                            'Coupon Codes Supported at Onboarding',
+                          ].join(' • ');
                           return SizedBox(
                             width: isMobile ? double.infinity : 370,
                             child: Container(
@@ -590,12 +613,14 @@ class _PublicPartnerProgramScreenState
                                         ),
                                     ],
                                   ),
-                                  const SizedBox(height: 8),
-                                  Text(
-                                    '${p['description'] ?? ''}',
-                                    style: ShamiitPalette.sans(
-                                        fontSize: 13, color: Colors.white70),
-                                  ),
+                                  if (descTxt.isNotEmpty) ...[
+                                    const SizedBox(height: 8),
+                                    Text(
+                                      descTxt,
+                                      style: ShamiitPalette.sans(
+                                          fontSize: 13, color: Colors.white70),
+                                    ),
+                                  ],
                                   const SizedBox(height: 16),
                                   Container(
                                     width: double.infinity,
@@ -623,7 +648,7 @@ class _PublicPartnerProgramScreenState
                                         ),
                                         const SizedBox(height: 4),
                                         Text(
-                                          '$capacityLabel • ${_marketRegion == 'international' ? (countryLabel.isNotEmpty ? '$countryLabel (${p['currency'] ?? 'USD'}) Yearly' : 'International Yearly Plan') : 'India Yearly Plan'}',
+                                          subParts.join(' • '),
                                           style: ShamiitPalette.sans(
                                             fontSize: 12,
                                             fontWeight: FontWeight.w700,
@@ -646,7 +671,7 @@ class _PublicPartnerProgramScreenState
                                   ),
                                   const SizedBox(height: 10),
                                   Text(
-                                    'Yearly License Only${hasRev ? ' • $revRaw% Rev Share' : ''} • Up to $maxInst Institutes • Coupon Codes Supported at Onboarding',
+                                    metaLine,
                                     style: ShamiitPalette.sans(
                                         fontSize: 11.5, color: Colors.white60),
                                   ),

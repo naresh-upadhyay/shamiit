@@ -155,6 +155,18 @@ class _LookupValuesTableState extends ConsumerState<LookupValuesTable> {
                         ),
                       ),
                     ),
+                    if (state.valuesSearchQuery.isNotEmpty) ...[
+                      const SizedBox(width: 8),
+                      InputChip(
+                        label: Text(
+                          'Matching "${state.valuesSearchQuery}"',
+                          style: const TextStyle(fontSize: 11.5),
+                        ),
+                        onDeleted: () => ref
+                            .read(lookupProvider.notifier)
+                            .loadValues(search: '', page: 1),
+                      ),
+                    ],
                   ],
                 ),
                 Wrap(
