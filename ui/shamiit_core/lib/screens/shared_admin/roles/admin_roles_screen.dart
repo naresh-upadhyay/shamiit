@@ -164,6 +164,10 @@ class _AdminRolesScreenState extends ConsumerState<AdminRolesScreen> {
 
   void _switchTab(int index) {
     if (index >= 0 && index < _tabNames.length) {
+      final perm = ref.read(permissionProvider);
+      if (!_canViewRoleTab(index, perm)) {
+        index = _firstPermittedTabIndex(perm);
+      }
       setState(() {
         _activeTab = _tabNames[index];
       });
@@ -175,10 +179,22 @@ class _AdminRolesScreenState extends ConsumerState<AdminRolesScreen> {
   }
 
   void _syncTabUrl(int index) {
-    syncAdminTabUrl(
-      ApiService.isPlatformMode ? '/platform/roles' : '/admin/roles',
-      index,
-    );
+    final basePath =
+        ApiService.isPlatformMode ? '/platform/roles' : '/admin/roles';
+    syncAdminTabUrl(basePath, index);
+  }
+
+  Map<String, dynamic> _pickPreferredRole(List<dynamic> rolesData) {
+    for (final r in rolesData) {
+      if (r is Map && r['is_system_root'] != true) {
+        final name = (r['name'] ?? '').toString().toLowerCase();
+        final code = (r['code'] ?? '').toString().toUpperCase();
+        if (name != 'super_admin' && code != 'PLATFORM_OWNER') {
+          return Map<String, dynamic>.from(r);
+        }
+      }
+    }
+    return Map<String, dynamic>.from(rolesData.first as Map);
   }
 
   // Modules data
@@ -316,10 +332,14 @@ class _AdminRolesScreenState extends ConsumerState<AdminRolesScreen> {
     if (widget.initialTab != oldWidget.initialTab) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
+          final perm = ref.read(permissionProvider);
           final idx = widget.initialTab.clamp(0, _tabNames.length - 1);
+          final target =
+              _canViewRoleTab(idx, perm) ? idx : _firstPermittedTabIndex(perm);
           setState(() {
-            _activeTab = _tabNames[idx];
+            _activeTab = _tabNames[target];
           });
+          _syncTabUrl(target);
         }
       });
     }
@@ -369,15 +389,21 @@ class _AdminRolesScreenState extends ConsumerState<AdminRolesScreen> {
           _hierarchyTree = treeData;
 
           if (_roles.isNotEmpty) {
-            final storedRoleId = CacheService().get<String>('selected_role_id');
-            if (storedRoleId != null) {
+            final activeId = _selectedRole?['id']?.toString() ??
+                CacheService().get<String>('selected_role_id');
+            if (activeId != null) {
               final stillExists = _roles.firstWhere(
-                (r) => r['id'].toString() == storedRoleId,
+                (r) => r['id'].toString() == activeId,
                 orElse: () => null,
               );
-              _selectedRole = stillExists ?? _roles.first;
+              _selectedRole = stillExists != null
+                  ? Map<String, dynamic>.from(stillExists as Map)
+                  : _pickPreferredRole(_roles);
             } else {
-              _selectedRole ??= _roles.first;
+              _selectedRole ??= _pickPreferredRole(_roles);
+            }
+            if (_selectedRole != null) {
+              CacheService().set('selected_role_id', _selectedRole!['id'].toString());
             }
             _loadRolePermissions();
           } else {
@@ -675,7 +701,8 @@ class _AdminRolesScreenState extends ConsumerState<AdminRolesScreen> {
         ),
 
         // Live Pending Drafts Bell
-        Tooltip(
+        if (_canViewRoleTab(3, perm))
+          Tooltip(
           message: pendingDraftCount > 0
               ? '$pendingDraftCount role(s) have unpublished draft changes — click to review'
               : 'All roles are synced live',
@@ -1107,6 +1134,27 @@ class _AdminRolesScreenState extends ConsumerState<AdminRolesScreen> {
         return RbacMatrixEditor(
           role: _selectedRole!,
           selectedInstituteId: _selectedInstituteFilter,
+          availableRoles: _roles
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList(),
+          onRoleSelected: (role) {
+            CacheService().set('selected_role_id', role['id'].toString());
+            setState(() {
+              _selectedRole = role;
+              _loadRolePermissions();
+            });
+          },
+          onRoleResolved: (newRoleId) {
+            CacheService().set('selected_role_id', newRoleId);
+            if (_selectedRole != null &&
+                _selectedRole!['id']?.toString() != newRoleId) {
+              _selectedRole = {
+                ..._selectedRole!,
+                'id': newRoleId,
+              };
+            }
+          },
           onSavedOrPublished: _fetchRoles,
           onBack: () => _switchTab(0),
           onCloneRequested: () => showCloneRoleDialog(
@@ -4821,6 +4869,7 @@ class _AdminRolesScreenState extends ConsumerState<AdminRolesScreen> {
     if (action == 'view_users') {
       _showUsersAssignedModal(role);
     } else if (action == 'manage_perms') {
+      CacheService().set('selected_role_id', id);
       setState(() {
         _selectedRole = role;
         _loadRolePermissions();

@@ -595,7 +595,16 @@ class _RbacUserOverridesTabState extends ConsumerState<RbacUserOverridesTab> {
                           ],
                         ),
                         const SizedBox(height: 14),
-                        LayoutBuilder(
+                        PermissionGate(
+                          anyOf: const [
+                            'roles_permissions.feature.manage_overrides',
+                            'roles_permissions.screen.main.update',
+                            'platform.roles.feature.overrides',
+                            'platform.roles.crud.update',
+                            'platform.roles.crud.create',
+                            'platform.roles.manage',
+                          ],
+                          child: LayoutBuilder(
                           builder: (context, constraints) {
                             final isWide = constraints.maxWidth >= 900;
                             if (isWide) {
@@ -830,6 +839,7 @@ class _RbacUserOverridesTabState extends ConsumerState<RbacUserOverridesTab> {
                               ],
                             );
                           },
+                        ),
                         ),
                       ],
                     ),

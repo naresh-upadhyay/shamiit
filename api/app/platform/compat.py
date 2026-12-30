@@ -3615,7 +3615,7 @@ async def _handle_compat_roles_upsert(
 async def compat_roles_create(
     payload: dict,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.roles.crud.create")),
+    actor: dict = Depends(require_platform_permission("platform.roles.crud.create", "platform.roles.manage")),
 ):
     return await _handle_compat_roles_upsert(payload, request, None, actor)
 
@@ -3625,13 +3625,17 @@ async def compat_roles_update(
     payload: dict,
     request: Request,
     role_id: str,
-    actor: dict = Depends(require_platform_permission("platform.roles.crud.update")),
+    actor: dict = Depends(require_platform_permission("platform.roles.crud.update", "platform.roles.manage")),
 ):
     return await _handle_compat_roles_upsert(payload, request, role_id, actor)
 
 
 @router.delete("/admin-institutes/roles/{role_id}")
-async def compat_roles_delete(role_id: str, request: Request, actor: dict = Depends(require_platform_permission("platform.roles.crud.delete"))):
+async def compat_roles_delete(
+    role_id: str,
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.roles.crud.delete", "platform.roles.manage")),
+):
     from app.services.rbac_service import invalidate_rbac_cache
 
     res = await call_sp("fn_platform_compat_roles_delete", "%s::UUID, %s::UUID", (role_id, actor["id"])) or {}
@@ -3652,6 +3656,7 @@ async def compat_roles_catalog(
             "platform.roles.tab.drafted_permissions.view",
             "platform.roles.tab.user_overrides.view",
             "platform.roles.read",
+            "platform.roles.manage",
         )
     ),
 ):
@@ -3662,7 +3667,13 @@ async def compat_roles_catalog(
 @router.get("/admin-institutes/roles/user-overrides")
 async def compat_roles_user_overrides(
     user_id: Optional[str] = Query(None),
-    _: dict = Depends(require_platform_permission("platform.roles.tab.user_overrides.view")),
+    _: dict = Depends(
+        require_platform_permission(
+            "platform.roles.tab.user_overrides.view",
+            "platform.roles.feature.overrides",
+            "platform.roles.manage",
+        )
+    ),
 ):
     items = await call_sp("fn_platform_rbac_list_user_overrides", "%s::UUID", (_safe_uuid(user_id),))
     return {"success": True, "data": items if isinstance(items, list) else []}
@@ -3672,7 +3683,14 @@ async def compat_roles_user_overrides(
 async def compat_roles_upsert_override(
     payload: dict,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.roles.crud.update", "platform.roles.crud.create")),
+    actor: dict = Depends(
+        require_platform_permission(
+            "platform.roles.crud.update",
+            "platform.roles.crud.create",
+            "platform.roles.feature.overrides",
+            "platform.roles.manage",
+        )
+    ),
 ):
     from app.services.rbac_service import invalidate_rbac_cache
 
@@ -3700,7 +3718,13 @@ async def compat_roles_upsert_override(
 async def compat_roles_delete_override(
     override_id: str,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.roles.crud.delete")),
+    actor: dict = Depends(
+        require_platform_permission(
+            "platform.roles.crud.delete",
+            "platform.roles.feature.overrides",
+            "platform.roles.manage",
+        )
+    ),
 ):
     from app.services.rbac_service import invalidate_rbac_cache
 
@@ -3720,6 +3744,7 @@ async def compat_roles_matrix(
             "platform.roles.tab.assign_permissions.view",
             "platform.roles.tab.drafted_permissions.view",
             "platform.roles.read",
+            "platform.roles.manage",
         )
     ),
 ):
@@ -3734,7 +3759,7 @@ async def compat_roles_save_matrix(
     role_id: str,
     payload: dict,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.roles.crud.update")),
+    actor: dict = Depends(require_platform_permission("platform.roles.crud.update", "platform.roles.manage")),
 ):
     from app.services.rbac_service import invalidate_rbac_cache
 
@@ -3746,6 +3771,7 @@ async def compat_roles_save_matrix(
     ) or {}
     if not res.get("success"):
         raise HTTPException(status_code=400, detail=res.get("error") or "Failed to save role matrix draft")
+    res["resolved_role_id"] = role_id
     await invalidate_rbac_cache()
     await record_platform_audit(actor, "PLATFORM_ROLE_DRAFT_SAVED", "platform_roles", role_id, request=request)
     return {"success": True, "data": res}
@@ -3754,13 +3780,14 @@ async def compat_roles_save_matrix(
 @router.post("/admin-institutes/roles/{role_id}/discard-draft")
 async def compat_roles_discard_draft(
     role_id: str,
-    actor: dict = Depends(require_platform_permission("platform.roles.crud.update")),
+    actor: dict = Depends(require_platform_permission("platform.roles.crud.update", "platform.roles.manage")),
 ):
     from app.services.rbac_service import invalidate_rbac_cache
 
     res = await call_sp("fn_platform_rbac_discard_draft", "%s::UUID, %s::UUID", (role_id, actor["id"])) or {}
     if isinstance(res, dict) and res.get("success") is False:
         raise HTTPException(status_code=400, detail=res.get("error") or "Failed to discard role draft")
+    res["resolved_role_id"] = role_id
     await invalidate_rbac_cache()
     return {"success": True, "data": res}
 
@@ -3770,7 +3797,7 @@ async def compat_roles_publish(
     role_id: str,
     request: Request,
     payload: Optional[dict] = None,
-    actor: dict = Depends(require_platform_permission("platform.roles.feature.publish")),
+    actor: dict = Depends(require_platform_permission("platform.roles.feature.publish", "platform.roles.crud.update", "platform.roles.manage")),
 ):
     from app.services.rbac_service import invalidate_rbac_cache
 
@@ -3778,6 +3805,7 @@ async def compat_roles_publish(
     res = await call_sp("fn_platform_rbac_publish_role", "%s::UUID, %s::UUID, %s", (role_id, actor["id"], note)) or {}
     if not res.get("success"):
         raise HTTPException(status_code=400, detail=res.get("error") or "Failed to publish role matrix")
+    res["resolved_role_id"] = role_id
     await invalidate_rbac_cache()
     await record_platform_audit(actor, "PLATFORM_ROLE_PUBLISHED", "platform_roles", role_id, request=request)
     return {"success": True, "data": res}
@@ -3788,7 +3816,7 @@ async def compat_roles_clone(
     role_id: str,
     payload: dict,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.roles.feature.clone")),
+    actor: dict = Depends(require_platform_permission("platform.roles.feature.clone", "platform.roles.crud.create", "platform.roles.manage")),
 ):
     from app.services.rbac_service import invalidate_rbac_cache
 
@@ -3815,7 +3843,7 @@ async def compat_roles_clone(
 async def compat_roles_simulate(
     role_id: str,
     use_draft: bool = Query(True),
-    _: dict = Depends(require_platform_permission("platform.roles.feature.simulate")),
+    _: dict = Depends(require_platform_permission("platform.roles.feature.simulate", "platform.roles.read", "platform.roles.manage")),
 ):
     res = await call_sp("fn_platform_rbac_simulate_role", "%s::UUID, %s::BOOLEAN", (role_id, use_draft))
     return {"success": True, "data": res or {}}
@@ -3829,6 +3857,7 @@ async def compat_roles_versions(
             "platform.roles.tab.assign_permissions.view",
             "platform.roles.feature.rollback",
             "platform.roles.read",
+            "platform.roles.manage",
         )
     ),
 ):
@@ -3841,13 +3870,14 @@ async def compat_roles_rollback(
     role_id: str,
     version_id: str,
     request: Request,
-    actor: dict = Depends(require_platform_permission("platform.roles.feature.rollback")),
+    actor: dict = Depends(require_platform_permission("platform.roles.feature.rollback", "platform.roles.feature.publish", "platform.roles.manage")),
 ):
     from app.services.rbac_service import invalidate_rbac_cache
 
     res = await call_sp("fn_platform_rbac_rollback_version", "%s::UUID, %s::UUID, %s::UUID", (role_id, version_id, actor["id"])) or {}
     if not res.get("success"):
         raise HTTPException(status_code=400, detail=res.get("error") or "Rollback failed")
+    res["resolved_role_id"] = role_id
     await invalidate_rbac_cache()
     await record_platform_audit(actor, "PLATFORM_ROLE_ROLLBACK", "platform_roles", role_id, request=request)
     return {"success": True, "data": res}
