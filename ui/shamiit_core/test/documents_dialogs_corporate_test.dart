@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shamiit_core/models/document_model.dart';
 import 'package:shamiit_core/screens/documents/widgets/document_dialogs.dart';
+import 'package:shamiit_core/screens/documents/widgets/document_preview_panel.dart';
 
 DocumentModel _dummyDoc() {
   return DocumentModel(
@@ -186,6 +187,79 @@ void main() {
       expect(find.text('Platform Operations'), findsOneWidget);
       expect(find.text('Academics'), findsNothing);
       expect(find.text('Student Related'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'DocumentPreviewPanel renders selected document title and invokes onExternalOpen for active document',
+    (WidgetTester tester) async {
+      final docA = DocumentModel(
+        id: '11111111-1111-1111-1111-11111111111a',
+        instituteId: '00000000-0000-0000-0000-000000000001',
+        ownerId: '22222222-2222-2222-2222-222222222222',
+        ownerName: 'Naresh Upadhyay',
+        title: 'Testing document',
+        fileName: 'Untitled document.docx',
+        fileType: 'DOCX',
+        fileSize: 2100000,
+        category: DocumentCategory.myUploads,
+        createdAt: DateTime(2026, 12, 30),
+      );
+      final docB = DocumentModel(
+        id: '785ec212-e95a-4a15-93e0-f0dd805a6aa6',
+        instituteId: '00000000-0000-0000-0000-000000000001',
+        ownerId: '22222222-2222-2222-2222-222222222222',
+        ownerName: 'Naresh Upadhyay',
+        title: 'Shared testing document',
+        fileName: 'Untitled document.docx',
+        fileType: 'DOCX',
+        fileSize: 888800,
+        category: DocumentCategory.myUploads,
+        createdAt: DateTime(2026, 12, 29),
+      );
+
+      DocumentModel selected = docA;
+      DocumentModel? opened;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (context, setState) => Column(
+                children: [
+                  TextButton(
+                    onPressed: () => setState(() => selected = docB),
+                    child: const Text('Select B'),
+                  ),
+                  Expanded(
+                    child: DocumentPreviewPanel(
+                      document: selected,
+                      authToken: 'test-token',
+                      onDownload: () {},
+                      onShare: () {},
+                      onFullscreen: () {},
+                      onExternalOpen: () => opened = selected,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('Testing document'), findsOneWidget);
+      await tester.tap(find.byTooltip('Open in new tab / Live Viewer'));
+      await tester.pump();
+      expect(opened?.id, docA.id);
+
+      await tester.tap(find.text('Select B'));
+      await tester.pump();
+      expect(find.text('Shared testing document'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Open in new tab / Live Viewer'));
+      await tester.pump();
+      expect(opened?.id, docB.id);
     },
   );
 }

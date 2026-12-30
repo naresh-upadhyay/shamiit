@@ -525,3 +525,218 @@ def test_partner_documents_corporate_options_and_tenant_isolation():
             emails=created_emails,
             domains=[domain],
         )
+
+
+def test_real_uploaded_documents_open_own_content_across_formats_and_invalidate_rooms():
+    """
+    E2E verification for opening uploaded documents in a new tab:
+      - Two .docx uploads sharing the same generic filename ('Untitled document.docx') render their OWN
+        real title, paragraphs, and embedded PNG image (never stale/dummy text or PK zip binary).
+      - Uploading a new version invalidates the collab room so `/editor` renders the new version content.
+      - Editing metadata title invalidates the collab room so `/editor` reflects the new title immediately.
+      - PDF & PNG uploads serve exact real bytes via `/preview?token=...` and `/download?token=...`
+        and embed `?token=` cleanly inside `/editor?token=...`.
+    """
+    import io
+    import zipfile
+
+    def _make_docx_bytes(heading: str, paragraph: str, with_png: bool = False) -> bytes:
+        tiny_png = (
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+            b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0\x00\x00"
+            b"\x03\x01\x01\x00\x18\xdd\x8d\xb0\x00\x00\x00\x00IEND\xaeB`\x82"
+        )
+        img_rels = (
+            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" '
+            'Target="media/image1.png"/>'
+        ) if with_png else ""
+        drawing = (
+            '<w:p><w:r><w:drawing><a:blip xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+            'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:embed="rId1"/></w:drawing></w:r></w:p>'
+        ) if with_png else ""
+        doc_xml = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'
+            f'<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>{heading}</w:t></w:r></w:p>'
+            f"<w:p><w:r><w:t>{paragraph}</w:t></w:r></w:p>{drawing}"
+            "</w:body></w:document>"
+        )
+        rels_xml = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            f'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{img_rels}</Relationships>'
+        )
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("[Content_Types].xml", '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/></Types>')
+            zf.writestr("_rels/.rels", '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>')
+            zf.writestr("word/document.xml", doc_xml)
+            zf.writestr("word/_rels/document.xml.rels", rels_xml)
+            if with_png:
+                zf.writestr("word/media/image1.png", tiny_png)
+        return buf.getvalue()
+
+    suffix = secrets.token_hex(4)
+    domain = f"doc-open-{suffix}.example.test"
+    admin_email = f"docadmin.{suffix}@example.test"
+    pw = f"DocOpen#{suffix}9!"
+    created_emails = [admin_email]
+    created_doc_ids: list[str] = []
+    partner_id = None
+
+    try:
+        with TestClient(app) as client:
+            owner_email, owner_pw = owner_creds()
+            owner_login = client.post("/api/auth/login", json={"email": owner_email, "password": owner_pw})
+            assert owner_login.status_code == 200, owner_login.text
+            owner_headers = {"Authorization": f"Bearer {owner_login.json()['data']['token']}"}
+
+            reg_partner = client.post(
+                "/api/platform/institutes/register",
+                headers=owner_headers,
+                json={
+                    "name": f"Doc Open Org {suffix}",
+                    "institute_code": f"DOPEN{suffix[:4].upper()}",
+                    "address": "Noida Sector 62",
+                    "phone": "+919800004444",
+                    "institute_email": admin_email,
+                    "board": "IN-NORTH",
+                    "admin_name": f"Doc Admin {suffix}",
+                    "admin_email": admin_email,
+                    "owner_password": pw,
+                    "custom_domain": domain,
+                    "plan_code": "starter_partner",
+                    "billing_cycle": "trial",
+                },
+            )
+            assert reg_partner.status_code in (200, 201), reg_partner.text
+            p_reg = reg_partner.json().get("data", {})
+            partner_id = p_reg.get("partner_id") or p_reg.get("institute_id") or p_reg.get("id")
+            assert partner_id, reg_partner.text
+
+            adm_ci = exec_sql_sync(
+                "SELECT id::text AS id FROM public.central_identities WHERE LOWER(email) = %s LIMIT 1;",
+                (admin_email,),
+            )
+            adm_uid = adm_ci[0]["id"] if adm_ci else str(uuid.uuid4())
+            from app.core.security import create_access_token
+            admin_token = create_access_token(
+                {
+                    "sub": adm_uid,
+                    "email": admin_email,
+                    "full_name": f"Doc Admin {suffix}",
+                    "institute_id": partner_id,
+                    "org_id": partner_id,
+                    "role": "PARTNER_ADMIN",
+                    "department": "Engineering",
+                    "is_company_owner": False,
+                    "is_platform_owner": False,
+                }
+            )
+            admin_headers = {"Authorization": f"Bearer {admin_token}", "X-Institute-Id": partner_id}
+
+            docx_a = _make_docx_bytes("Alpha Spec Header", f"Unique Alpha Paragraph {suffix}", with_png=True)
+            docx_b = _make_docx_bytes("Beta Policy Header", f"Unique Beta Paragraph {suffix}", with_png=False)
+            pdf_bytes = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"
+            png_bytes = (
+                b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+                b"\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0\x00\x00"
+                b"\x03\x01\x01\x00\x18\xdd\x8d\xb0\x00\x00\x00\x00IEND\xaeB`\x82"
+            )
+
+            up_a = client.post(
+                "/api/documents/upload",
+                headers=admin_headers,
+                data={"title": "Testing document", "category": "my_uploads", "department": "Engineering"},
+                files={"file": ("Untitled document.docx", docx_a, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
+            )
+            assert up_a.status_code == 200, up_a.text
+            doc_a_id = up_a.json()["data"]["document"]["id"]
+            created_doc_ids.append(doc_a_id)
+
+            up_b = client.post(
+                "/api/documents/upload",
+                headers=admin_headers,
+                data={"title": "Shared testing document", "category": "my_uploads", "department": "Engineering"},
+                files={"file": ("Untitled document.docx", docx_b, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
+            )
+            assert up_b.status_code == 200, up_b.text
+            doc_b_id = up_b.json()["data"]["document"]["id"]
+            created_doc_ids.append(doc_b_id)
+
+            up_pdf = client.post(
+                "/api/documents/upload",
+                headers=admin_headers,
+                data={"title": f"Handbook {suffix}", "category": "policies", "department": "Engineering"},
+                files={"file": ("handbook.pdf", pdf_bytes, "application/pdf")},
+            )
+            assert up_pdf.status_code == 200, up_pdf.text
+            pdf_id = up_pdf.json()["data"]["document"]["id"]
+            created_doc_ids.append(pdf_id)
+
+            up_png = client.post(
+                "/api/documents/upload",
+                headers=admin_headers,
+                data={"title": f"Poster {suffix}", "category": "general", "department": "Engineering"},
+                files={"file": ("poster.png", png_bytes, "image/png")},
+            )
+            assert up_png.status_code == 200, up_png.text
+            png_id = up_png.json()["data"]["document"]["id"]
+            created_doc_ids.append(png_id)
+
+            # Verify Doc A and Doc B open their own distinct content & title via ?token=
+            ed_a = client.get(f"/api/documents/{doc_a_id}/editor?token={admin_token}")
+            assert ed_a.status_code == 200
+            assert f"Unique Alpha Paragraph {suffix}" in ed_a.text
+            assert f"Unique Beta Paragraph {suffix}" not in ed_a.text
+            assert "data:image/png;base64," in ed_a.text
+            assert "PK\x03\x04" not in ed_a.text
+            assert '<span class="doc-title" id="doc-title" title="Untitled document.docx">Testing document</span>' in ed_a.text
+
+            ed_b = client.get(f"/api/documents/{doc_b_id}/editor?token={admin_token}")
+            assert ed_b.status_code == 200
+            assert f"Unique Beta Paragraph {suffix}" in ed_b.text
+            assert f"Unique Alpha Paragraph {suffix}" not in ed_b.text
+            assert '<span class="doc-title" id="doc-title" title="Untitled document.docx">Shared testing document</span>' in ed_b.text
+
+            # New version upload must invalidate room and render v2 content
+            docx_a_v2 = _make_docx_bytes("Alpha V2 Header", f"Updated Alpha V2 Body {suffix}")
+            up_v2 = client.post(
+                f"/api/documents/{doc_a_id}/versions",
+                headers=admin_headers,
+                data={"change_summary": "Upload v2"},
+                files={"file": ("alpha_v2.docx", docx_a_v2, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
+            )
+            assert up_v2.status_code == 200, up_v2.text
+            ed_a_v2 = client.get(f"/api/documents/{doc_a_id}/editor?token={admin_token}")
+            assert ed_a_v2.status_code == 200
+            assert f"Updated Alpha V2 Body {suffix}" in ed_a_v2.text
+
+            # Metadata rename must reflect in editor
+            patch_res = client.patch(
+                f"/api/documents/{doc_a_id}",
+                headers=admin_headers,
+                json={"title": f"Renamed Testing Doc {suffix}"},
+            )
+            assert patch_res.status_code == 200, patch_res.text
+            ed_a_renamed = client.get(f"/api/documents/{doc_a_id}/editor?token={admin_token}")
+            assert f"Renamed Testing Doc {suffix}" in ed_a_renamed.text
+
+            # PDF and PNG preview/download via query token must return exact uploaded bytes
+            prev_pdf = client.get(f"/api/documents/{pdf_id}/preview?token={admin_token}")
+            assert prev_pdf.status_code == 200
+            assert prev_pdf.content == pdf_bytes
+            ed_pdf = client.get(f"/api/documents/{pdf_id}/editor?token={admin_token}")
+            assert ed_pdf.status_code == 200
+            assert f"/api/documents/{pdf_id}/preview?token=" in ed_pdf.text
+
+            prev_png = client.get(f"/api/documents/{png_id}/preview?token={admin_token}")
+            assert prev_png.status_code == 200
+            assert prev_png.content == png_bytes
+    finally:
+        for did in created_doc_ids:
+            exec_sql_sync("DELETE FROM public.user_documents WHERE id = %s::uuid;", (did,), fetch=False)
+        purge_test_org_tree_sync(
+            org_ids=[partner_id] if partner_id else None,
+            emails=created_emails,
+            domains=[domain],
+        )

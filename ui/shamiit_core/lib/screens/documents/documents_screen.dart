@@ -10,6 +10,7 @@ import '../../config/app_config.dart';
 import '../../constants/app_fonts.dart';
 import '../../models/document_model.dart';
 import '../../providers/documents_provider.dart';
+import '../../services/api_service.dart';
 import '../../utils/download_helper.dart';
 import '../../utils/nav_helper.dart';
 import 'widgets/document_kpi_cards.dart';
@@ -30,6 +31,7 @@ class DocumentsScreen extends ConsumerStatefulWidget {
 class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
   final _searchController = TextEditingController();
   Timer? _searchDebounceTimer;
+  String? _cachedAuthToken;
 
   static const _tabs = [
     {'id': 'all', 'label': 'All Documents', 'icon': Icons.folder_copy_outlined},
@@ -62,6 +64,10 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
       });
     });
     WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final tok = await ApiService.getEffectiveToken();
+      if (mounted && tok != null && tok.isNotEmpty) {
+        setState(() => _cachedAuthToken = tok);
+      }
       await ref.read(documentsProvider.notifier).init();
       final docId = widget.initialDocId?.trim() ?? '';
       if (mounted && docId.isNotEmpty) {
@@ -251,11 +257,52 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
     );
   }
 
-  void _downloadDocument(DocumentModel doc) {
+  Future<String?> _getAuthToken() async {
+    try {
+      final tok = await ApiService.getEffectiveToken();
+      if (tok != null && tok.isNotEmpty) {
+        _cachedAuthToken = tok;
+        return tok;
+      }
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getString('platform_auth_token') ??
+          prefs.getString('shamiit_master_token') ??
+          prefs.getString('auth_token');
+    } catch (_) {
+      return _cachedAuthToken;
+    }
+  }
+
+  String _appendTokenQuery(String rawUrl, String? token) {
+    if (token == null || token.isEmpty || rawUrl.contains('token=')) {
+      return rawUrl;
+    }
+    final sep = rawUrl.contains('?') ? '&' : '?';
+    return '$rawUrl${sep}token=${Uri.encodeQueryComponent(token)}';
+  }
+
+  String _buildImagePreviewUrl(DocumentModel doc) {
     final resolved = AppConfig.resolveUrl(doc.fileUrl);
-    final downloadUrl = resolved.isNotEmpty
+    if (resolved.isNotEmpty &&
+        !resolved.contains('/api/documents/') &&
+        !resolved.endsWith('/download')) {
+      return resolved;
+    }
+    return _appendTokenQuery(
+      '${AppConfig.baseUrl}/api/documents/${doc.id}/preview',
+      _cachedAuthToken,
+    );
+  }
+
+  Future<void> _downloadDocument(DocumentModel doc) async {
+    final token = await _getAuthToken();
+    final resolved = AppConfig.resolveUrl(doc.fileUrl);
+    var downloadUrl = resolved.isNotEmpty
         ? resolved
         : '${AppConfig.baseUrl}/api/documents/${doc.id}/download';
+    if (downloadUrl.contains('/api/documents/')) {
+      downloadUrl = _appendTokenQuery(downloadUrl, token);
+    }
     getDownloadHelper()
         .downloadFile(downloadUrl, doc.fileName ?? '${doc.title}.pdf');
   }
@@ -276,11 +323,7 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
   }
 
   Future<void> _openCollaborativeEditor(DocumentModel doc) async {
-    String? token;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      token = (prefs.getString('platform_auth_token') ?? prefs.getString('shamiit_master_token') ?? prefs.getString('auth_token'));
-    } catch (_) {}
+    final token = await _getAuthToken();
 
     try {
       final data =
@@ -293,10 +336,7 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
       String fullUrl = editorPath.startsWith('http')
           ? editorPath
           : '${AppConfig.baseUrl}$editorPath';
-      if (token != null && token.isNotEmpty && !fullUrl.contains('token=')) {
-        final sep = fullUrl.contains('?') ? '&' : '?';
-        fullUrl = '$fullUrl${sep}token=$token';
-      }
+      fullUrl = _appendTokenQuery(fullUrl, token);
       final uri = Uri.parse(fullUrl);
       if (await canLaunchUrl(uri)) {
         await launchUrl(uri, mode: LaunchMode.externalApplication);
@@ -306,10 +346,10 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
 
     // Fallback directly to AppConfig.baseUrl/api/documents/{id}/editor
     try {
-      var directUrl = '${AppConfig.baseUrl}/api/documents/${doc.id}/editor';
-      if (token != null && token.isNotEmpty) {
-        directUrl += '?token=$token';
-      }
+      final directUrl = _appendTokenQuery(
+        '${AppConfig.baseUrl}/api/documents/${doc.id}/editor',
+        token,
+      );
       final uri = Uri.parse(directUrl);
       await launchUrl(uri, mode: LaunchMode.externalApplication);
     } catch (_) {
@@ -323,32 +363,28 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
       return;
     }
 
+    final token = await _getAuthToken();
     final resolvedFile = AppConfig.resolveUrl(doc.fileUrl);
-    String rawUrl = resolvedFile;
-    if (rawUrl.isEmpty) {
-      String? token;
-      try {
-        final prefs = await SharedPreferences.getInstance();
-        token = (prefs.getString('platform_auth_token') ??
-            prefs.getString('shamiit_master_token') ??
-            prefs.getString('auth_token'));
-      } catch (_) {}
-      rawUrl = '${AppConfig.baseUrl}/api/documents/${doc.id}/preview';
-      if (token != null && token.isNotEmpty) {
-        rawUrl += '?token=${Uri.encodeQueryComponent(token)}';
-      }
+    String rawUrl;
+    if (resolvedFile.isEmpty ||
+        resolvedFile.contains('/api/documents/') ||
+        resolvedFile.endsWith('/download')) {
+      rawUrl = _appendTokenQuery(
+        '${AppConfig.baseUrl}/api/documents/${doc.id}/preview',
+        token,
+      );
+    } else {
+      rawUrl = resolvedFile;
     }
     try {
       final uri = Uri.parse(rawUrl);
       if (await canLaunchUrl(uri)) {
         await launchUrl(uri, mode: LaunchMode.externalApplication);
       } else {
-        getDownloadHelper()
-            .downloadFile(rawUrl, doc.fileName ?? '${doc.title}.pdf');
+        await _downloadDocument(doc);
       }
     } catch (_) {
-      getDownloadHelper()
-          .downloadFile(rawUrl, doc.fileName ?? '${doc.title}.pdf');
+      await _downloadDocument(doc);
     }
   }
 
@@ -442,13 +478,12 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
             ],
           ),
           body: Center(
-            child: isImage &&
-                    AppConfig.resolveUrl(doc.fileUrl).isNotEmpty
+            child: isImage
                 ? InteractiveViewer(
                     minScale: 0.5,
                     maxScale: 5.0,
                     child: Image.network(
-                      AppConfig.resolveUrl(doc.fileUrl),
+                      _buildImagePreviewUrl(doc),
                       fit: BoxFit.contain,
                       errorBuilder: (_, __, ___) => _buildFullscreenDocFallback(
                           doc, textPrimary, textMuted, isDark, borderCol),
@@ -1301,6 +1336,7 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
                               const SizedBox(width: 14),
                               DocumentPreviewPanel(
                                 document: state.selectedDocument,
+                                authToken: _cachedAuthToken,
                                 onDownload: () => state.selectedDocument != null
                                     ? _downloadDocument(state.selectedDocument!)
                                     : null,
@@ -1688,6 +1724,7 @@ class _DocumentsScreenState extends ConsumerState<DocumentsScreen> {
         padding: const EdgeInsets.all(16),
         child: DocumentPreviewPanel(
           document: doc,
+          authToken: _cachedAuthToken,
           onDownload: () => _downloadDocument(doc),
           onShare: () {
             Navigator.of(ctx).pop();

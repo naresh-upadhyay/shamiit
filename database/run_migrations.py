@@ -111,7 +111,7 @@ def main() -> None:
                     print("[DB] Reconciled legacy migration history with consolidated baseline files.")
 
         files = sorted(glob.glob(os.path.join(MIGRATIONS_DIR, "*.sql")))
-        legacy_dup_prefixes = {"083", "094", "096", "115"}
+        legacy_dup_prefixes = {"083", "094", "096", "115", "119", "120"}
         seen_prefixes = {}
         for fp in files:
             bn = os.path.basename(fp)
