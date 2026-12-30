@@ -2815,6 +2815,13 @@ class _PlatformWebsiteStudioScreenState
                               fontWeight: FontWeight.w800, fontSize: 13)),
                     ),
                     CommonGridColumn(
+                      label: 'Ordered At',
+                      width: 165,
+                      compare: (a, b) => '${a['created_at'] ?? ''}'
+                          .compareTo('${b['created_at'] ?? ''}'),
+                      cellBuilder: (o) => _buildTimestampCell(o['created_at']),
+                    ),
+                    CommonGridColumn(
                       label: 'License / Refund',
                       width: 195,
                       cellBuilder: (o) {
@@ -2894,7 +2901,9 @@ class _PlatformWebsiteStudioScreenState
                       title: Text(
                           '${o['order_ref'] ?? ''} • ${o['customer_name'] ?? ''} (₹${o['subtotal_inr'] ?? 0})',
                           style: const TextStyle(fontWeight: FontWeight.w700)),
-                      subtitle: Text('${o['customer_email'] ?? ''}'),
+                      subtitle: Text(
+                        '${o['customer_email'] ?? ''}${(o['created_at'] ?? '').toString().isNotEmpty ? ' • ${DateFormatter.formatDateTime(o['created_at'])}' : ''}',
+                      ),
                       trailing: _canUpdateWebsite
                           ? OutlinedButton(
                               onPressed: () => _openOrderManageDialog(o),
@@ -2905,6 +2914,34 @@ class _PlatformWebsiteStudioScreenState
                   ),
                 ),
         ),
+      ],
+    );
+  }
+
+  Widget _buildTimestampCell(dynamic rawTimestamp) {
+    final raw = (rawTimestamp ?? '').toString().trim();
+    if (raw.isEmpty || raw == 'null') {
+      return const Text('--', style: TextStyle(fontSize: 12, color: Colors.grey));
+    }
+    final dateStr = DateFormatter.formatDate(raw, fallback: raw);
+    final timeStr = DateFormatter.formatTime(raw, fallback: '');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Text(
+          dateStr,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
+        ),
+        if (timeStr.isNotEmpty)
+          Text(
+            '$timeStr • ${DateFormatter.utcOffsetLabel}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 11, color: Colors.grey),
+          ),
       ],
     );
   }
@@ -3604,6 +3641,10 @@ class _PlatformWebsiteStudioScreenState
                 MapEntry('Phone', '${b['phone'] ?? ''}'),
                 MapEntry('Purpose', '${b['meeting_purpose'] ?? ''}'),
                 MapEntry('Status', '${b['status'] ?? 'confirmed'}'),
+                MapEntry(
+                  'Booked At',
+                  DateFormatter.formatDateTime(b['created_at'] ?? b['submitted_at'], fallback: '--'),
+                ),
                 MapEntry('Discussion Notes', '${b['discussion_notes'] ?? ''}'),
               ],
             ),
@@ -3647,6 +3688,13 @@ class _PlatformWebsiteStudioScreenState
                             fontSize: 11, color: Colors.grey)),
                   ],
                 ),
+              ),
+              CommonGridColumn(
+                label: 'Booked At',
+                width: 165,
+                compare: (a, b) => '${a['created_at'] ?? ''}'
+                    .compareTo('${b['created_at'] ?? ''}'),
+                cellBuilder: (b) => _buildTimestampCell(b['created_at'] ?? b['submitted_at']),
               ),
               CommonGridColumn(
                 label: 'Purpose & Notes',
@@ -3701,7 +3749,7 @@ class _PlatformWebsiteStudioScreenState
                     '${b['full_name']} • ${b['booking_date']} @ ${b['time_slot']}',
                     style: const TextStyle(fontWeight: FontWeight.w700)),
                 subtitle: Text(
-                    '${b['reference_number']} • ${b['meeting_purpose']} • ${b['email']}'),
+                    '${b['reference_number']} • ${b['meeting_purpose']} • ${b['email']}${(b['created_at'] ?? '').toString().isNotEmpty ? ' • Booked ${DateFormatter.formatShortDateTime(b['created_at'])}' : ''}'),
               ),
             ),
           ),
@@ -3758,6 +3806,10 @@ class _PlatformWebsiteStudioScreenState
               'Estimated Timeline', '${e['estimated_timeline'] ?? 'TBD'}'),
           MapEntry('Budget', '${e['budget_range'] ?? ''}'),
           MapEntry('Status', '${e['status'] ?? 'new'}'),
+          MapEntry(
+            'Received At',
+            DateFormatter.formatDateTime(e['created_at'] ?? e['submitted_at'], fallback: '--'),
+          ),
           MapEntry('Project Brief & Scope', '${e['project_details'] ?? ''}'),
         ],
       ),
@@ -3804,11 +3856,18 @@ class _PlatformWebsiteStudioScreenState
         ),
         CommonGridColumn(
           label: 'Scope Brief',
-          width: 295,
+          width: 270,
           cellBuilder: (e) => Text('${e['project_details'] ?? ''}',
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(fontSize: 12, color: Colors.grey)),
+        ),
+        CommonGridColumn(
+          label: 'Received At',
+          width: 175,
+          compare: (a, b) => '${a['created_at'] ?? a['submitted_at'] ?? ''}'
+              .compareTo('${b['created_at'] ?? b['submitted_at'] ?? ''}'),
+          cellBuilder: (e) => _buildTimestampCell(e['created_at'] ?? e['submitted_at']),
         ),
         CommonGridColumn(
           label: 'Status',
@@ -3839,7 +3898,8 @@ class _PlatformWebsiteStudioScreenState
         child: ListTile(
           title: Text('${e['full_name']} — ${e['project_type']}',
               style: const TextStyle(fontWeight: FontWeight.w700)),
-          subtitle: Text('${e['reference_number']} • ${e['email']}'),
+          subtitle: Text(
+              '${e['reference_number']} • ${e['email']}${(e['created_at'] ?? e['submitted_at'] ?? '').toString().isNotEmpty ? '\nReceived: ${DateFormatter.formatDateTime(e['created_at'] ?? e['submitted_at'])}' : ''}'),
         ),
       ),
     );

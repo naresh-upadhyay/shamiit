@@ -227,6 +227,7 @@ class _CmsHttpRequest implements HttpClientRequest {
               'estimated_timeline': '8 weeks',
               'project_details': 'Custom multi-branch ERP migration.',
               'status': 'new',
+              'created_at': '2026-12-30T11:35:00Z',
             },
           ],
           'meeting_bookings': [
@@ -240,6 +241,7 @@ class _CmsHttpRequest implements HttpClientRequest {
               'meeting_purpose': 'Enterprise Demo',
               'discussion_notes': 'Discuss 5,000-user deployment.',
               'status': 'confirmed',
+              'created_at': '2026-12-30T10:15:00Z',
             },
           ],
           'blogs': [
@@ -298,6 +300,7 @@ class _CmsHttpRequest implements HttpClientRequest {
               'subtotal_inr': 14999,
               'status': 'paid',
               'license_key': 'LIC-SHM-8821',
+              'created_at': '2026-12-30T09:00:00Z',
             },
           ],
           'careers_summary': {
@@ -482,6 +485,7 @@ void main() {
       await tester.tap(find.textContaining('Customer License Orders'));
       await tester.pumpAndSettle();
       expect(find.text('ORD-2026-88'), findsOneWidget);
+      expect(find.text('Ordered At'), findsOneWidget);
 
       // Tab 4: Services & Sectors
       await tapTab('Services & Sectors');
@@ -514,10 +518,13 @@ void main() {
       await tapTab('Meeting Bookings');
       expect(find.textContaining('Consultation & Demo Bookings'), findsOneWidget);
       expect(find.text('Vikram Rao'), findsOneWidget);
+      expect(find.text('Booked At'), findsOneWidget);
 
       // Tab 7: Project Enquiries
       await tapTab('Project Enquiries');
       expect(find.textContaining('Start-a-Project Leads'), findsOneWidget);
+      expect(find.text('Received At'), findsOneWidget);
+      expect(find.textContaining('05:05 PM'), findsOneWidget);
 
       // Tab 8: Careers Control
       await tapTab('Careers Control');
