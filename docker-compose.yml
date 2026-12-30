@@ -490,6 +490,8 @@ services:
       SMTP_SENDER_NAME: ${SMTP_SENDER_NAME:-SHAMIIT}
       INFRA_ALERT_COOLDOWN_SECONDS: ${INFRA_ALERT_COOLDOWN_SECONDS:-3600}
       INFRA_ALERT_SUSTAINED_CHECKS: ${INFRA_ALERT_SUSTAINED_CHECKS:-2}
+      CONTACT_UPLOAD_DIR: /app/volumes/uploads/contact_attachments
+      RESUME_UPLOAD_DIR: /app/volumes/uploads/resumes
     extra_hosts:
       - "host.docker.internal:host-gateway"
     deploy:

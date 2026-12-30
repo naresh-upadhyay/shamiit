@@ -4,14 +4,30 @@
 SET search_path TO public, auth, extensions, storage;
 
 -- 1. Ensure all referenced Supabase Storage buckets exist
-INSERT INTO storage.buckets (id, name, public)
-VALUES
-    ('documents', 'documents', FALSE),
-    ('campus-attachments', 'campus-attachments', TRUE),
-    ('ai-chat-attachments', 'ai-chat-attachments', TRUE),
-    ('live-classes', 'live-classes', TRUE),
-    ('live-class-recordings', 'live-class-recordings', FALSE)
-ON CONFLICT (id) DO NOTHING;
+DO $$
+BEGIN
+    IF to_regclass('storage.buckets') IS NOT NULL THEN
+        IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema='storage' AND table_name='buckets' AND column_name='public') THEN
+            INSERT INTO storage.buckets (id, name, public)
+            VALUES
+                ('documents', 'documents', FALSE),
+                ('campus-attachments', 'campus-attachments', TRUE),
+                ('ai-chat-attachments', 'ai-chat-attachments', TRUE),
+                ('live-classes', 'live-classes', TRUE),
+                ('live-class-recordings', 'live-class-recordings', FALSE)
+            ON CONFLICT (id) DO NOTHING;
+        ELSE
+            INSERT INTO storage.buckets (id, name)
+            VALUES
+                ('documents', 'documents'),
+                ('campus-attachments', 'campus-attachments'),
+                ('ai-chat-attachments', 'ai-chat-attachments'),
+                ('live-classes', 'live-classes'),
+                ('live-class-recordings', 'live-class-recordings')
+            ON CONFLICT (id) DO NOTHING;
+        END IF;
+    END IF;
+END $$;
 
 -- 2. True-upsert behavior for Compliance / DPDP SPs when an explicit UUID is passed
 CREATE OR REPLACE FUNCTION public.fn_platform_upsert_agreement(

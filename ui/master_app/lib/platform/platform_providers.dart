@@ -9,6 +9,7 @@ import 'package:shamiit_core/providers/user_appearance_provider.dart';
 import 'package:shamiit_core/services/api_service.dart';
 import 'package:shamiit_core/services/call_service.dart';
 import 'package:shamiit_core/services/lookup_event_bus.dart';
+import 'package:shamiit_core/utils/storage_quota_guard.dart';
 
 /// Holds authenticated Platform Owner / Internal SaaS Staff state,
 /// completely isolated from Institute Admin ERP RBAC.
@@ -176,7 +177,11 @@ class PlatformAuthNotifier extends StateNotifier<PlatformAuthState> {
           .timeout(const Duration(seconds: 5));
       if (res['success'] == true && res['data'] is Map<String, dynamic>) {
         final fresh = Map<String, dynamic>.from(res['data'] as Map);
-        await prefs.setString('platform_user_json', jsonEncode(fresh));
+        await StorageQuotaGuard.safeSetString(
+          prefs,
+          'platform_user_json',
+          StorageQuotaGuard.encodeUserCompact(fresh),
+        );
         await _applyUser(token, prefs.getString('platform_session_id') ?? state.sessionId, fresh);
         return true;
       }
@@ -214,7 +219,11 @@ class PlatformAuthNotifier extends StateNotifier<PlatformAuthState> {
             .timeout(const Duration(seconds: 5));
         if (res['success'] == true && res['data'] is Map<String, dynamic>) {
           final fresh = Map<String, dynamic>.from(res['data'] as Map);
-          await prefs.setString('platform_user_json', jsonEncode(fresh));
+          await StorageQuotaGuard.safeSetString(
+          prefs,
+          'platform_user_json',
+          StorageQuotaGuard.encodeUserCompact(fresh),
+        );
           await _applyUser(token, prefs.getString('platform_session_id'), fresh);
           return;
         }
@@ -242,9 +251,17 @@ class PlatformAuthNotifier extends StateNotifier<PlatformAuthState> {
     ApiService.platformUser = user;
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('auth_token', token);
-      await prefs.setString('user_data', jsonEncode(user));
-      await prefs.setString('user_role', (user['role'] ?? 'super_admin').toString());
+      await StorageQuotaGuard.safeSetString(prefs, 'auth_token', token);
+      await StorageQuotaGuard.safeSetString(
+        prefs,
+        'user_data',
+        StorageQuotaGuard.encodeUserCompact(user),
+      );
+      await StorageQuotaGuard.safeSetString(
+        prefs,
+        'user_role',
+        (user['role'] ?? 'super_admin').toString(),
+      );
     } catch (_) {}
     final perms = (user['permissions'] as List<dynamic>? ?? [])
         .map((e) => e.toString())
@@ -336,8 +353,9 @@ class PlatformAuthNotifier extends StateNotifier<PlatformAuthState> {
     );
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('platform_user_json', jsonEncode(updatedUser));
-      await prefs.setString('user_data', jsonEncode(updatedUser));
+      final compact = StorageQuotaGuard.encodeUserCompact(updatedUser);
+      await StorageQuotaGuard.safeSetString(prefs, 'platform_user_json', compact);
+      await StorageQuotaGuard.safeSetString(prefs, 'user_data', compact);
     } catch (_) {}
     final uid = currentUser['id'] ?? currentUser['user_id'] ?? currentUser['userId'];
     await _ref?.read(userAppearanceProvider.notifier).syncFromProfile({
@@ -484,18 +502,23 @@ class PlatformAuthNotifier extends StateNotifier<PlatformAuthState> {
     final sessionId = data['session_id']?.toString();
     final user = Map<String, dynamic>.from(data['user'] as Map);
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('platform_auth_token', token);
-    if (sessionId != null) await prefs.setString('platform_session_id', sessionId);
-    await prefs.setString('platform_user_json', jsonEncode(user));
-    // Mirror into shared shamiit_core keys so shared widgets/dialogs stay authenticated
-    await prefs.setString('auth_token', token);
-    await prefs.setString('user_data', jsonEncode(user));
-    await prefs.setString('user_role', (user['role'] ?? 'super_admin').toString());
-    // Also clear any stale institute session so platform context is crisp
-    await prefs.remove('selected_institute_id');
-    await prefs.remove('active_support_session_id');
-    await prefs.remove('active_support_session_json');
+    // Flush old browser stored data whenever a new user logs in
+    await StorageQuotaGuard.flushOldStorageOnLogin(prefs);
     ApiService().clearCache();
+    final compactUser = StorageQuotaGuard.encodeUserCompact(user);
+    await StorageQuotaGuard.safeSetString(prefs, 'platform_auth_token', token);
+    if (sessionId != null) {
+      await StorageQuotaGuard.safeSetString(prefs, 'platform_session_id', sessionId);
+    }
+    await StorageQuotaGuard.safeSetString(prefs, 'platform_user_json', compactUser);
+    // Mirror into shared shamiit_core keys so shared widgets/dialogs stay authenticated
+    await StorageQuotaGuard.safeSetString(prefs, 'auth_token', token);
+    await StorageQuotaGuard.safeSetString(prefs, 'user_data', compactUser);
+    await StorageQuotaGuard.safeSetString(
+      prefs,
+      'user_role',
+      (user['role'] ?? 'super_admin').toString(),
+    );
     await _applyUser(token, sessionId, user);
   }
 
@@ -504,10 +527,17 @@ class PlatformAuthNotifier extends StateNotifier<PlatformAuthState> {
   Future<void> syncFromMasterLogin(String token, Map<String, dynamic> user) async {
     if (token.isEmpty) return;
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('platform_auth_token', token);
-    await prefs.setString('platform_user_json', jsonEncode(user));
+    await StorageQuotaGuard.flushOldStorageOnLogin(prefs);
+    await StorageQuotaGuard.safeSetString(prefs, 'platform_auth_token', token);
+    await StorageQuotaGuard.safeSetString(
+      prefs,
+      'platform_user_json',
+      StorageQuotaGuard.encodeUserCompact(user),
+    );
     final sid = user['session_id']?.toString();
-    if (sid != null) await prefs.setString('platform_session_id', sid);
+    if (sid != null) {
+      await StorageQuotaGuard.safeSetString(prefs, 'platform_session_id', sid);
+    }
     ApiService().setToken(token);
     ApiService.isPlatformMode = true;
     await _applyUser(token, sid, user);

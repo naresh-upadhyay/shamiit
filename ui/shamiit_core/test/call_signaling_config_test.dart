@@ -69,12 +69,13 @@ void main() {
       expect(localWs, 'ws://127.0.0.1:9080/api/ws/calls?token=jwt-456');
     });
 
-    testWidgets('CallNotificationOverlay pops up on incomingCall & Decline dismisses', (tester) async {
+    testWidgets('CallNotificationOverlay pops up on incomingCall inside MaterialApp.builder & Decline dismisses', (tester) async {
       await tester.pumpWidget(
-        const MaterialApp(
-          home: CallNotificationOverlay(
-            child: Scaffold(body: Center(child: Text('Master Home'))),
+        MaterialApp(
+          builder: (context, child) => CallNotificationOverlay(
+            child: child ?? const SizedBox.shrink(),
           ),
+          home: const Scaffold(body: Center(child: Text('Master Home'))),
         ),
       );
       expect(find.byKey(const Key('call_overlay_accept_btn')), findsNothing);

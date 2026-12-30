@@ -903,8 +903,13 @@ WHERE id IN (SELECT id FROM _tmp_synth_platform_users);
 DELETE FROM public.master_users
 WHERE id IN (SELECT id FROM _tmp_synth_master_users);
 
-DELETE FROM auth.identities
-WHERE user_id IN (SELECT id FROM _tmp_synth_auth_users);
+DO $$
+BEGIN
+    IF to_regclass('auth.identities') IS NOT NULL THEN
+        DELETE FROM auth.identities
+        WHERE user_id IN (SELECT id FROM _tmp_synth_auth_users);
+    END IF;
+END $$;
 
 DELETE FROM auth.users
 WHERE id IN (SELECT id FROM _tmp_synth_auth_users);

@@ -22,7 +22,7 @@ from app.cache.redis_client import get_redis
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_INSTITUTE_ID = "11111111-1111-1111-1111-111111111111"
+DEFAULT_INSTITUTE_ID = "00000000-0000-0000-0000-000000000001"
 COLLAB_COLORS = [
     "#2563EB", "#DC2626", "#10B981", "#7C3AED",
     "#EA580C", "#0891B2", "#DB2777", "#4F46E5",
@@ -63,15 +63,39 @@ def authenticate_whiteboard_ws_jwt(websocket: WebSocket) -> Optional[Dict[str, A
             if not user_id:
                 continue
             role_str = str(payload.get("role") or payload.get("user_role") or "student")
+            role_low = role_str.lower()
+            is_platform_actor = (
+                bool(payload.get("is_company_owner") or payload.get("is_platform_owner"))
+                or str(payload.get("token_domain") or "").lower() == "platform"
+                or role_low in (
+                    "super_admin",
+                    "platform_owner",
+                    "company_owner",
+                    "platform_super_admin",
+                    "platform_staff",
+                    "admin",
+                )
+            )
+            has_explicit_institute = bool(
+                payload.get("institute_id")
+                or websocket.headers.get("x-institute-id")
+                or websocket.query_params.get("institute_id")
+            )
             institute_id = payload.get("institute_id")
-            if role_str.lower() == "super_admin":
-                institute_id = institute_id or websocket.headers.get("x-institute-id") or websocket.query_params.get("institute_id")
+            if is_platform_actor and not institute_id:
+                institute_id = (
+                    websocket.headers.get("x-institute-id")
+                    or websocket.query_params.get("institute_id")
+                    or DEFAULT_INSTITUTE_ID
+                )
             if not institute_id:
                 return None
             return {
                 "id": str(user_id),
                 "institute_id": str(institute_id),
+                "has_explicit_institute": has_explicit_institute,
                 "role": role_str,
+                "is_platform_actor": is_platform_actor,
                 "full_name": payload.get("full_name") or payload.get("name") or payload.get("email") or "User",
             }
         except JWTError:
@@ -217,6 +241,16 @@ class WhiteboardWSManager:
         institute_id = user["institute_id"]
         # Verify board exists in user's institution and check permission
         try:
+            # For platform actors without an explicit institute claim/header, resolve the
+            # whiteboard's actual institute_id so HQ and multi-tenant boards connect reliably.
+            if user.get("is_platform_actor") and not user.get("has_explicit_institute"):
+                lookup_rows = await _exec_sp(
+                    "SELECT institute_id FROM public.live_class_whiteboards WHERE id = %s::UUID AND deleted_at IS NULL LIMIT 1;",
+                    (whiteboard_id,),
+                )
+                if lookup_rows and lookup_rows[0].get("institute_id"):
+                    institute_id = str(lookup_rows[0]["institute_id"])
+
             perm_rows = await _exec_sp(
                 "SELECT public.sp_get_whiteboard_user_permission(%s::UUID, %s::UUID, %s::UUID, %s::TEXT) AS perm;",
                 (whiteboard_id, institute_id, user["id"], user["role"]),

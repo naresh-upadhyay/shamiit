@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -6,6 +5,7 @@ import '../config/app_config.dart';
 import '../config/master_config.dart';
 import '../services/call_service.dart';
 import '../services/master_api_service.dart';
+import '../utils/storage_quota_guard.dart';
 import 'permission_provider.dart';
 import 'user_appearance_provider.dart';
 
@@ -223,8 +223,13 @@ class MasterAuthNotifier extends StateNotifier<MasterAuthState> {
         .map((e) => e.toString())
         .toSet();
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(MasterConfig.tokenKey, token);
-    await prefs.setString(MasterConfig.userKey, jsonEncode(user));
+    await StorageQuotaGuard.flushOldStorageOnLogin(prefs);
+    await StorageQuotaGuard.safeSetString(prefs, MasterConfig.tokenKey, token);
+    await StorageQuotaGuard.safeSetString(
+      prefs,
+      MasterConfig.userKey,
+      StorageQuotaGuard.encodeUserCompact(user),
+    );
     state = MasterAuthState(
       isAuthenticated: true,
       token: token,
@@ -267,8 +272,7 @@ class MasterAuthNotifier extends StateNotifier<MasterAuthState> {
           await MasterApiService().post('/api/auth/logout', {});
         } catch (_) {}
       }
-      await prefs.remove(MasterConfig.tokenKey);
-      await prefs.remove(MasterConfig.userKey);
+      await StorageQuotaGuard.flushOldStorageOnLogin(prefs);
       _ref?.read(permissionProvider.notifier).clear();
       await _ref?.read(userAppearanceProvider.notifier).resetSessionPreferences();
       CallService.instance.dispose();
