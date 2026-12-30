@@ -12,6 +12,15 @@ class PlatformBlogStudioPanel extends StatefulWidget {
   final Map<String, dynamic> commentsSummary;
   final Future<void> Function(String toastMsg) onAfterMutation;
   final Future<bool> Function(String endpoint, String label) onDeleteBlog;
+  final List<Map<String, dynamic>> legalDocs;
+  final List<Map<String, dynamic>> faqs;
+  final List<Map<String, dynamic>> testimonials;
+  final Future<void> Function(Map<String, dynamic> doc)? onEditLegalDoc;
+  final Future<void> Function([Map<String, dynamic>? faq])? onEditFaq;
+  final Future<void> Function(Map<String, dynamic> faq)? onDeleteFaq;
+  final Future<void> Function([Map<String, dynamic>? testimonial])? onEditTestimonial;
+  final Future<void> Function(Map<String, dynamic> testimonial)? onDeleteTestimonial;
+  final void Function(String route)? onOpenRoute;
   final bool canCreate;
   final bool canUpdate;
   final bool canDelete;
@@ -22,6 +31,15 @@ class PlatformBlogStudioPanel extends StatefulWidget {
     required this.commentsSummary,
     required this.onAfterMutation,
     required this.onDeleteBlog,
+    this.legalDocs = const [],
+    this.faqs = const [],
+    this.testimonials = const [],
+    this.onEditLegalDoc,
+    this.onEditFaq,
+    this.onDeleteFaq,
+    this.onEditTestimonial,
+    this.onDeleteTestimonial,
+    this.onOpenRoute,
     this.canCreate = true,
     this.canUpdate = true,
     this.canDelete = true,
@@ -33,10 +51,9 @@ class PlatformBlogStudioPanel extends StatefulWidget {
 }
 
 class _PlatformBlogStudioPanelState extends State<PlatformBlogStudioPanel> {
-  int _subTab = 0; // 0: Articles & Publishing, 1: Comments & Replies Moderation
-  String _search = '';
-  String _catFilter = 'All';
-  String _statusFilter = 'All';
+  int _subTab = 0; // 0: Articles, 1: Comments, 2: Legal, 3: FAQs, 4: Testimonials
+  String _articlesViewMode = 'grid'; // grid | cards
+  int _commentSelectionReset = 0;
 
   // Comments Moderation state
   bool _loadingComments = false;
@@ -44,13 +61,12 @@ class _PlatformBlogStudioPanelState extends State<PlatformBlogStudioPanel> {
   Map<String, dynamic> _commentKpis = {};
   int _commentTotal = 0;
   int _commentPage = 1;
-  final int _commentPageSize = 20;
+  int _commentPageSize = 20;
   String _commentStatusFilter = 'all';
   String _commentPostFilter = 'all';
   String _commentSearch = '';
   String _commentSortBy = 'created_at';
   String _commentSortDir = 'DESC';
-  final Set<String> _selectedCommentIds = {};
 
   @override
   void initState() {
@@ -87,7 +103,7 @@ class _PlatformBlogStudioPanelState extends State<PlatformBlogStudioPanel> {
             .toList();
         _commentKpis = Map<String, dynamic>.from(d['kpis'] as Map? ?? {});
         _commentTotal = (d['total'] as num?)?.toInt() ?? _comments.length;
-        _selectedCommentIds.clear();
+        _commentSelectionReset++;
         _loadingComments = false;
       });
     } catch (e) {
@@ -171,7 +187,7 @@ class _PlatformBlogStudioPanelState extends State<PlatformBlogStudioPanel> {
                 ),
                 child: Text(
                   '${comment['comment_body'] ?? ''}',
-                  maxLines: 3,
+                  maxLines: 4,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontSize: 12.5),
                 ),
@@ -228,18 +244,66 @@ class _PlatformBlogStudioPanelState extends State<PlatformBlogStudioPanel> {
     }
   }
 
-  Future<void> _bulkCommentAction(String action) async {
-    if (_selectedCommentIds.isEmpty) return;
+  Future<void> _bulkCommentAction(
+      List<Map<String, dynamic>> selected, String action) async {
+    final ids = selected.map((c) => '${c['id'] ?? ''}').where((s) => s.isNotEmpty).toList();
+    if (ids.isEmpty) return;
     try {
       await ApiService().post('/platform/website/blog-comments/bulk-action', {
-        'comment_ids': _selectedCommentIds.toList(),
+        'comment_ids': ids,
         'action': action,
       });
       await _loadComments();
-      await widget.onAfterMutation('Applied "$action" to selected comments.');
+      await widget.onAfterMutation('Applied "$action" to ${ids.length} comment(s).');
     } catch (e) {
       if (mounted) showPlatformToast(context, '$e', isError: true);
     }
+  }
+
+  int _computeSeoPct(Map<String, dynamic> b) {
+    final titleStr = '${b['title'] ?? ''}'.trim();
+    final seoT = '${b['seo_title'] ?? ''}'.trim().isNotEmpty
+        ? '${b['seo_title'] ?? ''}'.trim()
+        : '$titleStr | SHAMIIT Insights';
+    final seoD = '${b['seo_description'] ?? ''}'.trim().isNotEmpty
+        ? '${b['seo_description'] ?? ''}'.trim()
+        : '${b['excerpt'] ?? ''}'.trim();
+    final mdStr = '${b['content_md'] ?? ''}';
+    final kwStr = '${b['focus_keyword'] ?? ''}'.trim().toLowerCase();
+    final wCount = RegExp(r'\b\w+\b').allMatches(mdStr).length;
+    final passed = [
+      titleStr.length >= 10 && titleStr.length <= 110,
+      seoT.length >= 20 && seoT.length <= 65,
+      seoD.length >= 80 && seoD.length <= 165,
+      mdStr.contains('## '),
+      wCount >= 300,
+      kwStr.isNotEmpty && mdStr.toLowerCase().contains(kwStr),
+    ].where((x) => x).length;
+    return ((passed / 6) * 100).round();
+  }
+
+  void _openRoute(String path) {
+    if (widget.onOpenRoute != null) {
+      widget.onOpenRoute!(path);
+    } else {
+      context.go(path);
+    }
+  }
+
+  Widget _gridActionIcon({
+    required String tooltip,
+    required IconData icon,
+    required VoidCallback onPressed,
+    Color? color,
+  }) {
+    return IconButton(
+      tooltip: tooltip,
+      icon: Icon(icon, size: 17, color: color),
+      visualDensity: VisualDensity.compact,
+      padding: const EdgeInsets.all(5),
+      constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+      onPressed: onPressed,
+    );
   }
 
   @override
@@ -258,664 +322,1134 @@ class _PlatformBlogStudioPanelState extends State<PlatformBlogStudioPanel> {
             widget.commentsSummary['pending_comments'] ??
             0)
         as num;
+    final hasGovernanceTabs = widget.onEditLegalDoc != null ||
+        widget.legalDocs.isNotEmpty ||
+        widget.faqs.isNotEmpty ||
+        widget.testimonials.isNotEmpty;
 
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Top KPI Row
-        Wrap(
-          spacing: 12,
-          runSpacing: 12,
-          children: [
-            _kpiCard('Total Articles', '$totalPosts', Icons.article_outlined,
-                const Color(0xFF6366F1)),
-            _kpiCard('Published Live', '$livePosts', Icons.public_rounded,
-                const Color(0xFF10B981)),
-            _kpiCard('Drafts', '$drafts', Icons.edit_note_rounded,
-                const Color(0xFFF59E0B)),
-            _kpiCard('Reader Comments', '$totalComments', Icons.forum_outlined,
-                const Color(0xFF3B82F6)),
-            _kpiCard('Pending Review', '$pendingComments',
-                Icons.pending_actions_rounded, const Color(0xFFEC4899)),
-            _kpiCard('Article Views', '$totalViews', Icons.visibility_outlined,
-                const Color(0xFF8B5CF6)),
-          ],
+        // Top KPI Row filling width responsively (horizontal strip on mobile so grid keeps height)
+        LayoutBuilder(
+          builder: (context, c) {
+            final cards = [
+              PlatformKpiCard(
+                label: 'Total Articles',
+                value: '$totalPosts',
+                icon: Icons.article_outlined,
+                color: const Color(0xFF6366F1),
+              ),
+              PlatformKpiCard(
+                label: 'Published Live',
+                value: '$livePosts',
+                icon: Icons.public_rounded,
+                color: const Color(0xFF10B981),
+              ),
+              PlatformKpiCard(
+                label: 'Drafts',
+                value: '$drafts',
+                icon: Icons.edit_note_rounded,
+                color: const Color(0xFFF59E0B),
+              ),
+              PlatformKpiCard(
+                label: 'Reader Comments',
+                value: '$totalComments',
+                icon: Icons.forum_outlined,
+                color: const Color(0xFF3B82F6),
+              ),
+              PlatformKpiCard(
+                label: 'Pending Review',
+                value: '$pendingComments',
+                icon: Icons.pending_actions_rounded,
+                color: const Color(0xFFEC4899),
+              ),
+              PlatformKpiCard(
+                label: 'Article Views',
+                value: '$totalViews',
+                icon: Icons.visibility_outlined,
+                color: const Color(0xFF8B5CF6),
+              ),
+            ];
+            if (c.maxWidth < 680) {
+              return SizedBox(
+                height: 88,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: cards.length,
+                  separatorBuilder: (_, __) => const SizedBox(width: 8),
+                  itemBuilder: (_, idx) => SizedBox(width: 185, child: cards[idx]),
+                ),
+              );
+            }
+            final cols = c.maxWidth >= 1040 ? 6 : 3;
+            final w = (c.maxWidth - (cols - 1) * 10) / cols;
+            return Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              children: [for (final k in cards) SizedBox(width: w, child: k)],
+            );
+          },
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 12),
 
-        // Sub-Tab Switcher
+        // Sub-Tab + View Switcher Bar
         Wrap(
-          spacing: 10,
-          runSpacing: 10,
+          spacing: 8,
+          runSpacing: 8,
+          alignment: WrapAlignment.spaceBetween,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            ChoiceChip(
-              avatar: const Icon(Icons.edit_document, size: 16),
-              label: Text('Articles & Publishing Studio ($totalPosts)'),
-              selected: _subTab == 0,
-              onSelected: (_) => setState(() => _subTab = 0),
-            ),
-            ChoiceChip(
-              avatar: const Icon(Icons.forum_outlined, size: 16),
-              label: Text('Comments & Replies Moderation ($totalComments)'),
-              selected: _subTab == 1,
-              onSelected: (_) {
-                setState(() => _subTab = 1);
-                _loadComments();
-              },
-            ),
-          ],
-        ),
-        const SizedBox(height: 14),
-
-        if (_subTab == 0) _buildArticlesView() else _buildModerationView(),
-      ],
-    );
-  }
-
-  Widget _kpiCard(String label, String value, IconData icon, Color color) {
-    final cs = Theme.of(context).colorScheme;
-    return Container(
-      width: 175,
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: cs.surface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.45)),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 36,
-            height: 36,
-            decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Icon(icon, size: 18, color: color),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
               children: [
-                Text(value,
-                    style: GoogleFonts.outfit(
-                        fontSize: 19, fontWeight: FontWeight.w800)),
-                Text(label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                        fontSize: 11.5, color: cs.onSurfaceVariant)),
+                ChoiceChip(
+                  avatar: const Icon(Icons.edit_document, size: 15),
+                  label: Text('Articles Studio ($totalPosts)'),
+                  selected: _subTab == 0,
+                  onSelected: (_) => setState(() => _subTab = 0),
+                ),
+                ChoiceChip(
+                  avatar: const Icon(Icons.forum_outlined, size: 15),
+                  label: Text('Comments ($totalComments)'),
+                  selected: _subTab == 1,
+                  onSelected: (_) {
+                    setState(() => _subTab = 1);
+                    _loadComments();
+                  },
+                ),
+                if (hasGovernanceTabs) ...[
+                  ChoiceChip(
+                    avatar: const Icon(Icons.gavel_rounded, size: 15),
+                    label: Text('Legal Docs (${widget.legalDocs.length})'),
+                    selected: _subTab == 2,
+                    onSelected: (_) => setState(() => _subTab = 2),
+                  ),
+                  ChoiceChip(
+                    avatar: const Icon(Icons.quiz_outlined, size: 15),
+                    label: Text('FAQs (${widget.faqs.length})'),
+                    selected: _subTab == 3,
+                    onSelected: (_) => setState(() => _subTab = 3),
+                  ),
+                  ChoiceChip(
+                    avatar: const Icon(Icons.format_quote_rounded, size: 15),
+                    label: Text('Testimonials (${widget.testimonials.length})'),
+                    selected: _subTab == 4,
+                    onSelected: (_) => setState(() => _subTab = 4),
+                  ),
+                ],
               ],
             ),
-          ),
-        ],
-      ),
+            if (_subTab == 0)
+              Wrap(
+                spacing: 6,
+                children: [
+                  ChoiceChip(
+                    avatar: const Icon(Icons.table_rows_outlined, size: 15),
+                    label: const Text('Grid'),
+                    selected: _articlesViewMode == 'grid',
+                    onSelected: (_) => setState(() => _articlesViewMode = 'grid'),
+                  ),
+                  ChoiceChip(
+                    avatar: const Icon(Icons.grid_view_rounded, size: 15),
+                    label: const Text('Cards'),
+                    selected: _articlesViewMode == 'cards',
+                    onSelected: (_) => setState(() => _articlesViewMode = 'cards'),
+                  ),
+                ],
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
+
+        Expanded(
+          child: switch (_subTab) {
+            1 => _buildModerationView(),
+            2 => _buildLegalDocsGrid(),
+            3 => _buildFaqsGrid(),
+            4 => _buildTestimonialsGrid(),
+            _ => _buildArticlesView(),
+          },
+        ),
+      ],
     );
   }
 
   Widget _buildArticlesView() {
-    final cats = <String>{'All'};
-    for (final b in widget.blogs) {
-      cats.add('${b['category'] ?? 'Engineering & AI'}');
-    }
+    final cats = <String>[
+      for (final b in widget.blogs) '${b['category'] ?? 'Engineering & AI'}',
+    ].toSet().toList()
+      ..sort();
+    final primary = Theme.of(context).colorScheme.primary;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    final filtered = widget.blogs.where((b) {
-      if (_catFilter != 'All' && '${b['category'] ?? ''}' != _catFilter) {
-        return false;
+    if (_articlesViewMode == 'cards') {
+      if (widget.blogs.isEmpty) {
+        return PlatformEmptyState(
+          title: 'No Blog Articles Yet',
+          subtitle: 'Create your first SEO-optimized article in the studio.',
+          icon: Icons.article_outlined,
+          action: widget.canCreate
+              ? PlatformPageHeader.primaryButton(
+                  onPressed: () => _openBlogStudioDialog(),
+                  icon: Icons.add_rounded,
+                  label: 'Create SEO Article',
+                )
+              : null,
+        );
       }
-      final isPub = b['is_published'] != false;
-      if (_statusFilter == 'Published' && !isPub) return false;
-      if (_statusFilter == 'Draft' && isPub) return false;
-      if (_search.trim().isNotEmpty) {
-        final q = _search.trim().toLowerCase();
-        return '${b['title'] ?? ''}'.toLowerCase().contains(q) ||
-            '${b['slug'] ?? ''}'.toLowerCase().contains(q) ||
-            '${b['focus_keyword'] ?? ''}'.toLowerCase().contains(q) ||
-            '${b['author_name'] ?? ''}'.toLowerCase().contains(q);
-      }
-      return true;
-    }).toList();
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Wrap(
-          spacing: 10,
-          runSpacing: 10,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          alignment: WrapAlignment.spaceBetween,
-          children: [
-            SizedBox(
-              width: 280,
-              child: TextField(
-                onChanged: (v) => setState(() => _search = v),
-                decoration: const InputDecoration(
-                  hintText: 'Search articles, slug, keyword...',
-                  prefixIcon: Icon(Icons.search_rounded, size: 18),
-                  isDense: true,
-                  border: OutlineInputBorder(),
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (widget.canCreate)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: PlatformPageHeader.primaryButton(
+                  onPressed: () => _openBlogStudioDialog(),
+                  icon: Icons.add_rounded,
+                  label: 'Create SEO Article',
                 ),
               ),
             ),
-            AppSearchableDropdown<String>.fromMenuItems(
-              value: cats.contains(_catFilter) ? _catFilter : 'All',
-              compact: true,
-              hint: 'Category',
-              items: cats
-                  .map((c) => DropdownMenuItem(value: c, child: Text(c)))
-                  .toList(),
-              onChanged: (v) => setState(() => _catFilter = v ?? 'All'),
-            ),
-            AppSearchableDropdown<String>.fromMenuItems(
-              value: _statusFilter,
-              compact: true,
-              hint: 'Status',
-              items: SystemLookupService.instance
-                  .cachedLabels(
-                    'BLOG_POST_STATUS',
-                    includeAll: true,
-                    allLabel: 'All',
-                    platformMode: true,
-                  )
-                  .map((s) => DropdownMenuItem(value: s, child: Text(s)))
-                  .toList(),
-              onChanged: (v) => setState(() => _statusFilter = v ?? 'All'),
-            ),
-            OutlinedButton.icon(
-              onPressed: () {
-                setState(() {
-                  _search = '';
-                  _catFilter = 'All';
-                  _statusFilter = 'All';
-                });
-              },
-              icon: const Icon(Icons.restart_alt_rounded, size: 17),
-              label: const Text('Reset Filters'),
-            ),
-            if (widget.canCreate)
-              FilledButton.icon(
-                onPressed: () => _openBlogStudioDialog(),
-                icon: const Icon(Icons.add_rounded, size: 18),
-                label: const Text('Create SEO Article'),
+          Expanded(
+            child: SingleChildScrollView(
+              child: LayoutBuilder(
+                builder: (ctx, c) {
+                  final cols =
+                      c.maxWidth >= 1060 ? 3 : (c.maxWidth >= 660 ? 2 : 1);
+                  final w = cols == 1
+                      ? c.maxWidth
+                      : (c.maxWidth - (cols - 1) * 14) / cols;
+                  return Wrap(
+                    spacing: 14,
+                    runSpacing: 14,
+                    children: [
+                      for (final b in widget.blogs)
+                        _buildArticleCard(b, w, isDark, primary),
+                    ],
+                  );
+                },
               ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        if (filtered.isEmpty)
-          const Card(
-            child: Padding(
-              padding: EdgeInsets.all(24),
-              child: Center(
-                  child: Text('No blog articles match the active filters.')),
             ),
-          )
-        else
-          ...filtered.map((b) {
-            final isPub = b['is_published'] != false;
+          ),
+        ],
+      );
+    }
+
+    return CommonGrid<Map<String, dynamic>>(
+      title: 'SEO Articles & Publishing Studio',
+      storageKey: 'cms_blog_articles_grid',
+      items: widget.blogs,
+      itemKey: (b) => '${b['post_key'] ?? b['slug'] ?? b['title']}',
+      defaultPageSize: 10,
+      rowHeight: 62,
+      searchHint: 'Search title, slug, keyword, author...',
+      searchMatcher: (b) =>
+          '${b['title'] ?? ''} ${b['slug'] ?? ''} ${b['focus_keyword'] ?? ''} ${b['author_name'] ?? ''} ${b['category'] ?? ''}',
+      filters: [
+        CommonGridFilter<Map<String, dynamic>>(
+          label: 'Category',
+          options: cats,
+          filterFn: (b, opt) => '${b['category'] ?? ''}' == opt,
+        ),
+        CommonGridFilter<Map<String, dynamic>>(
+          label: 'Status',
+          options: const ['Published', 'Draft'],
+          filterFn: (b, opt) =>
+              opt == 'Published'
+                  ? b['is_published'] != false
+                  : b['is_published'] == false,
+        ),
+      ],
+      extraCommandActions: [
+        if (widget.canCreate)
+          PlatformPageHeader.primaryButton(
+            onPressed: () => _openBlogStudioDialog(),
+            icon: Icons.add_rounded,
+            label: 'Create SEO Article',
+          ),
+      ],
+      onRowTap: widget.canUpdate ? (b) => _openBlogStudioDialog(b) : null,
+      columns: [
+        CommonGridColumn(
+          label: 'Article & Slug',
+          width: 320,
+          compare: (a, b) => '${a['title'] ?? ''}'.compareTo('${b['title'] ?? ''}'),
+          cellBuilder: (b) {
             final slug = '${b['slug'] ?? ''}';
-            final cCnt = (b['comment_count'] as num?)?.toInt() ?? 0;
-            final pCnt = (b['pending_comments_count'] as num?)?.toInt() ?? 0;
-            final views = (b['view_count'] as num?)?.toInt() ?? 0;
-            final idxStatus = '${b['last_indexed_status'] ?? ''}'.trim();
-            final titleStr = '${b['title'] ?? ''}'.trim();
-            final seoT = '${b['seo_title'] ?? ''}'.trim().isNotEmpty
-                ? '${b['seo_title'] ?? ''}'.trim()
-                : '$titleStr | SHAMIIT Insights';
-            final seoD = '${b['seo_description'] ?? ''}'.trim().isNotEmpty
-                ? '${b['seo_description'] ?? ''}'.trim()
-                : '${b['excerpt'] ?? ''}'.trim();
-            final mdStr = '${b['content_md'] ?? ''}';
-            final kwStr = '${b['focus_keyword'] ?? ''}'.trim().toLowerCase();
-            final wCount = RegExp(r'\b\w+\b').allMatches(mdStr).length;
-            final passed = [
-              titleStr.length >= 10 && titleStr.length <= 110,
-              seoT.length >= 20 && seoT.length <= 65,
-              seoD.length >= 80 && seoD.length <= 165,
-              mdStr.contains('## '),
-              wCount >= 300,
-              kwStr.isNotEmpty && mdStr.toLowerCase().contains(kwStr),
-            ].where((x) => x).length;
-            final seoPct = ((passed / 6) * 100).round();
-            return Card(
-              margin: const EdgeInsets.only(bottom: 8),
-              child: Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Row(
                   children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 4,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: [
-                              Text(
-                                '${b['title'] ?? ''}',
-                                style: const TextStyle(
-                                    fontWeight: FontWeight.w800, fontSize: 14.5),
-                              ),
-                              Chip(
-                                label: Text(isPub ? 'Published' : 'Draft',
-                                    style: const TextStyle(fontSize: 11)),
-                                visualDensity: VisualDensity.compact,
-                                backgroundColor: isPub
-                                    ? const Color(0xFF10B981)
-                                        .withValues(alpha: 0.14)
-                                    : Colors.amber.withValues(alpha: 0.16),
-                              ),
-                              Chip(
-                                label: Text('SEO $seoPct%',
-                                    style: TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w700,
-                                        color: seoPct >= 95
-                                            ? const Color(0xFF047857)
-                                            : (seoPct >= 75
-                                                ? const Color(0xFFB45309)
-                                                : const Color(0xFFB91C1C)))),
-                                visualDensity: VisualDensity.compact,
-                                backgroundColor: (seoPct >= 95
-                                        ? const Color(0xFF10B981)
-                                        : (seoPct >= 75
-                                            ? Colors.amber
-                                            : Colors.redAccent))
-                                    .withValues(alpha: 0.14),
-                              ),
-                              if (b['is_featured'] == true)
-                                Chip(
-                                  label: const Text('Featured',
-                                      style: TextStyle(fontSize: 11)),
-                                  visualDensity: VisualDensity.compact,
-                                  backgroundColor: const Color(0xFF853BFF)
-                                      .withValues(alpha: 0.12),
-                                ),
-                            ],
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            '/blog/$slug/ • ${b['category'] ?? ''} • By ${b['author_name'] ?? 'SHAMIIT'} • ${b['read_time'] ?? ''} • $views views • $cCnt comments${pCnt > 0 ? ' ($pCnt pending)' : ''}'
-                            '${idxStatus.isNotEmpty ? ' • IndexNow: $idxStatus' : ''}',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .onSurfaceVariant,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Wrap(
-                      spacing: 4,
-                      children: [
-                        if (isPub && widget.canUpdate)
-                          IconButton(
-                            tooltip: 'Notify Bing & IndexNow',
-                            icon: const Icon(Icons.bolt_rounded,
-                                size: 20, color: Color(0xFF0EA5E9)),
-                            onPressed: () => _pingSearchEngines(b),
-                          ),
-                        IconButton(
-                          tooltip: 'Open Public Article',
-                          icon: const Icon(Icons.open_in_new_rounded, size: 19),
-                          onPressed: () => context.go('/blog/$slug'),
+                    if (b['is_featured'] == true)
+                      Container(
+                        margin: const EdgeInsets.only(right: 6),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 6, vertical: 1.5),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF853BFF).withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(5),
                         ),
-                        if (widget.canUpdate)
-                          IconButton(
-                            tooltip: 'Open in Blog Studio',
-                            icon: const Icon(Icons.edit_outlined, size: 19),
-                            onPressed: () => _openBlogStudioDialog(b),
-                          ),
-                        if (widget.canDelete)
-                          IconButton(
-                            tooltip: 'Delete Article',
-                            icon: const Icon(Icons.delete_outline,
-                                size: 19, color: Colors.redAccent),
-                            onPressed: () => widget.onDeleteBlog(
-                              '/platform/website/blogs/${b['post_key']}',
-                              '${b['title']}',
-                            ),
-                          ),
-                      ],
+                        child: const Text('FEATURED',
+                            style: TextStyle(
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF7C3AED))),
+                      ),
+                    Expanded(
+                      child: Text(
+                        '${b['title'] ?? ''}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontWeight: FontWeight.w700, fontSize: 13),
+                      ),
                     ),
                   ],
                 ),
-              ),
+                const SizedBox(height: 2),
+                Text(
+                  '/blog/$slug/',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.jetBrainsMono(fontSize: 11, color: primary),
+                ),
+              ],
             );
-          }),
+          },
+        ),
+        CommonGridColumn(
+          label: 'Category & Author',
+          width: 210,
+          compare: (a, b) =>
+              '${a['category'] ?? ''}'.compareTo('${b['category'] ?? ''}'),
+          cellBuilder: (b) => Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text(
+                '${b['category'] ?? 'Engineering'}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
+              ),
+              Text(
+                'By ${b['author_name'] ?? 'SHAMIIT'} • ${b['read_time'] ?? '5 min'}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 11, color: Colors.grey),
+              ),
+            ],
+          ),
+        ),
+        CommonGridColumn(
+          label: 'SEO Health',
+          width: 155,
+          compare: (a, b) => _computeSeoPct(a).compareTo(_computeSeoPct(b)),
+          cellBuilder: (b) {
+            final pct = _computeSeoPct(b);
+            final c = pct >= 90
+                ? const Color(0xFF10B981)
+                : (pct >= 70 ? const Color(0xFFF59E0B) : const Color(0xFFEF4444));
+            final idx = '${b['last_indexed_status'] ?? ''}'.trim();
+            return Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      'SEO $pct%',
+                      style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w800,
+                          color: c),
+                    ),
+                    if (idx.isNotEmpty) ...[
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          idx,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              fontSize: 10, color: Color(0xFF0EA5E9)),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 4),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(999),
+                  child: LinearProgressIndicator(
+                    value: pct / 100.0,
+                    minHeight: 5,
+                    backgroundColor: c.withValues(alpha: 0.16),
+                    valueColor: AlwaysStoppedAnimation(c),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+        CommonGridColumn(
+          label: 'Engagement',
+          width: 150,
+          compare: (a, b) => ((a['view_count'] as num?) ?? 0)
+              .compareTo((b['view_count'] as num?) ?? 0),
+          cellBuilder: (b) {
+            final views = (b['view_count'] as num?)?.toInt() ?? 0;
+            final cCnt = (b['comment_count'] as num?)?.toInt() ?? 0;
+            final pCnt = (b['pending_comments_count'] as num?)?.toInt() ?? 0;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text('$views views • $cCnt comments',
+                    style: const TextStyle(
+                        fontSize: 12, fontWeight: FontWeight.w600)),
+                Text(
+                  pCnt > 0 ? '$pCnt pending moderation' : 'All moderated',
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: pCnt > 0 ? const Color(0xFFF59E0B) : Colors.grey,
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+        CommonGridColumn(
+          label: 'Status',
+          width: 115,
+          cellBuilder: (b) {
+            final isPub = b['is_published'] != false;
+            return Align(
+              alignment: Alignment.centerLeft,
+              child: PlatformStatusBadge(isPub ? 'active' : 'pending'),
+            );
+          },
+        ),
+        CommonGridColumn(
+          label: 'Actions',
+          width: 170,
+          cellBuilder: (b) {
+            final isPub = b['is_published'] != false;
+            final slug = '${b['slug'] ?? ''}';
+            return Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (isPub && widget.canUpdate)
+                  _gridActionIcon(
+                    tooltip: 'Notify Bing & IndexNow',
+                    icon: Icons.bolt_rounded,
+                    color: const Color(0xFF0EA5E9),
+                    onPressed: () => _pingSearchEngines(b),
+                  ),
+                _gridActionIcon(
+                  tooltip: 'Open Public Article',
+                  icon: Icons.open_in_new_rounded,
+                  onPressed: () => _openRoute('/blog/$slug'),
+                ),
+                if (widget.canUpdate)
+                  _gridActionIcon(
+                    tooltip: 'Edit in Blog Studio',
+                    icon: Icons.edit_outlined,
+                    onPressed: () => _openBlogStudioDialog(b),
+                  ),
+                if (widget.canDelete)
+                  _gridActionIcon(
+                    tooltip: 'Delete Article',
+                    icon: Icons.delete_outline,
+                    color: const Color(0xFFEF4444),
+                    onPressed: () => widget.onDeleteBlog(
+                      '/platform/website/blogs/${b['post_key']}',
+                      '${b['title']}',
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
       ],
+      mobileCardBuilder: (mCtx, b) =>
+          _buildArticleCard(b, MediaQuery.sizeOf(mCtx).width - 40, isDark, primary),
+    );
+  }
+
+  Widget _buildArticleCard(
+      Map<String, dynamic> b, double width, bool isDark, Color primary) {
+    final isPub = b['is_published'] != false;
+    final pct = _computeSeoPct(b);
+    final slug = '${b['slug'] ?? ''}';
+    final seoColor = pct >= 90
+        ? const Color(0xFF10B981)
+        : (pct >= 70 ? const Color(0xFFF59E0B) : const Color(0xFFEF4444));
+    return Container(
+      width: width,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF0F172A) : Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: isDark ? const Color(0xFF1E293B) : const Color(0xFFE2E8F0),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: primary.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  '${b['category'] ?? 'Article'}',
+                  style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      color: primary),
+                ),
+              ),
+              const Spacer(),
+              PlatformStatusBadge(isPub ? 'active' : 'pending'),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(
+            '${b['title'] ?? ''}',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: GoogleFonts.outfit(fontSize: 15.5, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 4),
+          Text('/blog/$slug/',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: GoogleFonts.jetBrainsMono(fontSize: 11, color: Colors.grey)),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Text('SEO $pct%',
+                  style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      color: seoColor)),
+              const SizedBox(width: 8),
+              Expanded(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(999),
+                  child: LinearProgressIndicator(
+                    value: pct / 100.0,
+                    minHeight: 5,
+                    backgroundColor: seoColor.withValues(alpha: 0.16),
+                    valueColor: AlwaysStoppedAnimation(seoColor),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'By ${b['author_name'] ?? 'SHAMIIT'} • ${b['read_time'] ?? ''} • ${b['view_count'] ?? 0} views',
+            style: const TextStyle(fontSize: 11.5, color: Colors.grey),
+          ),
+          const Divider(height: 18),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              if (isPub && widget.canUpdate)
+                IconButton(
+                  tooltip: 'Notify Bing & IndexNow',
+                  icon: const Icon(Icons.bolt_rounded,
+                      size: 18, color: Color(0xFF0EA5E9)),
+                  onPressed: () => _pingSearchEngines(b),
+                ),
+              IconButton(
+                tooltip: 'Open Live',
+                icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                onPressed: () => _openRoute('/blog/$slug'),
+              ),
+              if (widget.canUpdate)
+                FilledButton.tonalIcon(
+                  onPressed: () => _openBlogStudioDialog(b),
+                  icon: const Icon(Icons.edit_outlined, size: 15),
+                  label: const Text('Edit'),
+                ),
+              if (widget.canDelete)
+                IconButton(
+                  tooltip: 'Delete',
+                  icon: const Icon(Icons.delete_outline,
+                      size: 18, color: Color(0xFFEF4444)),
+                  onPressed: () => widget.onDeleteBlog(
+                    '/platform/website/blogs/${b['post_key']}',
+                    '${b['title']}',
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 
   Widget _buildModerationView() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Wrap(
-          spacing: 10,
-          runSpacing: 10,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            SizedBox(
-              width: 260,
-              child: TextField(
-                onChanged: (v) {
-                  _commentSearch = v;
-                  _commentPage = 1;
-                },
-                onSubmitted: (_) => _loadComments(),
-                decoration: InputDecoration(
-                  hintText: 'Search author, email, comment...',
-                  prefixIcon: const Icon(Icons.search_rounded, size: 18),
-                  suffixIcon: IconButton(
-                    icon: const Icon(Icons.arrow_forward_rounded, size: 17),
-                    onPressed: _loadComments,
-                  ),
-                  isDense: true,
-                  border: const OutlineInputBorder(),
-                ),
-              ),
-            ),
-            AppSearchableDropdown<String>.fromMenuItems(
-              value: _commentStatusFilter,
-              compact: true,
-              hint: 'Comment Status',
-              items: [
-                const DropdownMenuItem(value: 'all', child: Text('All Statuses')),
-                ...SystemLookupService.instance
-                    .cachedOptions(
-                      'BLOG_COMMENT_STATUS',
-                      platformMode: true,
-                    )
-                    .map((o) => DropdownMenuItem(value: o.code, child: Text(o.label))),
-              ],
-              onChanged: (v) {
-                setState(() {
-                  _commentStatusFilter = v ?? 'all';
-                  _commentPage = 1;
-                });
-                _loadComments();
-              },
-            ),
-            AppSearchableDropdown<String>.fromMenuItems(
-              value: _commentPostFilter,
-              compact: true,
-              hint: 'Article',
-              items: [
-                const DropdownMenuItem(value: 'all', child: Text('All Articles')),
-                ...widget.blogs.map((b) => DropdownMenuItem(
-                      value: '${b['post_key'] ?? ''}',
-                      child: Text(
-                        '${b['title'] ?? ''}',
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    )),
-              ],
-              onChanged: (v) {
-                setState(() {
-                  _commentPostFilter = v ?? 'all';
-                  _commentPage = 1;
-                });
-                _loadComments();
-              },
-            ),
-            AppSearchableDropdown<String>.fromMenuItems(
-              value: '$_commentSortBy:$_commentSortDir',
-              compact: true,
-              hint: 'Sort Order',
-              items: SystemLookupService.instance
-                  .cachedOptions('COMMENT_SORT_ORDER', platformMode: true)
-                  .map((o) => DropdownMenuItem(value: o.code, child: Text(o.label)))
-                  .toList(),
-              onChanged: (v) {
-                final parts = (v ?? 'created_at:DESC').split(':');
-                setState(() {
-                  _commentSortBy = parts[0];
-                  _commentSortDir = parts.length > 1 ? parts[1] : 'DESC';
-                });
-                _loadComments();
-              },
-            ),
-            OutlinedButton.icon(
-              onPressed: () {
-                setState(() {
-                  _commentSearch = '';
-                  _commentStatusFilter = 'all';
-                  _commentPostFilter = 'all';
-                  _commentSortBy = 'created_at';
-                  _commentSortDir = 'DESC';
-                  _commentPage = 1;
-                });
-                _loadComments();
-              },
-              icon: const Icon(Icons.restart_alt_rounded, size: 17),
-              label: const Text('Reset Filters'),
-            ),
+    final primary = Theme.of(context).colorScheme.primary;
+    return CommonGrid<Map<String, dynamic>>(
+      title: 'Reader Comments & Replies Moderation',
+      storageKey: 'cms_blog_comments_grid',
+      items: _comments,
+      loading: _loadingComments,
+      onRefresh: _loadComments,
+      itemKey: (c) => '${c['id'] ?? ''}',
+      enableSelection: widget.canUpdate || widget.canDelete,
+      selectionResetVersion: _commentSelectionReset,
+      totalItemsOverride: _commentTotal,
+      currentPageOverride: (_commentPage - 1).clamp(0, 9999),
+      pageSizeOverride: _commentPageSize,
+      onPageChanged: (p) {
+        setState(() => _commentPage = p + 1);
+        _loadComments();
+      },
+      onPageSizeChanged: (sz) {
+        setState(() {
+          _commentPageSize = sz;
+          _commentPage = 1;
+        });
+        _loadComments();
+      },
+      searchHint: 'Search author, email, comment body...',
+      onSearchChanged: (v) {
+        _commentSearch = v;
+        _commentPage = 1;
+        _loadComments();
+      },
+      rowHeight: 68,
+      extraCommandFilters: [
+        AppSearchableDropdown<String>.fromMenuItems(
+          value: _commentStatusFilter,
+          compact: true,
+          hint: 'Status',
+          items: [
+            const DropdownMenuItem(value: 'all', child: Text('All Statuses')),
+            ...SystemLookupService.instance
+                .cachedOptions('BLOG_COMMENT_STATUS', platformMode: true)
+                .map((o) => DropdownMenuItem(value: o.code, child: Text(o.label))),
           ],
+          onChanged: (v) {
+            setState(() {
+              _commentStatusFilter = v ?? 'all';
+              _commentPage = 1;
+            });
+            _loadComments();
+          },
         ),
-        if (_selectedCommentIds.isNotEmpty) ...[
-          const SizedBox(height: 10),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-            decoration: BoxDecoration(
-              color: const Color(0xFF853BFF).withValues(alpha: 0.08),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Wrap(
-              spacing: 10,
-              runSpacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
+        AppSearchableDropdown<String>.fromMenuItems(
+          value: _commentPostFilter,
+          compact: true,
+          hint: 'Article',
+          items: [
+            const DropdownMenuItem(value: 'all', child: Text('All Articles')),
+            ...widget.blogs.map((b) => DropdownMenuItem(
+                  value: '${b['post_key'] ?? ''}',
+                  child: Text('${b['title'] ?? ''}', overflow: TextOverflow.ellipsis),
+                )),
+          ],
+          onChanged: (v) {
+            setState(() {
+              _commentPostFilter = v ?? 'all';
+              _commentPage = 1;
+            });
+            _loadComments();
+          },
+        ),
+        AppSearchableDropdown<String>.fromMenuItems(
+          value: '$_commentSortBy:$_commentSortDir',
+          compact: true,
+          hint: 'Sort',
+          items: SystemLookupService.instance
+              .cachedOptions('COMMENT_SORT_ORDER', platformMode: true)
+              .map((o) => DropdownMenuItem(value: o.code, child: Text(o.label)))
+              .toList(),
+          onChanged: (v) {
+            final parts = (v ?? 'created_at:DESC').split(':');
+            setState(() {
+              _commentSortBy = parts[0];
+              _commentSortDir = parts.length > 1 ? parts[1] : 'DESC';
+            });
+            _loadComments();
+          },
+        ),
+      ],
+      hasActiveFilters: _commentSearch.isNotEmpty ||
+          _commentStatusFilter != 'all' ||
+          _commentPostFilter != 'all',
+      onResetFilters: () {
+        setState(() {
+          _commentSearch = '';
+          _commentStatusFilter = 'all';
+          _commentPostFilter = 'all';
+          _commentSortBy = 'created_at';
+          _commentSortDir = 'DESC';
+          _commentPage = 1;
+        });
+        _loadComments();
+      },
+      bulkActions: (_, selected) => [
+        if (widget.canUpdate) ...[
+          FilledButton.tonal(
+            onPressed: () => _bulkCommentAction(selected, 'approve'),
+            child: const Text('Approve'),
+          ),
+          FilledButton.tonal(
+            onPressed: () => _bulkCommentAction(selected, 'hide'),
+            child: const Text('Hide'),
+          ),
+          FilledButton.tonal(
+            onPressed: () => _bulkCommentAction(selected, 'spam'),
+            child: const Text('Spam'),
+          ),
+        ],
+        if (widget.canDelete)
+          TextButton(
+            onPressed: () => _bulkCommentAction(selected, 'delete'),
+            style: TextButton.styleFrom(foregroundColor: const Color(0xFFEF4444)),
+            child: const Text('Delete'),
+          ),
+      ],
+      columns: [
+        CommonGridColumn(
+          label: 'Reader',
+          width: 210,
+          cellBuilder: (c) {
+            final isStaff = c['is_staff_reply'] == true;
+            final isPinned = c['is_pinned'] == true;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Text('${_selectedCommentIds.length} selected',
-                    style: const TextStyle(fontWeight: FontWeight.w700)),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '${c['author_name'] ?? ''}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+                      ),
+                    ),
+                    if (isStaff)
+                      const Icon(Icons.verified_rounded, size: 14, color: Color(0xFF853BFF)),
+                    if (isPinned)
+                      const Padding(
+                        padding: EdgeInsets.only(left: 4),
+                        child: Icon(Icons.push_pin_rounded, size: 13, color: Color(0xFFF59E0B)),
+                      ),
+                  ],
+                ),
+                Text(
+                  '${c['author_email'] ?? ''}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 11, color: Colors.grey),
+                ),
+              ],
+            );
+          },
+        ),
+        CommonGridColumn(
+          label: 'Article',
+          width: 205,
+          cellBuilder: (c) => Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text(
+                '${c['post_title'] ?? ''}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                    fontWeight: FontWeight.w700, fontSize: 12, color: primary),
+              ),
+              if (c['parent_author_name'] != null)
+                Text('Replying to ${c['parent_author_name']}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 11, color: Colors.grey)),
+            ],
+          ),
+        ),
+        CommonGridColumn(
+          label: 'Comment',
+          width: 290,
+          cellBuilder: (c) => Text(
+            '${c['comment_body'] ?? ''}',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 12.2),
+          ),
+        ),
+        CommonGridColumn(
+          label: 'Status',
+          width: 115,
+          cellBuilder: (c) => Align(
+            alignment: Alignment.centerLeft,
+            child: PlatformStatusBadge('${c['status'] ?? 'approved'}'),
+          ),
+        ),
+        CommonGridColumn(
+          label: 'Actions',
+          width: 215,
+          cellBuilder: (c) {
+            final cid = '${c['id'] ?? ''}';
+            final st = '${c['status'] ?? 'approved'}';
+            final isPinned = c['is_pinned'] == true;
+            return Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
                 if (widget.canUpdate) ...[
-                  FilledButton.tonal(
-                    onPressed: () => _bulkCommentAction('approve'),
-                    child: const Text('Approve'),
+                  _gridActionIcon(
+                    tooltip: 'Reply as Official',
+                    icon: Icons.reply_rounded,
+                    color: const Color(0xFF6366F1),
+                    onPressed: () => _staffReplyDialog(c),
                   ),
-                  FilledButton.tonal(
-                    onPressed: () => _bulkCommentAction('hide'),
-                    child: const Text('Hide'),
+                  _gridActionIcon(
+                    tooltip: st != 'approved' ? 'Approve' : 'Hide',
+                    icon: st != 'approved'
+                        ? Icons.check_circle_outline
+                        : Icons.visibility_off_outlined,
+                    color: st != 'approved'
+                        ? const Color(0xFF10B981)
+                        : Colors.amber.shade700,
+                    onPressed: () => _moderateComment(
+                        cid, status: st != 'approved' ? 'approved' : 'hidden'),
                   ),
-                  FilledButton.tonal(
-                    onPressed: () => _bulkCommentAction('spam'),
-                    child: const Text('Mark Spam'),
+                  _gridActionIcon(
+                    tooltip: isPinned ? 'Unpin' : 'Pin',
+                    icon: isPinned
+                        ? Icons.push_pin_rounded
+                        : Icons.push_pin_outlined,
+                    onPressed: () => _moderateComment(cid, isPinned: !isPinned),
+                  ),
+                  _gridActionIcon(
+                    tooltip: 'Mark Spam',
+                    icon: Icons.report_gmailerrorred_outlined,
+                    color: Colors.orange,
+                    onPressed: () => _moderateComment(cid, status: 'spam'),
                   ),
                 ],
                 if (widget.canDelete)
-                  TextButton(
-                    onPressed: () => _bulkCommentAction('delete'),
-                    style: TextButton.styleFrom(foregroundColor: Colors.red),
-                    child: const Text('Delete'),
+                  _gridActionIcon(
+                    tooltip: 'Delete Comment',
+                    icon: Icons.delete_outline,
+                    color: const Color(0xFFEF4444),
+                    onPressed: () async {
+                      await ApiService()
+                          .delete('/platform/website/blog-comments/$cid');
+                      await _loadComments();
+                      await widget.onAfterMutation('Comment deleted.');
+                    },
                   ),
               ],
-            ),
-          ),
-        ],
-        const SizedBox(height: 12),
-        if (_loadingComments)
-          const Padding(
-            padding: EdgeInsets.all(24),
-            child: Center(child: CircularProgressIndicator()),
-          )
-        else if (_comments.isEmpty)
-          const Card(
-            child: Padding(
-              padding: EdgeInsets.all(28),
-              child: Center(
-                child: Text(
-                  'No reader comments found for the selected filters.',
-                ),
-              ),
-            ),
-          )
-        else
-          ..._comments.map((c) {
-            final cid = '${c['id'] ?? ''}';
-            final st = '${c['status'] ?? 'approved'}';
-            final isStaff = c['is_staff_reply'] == true;
-            final isPinned = c['is_pinned'] == true;
-            final selected = _selectedCommentIds.contains(cid);
-            return Card(
-              margin: const EdgeInsets.only(bottom: 8),
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Checkbox(
-                          value: selected,
-                          onChanged: (v) => setState(() {
-                            if (v == true) {
-                              _selectedCommentIds.add(cid);
-                            } else {
-                              _selectedCommentIds.remove(cid);
-                            }
-                          }),
-                        ),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 4,
-                                crossAxisAlignment: WrapCrossAlignment.center,
-                                children: [
-                                  Text('${c['author_name'] ?? ''}',
-                                      style: const TextStyle(
-                                          fontWeight: FontWeight.w800)),
-                                  Text('(${c['author_email'] ?? ''})',
-                                      style: TextStyle(
-                                          fontSize: 12,
-                                          color: Theme.of(context)
-                                              .colorScheme
-                                              .onSurfaceVariant)),
-                                  Chip(
-                                    label: Text(st.toUpperCase(),
-                                        style: const TextStyle(fontSize: 10.5)),
-                                    visualDensity: VisualDensity.compact,
-                                  ),
-                                  if (isStaff)
-                                    const Chip(
-                                      label: Text('SHAMIIT OFFICIAL',
-                                          style: TextStyle(fontSize: 10.5)),
-                                      visualDensity: VisualDensity.compact,
-                                    ),
-                                  if (isPinned)
-                                    const Chip(
-                                      label: Text('PINNED',
-                                          style: TextStyle(fontSize: 10.5)),
-                                      visualDensity: VisualDensity.compact,
-                                    ),
-                                ],
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                'On article: ${c['post_title'] ?? ''}${c['parent_author_name'] != null ? ' • Replying to ${c['parent_author_name']}' : ''}',
-                                style: const TextStyle(
-                                    fontSize: 12, fontWeight: FontWeight.w600),
-                              ),
-                              const SizedBox(height: 6),
-                              Text('${c['comment_body'] ?? ''}',
-                                  style: const TextStyle(fontSize: 13.5)),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 6,
-                      children: [
-                        if (widget.canUpdate) ...[
-                          FilledButton.tonalIcon(
-                            onPressed: () => _staffReplyDialog(c),
-                            icon: const Icon(Icons.reply_rounded, size: 16),
-                            label: const Text('Reply as Official'),
-                          ),
-                          if (st != 'approved')
-                            OutlinedButton(
-                              onPressed: () =>
-                                  _moderateComment(cid, status: 'approved'),
-                              child: const Text('Approve'),
-                            ),
-                          if (st != 'hidden')
-                            OutlinedButton(
-                              onPressed: () =>
-                                  _moderateComment(cid, status: 'hidden'),
-                              child: const Text('Hide'),
-                            ),
-                          OutlinedButton(
-                            onPressed: () =>
-                                _moderateComment(cid, isPinned: !isPinned),
-                            child: Text(isPinned ? 'Unpin' : 'Pin'),
-                          ),
-                          OutlinedButton(
-                            onPressed: () =>
-                                _moderateComment(cid, status: 'spam'),
-                            child: const Text('Spam'),
-                          ),
-                        ],
-                        if (widget.canDelete)
-                          TextButton(
-                            onPressed: () async {
-                              await ApiService().delete(
-                                  '/platform/website/blog-comments/$cid');
-                              await _loadComments();
-                              await widget.onAfterMutation('Comment deleted.');
-                            },
-                            style: TextButton.styleFrom(
-                                foregroundColor: Colors.redAccent),
-                            child: const Text('Delete'),
-                          ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
             );
-          }),
-        if (_commentTotal > _commentPageSize) ...[
-          const SizedBox(height: 8),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
+          },
+        ),
+      ],
+      mobileCardBuilder: (_, c) => Card(
+        margin: const EdgeInsets.only(bottom: 8),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                  'Page $_commentPage of ${(_commentTotal + _commentPageSize - 1) ~/ _commentPageSize} ($_commentTotal total)'),
-              IconButton(
-                onPressed: _commentPage > 1
-                    ? () {
-                        setState(() => _commentPage--);
-                        _loadComments();
-                      }
-                    : null,
-                icon: const Icon(Icons.chevron_left),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text('${c['author_name'] ?? ''}',
+                        style: const TextStyle(fontWeight: FontWeight.w700)),
+                  ),
+                  PlatformStatusBadge('${c['status'] ?? 'approved'}'),
+                ],
               ),
-              IconButton(
-                onPressed:
-                    (_commentPage * _commentPageSize) < _commentTotal
-                        ? () {
-                            setState(() => _commentPage++);
-                            _loadComments();
-                          }
-                        : null,
-                icon: const Icon(Icons.chevron_right),
-              ),
+              const SizedBox(height: 4),
+              Text('${c['post_title'] ?? ''}',
+                  style: TextStyle(fontSize: 11.5, color: primary)),
+              const SizedBox(height: 6),
+              Text('${c['comment_body'] ?? ''}',
+                  style: const TextStyle(fontSize: 12.5)),
             ],
           ),
-        ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLegalDocsGrid() {
+    final primary = Theme.of(context).colorScheme.primary;
+    return CommonGrid<Map<String, dynamic>>(
+      title: 'Governance & Legal Policies (${widget.legalDocs.length})',
+      storageKey: 'cms_legal_docs_grid',
+      items: widget.legalDocs,
+      itemKey: (d) => '${d['doc_key'] ?? d['slug'] ?? ''}',
+      searchHint: 'Search legal document title, slug...',
+      searchMatcher: (d) =>
+          '${d['title'] ?? ''} ${d['slug'] ?? ''} ${d['badge'] ?? ''}',
+      onRowTap: widget.canUpdate && widget.onEditLegalDoc != null
+          ? (d) => widget.onEditLegalDoc!(d)
+          : null,
+      columns: [
+        CommonGridColumn(
+          label: 'Policy Title',
+          width: 280,
+          compare: (a, b) => '${a['title'] ?? ''}'.compareTo('${b['title'] ?? ''}'),
+          cellBuilder: (d) => Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text('${d['title'] ?? ''}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+              if ('${d['subtitle'] ?? ''}'.trim().isNotEmpty)
+                Text('${d['subtitle']}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 11, color: Colors.grey)),
+            ],
+          ),
+        ),
+        CommonGridColumn(
+          label: 'Public Route',
+          width: 190,
+          cellBuilder: (d) => Text('/${d['slug'] ?? ''}',
+              style: GoogleFonts.jetBrainsMono(fontSize: 11.5, color: primary)),
+        ),
+        CommonGridColumn(
+          label: 'Compliance Badge',
+          width: 170,
+          cellBuilder: (d) => Text('${d['badge'] ?? '-'}',
+              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12)),
+        ),
+        CommonGridColumn(
+          label: 'Effective Date',
+          width: 130,
+          cellBuilder: (d) => Text('${d['effective_date'] ?? '2026'}',
+              style: const TextStyle(fontSize: 12)),
+        ),
+        CommonGridColumn(
+          label: 'Actions',
+          width: 215,
+          cellBuilder: (d) => Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconButton(
+                tooltip: 'View Live Policy',
+                icon: const Icon(Icons.open_in_new_rounded, size: 17),
+                onPressed: () => _openRoute('/${d['slug'] ?? ''}'),
+              ),
+              if (widget.canUpdate && widget.onEditLegalDoc != null)
+                FilledButton.tonalIcon(
+                  onPressed: () => widget.onEditLegalDoc!(d),
+                  icon: const Icon(Icons.edit_outlined, size: 15),
+                  label: const Text('Edit Policy'),
+                ),
+            ],
+          ),
+        ),
       ],
+      mobileCardBuilder: (_, d) => Card(
+        margin: const EdgeInsets.only(bottom: 8),
+        child: ListTile(
+          title: Text('${d['title'] ?? ''}',
+              style: const TextStyle(fontWeight: FontWeight.w700)),
+          subtitle: Text('/${d['slug'] ?? ''} • ${d['effective_date'] ?? '2026'}'),
+          trailing: widget.canUpdate && widget.onEditLegalDoc != null
+              ? IconButton(
+                  icon: const Icon(Icons.edit_outlined),
+                  onPressed: () => widget.onEditLegalDoc!(d),
+                )
+              : null,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFaqsGrid() {
+    return CommonGrid<Map<String, dynamic>>(
+      title: 'Frequently Asked Questions (${widget.faqs.length})',
+      storageKey: 'cms_faqs_grid',
+      items: widget.faqs,
+      itemKey: (f) => '${f['faq_key'] ?? f['question'] ?? ''}',
+      searchHint: 'Search FAQ question or answer...',
+      searchMatcher: (f) => '${f['question'] ?? ''} ${f['answer'] ?? ''} ${f['faq_key'] ?? ''}',
+      extraCommandActions: [
+        if (widget.canCreate && widget.onEditFaq != null)
+          PlatformPageHeader.primaryButton(
+            onPressed: () => widget.onEditFaq!(),
+            icon: Icons.add_rounded,
+            label: 'Add FAQ',
+          ),
+      ],
+      onRowTap: widget.canUpdate && widget.onEditFaq != null
+          ? (f) => widget.onEditFaq!(f)
+          : null,
+      columns: [
+        CommonGridColumn(
+          label: 'Question',
+          width: 310,
+          compare: (a, b) =>
+              '${a['question'] ?? ''}'.compareTo('${b['question'] ?? ''}'),
+          cellBuilder: (f) => Text(
+            '${f['question'] ?? ''}',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
+          ),
+        ),
+        CommonGridColumn(
+          label: 'Answer Preview',
+          width: 390,
+          cellBuilder: (f) => Text(
+            '${f['answer'] ?? ''}',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 12, color: Colors.grey),
+          ),
+        ),
+        CommonGridColumn(
+          label: 'Key',
+          width: 150,
+          cellBuilder: (f) => Text('${f['faq_key'] ?? ''}',
+              style: GoogleFonts.jetBrainsMono(fontSize: 11, color: Colors.grey)),
+        ),
+        CommonGridColumn(
+          label: 'Actions',
+          width: 120,
+          cellBuilder: (f) => Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (widget.canUpdate && widget.onEditFaq != null)
+                IconButton(
+                  tooltip: 'Edit FAQ',
+                  icon: const Icon(Icons.edit_outlined, size: 17),
+                  onPressed: () => widget.onEditFaq!(f),
+                ),
+              if (widget.canDelete && widget.onDeleteFaq != null)
+                IconButton(
+                  tooltip: 'Delete FAQ',
+                  icon: const Icon(Icons.delete_outline,
+                      size: 17, color: Color(0xFFEF4444)),
+                  onPressed: () => widget.onDeleteFaq!(f),
+                ),
+            ],
+          ),
+        ),
+      ],
+      mobileCardBuilder: (_, f) => Card(
+        margin: const EdgeInsets.only(bottom: 8),
+        child: ListTile(
+          title: Text('${f['question'] ?? ''}',
+              style: const TextStyle(fontWeight: FontWeight.w700)),
+          subtitle: Text('${f['answer'] ?? ''}',
+              maxLines: 2, overflow: TextOverflow.ellipsis),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTestimonialsGrid() {
+    return CommonGrid<Map<String, dynamic>>(
+      title: 'Client Testimonials (${widget.testimonials.length})',
+      storageKey: 'cms_testimonials_grid',
+      items: widget.testimonials,
+      itemKey: (t) => '${t['testimonial_key'] ?? t['author_name'] ?? ''}',
+      searchHint: 'Search client name, role, quote...',
+      searchMatcher: (t) =>
+          '${t['author_name'] ?? ''} ${t['author_role'] ?? ''} ${t['quote'] ?? ''}',
+      extraCommandActions: [
+        if (widget.canCreate && widget.onEditTestimonial != null)
+          PlatformPageHeader.primaryButton(
+            onPressed: () => widget.onEditTestimonial!(),
+            icon: Icons.add_rounded,
+            label: 'Add Testimonial',
+          ),
+      ],
+      onRowTap: widget.canUpdate && widget.onEditTestimonial != null
+          ? (t) => widget.onEditTestimonial!(t)
+          : null,
+      columns: [
+        CommonGridColumn(
+          label: 'Client & Role',
+          width: 240,
+          compare: (a, b) =>
+              '${a['author_name'] ?? ''}'.compareTo('${b['author_name'] ?? ''}'),
+          cellBuilder: (t) => Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text('${t['author_name'] ?? ''}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5)),
+              Text('${t['author_role'] ?? ''}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 11, color: Colors.grey)),
+            ],
+          ),
+        ),
+        CommonGridColumn(
+          label: 'Testimonial Quote',
+          width: 440,
+          cellBuilder: (t) => Text(
+            '${t['quote'] ?? ''}',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 12),
+          ),
+        ),
+        CommonGridColumn(
+          label: 'Actions',
+          width: 120,
+          cellBuilder: (t) => Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (widget.canUpdate && widget.onEditTestimonial != null)
+                IconButton(
+                  tooltip: 'Edit Testimonial',
+                  icon: const Icon(Icons.edit_outlined, size: 17),
+                  onPressed: () => widget.onEditTestimonial!(t),
+                ),
+              if (widget.canDelete && widget.onDeleteTestimonial != null)
+                IconButton(
+                  tooltip: 'Delete Testimonial',
+                  icon: const Icon(Icons.delete_outline,
+                      size: 17, color: Color(0xFFEF4444)),
+                  onPressed: () => widget.onDeleteTestimonial!(t),
+                ),
+            ],
+          ),
+        ),
+      ],
+      mobileCardBuilder: (_, t) => Card(
+        margin: const EdgeInsets.only(bottom: 8),
+        child: ListTile(
+          title: Text('${t['author_name'] ?? ''} — ${t['author_role'] ?? ''}',
+              style: const TextStyle(fontWeight: FontWeight.w700)),
+          subtitle: Text('${t['quote'] ?? ''}',
+              maxLines: 2, overflow: TextOverflow.ellipsis),
+        ),
+      ),
     );
   }
 }

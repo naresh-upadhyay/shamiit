@@ -1194,7 +1194,7 @@ class _CompanyHomeScreenState extends ConsumerState<CompanyHomeScreen> {
                                       fontSize: isWide ? 30 : 23,
                                       color: ShamiitPalette.ink)),
                               Text(
-                                'Choose India or International market to view annual partnership discounts by student capacity.',
+                                'Choose India or International market to view annual partnership discounts by users capacity.',
                                 style: ShamiitPalette.sans(
                                     fontSize: 13.8,
                                     color: ShamiitPalette.inkMuted),

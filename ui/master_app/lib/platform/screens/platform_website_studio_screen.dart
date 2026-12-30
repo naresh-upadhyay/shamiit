@@ -32,6 +32,12 @@ class _PlatformWebsiteStudioScreenState
   String? _error;
 
   String _productFilter = 'all';
+  String _pagesViewMode = 'grid'; // grid | cards
+  String _productsViewMode = 'grid'; // grid | cards
+  int _storeSubView = 0; // 0: SKUs, 1: License Orders
+  String _storeViewMode = 'grid'; // grid | cards
+  int _servicesSubView = 0; // 0: Services, 1: Industries, 2: Portfolio
+  String _servicesViewMode = 'grid'; // grid | cards
 
   List<Map<String, dynamic>> _pages = [];
   List<Map<String, dynamic>> _settings = [];
@@ -1847,62 +1853,392 @@ class _PlatformWebsiteStudioScreenState
     );
   }
 
-  Widget _buildPagesTab() {
-    return ListView.separated(
-      padding: const EdgeInsets.all(16),
-      itemCount: _pages.length,
-      separatorBuilder: (_, __) => const SizedBox(height: 10),
-      itemBuilder: (_, i) {
-        final p = _pages[i];
-        final slug = '${p['slug'] ?? '/'}';
-        final clean = slug.length > 1 && slug.endsWith('/')
-            ? slug.substring(0, slug.length - 1)
-            : slug;
-        final bannerShow = (p['sections_json'] is Map &&
-                p['sections_json']['cta_banner'] is Map)
-            ? p['sections_json']['cta_banner']['show'] != false
-            : true;
-        return Card(
-          child: ListTile(
-            leading: CircleAvatar(child: Text('${i + 1}')),
-            title: Text('${p['nav_label']}  (${p['slug']})',
-                style: GoogleFonts.outfit(fontWeight: FontWeight.w700)),
-            subtitle: Text(
-              '${p['hero_title']} ${p['hero_highlight'] ?? ''}\nSEO: ${p['seo_title']} • CTA Banner: ${bannerShow ? 'Enabled' : 'Hidden'}',
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-            ),
-            isThreeLine: true,
-            trailing: Wrap(
-              spacing: 8,
+  Future<void> _showCmsDetailDialog({
+    required String title,
+    String? subtitle,
+    required List<MapEntry<String, String>> fields,
+    String? editLabel,
+    VoidCallback? onEdit,
+  }) async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(title, style: GoogleFonts.outfit(fontWeight: FontWeight.w700)),
+            if (subtitle != null && subtitle.isNotEmpty)
+              Text(subtitle,
+                  style: const TextStyle(
+                      fontSize: 12,
+                      color: Colors.grey,
+                      fontWeight: FontWeight.w500)),
+          ],
+        ),
+        content: SizedBox(
+          width: 540,
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
               children: [
-                IconButton(
-                  tooltip: 'Open Live Page',
-                  onPressed: () => context.go(clean),
-                  icon: const Icon(Icons.open_in_new_rounded, size: 18),
-                ),
-                if ('${p['page_key'] ?? ''}' == 'announcements' &&
-                    ref.read(platformAuthProvider).canReadModule('announcements'))
-                  FilledButton.tonalIcon(
-                    onPressed: () => context.go('/platform/announcements?tab=2'),
-                    icon: const Icon(Icons.campaign_outlined, size: 16),
-                    label: const Text('CMS & Subscribers'),
-                  ),
-                if (_canUpdateWebsite)
-                  FilledButton.tonalIcon(
-                    onPressed: () => _editPageDialog(p),
-                    icon: const Icon(Icons.edit_outlined, size: 16),
-                    label: const Text('Configure'),
-                  ),
+                for (final kv in fields)
+                  if (kv.value.trim().isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            kv.key.toUpperCase(),
+                            style: GoogleFonts.dmSans(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w800,
+                              color: Colors.grey,
+                              letterSpacing: 0.6,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          SelectableText(
+                            kv.value,
+                            style: const TextStyle(fontSize: 13.5),
+                          ),
+                        ],
+                      ),
+                    ),
               ],
             ),
           ),
-        );
-      },
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Close')),
+          if (onEdit != null)
+            FilledButton.icon(
+              onPressed: () {
+                Navigator.pop(ctx);
+                onEdit();
+              },
+              icon: const Icon(Icons.edit_outlined, size: 16),
+              label: Text(editLabel ?? 'Edit'),
+            ),
+        ],
+      ),
     );
   }
 
+  String _cleanSlug(dynamic rawSlug) {
+    final slug = '${rawSlug ?? '/'}';
+    return slug.length > 1 && slug.endsWith('/')
+        ? slug.substring(0, slug.length - 1)
+        : slug;
+  }
+
+  Widget _viewModeChips(String current, ValueChanged<String> onSelect) {
+    return Wrap(
+      spacing: 6,
+      children: [
+        ChoiceChip(
+          avatar: const Icon(Icons.table_rows_outlined, size: 15),
+          label: const Text('Grid'),
+          selected: current == 'grid',
+          onSelected: (_) => onSelect('grid'),
+        ),
+        ChoiceChip(
+          avatar: const Icon(Icons.grid_view_rounded, size: 15),
+          label: const Text('Cards'),
+          selected: current == 'cards',
+          onSelected: (_) => onSelect('cards'),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPagesTab() {
+    final primary = Theme.of(context).colorScheme.primary;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    bool bannerShown(Map<String, dynamic> p) => (p['sections_json'] is Map &&
+            p['sections_json']['cta_banner'] is Map)
+        ? p['sections_json']['cta_banner']['show'] != false
+        : true;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                'Dynamic Public Pages & SEO Meta Configuration (${_pages.length})',
+                style: GoogleFonts.outfit(
+                    fontSize: 15, fontWeight: FontWeight.w700),
+              ),
+              _viewModeChips(
+                  _pagesViewMode, (v) => setState(() => _pagesViewMode = v)),
+            ],
+          ),
+        ),
+        Expanded(
+          child: _pagesViewMode == 'cards'
+              ? SingleChildScrollView(
+                  child: LayoutBuilder(
+                    builder: (ctx, c) {
+                      final cols =
+                          c.maxWidth >= 1040 ? 3 : (c.maxWidth >= 660 ? 2 : 1);
+                      final w = cols == 1
+                          ? c.maxWidth
+                          : (c.maxWidth - (cols - 1) * 14) / cols;
+                      return Wrap(
+                        spacing: 14,
+                        runSpacing: 14,
+                        children: [
+                          for (var i = 0; i < _pages.length; i++)
+                            _buildPageCard(_pages[i], i, w, isDark, primary,
+                                bannerShown(_pages[i])),
+                        ],
+                      );
+                    },
+                  ),
+                )
+              : CommonGrid<Map<String, dynamic>>(
+                  title: 'Website Pages & Hero/SEO Settings',
+                  storageKey: 'cms_pages_grid',
+                  items: _pages,
+                  itemKey: (p) => '${p['page_key'] ?? p['slug'] ?? ''}',
+                  loading: _loading,
+                  onRefresh: _load,
+                  defaultPageSize: 15,
+                  rowHeight: 58,
+                  searchHint: 'Search page name, route slug, hero or SEO title...',
+                  searchMatcher: (p) =>
+                      '${p['nav_label'] ?? ''} ${p['slug'] ?? ''} ${p['hero_title'] ?? ''} ${p['seo_title'] ?? ''}',
+                  filters: [
+                    CommonGridFilter<Map<String, dynamic>>(
+                      label: 'CTA Banner',
+                      options: const ['Enabled', 'Hidden'],
+                      filterFn: (p, opt) =>
+                          opt == 'Enabled' ? bannerShown(p) : !bannerShown(p),
+                    ),
+                  ],
+                  onRowTap: _canUpdateWebsite ? (p) => _editPageDialog(p) : null,
+                  columns: [
+                    CommonGridColumn(
+                      label: 'Page & Slug Route',
+                      width: 225,
+                      compare: (a, b) => '${a['nav_label'] ?? ''}'
+                          .compareTo('${b['nav_label'] ?? ''}'),
+                      cellBuilder: (p) => Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text('${p['nav_label'] ?? '-'}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.w700, fontSize: 13)),
+                          Text('${p['slug'] ?? '/'}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.jetBrainsMono(
+                                  fontSize: 11, color: primary)),
+                        ],
+                      ),
+                    ),
+                    CommonGridColumn(
+                      label: 'Hero Headline',
+                      width: 280,
+                      cellBuilder: (p) => Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text(
+                            '${p['hero_title'] ?? ''} ${p['hero_highlight'] ?? ''}'
+                                .trim(),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                fontWeight: FontWeight.w600, fontSize: 12.5),
+                          ),
+                          Text('${p['hero_badge'] ?? p['page_key'] ?? ''}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                  fontSize: 11, color: Colors.grey)),
+                        ],
+                      ),
+                    ),
+                    CommonGridColumn(
+                      label: 'SEO Title',
+                      width: 255,
+                      cellBuilder: (p) {
+                        final st = '${p['seo_title'] ?? ''}';
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Text(st,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 12)),
+                            Text('${st.length} chars',
+                                style: const TextStyle(
+                                    fontSize: 10.5, color: Colors.grey)),
+                          ],
+                        );
+                      },
+                    ),
+                    CommonGridColumn(
+                      label: 'CTA Banner',
+                      width: 115,
+                      cellBuilder: (p) => Align(
+                        alignment: Alignment.centerLeft,
+                        child: PlatformStatusBadge(
+                            bannerShown(p) ? 'active' : 'suspended'),
+                      ),
+                    ),
+                    CommonGridColumn(
+                      label: 'Actions',
+                      width: 210,
+                      cellBuilder: (p) => Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            tooltip: 'Open Live Page',
+                            onPressed: () =>
+                                context.go(_cleanSlug(p['slug'])),
+                            icon: const Icon(Icons.open_in_new_rounded, size: 17),
+                          ),
+                          if ('${p['page_key'] ?? ''}' == 'announcements' &&
+                              ref
+                                  .read(platformAuthProvider)
+                                  .canReadModule('announcements'))
+                            IconButton(
+                              tooltip: 'CMS & Subscribers',
+                              onPressed: () =>
+                                  context.go('/platform/announcements?tab=2'),
+                              icon:
+                                  const Icon(Icons.campaign_outlined, size: 17),
+                            ),
+                          if (_canUpdateWebsite)
+                            FilledButton.tonalIcon(
+                              onPressed: () => _editPageDialog(p),
+                              icon: const Icon(Icons.edit_outlined, size: 15),
+                              label: const Text('Configure'),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                  mobileCardBuilder: (mCtx, p) => _buildPageCard(
+                    p,
+                    0,
+                    MediaQuery.sizeOf(mCtx).width - 40,
+                    isDark,
+                    primary,
+                    bannerShown(p),
+                  ),
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPageCard(Map<String, dynamic> p, int i, double width,
+      bool isDark, Color primary, bool bannerShow) {
+    return Container(
+      width: width,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF0F172A) : Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: isDark ? const Color(0xFF1E293B) : const Color(0xFFE2E8F0),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              CircleAvatar(
+                radius: 13,
+                backgroundColor: primary.withValues(alpha: 0.14),
+                child: Text('${i + 1}',
+                    style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                        color: primary)),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text('${p['nav_label'] ?? ''}',
+                    style: GoogleFonts.outfit(
+                        fontSize: 15.5, fontWeight: FontWeight.w700)),
+              ),
+              PlatformStatusBadge(bannerShow ? 'active' : 'suspended'),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text('${p['slug'] ?? '/'}',
+              style: GoogleFonts.jetBrainsMono(fontSize: 11.5, color: primary)),
+          const SizedBox(height: 8),
+          Text(
+            '${p['hero_title'] ?? ''} ${p['hero_highlight'] ?? ''}',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12.5),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'SEO: ${p['seo_title'] ?? ''}',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 11.5, color: Colors.grey),
+          ),
+          const Divider(height: 18),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              IconButton(
+                tooltip: 'Open Live Page',
+                onPressed: () => context.go(_cleanSlug(p['slug'])),
+                icon: const Icon(Icons.open_in_new_rounded, size: 18),
+              ),
+              if (_canUpdateWebsite)
+                FilledButton.tonalIcon(
+                  onPressed: () => _editPageDialog(p),
+                  icon: const Icon(Icons.edit_outlined, size: 15),
+                  label: const Text('Configure'),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _productGroupLabel(Map<String, dynamic> p) {
+    final isStore =
+        p['is_purchasable'] == true || '${p['catalog_group'] ?? ''}' == 'store';
+    final extUrl = '${p['external_url'] ?? ''}'.trim();
+    if (isStore) return 'Store Purchasable';
+    if (extUrl.isNotEmpty) {
+      return 'External: ${extUrl.replaceFirst(RegExp(r'^https?://'), '')} ↗';
+    }
+    return '${p['catalog_group'] ?? ''}' == 'pipeline'
+        ? 'Pipeline / R&D'
+        : 'Dedicated Platform';
+  }
+
   Widget _buildProductsTab() {
+    final primary = Theme.of(context).colorScheme.primary;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final filtered = _products.where((p) {
       final isStore = p['is_purchasable'] == true ||
           '${p['catalog_group'] ?? ''}' == 'store';
@@ -1914,9 +2250,10 @@ class _PlatformWebsiteStudioScreenState
     }).toList();
 
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
+          padding: const EdgeInsets.only(bottom: 10),
           child: Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -1925,6 +2262,7 @@ class _PlatformWebsiteStudioScreenState
             children: [
               Wrap(
                 spacing: 8,
+                runSpacing: 6,
                 children: [
                   ChoiceChip(
                     label: Text('All (${_products.length})'),
@@ -1950,465 +2288,1160 @@ class _PlatformWebsiteStudioScreenState
                   ),
                 ],
               ),
-              if (_canCreateWebsite)
-                FilledButton.icon(
-                    onPressed: () => _editProductDialog(),
-                    icon: const Icon(Icons.add, size: 17),
-                    label: const Text('Add Product / Platform')),
+              Wrap(
+                spacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  _viewModeChips(_productsViewMode,
+                      (v) => setState(() => _productsViewMode = v)),
+                  if (_canCreateWebsite && _productsViewMode == 'cards')
+                    PlatformPageHeader.primaryButton(
+                      onPressed: () => _editProductDialog(),
+                      icon: Icons.add_rounded,
+                      label: 'Add Product / Platform',
+                    ),
+                ],
+              ),
             ],
           ),
         ),
         Expanded(
-          child: ListView.separated(
-            padding: const EdgeInsets.all(16),
-            itemCount: filtered.length,
-            separatorBuilder: (_, __) => const SizedBox(height: 8),
-            itemBuilder: (_, i) {
-              final p = filtered[i];
-              final isStore = p['is_purchasable'] == true ||
-                  '${p['catalog_group'] ?? ''}' == 'store';
-              final extUrl = '${p['external_url'] ?? ''}'.trim();
-              final groupLabel = isStore
-                  ? 'Store Purchasable'
-                  : (extUrl.isNotEmpty
-                      ? 'External: ${extUrl.replaceFirst(RegExp(r'^https?://'), '')} ↗'
-                      : ('${p['catalog_group'] ?? ''}' == 'pipeline'
-                          ? 'Pipeline / R&D'
-                          : 'Dedicated Platform'));
-              return Card(
-                child: ListTile(
-                  title: Text('${p['name']} — ${p['category']}',
-                      style: const TextStyle(fontWeight: FontWeight.w700)),
-                  subtitle: Text(
-                      '${p['short_desc']}\nRoute: ${p['href']}${extUrl.isNotEmpty ? ' • External: $extUrl' : ''}'),
-                  isThreeLine: true,
-                  trailing: Wrap(
-                    spacing: 6,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Chip(label: Text(groupLabel)),
-                      Chip(label: Text('${p['status']}')),
-                      if (_canUpdateWebsite)
-                        IconButton(
-                            tooltip: 'Edit',
-                            icon: const Icon(Icons.edit_outlined),
-                            onPressed: () => _editProductDialog(p)),
-                      if (_canDeleteWebsite)
-                        IconButton(
-                            tooltip: 'Delete',
-                            icon: const Icon(Icons.delete_outline,
-                                color: Colors.redAccent),
-                            onPressed: () => _deleteEndpoint(
+          child: _productsViewMode == 'cards'
+              ? SingleChildScrollView(
+                  child: LayoutBuilder(
+                    builder: (ctx, c) {
+                      final cols =
+                          c.maxWidth >= 1040 ? 3 : (c.maxWidth >= 660 ? 2 : 1);
+                      final w = cols == 1
+                          ? c.maxWidth
+                          : (c.maxWidth - (cols - 1) * 14) / cols;
+                      return Wrap(
+                        spacing: 14,
+                        runSpacing: 14,
+                        children: [
+                          for (final p in filtered)
+                            _buildProductCard(p, w, isDark, primary),
+                        ],
+                      );
+                    },
+                  ),
+                )
+              : CommonGrid<Map<String, dynamic>>(
+                  title: 'Products, Store Platforms & R&D Pipeline',
+                  storageKey: 'cms_products_grid',
+                  items: filtered,
+                  itemKey: (p) => '${p['product_key'] ?? p['name'] ?? ''}',
+                  loading: _loading,
+                  onRefresh: _load,
+                  rowHeight: 60,
+                  searchHint: 'Search product name, category, route, domain...',
+                  searchMatcher: (p) =>
+                      '${p['name'] ?? ''} ${p['product_key'] ?? ''} ${p['category'] ?? ''} ${p['short_desc'] ?? ''} ${p['href'] ?? ''} ${p['external_url'] ?? ''}',
+                  extraCommandActions: [
+                    if (_canCreateWebsite)
+                      PlatformPageHeader.primaryButton(
+                        onPressed: () => _editProductDialog(),
+                        icon: Icons.add_rounded,
+                        label: 'Add Product / Platform',
+                      ),
+                  ],
+                  onRowTap:
+                      _canUpdateWebsite ? (p) => _editProductDialog(p) : null,
+                  columns: [
+                    CommonGridColumn(
+                      label: 'Product / Platform',
+                      width: 230,
+                      compare: (a, b) =>
+                          '${a['name'] ?? ''}'.compareTo('${b['name'] ?? ''}'),
+                      cellBuilder: (p) => Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text('${p['name'] ?? ''}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.w700, fontSize: 13)),
+                          Text('${p['category'] ?? ''}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                  fontSize: 11, color: Colors.grey)),
+                        ],
+                      ),
+                    ),
+                    CommonGridColumn(
+                      label: 'Distribution',
+                      width: 205,
+                      cellBuilder: (p) => Align(
+                        alignment: Alignment.centerLeft,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 9, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: primary.withValues(alpha: 0.1),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            _productGroupLabel(p),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: primary),
+                          ),
+                        ),
+                      ),
+                    ),
+                    CommonGridColumn(
+                      label: 'Route / Domain',
+                      width: 215,
+                      cellBuilder: (p) {
+                        final ext = '${p['external_url'] ?? ''}'.trim();
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Text('${p['href'] ?? '-'}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: GoogleFonts.jetBrainsMono(
+                                    fontSize: 11.5, color: primary)),
+                            if (ext.isNotEmpty)
+                              Text(ext,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                      fontSize: 10.5, color: Colors.grey)),
+                          ],
+                        );
+                      },
+                    ),
+                    CommonGridColumn(
+                      label: 'Status',
+                      width: 115,
+                      cellBuilder: (p) => Align(
+                        alignment: Alignment.centerLeft,
+                        child:
+                            PlatformStatusBadge('${p['status'] ?? 'active'}'),
+                      ),
+                    ),
+                    CommonGridColumn(
+                      label: 'Actions',
+                      width: 130,
+                      cellBuilder: (p) => Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (_canUpdateWebsite)
+                            IconButton(
+                              tooltip: 'Edit Product',
+                              icon: const Icon(Icons.edit_outlined, size: 17),
+                              onPressed: () => _editProductDialog(p),
+                            ),
+                          if (_canDeleteWebsite)
+                            IconButton(
+                              tooltip: 'Delete Product',
+                              icon: const Icon(Icons.delete_outline,
+                                  size: 17, color: Color(0xFFEF4444)),
+                              onPressed: () => _deleteEndpoint(
                                 '/platform/website/products/${p['product_key']}',
-                                '${p['name']}')),
-                    ],
+                                '${p['name']}',
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                  mobileCardBuilder: (mCtx, p) => _buildProductCard(
+                    p,
+                    MediaQuery.sizeOf(mCtx).width - 40,
+                    isDark,
+                    primary,
                   ),
                 ),
-              );
-            },
-          ),
         ),
       ],
+    );
+  }
+
+  Widget _buildProductCard(
+      Map<String, dynamic> p, double width, bool isDark, Color primary) {
+    final extUrl = '${p['external_url'] ?? ''}'.trim();
+    return Container(
+      width: width,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF0F172A) : Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: isDark ? const Color(0xFF1E293B) : const Color(0xFFE2E8F0),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text('${p['name'] ?? ''}',
+                    style: GoogleFonts.outfit(
+                        fontSize: 16, fontWeight: FontWeight.w700)),
+              ),
+              PlatformStatusBadge('${p['status'] ?? 'active'}'),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text('${p['category'] ?? ''} • ${_productGroupLabel(p)}',
+              style: TextStyle(
+                  fontSize: 11.5, color: primary, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 8),
+          Text('${p['short_desc'] ?? ''}',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 12.5, color: Colors.grey)),
+          const SizedBox(height: 8),
+          Text('${p['href'] ?? ''}${extUrl.isNotEmpty ? ' • $extUrl' : ''}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: GoogleFonts.jetBrainsMono(fontSize: 11, color: Colors.grey)),
+          const Divider(height: 18),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              if (_canUpdateWebsite)
+                FilledButton.tonalIcon(
+                  onPressed: () => _editProductDialog(p),
+                  icon: const Icon(Icons.edit_outlined, size: 15),
+                  label: const Text('Edit'),
+                ),
+              if (_canDeleteWebsite)
+                IconButton(
+                  tooltip: 'Delete',
+                  icon: const Icon(Icons.delete_outline,
+                      size: 18, color: Color(0xFFEF4444)),
+                  onPressed: () => _deleteEndpoint(
+                    '/platform/website/products/${p['product_key']}',
+                    '${p['name']}',
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 
   Widget _buildStoreOrdersTab() {
-    return ListView(
-      padding: const EdgeInsets.all(16),
+    final primary = Theme.of(context).colorScheme.primary;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final orderStatuses = SystemLookupService.instance
+        .cachedCodes('ORDER_STATUS', platformMode: true);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                  'Commercial Store Software SKUs (${_shopItems.length})',
-                  style: GoogleFonts.outfit(
-                      fontSize: 18, fontWeight: FontWeight.w800)),
-            ),
-            if (_canCreateWebsite)
-              FilledButton.icon(
-                onPressed: () => _editShopItemDialog(),
-                icon: const Icon(Icons.add_rounded, size: 17),
-                label: const Text('Add Store SKU'),
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  ChoiceChip(
+                    avatar: const Icon(Icons.inventory_2_outlined, size: 15),
+                    label: Text('Store SKUs (${_shopItems.length})'),
+                    selected: _storeSubView == 0,
+                    onSelected: (_) => setState(() => _storeSubView = 0),
+                  ),
+                  ChoiceChip(
+                    avatar: const Icon(Icons.receipt_long_outlined, size: 15),
+                    label:
+                        Text('Customer License Orders (${_shopOrders.length})'),
+                    selected: _storeSubView == 1,
+                    onSelected: (_) => setState(() => _storeSubView = 1),
+                  ),
+                ],
               ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        ..._shopItems.map((s) => Card(
-              child: ListTile(
-                title: Text('${s['title'] ?? ''} (${s['sku'] ?? ''})',
-                    style: const TextStyle(fontWeight: FontWeight.w700)),
-                subtitle: Text(
-                    'Product: ${s['product_key']} • ${s['edition'] ?? ''} • Sale ₹${s['sale_price_inr']} (Reg ₹${s['regular_price_inr']})'),
-                trailing: Wrap(
-                  spacing: 6,
+              if (_storeSubView == 0)
+                Wrap(
+                  spacing: 8,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    Chip(label: Text('${s['badge_text'] ?? 'Active'}')),
-                    if (_canUpdateWebsite)
-                      IconButton(
-                        tooltip: 'Edit SKU',
-                        icon: const Icon(Icons.edit_outlined),
-                        onPressed: () => _editShopItemDialog(s),
-                      ),
-                    if (_canDeleteWebsite)
-                      IconButton(
-                        tooltip: 'Delete SKU',
-                        icon: const Icon(Icons.delete_outline,
-                            color: Colors.redAccent),
-                        onPressed: () => _deleteEndpoint(
-                            '/platform/website/shop/${s['sku']}',
-                            '${s['title']} (${s['sku']})'),
+                    _viewModeChips(_storeViewMode,
+                        (v) => setState(() => _storeViewMode = v)),
+                    if (_canCreateWebsite && _storeViewMode == 'cards')
+                      PlatformPageHeader.primaryButton(
+                        onPressed: () => _editShopItemDialog(),
+                        icon: Icons.add_rounded,
+                        label: 'Add Store SKU',
                       ),
                   ],
                 ),
-              ),
-            )),
-        const SizedBox(height: 22),
-        Text('Customer License Orders (${_shopOrders.length})',
-            style:
-                GoogleFonts.outfit(fontSize: 18, fontWeight: FontWeight.w800)),
-        const SizedBox(height: 8),
-        if (_shopOrders.isEmpty)
-          const Card(
-            child: ListTile(
-              title: Text('No license orders submitted yet'),
-              subtitle:
-                  Text('Orders placed via /shop, /store and /cart appear here live.'),
-            ),
-          )
-        else
-          ..._shopOrders.map((o) {
-            final curStatus = [
-              'pending_verification',
-              'paid',
-              'payment_confirmed',
-              'license_issued',
-              'refund_requested',
-              'refunded',
-              'cancelled'
-            ].contains(o['status'])
-                ? '${o['status']}'
-                : 'pending_verification';
-            return Card(
-              child: ListTile(
-                title: Text(
-                    '${o['order_ref'] ?? ''} • ${o['customer_name'] ?? ''} (₹${o['subtotal_inr'] ?? 0})',
-                    style: const TextStyle(fontWeight: FontWeight.w700)),
-                subtitle: Text(
-                  [
-                    '${o['customer_email'] ?? ''} • ${o['customer_phone'] ?? ''}',
-                    if ((o['organization_name'] ?? '').toString().isNotEmpty) '${o['organization_name']}',
-                    if ((o['license_key'] ?? '').toString().isNotEmpty) 'Key: ${o['license_key']}',
-                    if ((o['refund_status'] ?? '').toString().isNotEmpty) 'Refund: ${o['refund_status']} (₹${o['refund_amount'] ?? o['subtotal_inr'] ?? 0})',
-                  ].join(' • '),
-                ),
-                trailing: _canUpdateWebsite
-                    ? Wrap(
-                        spacing: 8,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          OutlinedButton.icon(
-                            icon: const Icon(Icons.vpn_key_outlined, size: 15),
-                            label: const Text('Manage'),
-                            onPressed: () => _openOrderManageDialog(o),
+            ],
+          ),
+        ),
+        Expanded(
+          child: _storeSubView == 0
+              ? (_storeViewMode == 'cards'
+                  ? SingleChildScrollView(
+                      child: LayoutBuilder(
+                        builder: (ctx, c) {
+                          final cols = c.maxWidth >= 1040
+                              ? 3
+                              : (c.maxWidth >= 660 ? 2 : 1);
+                          final w = cols == 1
+                              ? c.maxWidth
+                              : (c.maxWidth - (cols - 1) * 14) / cols;
+                          return Wrap(
+                            spacing: 14,
+                            runSpacing: 14,
+                            children: [
+                              for (final s in _shopItems)
+                                _buildSkuCard(s, w, isDark, primary),
+                            ],
+                          );
+                        },
+                      ),
+                    )
+                  : CommonGrid<Map<String, dynamic>>(
+                      title: 'Commercial Store Software SKUs',
+                      storageKey: 'cms_store_skus_grid',
+                      items: _shopItems,
+                      itemKey: (s) => '${s['sku'] ?? s['title'] ?? ''}',
+                      loading: _loading,
+                      onRefresh: _load,
+                      rowHeight: 58,
+                      searchHint: 'Search SKU, title, product key, edition...',
+                      searchMatcher: (s) =>
+                          '${s['title'] ?? ''} ${s['sku'] ?? ''} ${s['product_key'] ?? ''} ${s['edition'] ?? ''}',
+                      extraCommandActions: [
+                        if (_canCreateWebsite)
+                          PlatformPageHeader.primaryButton(
+                            onPressed: () => _editShopItemDialog(),
+                            icon: Icons.add_rounded,
+                            label: 'Add Store SKU',
                           ),
-                          AppSearchableDropdown<String>.fromMenuItems(
-                            value: curStatus,
-                            compact: true,
-                            hint: 'Order Status',
-                            items: SystemLookupService.instance
-                                .cachedCodes(
-                                  'ORDER_STATUS',
-                                  platformMode: true,
-                                )
-                                .map((st) =>
-                                    DropdownMenuItem(value: st, child: Text(st)))
-                                .toList(),
-                            onChanged: (v) {
-                              if (v == 'refunded') {
-                                _openOrderManageDialog(o,
-                                    presetStatus: 'refunded');
-                              } else if (v != null) {
-                                _updateStatus(
-                                    '/platform/website/shop-orders/${o['id']}',
-                                    v);
-                              }
-                            },
+                      ],
+                      onRowTap: _canUpdateWebsite
+                          ? (s) => _editShopItemDialog(s)
+                          : null,
+                      columns: [
+                        CommonGridColumn(
+                          label: 'SKU & Title',
+                          width: 250,
+                          compare: (a, b) => '${a['title'] ?? ''}'
+                              .compareTo('${b['title'] ?? ''}'),
+                          cellBuilder: (s) => Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Text('${s['title'] ?? ''}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 13)),
+                              Text('${s['sku'] ?? ''}',
+                                  style: GoogleFonts.jetBrainsMono(
+                                      fontSize: 11, color: primary)),
+                            ],
+                          ),
+                        ),
+                        CommonGridColumn(
+                          label: 'Product & Edition',
+                          width: 210,
+                          cellBuilder: (s) => Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Text('${s['product_key'] ?? '-'}',
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                      fontSize: 12.5)),
+                              Text('${s['edition'] ?? 'Standard'}',
+                                  style: const TextStyle(
+                                      fontSize: 11, color: Colors.grey)),
+                            ],
+                          ),
+                        ),
+                        CommonGridColumn(
+                          label: 'Pricing (INR)',
+                          width: 195,
+                          compare: (a, b) => ((a['sale_price_inr'] as num?) ?? 0)
+                              .compareTo((b['sale_price_inr'] as num?) ?? 0),
+                          cellBuilder: (s) {
+                            final reg = (s['regular_price_inr'] as num?) ?? 0;
+                            final sale = (s['sale_price_inr'] as num?) ?? 0;
+                            final pct = (reg > 0 && sale < reg)
+                                ? (((reg - sale) / reg) * 100).round()
+                                : 0;
+                            return Row(
+                              children: [
+                                if (reg > sale)
+                                  Padding(
+                                    padding: const EdgeInsets.only(right: 6),
+                                    child: Text('₹$reg',
+                                        style: const TextStyle(
+                                            decoration:
+                                                TextDecoration.lineThrough,
+                                            fontSize: 11.5,
+                                            color: Colors.grey)),
+                                  ),
+                                Text('₹$sale',
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 13)),
+                                if (pct > 0) ...[
+                                  const SizedBox(width: 6),
+                                  Text('$pct% OFF',
+                                      style: const TextStyle(
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w800,
+                                          color: Color(0xFF10B981))),
+                                ],
+                              ],
+                            );
+                          },
+                        ),
+                        CommonGridColumn(
+                          label: 'Badge',
+                          width: 130,
+                          cellBuilder: (s) => Align(
+                            alignment: Alignment.centerLeft,
+                            child: PlatformStatusBadge(
+                                '${s['badge_text'] ?? 'active'}'),
+                          ),
+                        ),
+                        CommonGridColumn(
+                          label: 'Actions',
+                          width: 120,
+                          cellBuilder: (s) => Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (_canUpdateWebsite)
+                                IconButton(
+                                  tooltip: 'Edit SKU',
+                                  icon: const Icon(Icons.edit_outlined, size: 17),
+                                  onPressed: () => _editShopItemDialog(s),
+                                ),
+                              if (_canDeleteWebsite)
+                                IconButton(
+                                  tooltip: 'Delete SKU',
+                                  icon: const Icon(Icons.delete_outline,
+                                      size: 17, color: Color(0xFFEF4444)),
+                                  onPressed: () => _deleteEndpoint(
+                                    '/platform/website/shop/${s['sku']}',
+                                    '${s['title']} (${s['sku']})',
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
+                      mobileCardBuilder: (mCtx, s) => _buildSkuCard(
+                        s,
+                        MediaQuery.sizeOf(mCtx).width - 40,
+                        isDark,
+                        primary,
+                      ),
+                    ))
+              : CommonGrid<Map<String, dynamic>>(
+                  title: 'Customer License Orders',
+                  storageKey: 'cms_store_orders_grid',
+                  items: _shopOrders,
+                  itemKey: (o) => '${o['id'] ?? o['order_ref'] ?? ''}',
+                  loading: _loading,
+                  onRefresh: _load,
+                  rowHeight: 62,
+                  searchHint: 'Search order ref, customer, email, org, key...',
+                  searchMatcher: (o) =>
+                      '${o['order_ref'] ?? ''} ${o['customer_name'] ?? ''} ${o['customer_email'] ?? ''} ${o['organization_name'] ?? ''} ${o['license_key'] ?? ''}',
+                  filters: [
+                    if (orderStatuses.isNotEmpty)
+                      CommonGridFilter<Map<String, dynamic>>(
+                        label: 'Status',
+                        options: orderStatuses,
+                        filterFn: (o, opt) => '${o['status'] ?? ''}' == opt,
+                      ),
+                  ],
+                  onRowTap: (o) => _openOrderManageDialog(o),
+                  columns: [
+                    CommonGridColumn(
+                      label: 'Order Ref',
+                      width: 155,
+                      cellBuilder: (o) => Text('${o['order_ref'] ?? '-'}',
+                          style: GoogleFonts.jetBrainsMono(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 12,
+                              color: primary)),
+                    ),
+                    CommonGridColumn(
+                      label: 'Customer & Org',
+                      width: 245,
+                      cellBuilder: (o) => Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text(
+                            '${o['customer_name'] ?? ''}${(o['organization_name'] ?? '').toString().isNotEmpty ? ' • ${o['organization_name']}' : ''}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                fontWeight: FontWeight.w700, fontSize: 12.5),
+                          ),
+                          Text(
+                            '${o['customer_email'] ?? ''} • ${o['customer_phone'] ?? ''}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                fontSize: 11, color: Colors.grey),
                           ),
                         ],
-                      )
-                    : Chip(label: Text(curStatus)),
-              ),
-            );
-          }),
+                      ),
+                    ),
+                    CommonGridColumn(
+                      label: 'Amount',
+                      width: 110,
+                      compare: (a, b) => ((a['subtotal_inr'] as num?) ?? 0)
+                          .compareTo((b['subtotal_inr'] as num?) ?? 0),
+                      cellBuilder: (o) => Text('₹${o['subtotal_inr'] ?? 0}',
+                          style: const TextStyle(
+                              fontWeight: FontWeight.w800, fontSize: 13)),
+                    ),
+                    CommonGridColumn(
+                      label: 'License / Refund',
+                      width: 195,
+                      cellBuilder: (o) {
+                        final lk = '${o['license_key'] ?? ''}'.trim();
+                        final rf = '${o['refund_status'] ?? ''}'.trim();
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Text(
+                              lk.isNotEmpty ? lk : 'Pending Key Issue',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.jetBrainsMono(
+                                  fontSize: 11,
+                                  color: lk.isNotEmpty
+                                      ? const Color(0xFF10B981)
+                                      : Colors.grey),
+                            ),
+                            if (rf.isNotEmpty)
+                              Text(
+                                'Refund: $rf (₹${o['refund_amount'] ?? o['subtotal_inr'] ?? 0})',
+                                style: const TextStyle(
+                                    fontSize: 10.5, color: Color(0xFFF59E0B)),
+                              ),
+                          ],
+                        );
+                      },
+                    ),
+                    CommonGridColumn(
+                      label: 'Order Status',
+                      width: 190,
+                      cellBuilder: (o) {
+                        final curStatus = orderStatuses.contains(o['status'])
+                            ? '${o['status']}'
+                            : (orderStatuses.isNotEmpty
+                                ? orderStatuses.first
+                                : 'pending_verification');
+                        return _canUpdateWebsite
+                            ? AppSearchableDropdown<String>.fromMenuItems(
+                                value: curStatus,
+                                compact: true,
+                                hint: 'Order Status',
+                                items: orderStatuses
+                                    .map((st) => DropdownMenuItem(
+                                        value: st, child: Text(st)))
+                                    .toList(),
+                                onChanged: (v) {
+                                  if (v == 'refunded') {
+                                    _openOrderManageDialog(o,
+                                        presetStatus: 'refunded');
+                                  } else if (v != null) {
+                                    _updateStatus(
+                                        '/platform/website/shop-orders/${o['id']}',
+                                        v);
+                                  }
+                                },
+                              )
+                            : PlatformStatusBadge(curStatus);
+                      },
+                    ),
+                    CommonGridColumn(
+                      label: 'Actions',
+                      width: 120,
+                      cellBuilder: (o) => _canUpdateWebsite
+                          ? FilledButton.tonalIcon(
+                              onPressed: () => _openOrderManageDialog(o),
+                              icon: const Icon(Icons.vpn_key_outlined, size: 15),
+                              label: const Text('Manage'),
+                            )
+                          : const SizedBox.shrink(),
+                    ),
+                  ],
+                  mobileCardBuilder: (_, o) => Card(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    child: ListTile(
+                      title: Text(
+                          '${o['order_ref'] ?? ''} • ${o['customer_name'] ?? ''} (₹${o['subtotal_inr'] ?? 0})',
+                          style: const TextStyle(fontWeight: FontWeight.w700)),
+                      subtitle: Text('${o['customer_email'] ?? ''}'),
+                      trailing: _canUpdateWebsite
+                          ? OutlinedButton(
+                              onPressed: () => _openOrderManageDialog(o),
+                              child: const Text('Manage'),
+                            )
+                          : PlatformStatusBadge('${o['status'] ?? ''}'),
+                    ),
+                  ),
+                ),
+        ),
       ],
+    );
+  }
+
+  Widget _buildSkuCard(
+      Map<String, dynamic> s, double width, bool isDark, Color primary) {
+    final reg = (s['regular_price_inr'] as num?) ?? 0;
+    final sale = (s['sale_price_inr'] as num?) ?? 0;
+    return Container(
+      width: width,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF0F172A) : Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: isDark ? const Color(0xFF1E293B) : const Color(0xFFE2E8F0),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text('${s['title'] ?? ''}',
+                    style: GoogleFonts.outfit(
+                        fontSize: 16, fontWeight: FontWeight.w700)),
+              ),
+              PlatformStatusBadge('${s['badge_text'] ?? 'active'}'),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text('${s['sku'] ?? ''} • ${s['product_key'] ?? ''} • ${s['edition'] ?? ''}',
+              style: GoogleFonts.jetBrainsMono(fontSize: 11, color: primary)),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              if (reg > sale)
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: Text('₹$reg',
+                      style: const TextStyle(
+                          decoration: TextDecoration.lineThrough,
+                          fontSize: 13,
+                          color: Colors.grey)),
+                ),
+              Text('₹$sale',
+                  style: GoogleFonts.outfit(
+                      fontSize: 22, fontWeight: FontWeight.w800, color: primary)),
+            ],
+          ),
+          const Divider(height: 18),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              if (_canUpdateWebsite)
+                FilledButton.tonalIcon(
+                  onPressed: () => _editShopItemDialog(s),
+                  icon: const Icon(Icons.edit_outlined, size: 15),
+                  label: const Text('Edit SKU'),
+                ),
+              if (_canDeleteWebsite)
+                IconButton(
+                  tooltip: 'Delete SKU',
+                  icon: const Icon(Icons.delete_outline,
+                      size: 18, color: Color(0xFFEF4444)),
+                  onPressed: () => _deleteEndpoint(
+                    '/platform/website/shop/${s['sku']}',
+                    '${s['title']} (${s['sku']})',
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 
   Widget _buildServicesTab() {
-    return ListView(
-      padding: const EdgeInsets.all(16),
+    final primary = Theme.of(context).colorScheme.primary;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text('Services (${_services.length})',
-                style: GoogleFonts.outfit(
-                    fontSize: 18, fontWeight: FontWeight.w800)),
-            if (_canCreateWebsite)
-              FilledButton.icon(
-                onPressed: () => _editServiceDialog(),
-                icon: const Icon(Icons.add_rounded, size: 17),
-                label: const Text('Add Service'),
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  ChoiceChip(
+                    avatar: const Icon(Icons.design_services_outlined, size: 15),
+                    label: Text('Services (${_services.length})'),
+                    selected: _servicesSubView == 0,
+                    onSelected: (_) => setState(() => _servicesSubView = 0),
+                  ),
+                  ChoiceChip(
+                    avatar: const Icon(Icons.apartment_rounded, size: 15),
+                    label: Text('Industries (${_industries.length})'),
+                    selected: _servicesSubView == 1,
+                    onSelected: (_) => setState(() => _servicesSubView = 1),
+                  ),
+                  ChoiceChip(
+                    avatar: const Icon(Icons.work_outline_rounded, size: 15),
+                    label: Text('Portfolio Projects (${_portfolio.length})'),
+                    selected: _servicesSubView == 2,
+                    onSelected: (_) => setState(() => _servicesSubView = 2),
+                  ),
+                ],
               ),
-          ],
+              _viewModeChips(_servicesViewMode,
+                  (v) => setState(() => _servicesViewMode = v)),
+            ],
+          ),
         ),
-        const SizedBox(height: 8),
-        ..._services.map((s) => Card(
-              child: ListTile(
-                title: Text('${s['name']}',
-                    style: const TextStyle(fontWeight: FontWeight.w700)),
-                subtitle: Text('${s['category_title']} • ${s['short_desc']}'),
-                trailing: Wrap(
-                  spacing: 4,
-                  children: [
-                    if (_canUpdateWebsite)
-                      IconButton(
-                        tooltip: 'Edit Service',
-                        icon: const Icon(Icons.edit_outlined, size: 19),
-                        onPressed: () => _editServiceDialog(s),
-                      ),
-                    if (_canDeleteWebsite)
-                      IconButton(
-                        tooltip: 'Delete Service',
-                        icon: const Icon(Icons.delete_outline,
-                            size: 19, color: Colors.redAccent),
-                        onPressed: () => _deleteEndpoint(
-                            '/platform/website/services/${s['service_key']}',
-                            '${s['name']}'),
-                      ),
-                  ],
-                ),
-              ),
-            )),
-        const SizedBox(height: 20),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text('Industries (${_industries.length})',
-                style: GoogleFonts.outfit(
-                    fontSize: 18, fontWeight: FontWeight.w800)),
-            if (_canCreateWebsite)
-              OutlinedButton.icon(
-                onPressed: () => _editIndustryDialog(),
-                icon: const Icon(Icons.add_rounded, size: 17),
-                label: const Text('Add Industry'),
-              ),
-          ],
+        Expanded(
+          child: switch (_servicesSubView) {
+            1 => _buildIndustriesView(isDark, primary),
+            2 => _buildPortfolioView(isDark, primary),
+            _ => _buildServiceItemsView(isDark, primary),
+          },
         ),
-        const SizedBox(height: 8),
-        ..._industries.map((ind) => Card(
-              child: ListTile(
-                title: Text('${ind['title']}',
-                    style: const TextStyle(fontWeight: FontWeight.w700)),
-                subtitle: Text('${ind['short_desc']}'),
-                trailing: Wrap(
-                  spacing: 4,
-                  children: [
-                    if (_canUpdateWebsite)
-                      IconButton(
-                        tooltip: 'Edit Industry',
-                        icon: const Icon(Icons.edit_outlined, size: 19),
-                        onPressed: () => _editIndustryDialog(ind),
-                      ),
-                    if (_canDeleteWebsite)
-                      IconButton(
-                        tooltip: 'Delete Industry',
-                        icon: const Icon(Icons.delete_outline,
-                            size: 19, color: Colors.redAccent),
-                        onPressed: () => _deleteEndpoint(
-                            '/platform/website/industries/${ind['industry_key']}',
-                            '${ind['title']}'),
-                      ),
-                  ],
-                ),
-              ),
-            )),
-        const SizedBox(height: 20),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text('Portfolio Projects (${_portfolio.length})',
-                style: GoogleFonts.outfit(
-                    fontSize: 18, fontWeight: FontWeight.w800)),
-            if (_canCreateWebsite)
-              OutlinedButton.icon(
-                onPressed: () => _editPortfolioDialog(),
-                icon: const Icon(Icons.add_rounded, size: 17),
-                label: const Text('Add Project'),
-              ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        ..._portfolio.map((p) => Card(
-              child: ListTile(
-                title: Text('${p['title']} (${p['status'] ?? 'Live'})',
-                    style: const TextStyle(fontWeight: FontWeight.w700)),
-                subtitle: Text('${p['category']} • ${p['short_desc']}'),
-                trailing: Wrap(
-                  spacing: 4,
-                  children: [
-                    if (_canUpdateWebsite)
-                      IconButton(
-                        tooltip: 'Edit Project',
-                        icon: const Icon(Icons.edit_outlined, size: 19),
-                        onPressed: () => _editPortfolioDialog(p),
-                      ),
-                    if (_canDeleteWebsite)
-                      IconButton(
-                        tooltip: 'Delete Project',
-                        icon: const Icon(Icons.delete_outline,
-                            size: 19, color: Colors.redAccent),
-                        onPressed: () => _deleteEndpoint(
-                            '/platform/website/portfolio/${p['project_key']}',
-                            '${p['title']}'),
-                      ),
-                  ],
-                ),
-              ),
-            )),
       ],
     );
   }
 
-  Widget _buildBlogsLegalTab() {
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        PlatformBlogStudioPanel(
-          blogs: _blogs,
-          commentsSummary: _blogCommentsSummary,
-          onAfterMutation: _afterMutation,
-          onDeleteBlog: (endpoint, label) async {
-            await _deleteEndpoint(endpoint, label);
-            return true;
-          },
-          canCreate: _canCreateWebsite,
-          canUpdate: _canUpdateWebsite,
-          canDelete: _canDeleteWebsite,
-        ),
-        const SizedBox(height: 24),
-        const Divider(),
-        const SizedBox(height: 18),
-        Text('Governance & Legal Documents (${_legalDocs.length})',
-            style:
-                GoogleFonts.outfit(fontSize: 18, fontWeight: FontWeight.w800)),
-        const SizedBox(height: 8),
-        ..._legalDocs.map((d) => Card(
-              child: ListTile(
-                title: Text('${d['title'] ?? ''}',
-                    style: const TextStyle(fontWeight: FontWeight.w700)),
-                subtitle: Text(
-                    '/${d['slug'] ?? ''} • ${d['badge'] ?? ''} • Effective ${d['effective_date'] ?? '2026'}'),
-                trailing: _canUpdateWebsite
-                    ? FilledButton.tonalIcon(
-                        onPressed: () => _editLegalDocDialog(d),
-                        icon: const Icon(Icons.edit_outlined, size: 16),
-                        label: const Text('Edit Policy'),
-                      )
-                    : null,
-              ),
-            )),
-        const SizedBox(height: 22),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text('Frequently Asked Questions (${_faqs.length})',
-                style: GoogleFonts.outfit(
-                    fontSize: 18, fontWeight: FontWeight.w800)),
-            if (_canCreateWebsite)
-              OutlinedButton.icon(
-                onPressed: () => _editFaqDialog(),
-                icon: const Icon(Icons.add_rounded, size: 17),
-                label: const Text('Add FAQ'),
-              ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        ..._faqs.map((f) => Card(
-              child: ListTile(
-                title: Text('${f['question'] ?? ''}',
-                    style: const TextStyle(fontWeight: FontWeight.w700)),
-                subtitle: Text('${f['answer'] ?? ''}',
-                    maxLines: 2, overflow: TextOverflow.ellipsis),
-                trailing: Wrap(
-                  spacing: 4,
-                  children: [
-                    if (_canUpdateWebsite)
-                      IconButton(
-                        tooltip: 'Edit FAQ',
-                        icon: const Icon(Icons.edit_outlined, size: 19),
-                        onPressed: () => _editFaqDialog(f),
-                      ),
-                    if (_canDeleteWebsite)
-                      IconButton(
-                        tooltip: 'Delete FAQ',
-                        icon: const Icon(Icons.delete_outline,
-                            size: 19, color: Colors.redAccent),
-                        onPressed: () => _deleteEndpoint(
-                            '/platform/website/faqs/${f['faq_key']}',
-                            '${f['question']}'),
-                      ),
-                  ],
+  Widget _buildServiceItemsView(bool isDark, Color primary) {
+    if (_servicesViewMode == 'cards') {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_canCreateWebsite)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: PlatformPageHeader.primaryButton(
+                  onPressed: () => _editServiceDialog(),
+                  icon: Icons.add_rounded,
+                  label: 'Add Service',
                 ),
               ),
-            )),
-        const SizedBox(height: 22),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text('Client Testimonials (${_testimonials.length})',
-                style: GoogleFonts.outfit(
-                    fontSize: 18, fontWeight: FontWeight.w800)),
-            if (_canCreateWebsite)
-              OutlinedButton.icon(
-                onPressed: () => _editTestimonialDialog(),
-                icon: const Icon(Icons.add_rounded, size: 17),
-                label: const Text('Add Testimonial'),
+            ),
+          Expanded(
+            child: SingleChildScrollView(
+              child: LayoutBuilder(
+                builder: (ctx, c) {
+                  final cols =
+                      c.maxWidth >= 1040 ? 3 : (c.maxWidth >= 660 ? 2 : 1);
+                  final w = cols == 1
+                      ? c.maxWidth
+                      : (c.maxWidth - (cols - 1) * 14) / cols;
+                  return Wrap(
+                    spacing: 14,
+                    runSpacing: 14,
+                    children: [
+                      for (final s in _services)
+                        Container(
+                          width: w,
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color:
+                                isDark ? const Color(0xFF0F172A) : Colors.white,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: isDark
+                                  ? const Color(0xFF1E293B)
+                                  : const Color(0xFFE2E8F0),
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('${s['name'] ?? ''}',
+                                  style: GoogleFonts.outfit(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w700)),
+                              Text('${s['category_title'] ?? ''}',
+                                  style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: primary,
+                                      fontWeight: FontWeight.w700)),
+                              const SizedBox(height: 8),
+                              Text('${s['short_desc'] ?? ''}',
+                                  maxLines: 3,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                      fontSize: 12.5, color: Colors.grey)),
+                              const Divider(height: 18),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.end,
+                                children: [
+                                  if (_canUpdateWebsite)
+                                    FilledButton.tonalIcon(
+                                      onPressed: () => _editServiceDialog(s),
+                                      icon: const Icon(Icons.edit_outlined,
+                                          size: 15),
+                                      label: const Text('Edit'),
+                                    ),
+                                  if (_canDeleteWebsite)
+                                    IconButton(
+                                      icon: const Icon(Icons.delete_outline,
+                                          size: 18, color: Color(0xFFEF4444)),
+                                      onPressed: () => _deleteEndpoint(
+                                        '/platform/website/services/${s['service_key']}',
+                                        '${s['name']}',
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  );
+                },
               ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        ..._testimonials.map((t) => Card(
-              child: ListTile(
-                title: Text(
-                    '${t['author_name'] ?? ''} — ${t['author_role'] ?? ''}',
-                    style: const TextStyle(fontWeight: FontWeight.w700)),
-                subtitle: Text('${t['quote'] ?? ''}',
-                    maxLines: 2, overflow: TextOverflow.ellipsis),
-                trailing: Wrap(
-                  spacing: 4,
-                  children: [
-                    if (_canUpdateWebsite)
-                      IconButton(
-                        tooltip: 'Edit Testimonial',
-                        icon: const Icon(Icons.edit_outlined, size: 19),
-                        onPressed: () => _editTestimonialDialog(t),
-                      ),
-                    if (_canDeleteWebsite)
-                      IconButton(
-                        tooltip: 'Delete Testimonial',
-                        icon: const Icon(Icons.delete_outline,
-                            size: 19, color: Colors.redAccent),
-                        onPressed: () => _deleteEndpoint(
-                            '/platform/website/testimonials/${t['testimonial_key']}',
-                            '${t['author_name']}'),
-                      ),
-                  ],
-                ),
-              ),
-            )),
+            ),
+          ),
+        ],
+      );
+    }
+
+    return CommonGrid<Map<String, dynamic>>(
+      title: 'Solutions & Engineering Services (${_services.length})',
+      storageKey: 'cms_services_grid',
+      items: _services,
+      itemKey: (s) => '${s['service_key'] ?? s['name'] ?? ''}',
+      loading: _loading,
+      onRefresh: _load,
+      rowHeight: 58,
+      searchHint: 'Search service name, category, summary...',
+      searchMatcher: (s) =>
+          '${s['name'] ?? ''} ${s['category_title'] ?? ''} ${s['short_desc'] ?? ''}',
+      extraCommandActions: [
+        if (_canCreateWebsite)
+          PlatformPageHeader.primaryButton(
+            onPressed: () => _editServiceDialog(),
+            icon: Icons.add_rounded,
+            label: 'Add Service',
+          ),
       ],
+      onRowTap: _canUpdateWebsite ? (s) => _editServiceDialog(s) : null,
+      columns: [
+        CommonGridColumn(
+          label: 'Service Name & Key',
+          width: 240,
+          compare: (a, b) =>
+              '${a['name'] ?? ''}'.compareTo('${b['name'] ?? ''}'),
+          cellBuilder: (s) => Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text('${s['name'] ?? ''}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontWeight: FontWeight.w700, fontSize: 13)),
+              Text('${s['service_key'] ?? ''}',
+                  style: GoogleFonts.jetBrainsMono(
+                      fontSize: 11, color: Colors.grey)),
+            ],
+          ),
+        ),
+        CommonGridColumn(
+          label: 'Category',
+          width: 195,
+          cellBuilder: (s) => Text('${s['category_title'] ?? '-'}',
+              style: TextStyle(
+                  fontWeight: FontWeight.w700, fontSize: 12, color: primary)),
+        ),
+        CommonGridColumn(
+          label: 'Summary',
+          width: 340,
+          cellBuilder: (s) => Text('${s['short_desc'] ?? ''}',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 12, color: Colors.grey)),
+        ),
+        CommonGridColumn(
+          label: 'Actions',
+          width: 120,
+          cellBuilder: (s) => Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (_canUpdateWebsite)
+                IconButton(
+                  tooltip: 'Edit Service',
+                  icon: const Icon(Icons.edit_outlined, size: 17),
+                  onPressed: () => _editServiceDialog(s),
+                ),
+              if (_canDeleteWebsite)
+                IconButton(
+                  tooltip: 'Delete Service',
+                  icon: const Icon(Icons.delete_outline,
+                      size: 17, color: Color(0xFFEF4444)),
+                  onPressed: () => _deleteEndpoint(
+                    '/platform/website/services/${s['service_key']}',
+                    '${s['name']}',
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+      mobileCardBuilder: (_, s) => Card(
+        margin: const EdgeInsets.only(bottom: 8),
+        child: ListTile(
+          title: Text('${s['name'] ?? ''}',
+              style: const TextStyle(fontWeight: FontWeight.w700)),
+          subtitle: Text('${s['category_title']} • ${s['short_desc']}'),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildIndustriesView(bool isDark, Color primary) {
+    return CommonGrid<Map<String, dynamic>>(
+      title: 'Target Industry Sectors (${_industries.length})',
+      storageKey: 'cms_industries_grid',
+      items: _industries,
+      itemKey: (ind) => '${ind['industry_key'] ?? ind['title'] ?? ''}',
+      loading: _loading,
+      onRefresh: _load,
+      rowHeight: 58,
+      searchHint: 'Search industry name, sector description...',
+      searchMatcher: (ind) =>
+          '${ind['title'] ?? ''} ${ind['industry_key'] ?? ''} ${ind['short_desc'] ?? ''}',
+      extraCommandActions: [
+        if (_canCreateWebsite)
+          PlatformPageHeader.primaryButton(
+            onPressed: () => _editIndustryDialog(),
+            icon: Icons.add_rounded,
+            label: 'Add Industry',
+          ),
+      ],
+      onRowTap: _canUpdateWebsite ? (ind) => _editIndustryDialog(ind) : null,
+      columns: [
+        CommonGridColumn(
+          label: 'Industry / Sector',
+          width: 245,
+          compare: (a, b) =>
+              '${a['title'] ?? ''}'.compareTo('${b['title'] ?? ''}'),
+          cellBuilder: (ind) => Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text('${ind['title'] ?? ''}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontWeight: FontWeight.w700, fontSize: 13)),
+              Text('${ind['industry_key'] ?? ''}',
+                  style: GoogleFonts.jetBrainsMono(fontSize: 11, color: primary)),
+            ],
+          ),
+        ),
+        CommonGridColumn(
+          label: 'Value Proposition',
+          width: 480,
+          cellBuilder: (ind) => Text('${ind['short_desc'] ?? ''}',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 12, color: Colors.grey)),
+        ),
+        CommonGridColumn(
+          label: 'Actions',
+          width: 120,
+          cellBuilder: (ind) => Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (_canUpdateWebsite)
+                IconButton(
+                  tooltip: 'Edit Industry',
+                  icon: const Icon(Icons.edit_outlined, size: 17),
+                  onPressed: () => _editIndustryDialog(ind),
+                ),
+              if (_canDeleteWebsite)
+                IconButton(
+                  tooltip: 'Delete Industry',
+                  icon: const Icon(Icons.delete_outline,
+                      size: 17, color: Color(0xFFEF4444)),
+                  onPressed: () => _deleteEndpoint(
+                    '/platform/website/industries/${ind['industry_key']}',
+                    '${ind['title']}',
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+      mobileCardBuilder: (_, ind) => Card(
+        margin: const EdgeInsets.only(bottom: 8),
+        child: ListTile(
+          title: Text('${ind['title'] ?? ''}',
+              style: const TextStyle(fontWeight: FontWeight.w700)),
+          subtitle: Text('${ind['short_desc'] ?? ''}'),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPortfolioView(bool isDark, Color primary) {
+    return CommonGrid<Map<String, dynamic>>(
+      title: 'Featured Portfolio Case Studies (${_portfolio.length})',
+      storageKey: 'cms_portfolio_grid',
+      items: _portfolio,
+      itemKey: (p) => '${p['project_key'] ?? p['title'] ?? ''}',
+      loading: _loading,
+      onRefresh: _load,
+      rowHeight: 58,
+      searchHint: 'Search project title, category, description...',
+      searchMatcher: (p) =>
+          '${p['title'] ?? ''} ${p['category'] ?? ''} ${p['short_desc'] ?? ''}',
+      extraCommandActions: [
+        if (_canCreateWebsite)
+          PlatformPageHeader.primaryButton(
+            onPressed: () => _editPortfolioDialog(),
+            icon: Icons.add_rounded,
+            label: 'Add Project',
+          ),
+      ],
+      onRowTap: _canUpdateWebsite ? (p) => _editPortfolioDialog(p) : null,
+      columns: [
+        CommonGridColumn(
+          label: 'Project Title & Key',
+          width: 245,
+          compare: (a, b) =>
+              '${a['title'] ?? ''}'.compareTo('${b['title'] ?? ''}'),
+          cellBuilder: (p) => Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text('${p['title'] ?? ''}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontWeight: FontWeight.w700, fontSize: 13)),
+              Text('${p['project_key'] ?? ''}',
+                  style: GoogleFonts.jetBrainsMono(
+                      fontSize: 11, color: Colors.grey)),
+            ],
+          ),
+        ),
+        CommonGridColumn(
+          label: 'Category',
+          width: 175,
+          cellBuilder: (p) => Text('${p['category'] ?? '-'}',
+              style: TextStyle(
+                  fontWeight: FontWeight.w700, fontSize: 12, color: primary)),
+        ),
+        CommonGridColumn(
+          label: 'Status',
+          width: 115,
+          cellBuilder: (p) => Align(
+            alignment: Alignment.centerLeft,
+            child: PlatformStatusBadge('${p['status'] ?? 'active'}'),
+          ),
+        ),
+        CommonGridColumn(
+          label: 'Summary',
+          width: 280,
+          cellBuilder: (p) => Text('${p['short_desc'] ?? ''}',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 12, color: Colors.grey)),
+        ),
+        CommonGridColumn(
+          label: 'Actions',
+          width: 120,
+          cellBuilder: (p) => Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (_canUpdateWebsite)
+                IconButton(
+                  tooltip: 'Edit Project',
+                  icon: const Icon(Icons.edit_outlined, size: 17),
+                  onPressed: () => _editPortfolioDialog(p),
+                ),
+              if (_canDeleteWebsite)
+                IconButton(
+                  tooltip: 'Delete Project',
+                  icon: const Icon(Icons.delete_outline,
+                      size: 17, color: Color(0xFFEF4444)),
+                  onPressed: () => _deleteEndpoint(
+                    '/platform/website/portfolio/${p['project_key']}',
+                    '${p['title']}',
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+      mobileCardBuilder: (_, p) => Card(
+        margin: const EdgeInsets.only(bottom: 8),
+        child: ListTile(
+          title: Text('${p['title'] ?? ''} (${p['status'] ?? 'Live'})',
+              style: const TextStyle(fontWeight: FontWeight.w700)),
+          subtitle: Text('${p['category']} • ${p['short_desc']}'),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBlogsLegalTab() {
+    return PlatformBlogStudioPanel(
+      blogs: _blogs,
+      commentsSummary: _blogCommentsSummary,
+      onAfterMutation: _afterMutation,
+      onDeleteBlog: (endpoint, label) async {
+        await _deleteEndpoint(endpoint, label);
+        return true;
+      },
+      legalDocs: _legalDocs,
+      faqs: _faqs,
+      testimonials: _testimonials,
+      onEditLegalDoc: _editLegalDocDialog,
+      onEditFaq: ([f]) => _editFaqDialog(f),
+      onDeleteFaq: (f) => _deleteEndpoint(
+        '/platform/website/faqs/${f['faq_key']}',
+        '${f['question']}',
+      ),
+      onEditTestimonial: ([t]) => _editTestimonialDialog(t),
+      onDeleteTestimonial: (t) => _deleteEndpoint(
+        '/platform/website/testimonials/${t['testimonial_key']}',
+        '${t['author_name']}',
+      ),
+      onOpenRoute: (path) => context.go(path),
+      canCreate: _canCreateWebsite,
+      canUpdate: _canUpdateWebsite,
+      canDelete: _canDeleteWebsite,
     );
   }
 
@@ -2498,125 +3531,317 @@ class _PlatformWebsiteStudioScreenState
 
   Widget _buildBookingsTab() {
     final cfg = _settingMap('booking');
-    return ListView(
-      padding: const EdgeInsets.all(16),
+    final primary = Theme.of(context).colorScheme.primary;
+    final bookingStatuses = SystemLookupService.instance
+        .cachedCodes('DEMO_BOOKING_STATUS', platformMode: true);
+    final slots = (cfg['slots'] as List? ?? []).map((e) => '$e').toList();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                          'Live Availability Rules (${cfg['timezone'] ?? 'Asia/Kolkata'})',
-                          style: GoogleFonts.outfit(
-                              fontSize: 16, fontWeight: FontWeight.w800)),
-                      const SizedBox(height: 6),
-                      Text(
-                          'Platform: ${cfg['platform'] ?? 'Google Meet / Zoom'} • Slots: ${(cfg['slots'] as List? ?? []).join(', ')}'),
-                    ],
+        PlatformSectionCard(
+          title: 'Live Availability Rules (${cfg['timezone'] ?? 'Asia/Kolkata'})',
+          subtitle:
+              'Meeting Platform: ${cfg['platform'] ?? 'Google Meet / Zoom'} • Bookings from /book-a-meeting/ appear in real time below.',
+          trailing: [
+            if (_canUpdateWebsite)
+              FilledButton.tonalIcon(
+                onPressed: () => _editBookingRulesDialog(cfg),
+                icon: const Icon(Icons.edit_calendar_rounded, size: 17),
+                label: const Text('Edit Slots & Rules'),
+              ),
+          ],
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              for (final sl in slots)
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: primary.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: primary.withValues(alpha: 0.25)),
                   ),
+                  child: Text(sl,
+                      style: GoogleFonts.jetBrainsMono(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: primary)),
                 ),
-                if (_canUpdateWebsite)
-                  FilledButton.tonalIcon(
-                    onPressed: () => _editBookingRulesDialog(cfg),
-                    icon: const Icon(Icons.edit_calendar_rounded, size: 17),
-                    label: const Text('Edit Slots & Rules'),
-                  ),
-              ],
-            ),
+            ],
           ),
         ),
         const SizedBox(height: 12),
-        if (_bookings.isEmpty)
-          const Card(
-              child: Padding(
-                  padding: EdgeInsets.all(24),
-                  child: Text(
-                      'No meeting bookings yet. Real bookings from /book-a-meeting/ appear here automatically.')))
-        else
-          ..._bookings.map((b) => Card(
-                child: ListTile(
-                  title: Text(
-                      '${b['full_name']} • ${b['booking_date']} @ ${b['time_slot']}',
-                      style: const TextStyle(fontWeight: FontWeight.w700)),
-                  subtitle: Text(
-                      '${b['reference_number']} • ${b['meeting_purpose']} • ${b['email']}\n${b['discussion_notes']}'),
-                  isThreeLine: true,
-                  trailing: _canUpdateWebsite
-                      ? AppSearchableDropdown<String>.fromMenuItems(
-                          value: '${b['status'] ?? 'confirmed'}',
-                          compact: true,
-                          hint: 'Booking Status',
-                          items: SystemLookupService.instance
-                              .cachedCodes(
-                                'DEMO_BOOKING_STATUS',
-                                platformMode: true,
-                              )
-                              .map((st) =>
-                                  DropdownMenuItem(value: st, child: Text(st)))
-                              .toList(),
-                          onChanged: (v) {
-                            if (v != null) {
-                              _updateStatus(
-                                  '/platform/website/bookings/${b['id']}', v);
-                            }
-                          },
-                        )
-                      : Chip(label: Text('${b['status'] ?? 'confirmed'}')),
+        Expanded(
+          child: CommonGrid<Map<String, dynamic>>(
+            title: 'Consultation & Demo Bookings (${_bookings.length})',
+            storageKey: 'cms_bookings_grid',
+            items: _bookings,
+            itemKey: (b) => '${b['id'] ?? b['reference_number'] ?? ''}',
+            loading: _loading,
+            onRefresh: _load,
+            rowHeight: 62,
+            searchHint: 'Search booking ref, visitor name, email, purpose...',
+            searchMatcher: (b) =>
+                '${b['reference_number'] ?? ''} ${b['full_name'] ?? ''} ${b['email'] ?? ''} ${b['meeting_purpose'] ?? ''} ${b['discussion_notes'] ?? ''}',
+            filters: [
+              if (bookingStatuses.isNotEmpty)
+                CommonGridFilter<Map<String, dynamic>>(
+                  label: 'Status',
+                  options: bookingStatuses,
+                  filterFn: (b, opt) =>
+                      '${b['status'] ?? 'confirmed'}' == opt,
                 ),
-              )),
+            ],
+            onRowTap: (b) => _showCmsDetailDialog(
+              title: '${b['full_name'] ?? 'Visitor'} — Booking Details',
+              subtitle:
+                  '${b['reference_number'] ?? ''} • ${b['booking_date'] ?? ''} @ ${b['time_slot'] ?? ''}',
+              fields: [
+                MapEntry('Email', '${b['email'] ?? ''}'),
+                MapEntry('Phone', '${b['phone'] ?? ''}'),
+                MapEntry('Purpose', '${b['meeting_purpose'] ?? ''}'),
+                MapEntry('Status', '${b['status'] ?? 'confirmed'}'),
+                MapEntry('Discussion Notes', '${b['discussion_notes'] ?? ''}'),
+              ],
+            ),
+            columns: [
+              CommonGridColumn(
+                label: 'Ref & Visitor',
+                width: 225,
+                cellBuilder: (b) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text('${b['full_name'] ?? '-'}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontWeight: FontWeight.w700, fontSize: 13)),
+                    Text(
+                      '${b['reference_number'] ?? ''} • ${b['email'] ?? ''}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.jetBrainsMono(
+                          fontSize: 11, color: primary),
+                    ),
+                  ],
+                ),
+              ),
+              CommonGridColumn(
+                label: 'Schedule (IST)',
+                width: 175,
+                compare: (a, b) => '${a['booking_date'] ?? ''}'
+                    .compareTo('${b['booking_date'] ?? ''}'),
+                cellBuilder: (b) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text('${b['booking_date'] ?? '-'}',
+                        style: const TextStyle(
+                            fontWeight: FontWeight.w700, fontSize: 12.5)),
+                    Text('${b['time_slot'] ?? '-'}',
+                        style: const TextStyle(
+                            fontSize: 11, color: Colors.grey)),
+                  ],
+                ),
+              ),
+              CommonGridColumn(
+                label: 'Purpose & Notes',
+                width: 300,
+                cellBuilder: (b) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text('${b['meeting_purpose'] ?? '-'}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontWeight: FontWeight.w600, fontSize: 12)),
+                    Text('${b['discussion_notes'] ?? ''}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style:
+                            const TextStyle(fontSize: 11, color: Colors.grey)),
+                  ],
+                ),
+              ),
+              CommonGridColumn(
+                label: 'Status',
+                width: 175,
+                cellBuilder: (b) => _canUpdateWebsite
+                    ? AppSearchableDropdown<String>.fromMenuItems(
+                        value: bookingStatuses.contains(b['status'])
+                            ? '${b['status']}'
+                            : (bookingStatuses.isNotEmpty
+                                ? bookingStatuses.first
+                                : 'confirmed'),
+                        compact: true,
+                        hint: 'Booking Status',
+                        items: bookingStatuses
+                            .map((st) =>
+                                DropdownMenuItem(value: st, child: Text(st)))
+                            .toList(),
+                        onChanged: (v) {
+                          if (v != null) {
+                            _updateStatus(
+                                '/platform/website/bookings/${b['id']}', v);
+                          }
+                        },
+                      )
+                    : PlatformStatusBadge('${b['status'] ?? 'confirmed'}'),
+              ),
+            ],
+            mobileCardBuilder: (_, b) => Card(
+              margin: const EdgeInsets.only(bottom: 8),
+              child: ListTile(
+                title: Text(
+                    '${b['full_name']} • ${b['booking_date']} @ ${b['time_slot']}',
+                    style: const TextStyle(fontWeight: FontWeight.w700)),
+                subtitle: Text(
+                    '${b['reference_number']} • ${b['meeting_purpose']} • ${b['email']}'),
+              ),
+            ),
+          ),
+        ),
       ],
     );
   }
 
   Widget _buildEnquiriesTab() {
-    if (_enquiries.isEmpty) {
-      return const Center(
-          child: Text(
-              'No structured project enquiries yet. Submissions from /start-a-project/ appear here.'));
-    }
-    return ListView.separated(
-      padding: const EdgeInsets.all(16),
-      itemCount: _enquiries.length,
-      separatorBuilder: (_, __) => const SizedBox(height: 8),
-      itemBuilder: (_, i) {
-        final e = _enquiries[i];
-        return Card(
-          child: ListTile(
-            title: Text(
-                '${e['full_name']} (${e['company_name'] ?? 'Individual'}) — ${e['project_type']}',
-                style: const TextStyle(fontWeight: FontWeight.w700)),
-            subtitle: Text(
-                '${e['reference_number']} • ${e['email']} • Timeline: ${e['estimated_timeline'] ?? 'TBD'}\n${e['project_details']}'),
-            isThreeLine: true,
-            trailing: _canUpdateWebsite
-                ? AppSearchableDropdown<String>.fromMenuItems(
-                    value: '${e['status'] ?? 'new'}',
-                    compact: true,
-                    hint: 'Enquiry Status',
-                    items: SystemLookupService.instance
-                        .cachedCodes(
-                          'ENQUIRY_STATUS',
-                          platformMode: true,
-                        )
-                        .map(
-                            (st) => DropdownMenuItem(value: st, child: Text(st)))
-                        .toList(),
-                    onChanged: (v) {
-                      if (v != null) {
-                        _updateStatus(
-                            '/platform/website/enquiries/${e['id']}', v);
-                      }
-                    },
-                  )
-                : Chip(label: Text('${e['status'] ?? 'new'}')),
+    final primary = Theme.of(context).colorScheme.primary;
+    final enquiryStatuses = SystemLookupService.instance
+        .cachedCodes('ENQUIRY_STATUS', platformMode: true);
+    final projTypes = <String>[
+      for (final e in _enquiries)
+        if ('${e['project_type'] ?? ''}'.trim().isNotEmpty)
+          '${e['project_type']}',
+    ].toSet().toList()
+      ..sort();
+
+    return CommonGrid<Map<String, dynamic>>(
+      title: 'Start-a-Project Leads & Structured Enquiries (${_enquiries.length})',
+      storageKey: 'cms_project_enquiries_grid',
+      items: _enquiries,
+      itemKey: (e) => '${e['id'] ?? e['reference_number'] ?? ''}',
+      loading: _loading,
+      onRefresh: _load,
+      rowHeight: 62,
+      searchHint: 'Search reference, client, company, email, scope...',
+      searchMatcher: (e) =>
+          '${e['reference_number'] ?? ''} ${e['full_name'] ?? ''} ${e['company_name'] ?? ''} ${e['email'] ?? ''} ${e['project_type'] ?? ''} ${e['project_details'] ?? ''}',
+      filters: [
+        if (enquiryStatuses.isNotEmpty)
+          CommonGridFilter<Map<String, dynamic>>(
+            label: 'Status',
+            options: enquiryStatuses,
+            filterFn: (e, opt) => '${e['status'] ?? 'new'}' == opt,
           ),
-        );
-      },
+        if (projTypes.isNotEmpty)
+          CommonGridFilter<Map<String, dynamic>>(
+            label: 'Type',
+            options: projTypes,
+            filterFn: (e, opt) => '${e['project_type'] ?? ''}' == opt,
+          ),
+      ],
+      onRowTap: (e) => _showCmsDetailDialog(
+        title: '${e['full_name'] ?? ''} — Project Enquiry',
+        subtitle:
+            '${e['reference_number'] ?? ''} • ${e['company_name'] ?? 'Individual'}',
+        fields: [
+          MapEntry('Email', '${e['email'] ?? ''}'),
+          MapEntry('Phone', '${e['phone'] ?? ''}'),
+          MapEntry('Project Type', '${e['project_type'] ?? ''}'),
+          MapEntry(
+              'Estimated Timeline', '${e['estimated_timeline'] ?? 'TBD'}'),
+          MapEntry('Budget', '${e['budget_range'] ?? ''}'),
+          MapEntry('Status', '${e['status'] ?? 'new'}'),
+          MapEntry('Project Brief & Scope', '${e['project_details'] ?? ''}'),
+        ],
+      ),
+      columns: [
+        CommonGridColumn(
+          label: 'Client & Reference',
+          width: 245,
+          cellBuilder: (e) => Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text(
+                '${e['full_name'] ?? ''} (${e['company_name'] ?? 'Individual'})',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style:
+                    const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+              ),
+              Text(
+                '${e['reference_number'] ?? ''} • ${e['email'] ?? ''}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: GoogleFonts.jetBrainsMono(fontSize: 11, color: primary),
+              ),
+            ],
+          ),
+        ),
+        CommonGridColumn(
+          label: 'Project Type & Timeline',
+          width: 215,
+          cellBuilder: (e) => Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text('${e['project_type'] ?? '-'}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontWeight: FontWeight.w700, fontSize: 12.5)),
+              Text('Timeline: ${e['estimated_timeline'] ?? 'TBD'}',
+                  style: const TextStyle(fontSize: 11, color: Colors.grey)),
+            ],
+          ),
+        ),
+        CommonGridColumn(
+          label: 'Scope Brief',
+          width: 295,
+          cellBuilder: (e) => Text('${e['project_details'] ?? ''}',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 12, color: Colors.grey)),
+        ),
+        CommonGridColumn(
+          label: 'Status',
+          width: 175,
+          cellBuilder: (e) => _canUpdateWebsite
+              ? AppSearchableDropdown<String>.fromMenuItems(
+                  value: enquiryStatuses.contains(e['status'])
+                      ? '${e['status']}'
+                      : (enquiryStatuses.isNotEmpty
+                          ? enquiryStatuses.first
+                          : 'new'),
+                  compact: true,
+                  hint: 'Enquiry Status',
+                  items: enquiryStatuses
+                      .map((st) => DropdownMenuItem(value: st, child: Text(st)))
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) {
+                      _updateStatus('/platform/website/enquiries/${e['id']}', v);
+                    }
+                  },
+                )
+              : PlatformStatusBadge('${e['status'] ?? 'new'}'),
+        ),
+      ],
+      mobileCardBuilder: (_, e) => Card(
+        margin: const EdgeInsets.only(bottom: 8),
+        child: ListTile(
+          title: Text('${e['full_name']} — ${e['project_type']}',
+              style: const TextStyle(fontWeight: FontWeight.w700)),
+          subtitle: Text('${e['reference_number']} • ${e['email']}'),
+        ),
+      ),
     );
   }
 
@@ -2682,57 +3907,137 @@ class _PlatformWebsiteStudioScreenState
 
   Widget _buildCareersTab() {
     final cs = _settingMap('careers');
+    final primary = Theme.of(context).colorScheme.primary;
+    final cats = (cs['categories'] as List? ?? []).map((e) => '$e').toList();
+    final activeCount = _careersSummary['active_public_jobs'] ?? 0;
+    final totalCount = _careersSummary['total_jobs'] ?? 0;
+
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(2, 4, 2, 24),
       children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+        LayoutBuilder(
+          builder: (context, c) {
+            final cols = c.maxWidth >= 900 ? 3 : 1;
+            final w = cols == 1 ? c.maxWidth : (c.maxWidth - 20) / cols;
+            return Wrap(
+              spacing: 10,
+              runSpacing: 10,
               children: [
-                Text('SHAMIIT Careers & Recruitment Hub',
-                    style: GoogleFonts.outfit(
-                        fontSize: 20, fontWeight: FontWeight.w800)),
-                const SizedBox(height: 8),
-                Text(
-                  'Your public /careers/ page reads real active postings live from `public.recruitment_jobs` (HQ Institute ID: 00000000-0000-0000-0000-000000000001). '
-                  'No fake jobs are ever shown. Currently ${_careersSummary['active_public_jobs'] ?? 0} active public position(s) out of ${_careersSummary['total_jobs'] ?? 0} total job record(s).',
+                SizedBox(
+                  width: w,
+                  child: PlatformKpiCard(
+                    label: 'Live Public Openings',
+                    value: '$activeCount',
+                    sublabel: 'Published from public.recruitment_jobs',
+                    icon: Icons.public_rounded,
+                    color: const Color(0xFF10B981),
+                  ),
                 ),
-                const SizedBox(height: 16),
+                SizedBox(
+                  width: w,
+                  child: PlatformKpiCard(
+                    label: 'Total HR Job Records',
+                    value: '$totalCount',
+                    sublabel: 'HQ Institute synced cleanly',
+                    icon: Icons.work_outline_rounded,
+                    color: primary,
+                  ),
+                ),
+                SizedBox(
+                  width: w,
+                  child: PlatformKpiCard(
+                    label: 'Department Filters',
+                    value: '${cats.length}',
+                    sublabel: 'Displayed on public /careers/',
+                    icon: Icons.category_outlined,
+                    color: const Color(0xFF853BFF),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+        const SizedBox(height: 14),
+        PlatformSectionCard(
+          title: '${cs['culture_title'] ?? 'Life at SHAMIIT'} — Public Careers Copy',
+          subtitle: 'Live culture headline, narrative & department filter tags shown on /careers/.',
+          trailing: [
+            OutlinedButton.icon(
+              onPressed: () => context.go('/careers'),
+              icon: const Icon(Icons.open_in_new_rounded, size: 16),
+              label: const Text('Preview /careers/'),
+            ),
+            if (_canUpdateWebsite)
+              FilledButton.tonalIcon(
+                onPressed: () => _editCareersSettingsDialog(cs),
+                icon: const Icon(Icons.edit_outlined, size: 16),
+                label: const Text('Edit Culture & Departments'),
+              ),
+          ],
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '${cs['culture_body'] ?? 'Build high-scale AI, cloud ERP, and developer infrastructure from Greater Noida.'}',
+                style: const TextStyle(fontSize: 13.5, height: 1.45),
+              ),
+              if (cats.isNotEmpty) ...[
+                const SizedBox(height: 12),
                 Wrap(
-                  spacing: 12,
-                  runSpacing: 10,
+                  spacing: 8,
+                  runSpacing: 6,
                   children: [
-                    if (ref.read(platformAuthProvider).canViewTab('platform.hr.recruitment.read'))
-                      FilledButton.icon(
-                        onPressed: () =>
-                            context.go('/platform/hr/recruitment'),
-                        icon: const Icon(Icons.work_rounded, size: 17),
-                        label: const Text('Open Full Recruitment Console'),
-                      ),
-                    if (_canUpdateWebsite)
-                      FilledButton.tonalIcon(
-                        onPressed: () => _editCareersSettingsDialog(cs),
-                        icon: const Icon(Icons.edit_outlined, size: 17),
-                        label: const Text('Edit Culture & Departments'),
-                      ),
-                    if (ref.read(platformAuthProvider).canReadModule('hr'))
-                      OutlinedButton.icon(
-                        onPressed: () => context.go('/platform/hr/overview'),
-                        icon: const Icon(Icons.groups_rounded, size: 17),
-                        label: const Text('HR Overview'),
-                      ),
-                    if (ref.read(platformAuthProvider).canViewTab('platform.hr.onboarding.read'))
-                      OutlinedButton.icon(
-                        onPressed: () => context.go('/platform/hr/onboarding'),
-                        icon: const Icon(Icons.how_to_reg_rounded, size: 17),
-                        label: const Text('Onboarding'),
+                    for (final cName in cats)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: primary.withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(cName,
+                            style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: primary)),
                       ),
                   ],
                 ),
               ],
-            ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        PlatformSectionCard(
+          title: 'SHAMIIT HR & Recruitment Pipelines',
+          subtitle: 'Single source of truth connected directly to HR Recruitment & Candidate Onboarding.',
+          child: Wrap(
+            spacing: 12,
+            runSpacing: 10,
+            children: [
+              if (ref
+                  .read(platformAuthProvider)
+                  .canViewTab('platform.hr.recruitment.read'))
+                FilledButton.icon(
+                  onPressed: () => context.go('/platform/hr/recruitment'),
+                  icon: const Icon(Icons.work_rounded, size: 17),
+                  label: const Text('Open Full Recruitment Console'),
+                ),
+              if (ref.read(platformAuthProvider).canReadModule('hr'))
+                OutlinedButton.icon(
+                  onPressed: () => context.go('/platform/hr/overview'),
+                  icon: const Icon(Icons.groups_rounded, size: 17),
+                  label: const Text('HR Overview'),
+                ),
+              if (ref
+                  .read(platformAuthProvider)
+                  .canViewTab('platform.hr.onboarding.read'))
+                OutlinedButton.icon(
+                  onPressed: () => context.go('/platform/hr/onboarding'),
+                  icon: const Icon(Icons.how_to_reg_rounded, size: 17),
+                  label: const Text('Candidate Onboarding'),
+                ),
+            ],
           ),
         ),
       ],
@@ -2859,86 +4164,153 @@ class _PlatformWebsiteStudioScreenState
 
   Widget _buildSeoTab() {
     final sc = _settingMap('seo_company');
+    final primary = Theme.of(context).colorScheme.primary;
+    final knowsList =
+        (sc['knows_about'] as List? ?? []).map((e) => '$e').toList();
+    final sameList = (sc['same_as'] as List? ?? []).map((e) => '$e').toList();
+    final hasGoogle = '${sc['google_site_verification'] ?? ''}'.trim().isNotEmpty;
+    final hasBing = '${sc['bing_site_verification'] ?? ''}'.trim().isNotEmpty;
+
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-          child: Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                            'Company Knowledge Graph & Search Engine Profile (${sc['organization_name'] ?? 'SHAMIIT'})',
-                            style: GoogleFonts.outfit(
-                                fontSize: 15.5, fontWeight: FontWeight.w800)),
-                        const SizedBox(height: 4),
-                        Text(
-                          'Powers SSR HTML + Schema.org JSON-LD (@Organization, @WebSite, @SoftwareApplication, @BlogPosting, @FAQPage) for Googlebot, Bing & AI crawlers.\n'
-                          '${(sc['knows_about'] as List? ?? []).length} knowsAbout topics • ${(sc['same_as'] as List? ?? []).length} sameAs links',
-                          style: const TextStyle(fontSize: 12.5, color: Colors.grey),
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (_canUpdateWebsite)
-                    FilledButton.tonalIcon(
-                      onPressed: () => _editSeoCompanyDialog(sc),
-                      icon: const Icon(Icons.travel_explore_rounded, size: 17),
-                      label: const Text('Configure Company SEO'),
-                    ),
-                ],
+        PlatformSectionCard(
+          title:
+              'Company Knowledge Graph & JSON-LD (${sc['organization_name'] ?? 'SHAMIIT'})',
+          subtitle:
+              'Powers SSR HTML + Schema.org JSON-LD (@Organization, @WebSite, @SoftwareApplication, @BlogPosting, @FAQPage) for Googlebot, Bing & AI crawlers.',
+          trailing: [
+            if (_canUpdateWebsite)
+              FilledButton.tonalIcon(
+                onPressed: () => _editSeoCompanyDialog(sc),
+                icon: const Icon(Icons.travel_explore_rounded, size: 17),
+                label: const Text('Configure Company SEO'),
               ),
-            ),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-          child: Row(
+          ],
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 6,
             children: [
-              const Expanded(
-                child: Text(
-                    'Active 301 Redirect Mappings (Synced with SEO Sitemap & SSR)',
-                    style: TextStyle(fontWeight: FontWeight.w700)),
+              PlatformStatusBadge(hasGoogle ? 'verified' : 'pending'),
+              Text('Google Search Console',
+                  style: TextStyle(
+                      fontSize: 12,
+                      color: hasGoogle ? const Color(0xFF10B981) : Colors.grey,
+                      fontWeight: FontWeight.w600)),
+              const SizedBox(width: 8),
+              PlatformStatusBadge(hasBing ? 'verified' : 'pending'),
+              Text('Bing Webmaster',
+                  style: TextStyle(
+                      fontSize: 12,
+                      color: hasBing ? const Color(0xFF10B981) : Colors.grey,
+                      fontWeight: FontWeight.w600)),
+              const SizedBox(width: 8),
+              Chip(
+                label: Text('${knowsList.length} knowsAbout topics'),
+                visualDensity: VisualDensity.compact,
               ),
-              if (_canCreateWebsite)
-                FilledButton.icon(
-                    onPressed: _addRedirectDialog,
-                    icon: const Icon(Icons.add, size: 17),
-                    label: const Text('Add Redirect')),
+              Chip(
+                label: Text('${sameList.length} sameAs links'),
+                visualDensity: VisualDensity.compact,
+              ),
             ],
           ),
         ),
+        const SizedBox(height: 12),
         Expanded(
-          child: ListView.separated(
-            padding: const EdgeInsets.all(16),
-            itemCount: _redirects.length,
-            separatorBuilder: (_, __) => const SizedBox(height: 8),
-            itemBuilder: (_, i) {
-              final r = _redirects[i];
-              return Card(
-                child: ListTile(
-                  leading: Chip(label: Text('${r['http_status'] ?? 301}')),
-                  title: Text('${r['source_path']}  →  ${r['target_path']}',
-                      style: const TextStyle(fontWeight: FontWeight.w600)),
-                  subtitle: Text('${r['rationale'] ?? ''}'),
-                  trailing: _canDeleteWebsite
-                      ? IconButton(
-                          tooltip: 'Delete Redirect',
-                          icon: const Icon(Icons.delete_outline,
-                              color: Colors.redAccent),
-                          onPressed: () => _deleteEndpoint(
-                              '/platform/website/redirects/${r['id']}',
-                              '${r['source_path']}'),
-                        )
-                      : null,
+          child: CommonGrid<Map<String, dynamic>>(
+            title: 'Active 301 Redirect Mappings (${_redirects.length})',
+            storageKey: 'cms_seo_redirects_grid',
+            items: _redirects,
+            itemKey: (r) => '${r['id'] ?? r['source_path'] ?? ''}',
+            loading: _loading,
+            onRefresh: _load,
+            rowHeight: 54,
+            searchHint: 'Search source path, target path, rationale...',
+            searchMatcher: (r) =>
+                '${r['source_path'] ?? ''} ${r['target_path'] ?? ''} ${r['rationale'] ?? ''}',
+            extraCommandActions: [
+              if (_canCreateWebsite)
+                PlatformPageHeader.primaryButton(
+                  onPressed: _addRedirectDialog,
+                  icon: Icons.add_rounded,
+                  label: 'Add Redirect',
                 ),
-              );
-            },
+            ],
+            columns: [
+              CommonGridColumn(
+                label: 'Code',
+                width: 95,
+                cellBuilder: (r) => Align(
+                  alignment: Alignment.centerLeft,
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF6366F1).withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text('${r['http_status'] ?? 301}',
+                        style: GoogleFonts.jetBrainsMono(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                            color: const Color(0xFF6366F1))),
+                  ),
+                ),
+              ),
+              CommonGridColumn(
+                label: 'Source Path',
+                width: 245,
+                compare: (a, b) => '${a['source_path'] ?? ''}'
+                    .compareTo('${b['source_path'] ?? ''}'),
+                cellBuilder: (r) => Text('${r['source_path'] ?? ''}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.jetBrainsMono(
+                        fontSize: 12, fontWeight: FontWeight.w700)),
+              ),
+              CommonGridColumn(
+                label: 'Target Path',
+                width: 245,
+                cellBuilder: (r) => Text('→ ${r['target_path'] ?? ''}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.jetBrainsMono(
+                        fontSize: 12, color: primary)),
+              ),
+              CommonGridColumn(
+                label: 'SEO Rationale',
+                width: 260,
+                cellBuilder: (r) => Text('${r['rationale'] ?? '-'}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12, color: Colors.grey)),
+              ),
+              CommonGridColumn(
+                label: 'Actions',
+                width: 95,
+                cellBuilder: (r) => _canDeleteWebsite
+                    ? IconButton(
+                        tooltip: 'Delete Redirect',
+                        icon: const Icon(Icons.delete_outline,
+                            size: 17, color: Color(0xFFEF4444)),
+                        onPressed: () => _deleteEndpoint(
+                          '/platform/website/redirects/${r['id']}',
+                          '${r['source_path']}',
+                        ),
+                      )
+                    : const SizedBox.shrink(),
+              ),
+            ],
+            mobileCardBuilder: (_, r) => Card(
+              margin: const EdgeInsets.only(bottom: 8),
+              child: ListTile(
+                leading: Chip(label: Text('${r['http_status'] ?? 301}')),
+                title: Text('${r['source_path']} → ${r['target_path']}',
+                    style: const TextStyle(fontWeight: FontWeight.w600)),
+                subtitle: Text('${r['rationale'] ?? ''}'),
+              ),
+            ),
           ),
         ),
       ],
