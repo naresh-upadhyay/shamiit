@@ -316,13 +316,14 @@ BEGIN
     IF v_owner_uid IS NULL THEN
         INSERT INTO public.notification_read_receipts (notification_id, user_id, is_read, status, read_at)
         VALUES (
-            p_notification_id, p_actor_id, v_is_read, v_status,
-            CASE WHEN v_is_read THEN NOW() ELSE NULL END
+            p_notification_id, p_actor_id, v_is_read,
+            COALESCE(v_status, CASE WHEN v_is_read THEN 'Resolved' ELSE 'New' END),
+            NOW()
         )
         ON CONFLICT (notification_id, user_id) DO UPDATE SET
             is_read = EXCLUDED.is_read,
-            status = COALESCE(EXCLUDED.status, public.notification_read_receipts.status),
-            read_at = CASE WHEN EXCLUDED.is_read THEN COALESCE(public.notification_read_receipts.read_at, NOW()) ELSE NULL END,
+            status = COALESCE(NULLIF(v_status, ''), public.notification_read_receipts.status),
+            read_at = CASE WHEN EXCLUDED.is_read THEN NOW() ELSE public.notification_read_receipts.read_at END,
             updated_at = NOW();
     ELSE
         UPDATE public.notifications

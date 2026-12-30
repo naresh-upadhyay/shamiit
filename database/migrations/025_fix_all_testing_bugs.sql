@@ -37,7 +37,7 @@ BEGIN
 
     SELECT email INTO v_email FROM public.master_users WHERE (id = p_user_id OR auth_user_id = p_user_id) AND deleted_at IS NULL LIMIT 1;
     IF v_email IS NULL THEN
-        SELECT email INTO v_email FROM public.profiles WHERE id = p_user_id OR user_id = p_user_id LIMIT 1;
+        SELECT email INTO v_email FROM public.profiles WHERE id = p_user_id OR user_id = p_user_id::text LIMIT 1;
     END IF;
 
     IF v_email IS NOT NULL THEN

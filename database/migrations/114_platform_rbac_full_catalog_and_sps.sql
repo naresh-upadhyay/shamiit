@@ -527,7 +527,15 @@ BEGIN
                 INSERT INTO public.platform_role_permissions (role_id, permission_id, permission_key, effect, scope_level)
                 SELECT r.id, p.id, p.permission_key, 'allow', 'PLATFORM'
                 FROM public.platform_permissions p
-                WHERE p.module_key IN ('infra', 'approvals')
+                WHERE p.module_key = 'approvals'
+                  AND (p.resource_type IN ('SCREEN', 'TAB') OR (p.resource_type = 'CRUD' AND p.action = 'read'))
+                ON CONFLICT (role_id, permission_key) DO NOTHING;
+            END IF;
+            IF UPPER(COALESCE(r.code, '')) IN ('TECHNICAL_ADMIN', 'PLATFORM_SUPER_ADMIN', 'PLATFORM_OWNER') THEN
+                INSERT INTO public.platform_role_permissions (role_id, permission_id, permission_key, effect, scope_level)
+                SELECT r.id, p.id, p.permission_key, 'allow', 'PLATFORM'
+                FROM public.platform_permissions p
+                WHERE p.module_key = 'infra'
                   AND (p.resource_type IN ('SCREEN', 'TAB') OR (p.resource_type = 'CRUD' AND p.action = 'read'))
                 ON CONFLICT (role_id, permission_key) DO NOTHING;
             END IF;
