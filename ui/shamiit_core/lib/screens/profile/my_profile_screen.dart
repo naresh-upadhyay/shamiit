@@ -5029,10 +5029,8 @@ class _MyProfileScreenState extends ConsumerState<MyProfileScreen>
               builder: (context, tableBox) {
                 return SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(
-                      minWidth: tableBox.maxWidth < 720 ? 720 : tableBox.maxWidth,
-                    ),
+                  child: SizedBox(
+                    width: tableBox.maxWidth < 720 ? 720 : tableBox.maxWidth,
                     child: ResizableTable(
                       columnWidths: const {
                         0: FlexColumnWidth(2),
@@ -5073,11 +5071,15 @@ class _MyProfileScreenState extends ConsumerState<MyProfileScreen>
                                           : const Color(0xFFF1F5F9))),
                             ),
                             children: [
-                              _buildTableCell(isDark, log['event_type'] ?? 'Log',
+                              _buildTableCell(
+                                  isDark, (log['event_type'] ?? 'Log').toString(),
                                   isBold: true),
-                              _buildTableCell(isDark, log['action'] ?? ''),
-                              _buildTableCell(isDark, log['ip_address'] ?? '127.0.0.1'),
-                              _buildTableCell(isDark, log['status'] ?? 'Success'),
+                              _buildTableCell(
+                                  isDark, (log['action'] ?? '').toString()),
+                              _buildTableCell(isDark,
+                                  (log['ip_address'] ?? '127.0.0.1').toString()),
+                              _buildTableCell(
+                                  isDark, (log['status'] ?? 'Success').toString()),
                               _buildTableCell(isDark, dateStr),
                             ],
                           );

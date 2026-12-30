@@ -490,8 +490,8 @@ class _FloorPlanFullScreenDialogState extends State<FloorPlanFullScreenDialog> {
     }
 
     // Clamped inside canvas bounds
-    final left = (marker.posX * w - 16).clamp(10.0, w - 160.0);
-    final top = (marker.posY * h - 16).clamp(10.0, h - 40.0);
+    final left = (marker.posX * w - 16).clamp(10.0, math.max(10.0, w - 160.0));
+    final top = (marker.posY * h - 16).clamp(10.0, math.max(10.0, h - 40.0));
 
     final isSelected = _selectedMarker?.id == marker.id;
 
