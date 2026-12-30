@@ -2181,7 +2181,7 @@ class _GlobalSearchPaletteDialogState
                           if (_ctrl.text.isNotEmpty)
                             IconButton(
                               tooltip: 'Clear query',
-                              icon: Icon(Icons.close_rounded, size: 18, color: muted),
+                              icon: Icon(Icons.backspace_outlined, size: 17, color: muted),
                               visualDensity: VisualDensity.compact,
                               onPressed: () {
                                 _ctrl.clear();
@@ -2204,6 +2204,14 @@ class _GlobalSearchPaletteDialogState
                                 color: muted,
                               ),
                             ),
+                          ),
+                          const SizedBox(width: 2),
+                          IconButton(
+                            key: const Key('global_search_close_btn'),
+                            tooltip: 'Close search (ESC)',
+                            icon: Icon(Icons.close_rounded, size: 18, color: muted),
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () => Navigator.of(context).pop(),
                           ),
                         ],
                       ),

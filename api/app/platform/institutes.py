@@ -619,7 +619,7 @@ async def register_institute_and_invite(
 
     res = await call_sp(
         "fn_platform_register_institute_and_invite",
-        "%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::JSONB, %s::JSONB, %s::JSONB, %s, %s::UUID",
+        "%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s::JSONB, %s::JSONB, %s::JSONB, %s, %s::UUID, %s::BOOLEAN",
         (
             body.name,
             body.institute_code,
@@ -638,6 +638,7 @@ async def register_institute_and_invite(
             json.dumps(body.feature_overrides or []),
             token_hash,
             actor["id"],
+            not bool(initial_pw),
         ),
     )
     if not isinstance(res, dict) or not res.get("success"):
@@ -679,20 +680,33 @@ async def register_institute_and_invite(
                 f"<p>Your partner organization <strong>{body.name}</strong> has been provisioned on SHAMIIT Cloud.</p>"
                 f"<p>You can sign in immediately using the initial password configured during onboarding:</p>"
                 f"<ul>"
-                f"<li><strong>Portal URL:</strong> <a href='{portal_login_url}'>{portal_login_url}</a></li>"
-                f"<li><strong>Activation Link:</strong> <a href='{activate_url}'>{activate_url}</a></li>"
+                f"<li><strong>Dedicated Partner Portal:</strong> <a href='{portal_login_url}'>{portal_login_url}</a></li>"
+                f"<li><strong>Centralized Activation / Login:</strong> <a href='{activate_url}'>{activate_url}</a></li>"
                 f"<li><strong>Login Email:</strong> {body.admin_email.strip().lower()}</li>"
                 f"</ul>"
+                f"<p><strong>Next Steps — Connect Custom Domain &amp; Launch:</strong></p>"
+                f"<ol>"
+                f"<li>Sign in to your Partner Portal above and open <strong>Custom Domains</strong> (<code>/platform/domains</code>).</li>"
+                f"<li>Add your custom domain or manage your assigned subdomain (<code>{resolved_partner_domain}</code>) and point its DNS <code>CNAME</code> or <code>A</code> record to SHAMIIT Edge.</li>"
+                f"<li>Register your first Institute under <strong>Register Institute</strong> once your branding is set.</li>"
+                f"</ol>"
                 f"<p>You can set a new password at any time via <a href='{portal_reset_url}'>Forgot Password</a> on your portal login screen (OTP verification), "
                 f"or use activation token <code>{raw_token}</code> (expires in 72 hours).</p>"
             )
         else:
             email_html = (
                 f"<p>Hello {body.admin_name},</p>"
-                f"<p>Your partner organization <strong>{body.name}</strong> has been registered on SHAMIIT Cloud.</p>"
-                f"<p>Portal URL: <a href='{portal_login_url}'>{portal_login_url}</a></p>"
-                f"<p>Complete activation here: <a href='{activate_url}'>{activate_url}</a></p>"
-                f"<p>Activation Token: <code>{raw_token}</code> (expires in 72 hours) to verify your invitation, set your password, and activate your account.</p>"
+                f"<p>Your partner organization <strong>{body.name}</strong> has been registered on SHAMIIT Cloud and is <strong>pending activation</strong>.</p>"
+                f"<p style='margin:16px 0;'><a href='{activate_url}' style='display:inline-block;padding:10px 18px;background:#059669;color:#FFFFFF;text-decoration:none;border-radius:6px;font-weight:600;'>Activate Partner Portal &amp; Set Password</a></p>"
+                f"<p><strong>Dedicated Partner Portal URL:</strong> <a href='{portal_login_url}'>{portal_login_url}</a></p>"
+                f"<p><strong>Activation Link:</strong> <a href='{activate_url}'>{activate_url}</a></p>"
+                f"<p>Activation Token: <code>{raw_token}</code> (expires in 72 hours).</p>"
+                f"<p><strong>Next Steps After Activation:</strong></p>"
+                f"<ol>"
+                f"<li>Set your Partner Owner password via the activation link above.</li>"
+                f"<li>Sign in at <a href='{portal_login_url}'>{portal_login_url}</a> and configure your <strong>Custom Domains</strong> (CNAME / A record DNS setup) &amp; white-label branding.</li>"
+                f"<li>Onboard your first Institute from <strong>Register Institute</strong>. You will also receive a confirmation email with domain DNS steps once activated.</li>"
+                f"</ol>"
             )
         email_sent = bool(
             await asyncio.to_thread(

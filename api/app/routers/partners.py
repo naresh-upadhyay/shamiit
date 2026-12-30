@@ -437,9 +437,11 @@ async def create_partner(
                     html_content=(
                         f"<p>Hello {body.owner_name.strip()},</p>"
                         f"<p>Your partner organization <strong>{body.company_name}</strong> has been created on SHAMIIT Cloud.</p>"
+                        f"<p style='margin:16px 0;'><a href='{activate_url}' style='display:inline-block;padding:10px 18px;background:#059669;color:#FFFFFF;text-decoration:none;border-radius:6px;font-weight:600;'>Activate Partner Portal &amp; Set Password</a></p>"
                         f"<p><strong>Activation Link (Set Password &amp; Confirm Domain):</strong> <a href='{activate_url}'>{activate_url}</a></p>"
                         f"<p><strong>Dedicated Partner Portal URL:</strong> <a href='{portal_url}'>{portal_url}</a></p>"
                         f"<p><strong>Activation Token:</strong> <code>{invite_token}</code> (expires in 7 days)</p>"
+                        f"<p><strong>Next Steps &amp; Custom Domain Setup:</strong> Open <strong>Custom Domains</strong> after signing in to verify your DNS <code>CNAME</code>/<code>A</code> record and activate TLS automatically.</p>"
                     ),
                 )
             )

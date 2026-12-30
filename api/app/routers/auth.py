@@ -1377,15 +1377,16 @@ async def accept_partner_invite(body: PartnerAcceptInviteRequest):
             primary_domain = COALESCE(NULLIF(%s, ''), primary_domain),
             updated_at = NOW()
         WHERE id = %s::uuid
-        RETURNING partner_code, company_name, owner_email, owner_name, owner_phone, primary_domain, plan_code;
+        RETURNING partner_code, company_name, owner_email, owner_name, owner_phone, primary_domain, plan_code, status;
         """,
         (body.owner_name or "", body.owner_phone or "", clean_dom, partner_id),
     )
+    activated_status = str((partner_row or {}).get("status") or "active")
     await exec_sql(
         """
         UPDATE public.institutes
         SET subscription_status = CASE
-                WHEN LOWER(COALESCE(subscription_status, '')) IN ('pending', 'invited', 'inactive', '') THEN 'active'
+                WHEN LOWER(COALESCE(subscription_status, '')) IN ('pending', 'pending_activation', 'invited', 'inactive', '') THEN %s
                 ELSE subscription_status
             END,
             activated_at = COALESCE(activated_at, NOW()),
@@ -1393,7 +1394,7 @@ async def accept_partner_invite(body: PartnerAcceptInviteRequest):
             updated_at = NOW()
         WHERE id = %s::uuid;
         """,
-        (clean_dom, partner_id),
+        (activated_status, clean_dom, partner_id),
         fetch=False,
     )
 
@@ -1523,7 +1524,7 @@ async def accept_partner_invite(body: PartnerAcceptInviteRequest):
             app_code="edushamiit_partners",
             parent_org_id=settings.SHAMIIT_HQ_INSTITUTE_ID,
             root_partner_id=partner_id,
-            status="active",
+            status=activated_status,
             primary_domain=dom_to_bind or "",
             owner_email=inv_email or "",
             owner_name=inv_name,
@@ -1579,6 +1580,43 @@ async def accept_partner_invite(body: PartnerAcceptInviteRequest):
         pass
 
     portal_url = f"https://{dom_to_bind}/login" if dom_to_bind else get_central_login_url("/login")
+    domains_url = f"https://{dom_to_bind}/platform/domains" if dom_to_bind else get_central_login_url("/platform/domains")
+
+    # Follow-up activation confirmation + custom domain setup guide
+    followup_email_sent = False
+    if inv_email and "@" in inv_email:
+        try:
+            from app.services.domain_service import get_dynamic_hosting_info
+            from app.services.email_service import get_email_service
+            hosting = get_dynamic_hosting_info()
+            cname_target = hosting.get("cname_target") or dom_to_bind or "shamiit.com"
+            server_ip = hosting.get("server_public_ip") or ""
+            dns_line = (
+                f"Point a <code>CNAME</code> record to <code>{cname_target}</code>"
+                + (f" (or an <code>A</code> record to <code>{server_ip}</code>)" if server_ip else "")
+            )
+            followup_email_sent = bool(
+                await asyncio.to_thread(
+                    get_email_service().send_email,
+                    to_email=inv_email,
+                    subject=f"Partner Portal Activated & Custom Domain Setup — {comp_name}",
+                    html_content=(
+                        f"<p>Hello {inv_name},</p>"
+                        f"<p>Your partner account for <strong>{comp_name}</strong> is now <strong>active</strong>.</p>"
+                        f"<p><strong>Partner Portal Login:</strong> <a href='{portal_url}'>{portal_url}</a></p>"
+                        f"<p><strong>Primary Assigned Domain:</strong> <code>{dom_to_bind or 'shamiit.com'}</code></p>"
+                        f"<p><strong>Custom Domain &amp; Launch Guide:</strong></p>"
+                        f"<ol>"
+                        f"<li>Open <a href='{domains_url}'>Custom Domains</a> (<code>/platform/domains</code>) inside your Partner Portal to bind a custom domain or confirm SSL status.</li>"
+                        f"<li>In your DNS provider, configure your custom domain: {dns_line}, then click <strong>Verify &amp; Issue SSL</strong>.</li>"
+                        f"<li>Sign in at <a href='{portal_url}'>{portal_url}</a> with your email and new password to configure branding and register your first Institute.</li>"
+                        f"</ol>"
+                    ),
+                )
+            )
+        except Exception as mail_exc:
+            logger.debug("[activate-partner] follow-up email skipped: %s", mail_exc)
+
     return {
         "success": True,
         "message": "Partner account activated successfully",
@@ -1591,6 +1629,8 @@ async def accept_partner_invite(body: PartnerAcceptInviteRequest):
             "owner_name": inv_name,
             "primary_domain": dom_to_bind,
             "portal_login_url": portal_url,
-            "status": "active",
+            "domains_setup_url": domains_url,
+            "followup_email_dispatched": followup_email_sent,
+            "status": activated_status,
         },
     }
