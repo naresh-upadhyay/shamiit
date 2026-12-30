@@ -2,7 +2,9 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../config/app_config.dart';
 import '../config/master_config.dart';
+import '../services/call_service.dart';
 import '../services/master_api_service.dart';
 import 'permission_provider.dart';
 import 'user_appearance_provider.dart';
@@ -76,6 +78,10 @@ class MasterAuthNotifier extends StateNotifier<MasterAuthState> {
       );
       _ref?.read(permissionProvider.notifier).applyPlatformIdentity(u);
       await _ref?.read(userAppearanceProvider.notifier).syncFromProfile(u);
+      final callUid = (u['id'] ?? u['user_id'] ?? u['userId'] ?? '').toString().trim();
+      if (callUid.isNotEmpty) {
+        CallService.instance.initialize(callUid, AppConfig.baseUrl);
+      }
     } catch (e) {
       final msg = e.toString().toLowerCase();
       final isUnauthorized = msg.contains('401') ||
@@ -229,6 +235,10 @@ class MasterAuthNotifier extends StateNotifier<MasterAuthState> {
     );
     _ref?.read(permissionProvider.notifier).applyPlatformIdentity(user);
     await _ref?.read(userAppearanceProvider.notifier).syncFromProfile(user);
+    final callUid = (user['id'] ?? user['user_id'] ?? user['userId'] ?? '').toString().trim();
+    if (callUid.isNotEmpty) {
+      CallService.instance.initialize(callUid, AppConfig.baseUrl);
+    }
   }
 
   void updateUserLocal(Map<String, dynamic> patch) {
@@ -261,6 +271,7 @@ class MasterAuthNotifier extends StateNotifier<MasterAuthState> {
       await prefs.remove(MasterConfig.userKey);
       _ref?.read(permissionProvider.notifier).clear();
       await _ref?.read(userAppearanceProvider.notifier).resetSessionPreferences();
+      CallService.instance.dispose();
       state = const MasterAuthState();
     } finally {
       _isLoggingOut = false;

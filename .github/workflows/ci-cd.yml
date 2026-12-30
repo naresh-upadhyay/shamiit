@@ -128,7 +128,7 @@ jobs:
         run: |
           flutter pub get
           flutter analyze --no-pub --no-fatal-infos
-          flutter test --no-pub test/api_401_refresh_test.dart
+          flutter test --no-pub test/api_401_refresh_test.dart test/call_signaling_config_test.dart
 
       - name: Analyze, test & build master_app Web release
         working-directory: ui/master_app

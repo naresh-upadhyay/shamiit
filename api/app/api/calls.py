@@ -81,12 +81,47 @@ def _generate_turn_credentials(user_id: str, request_host: str = "") -> dict:
     }
 
 
+async def _expand_user_aliases(uid: str, seed_ids: Optional[Iterable[str]] = None) -> List[str]:
+    """Resolve all linked UUID aliases (platform_users, master_users, auth_user_id, central_identities)."""
+    out: List[str] = []
+    seen: Set[str] = set()
+
+    def _add(val: Any):
+        s = str(val or "").strip()
+        if s and _is_uuid(s) and s not in seen:
+            seen.add(s)
+            out.append(s)
+
+    _add(uid)
+    for sid in (seed_ids or ()):
+        _add(sid)
+
+    if _is_uuid(uid):
+        try:
+            row = await exec_one(
+                "SELECT public.fn_resolve_call_user_aliases(%s::uuid) AS aliases;",
+                (uid,),
+            )
+            if row and isinstance(row.get("aliases"), (list, tuple)):
+                for a in row["aliases"]:
+                    _add(a)
+        except Exception:
+            pass
+    return out
+
+
 async def _resolve_call_actor(conn: HTTPConnection) -> Dict[str, Any]:
-    """Resolve authenticated Master Platform user or fallback org user cleanly."""
+    """Resolve authenticated Master Platform user (including HQ staff) or org user cleanly."""
     auth_header = conn.headers.get("Authorization") or ""
     bearer_token = auth_header[7:].strip() if auth_header.startswith("Bearer ") else ""
     query_token = (conn.query_params.get("token") or "").strip()
     token = bearer_token or query_token
+    mode_hint = (
+        conn.query_params.get("mode")
+        or conn.headers.get("x-portal-mode")
+        or conn.headers.get("X-Portal-Mode")
+        or ""
+    ).strip().lower()
 
     overrides = getattr(conn.app, "dependency_overrides", {}) or {}
 
@@ -96,10 +131,14 @@ async def _resolve_call_actor(conn: HTTPConnection) -> Dict[str, Any]:
             if inspect.isawaitable(puser):
                 puser = await puser
             uid = str(puser.get("id") or "")
+            alt_ids = await _expand_user_aliases(
+                uid,
+                [puser.get("auth_user_id"), puser.get("master_user_id"), puser.get("identity_id")],
+            )
             return {
                 "mode": "platform",
                 "id": uid,
-                "alt_ids": [uid],
+                "alt_ids": alt_ids or [uid],
                 "name": str(puser.get("full_name") or "Platform Staff"),
                 "email": str(puser.get("email") or ""),
             }
@@ -107,13 +146,15 @@ async def _resolve_call_actor(conn: HTTPConnection) -> Dict[str, Any]:
             iuser = overrides[get_current_user]()
             if inspect.isawaitable(iuser):
                 iuser = await iuser
+            if not isinstance(iuser, dict):
+                raise HTTPException(status_code=401, detail="Not authenticated")
             uid = str(iuser.get("id") or iuser.get("sub") or "")
             inst_id = iuser.get("institute_id")
-            if inst_id:
+            if inst_id and mode_hint != "platform":
                 return {
                     "mode": "institute",
                     "id": uid,
-                    "alt_ids": [uid],
+                    "alt_ids": await _expand_user_aliases(uid),
                     "institute_id": str(inst_id),
                     "name": str(iuser.get("full_name") or "SHAMIIT User"),
                     "email": str(iuser.get("email") or ""),
@@ -121,50 +162,90 @@ async def _resolve_call_actor(conn: HTTPConnection) -> Dict[str, Any]:
             return {
                 "mode": "platform",
                 "id": uid,
-                "alt_ids": [uid],
+                "alt_ids": await _expand_user_aliases(uid),
                 "name": str(iuser.get("full_name") or "SHAMIIT User"),
                 "email": str(iuser.get("email") or ""),
             }
         raise HTTPException(status_code=401, detail="Not authenticated")
 
+    token_seeds: List[str] = []
     try:
-        puser = await get_platform_user(conn)
-        uid = str(puser.get("id") or "")
-        alt_ids = [uid]
+        from app.services.central_identity_service import decode_central_token
+        raw_payload = decode_central_token(token)
+        for k in ("sub", "auth_user_id", "identity_id", "master_user_id"):
+            val = str(raw_payload.get(k) or "").strip()
+            if val and _is_uuid(val):
+                token_seeds.append(val)
+    except Exception:
+        pass
+
+    if mode_hint != "institute":
         try:
-            from app.services.central_identity_service import decode_central_token
-            raw_payload = decode_central_token(token)
-            for k in ("sub", "auth_user_id"):
-                val = str(raw_payload.get(k) or "").strip()
-                if val and val not in alt_ids:
-                    alt_ids.append(val)
-        except Exception:
-            pass
-        return {
-            "mode": "platform",
-            "id": uid,
-            "alt_ids": alt_ids,
-            "name": str(puser.get("full_name") or "Platform Staff"),
-            "email": str(puser.get("email") or ""),
-        }
-    except HTTPException as plat_exc:
-        if plat_exc.status_code not in (401, 403):
-            raise
+            puser = await get_platform_user(conn)
+            uid = str(puser.get("id") or "")
+            alt_ids = await _expand_user_aliases(
+                uid,
+                [*token_seeds, puser.get("master_user_id"), puser.get("auth_user_id")],
+            )
+            return {
+                "mode": "platform",
+                "id": uid,
+                "alt_ids": alt_ids or [uid],
+                "name": str(puser.get("full_name") or "Platform Staff"),
+                "email": str(puser.get("email") or ""),
+            }
+        except HTTPException as plat_exc:
+            if plat_exc.status_code not in (401, 403):
+                raise
 
     iuser = await get_current_user(conn)
-    uid = str(iuser.get("id") or iuser.get("sub") or "")
+    if not isinstance(iuser, dict) or not (iuser.get("id") or iuser.get("sub")):
+        raise HTTPException(status_code=401, detail="Not authenticated")
+
+    raw_uid = str(iuser.get("id") or iuser.get("sub") or "")
+    seed_pool = [
+        *token_seeds,
+        raw_uid,
+        iuser.get("master_user_id"),
+        iuser.get("auth_user_id"),
+    ]
+
+    # HQ Master Staff (master_users) always communicate in Master Platform messaging/calls mode
+    is_master_hq = bool(iuser.get("master_user_id")) or bool(iuser.get("is_company_owner"))
+    if is_master_hq and mode_hint != "institute":
+        ensured_uid = raw_uid
+        try:
+            erow = await exec_one(
+                "SELECT public.fn_platform_msg_ensure_user(%s::uuid)::text AS uid;",
+                (str(iuser.get("auth_user_id") or raw_uid),),
+            )
+            if erow and erow.get("uid"):
+                ensured_uid = str(erow["uid"])
+        except Exception:
+            pass
+        alt_ids = await _expand_user_aliases(ensured_uid, seed_pool)
+        return {
+            "mode": "platform",
+            "id": ensured_uid,
+            "alt_ids": alt_ids or [ensured_uid],
+            "name": str(iuser.get("full_name") or "SHAMIIT Staff"),
+            "email": str(iuser.get("email") or ""),
+        }
+
     header_institute = (
         conn.headers.get("x-institute-id")
         or conn.headers.get("X-Institute-Id")
         or conn.headers.get("x-org-id")
         or conn.headers.get("X-Org-ID")
+        or conn.query_params.get("institute_id")
         or ""
     ).strip() or None
     inst_id = resolve_institute_id(iuser, explicit_institute_id=header_institute)
+    alt_ids = await _expand_user_aliases(raw_uid, seed_pool)
     return {
         "mode": "institute",
-        "id": uid,
-        "alt_ids": [uid],
+        "id": raw_uid,
+        "alt_ids": alt_ids or [raw_uid],
         "institute_id": str(inst_id),
         "name": str(iuser.get("full_name") or "SHAMIIT User"),
         "email": str(iuser.get("email") or ""),
@@ -176,6 +257,123 @@ class _CallConn:
         self.ws = ws
         self.actor = actor
         self.keys: Set[str] = {str(x) for x in (actor.get("alt_ids") or [actor.get("id")]) if x}
+
+
+_ALLOWED_SIGNAL_TYPES = frozenset({
+    "call_offer",
+    "call_answer",
+    "call_ringing",
+    "ice_candidate",
+    "call_hangup",
+    "call_rejected",
+    "call_renegotiate",
+    "call_renegotiate_answer",
+    "call_media_state",
+    "call_busy",
+})
+
+_PENDING_OFFERS_MEM: Dict[str, Tuple[Dict[str, Any], float]] = {}
+_PENDING_OFFER_TTL = 55.0
+
+
+async def _store_pending_offer(targets: Iterable[str], offer_event: Dict[str, Any]):
+    sid = str(offer_event.get("session_id") or "")
+    if not sid:
+        return
+    exp = time.monotonic() + _PENDING_OFFER_TTL
+    payload_str = json.dumps(offer_event)
+    target_list = [str(t) for t in targets if t]
+    for tid in target_list:
+        _PENDING_OFFERS_MEM[f"{tid}:{sid}"] = (offer_event, exp)
+    try:
+        rc = _call_hub._build_redis()
+        try:
+            for tid in target_list:
+                await rc.setex(f"master:call:pending:{tid}:{sid}", int(_PENDING_OFFER_TTL), payload_str)
+        finally:
+            await rc.aclose()
+    except Exception:
+        pass
+
+
+async def _clear_pending_offer(session_id: str, targets: Optional[Iterable[str]] = None):
+    sid = str(session_id or "").strip()
+    if not sid:
+        return
+    for k in list(_PENDING_OFFERS_MEM.keys()):
+        if k.endswith(f":{sid}"):
+            _PENDING_OFFERS_MEM.pop(k, None)
+    try:
+        rc = _call_hub._build_redis()
+        try:
+            if targets:
+                keys = [f"master:call:pending:{t}:{sid}" for t in targets if t]
+                if keys:
+                    await rc.delete(*keys)
+            async for key in rc.scan_iter(match=f"master:call:pending:*:{sid}", count=50):
+                await rc.delete(key)
+        finally:
+            await rc.aclose()
+    except Exception:
+        pass
+
+
+async def _fetch_pending_offers(actor: Dict[str, Any]) -> List[Dict[str, Any]]:
+    keys_to_check = [str(x) for x in (actor.get("alt_ids") or [actor["id"]]) if x]
+    now = time.monotonic()
+    by_sid: Dict[str, Dict[str, Any]] = {}
+    for k, (ev, exp) in list(_PENDING_OFFERS_MEM.items()):
+        if exp <= now:
+            _PENDING_OFFERS_MEM.pop(k, None)
+            continue
+        tid = k.split(":", 1)[0]
+        if tid in keys_to_check:
+            sid = str(ev.get("session_id") or "")
+            if sid and sid not in by_sid:
+                by_sid[sid] = ev
+    try:
+        rc = _call_hub._build_redis()
+        try:
+            for tid in keys_to_check:
+                async for rkey in rc.scan_iter(match=f"master:call:pending:{tid}:*", count=20):
+                    raw = await rc.get(rkey)
+                    if not raw:
+                        continue
+                    try:
+                        ev = json.loads(raw)
+                        sid = str(ev.get("session_id") or "")
+                        if sid and sid not in by_sid:
+                            by_sid[sid] = ev
+                    except Exception:
+                        pass
+        finally:
+            await rc.aclose()
+    except Exception:
+        pass
+    out = list(by_sid.values())
+    # Drop offers whose DB session is already answered/ended/rejected/missed
+    valid_out: List[Dict[str, Any]] = []
+    for ev in out:
+        sid = str(ev.get("session_id") or "").strip()
+        if _is_uuid(sid):
+            try:
+                if actor["mode"] == "platform":
+                    srow = await exec_one(
+                        "SELECT status FROM public.platform_call_sessions WHERE id = %s::uuid LIMIT 1;",
+                        (sid,),
+                    )
+                else:
+                    srow = await exec_one(
+                        "SELECT status FROM public.call_sessions WHERE id = %s::uuid LIMIT 1;",
+                        (sid,),
+                    )
+                if srow and str(srow.get("status") or "").lower() != "ringing":
+                    await _clear_pending_offer(sid)
+                    continue
+            except Exception:
+                pass
+        valid_out.append(ev)
+    return valid_out
 
 
 class _CallSignalingHub:
@@ -347,23 +545,40 @@ class _CallSignalingHub:
         force_fresh = event_type in ("call_offer", "call_answer")
         out: List[str] = []
         seen: Set[str] = set()
+        self_ids = {str(x) for x in (actor.get("alt_ids") or [actor["id"]]) if x}
         for t in raw_targets:
             ts = str(t or "").strip()
-            if not ts or ts == actor["id"] or ts in (actor.get("alt_ids") or []):
+            if not ts or ts in self_ids:
                 continue
             canonical = await self._authorize_target(actor, ts, force_fresh=force_fresh)
-            if canonical and canonical not in seen:
-                seen.add(canonical)
-                out.append(canonical)
-            if canonical and ts not in seen:
-                seen.add(ts)
-                out.append(ts)
+            if canonical:
+                for aid in await _expand_user_aliases(canonical, [ts]):
+                    if aid not in self_ids and aid not in seen:
+                        seen.add(aid)
+                        out.append(aid)
         return out
+
+    async def _deliver_local_counted(self, targets: Iterable[str], event: Dict[str, Any]) -> int:
+        sent_ws: Set[int] = set()
+        dead: List[_CallConn] = []
+        for tid in targets:
+            for conn in list(self._by_user.get(str(tid), [])):
+                wid = id(conn.ws)
+                if wid in sent_ws:
+                    continue
+                sent_ws.add(wid)
+                try:
+                    await conn.ws.send_json(event)
+                except Exception:
+                    dead.append(conn)
+        for d in dead:
+            self.unregister(d)
+        return len(sent_ws)
 
     async def publish_signal(self, actor: Dict[str, Any], payload: Dict[str, Any]) -> Dict[str, Any]:
         ev_type = str(payload.get("type") or "").strip()
-        if not ev_type:
-            return {"delivered": 0, "targets": []}
+        if not ev_type or ev_type not in _ALLOWED_SIGNAL_TYPES:
+            return {"delivered": 0, "online_delivered": 0, "targets": []}
 
         raw_targets: List[str] = []
         if isinstance(payload.get("to"), list):
@@ -406,7 +621,7 @@ class _CallSignalingHub:
 
         targets = await self.resolve_targets(actor, raw_targets, ev_type)
         if not targets:
-            return {"delivered": 0, "targets": []}
+            return {"delivered": 0, "online_delivered": 0, "targets": []}
 
         out_event = dict(payload)
         out_event["type"] = ev_type
@@ -415,8 +630,11 @@ class _CallSignalingHub:
             out_event["caller_id"] = actor["id"]
             if not out_event.get("caller_name"):
                 out_event["caller_name"] = actor.get("name") or "SHAMIIT User"
+            await _store_pending_offer(targets, out_event)
+        elif ev_type in ("call_answer", "call_hangup", "call_rejected", "call_busy") and session_id:
+            await _clear_pending_offer(session_id)
 
-        await self._deliver_local(targets, out_event)
+        local_count = await self._deliver_local_counted(targets, out_event)
         try:
             rc = self._build_redis()
             try:
@@ -435,7 +653,7 @@ class _CallSignalingHub:
         except Exception as exc:
             logger.debug("[MasterCallWS] Redis publish skipped: %s", exc)
 
-        return {"delivered": len(targets), "targets": targets}
+        return {"delivered": len(targets), "online_delivered": local_count, "targets": targets}
 
 
 _call_hub = _CallSignalingHub()
@@ -463,6 +681,12 @@ async def calls_signaling_websocket(websocket: WebSocket):
                 "mode": actor["mode"],
             }
         )
+        # Immediately replay any active ringing offers queued for this user
+        try:
+            for pending_ev in await _fetch_pending_offers(actor):
+                await websocket.send_json(pending_ev)
+        except Exception:
+            pass
         while True:
             raw = await websocket.receive_text()
             if not raw:
@@ -480,15 +704,16 @@ async def calls_signaling_websocket(websocket: WebSocket):
             if mtype == "ping":
                 await websocket.send_json({"type": "pong", "ts": time.time()})
                 continue
-            if mtype in ("call_offer", "call_answer", "ice_candidate", "call_hangup", "call_rejected"):
+            if mtype in _ALLOWED_SIGNAL_TYPES:
                 res = await _call_hub.publish_signal(actor, msg)
-                if mtype == "call_offer" and res["delivered"] == 0:
+                if mtype == "call_offer":
                     await websocket.send_json(
                         {
                             "type": "signal_ack",
                             "event": mtype,
                             "session_id": msg.get("session_id"),
-                            "delivered": 0,
+                            "delivered": res.get("delivered", 0),
+                            "online_delivered": res.get("online_delivered", 0),
                         }
                     )
     except WebSocketDisconnect:
@@ -497,6 +722,13 @@ async def calls_signaling_websocket(websocket: WebSocket):
         logger.debug("[MasterCallWS] Connection error for %s: %s", actor.get("id"), exc)
     finally:
         _call_hub.unregister(conn)
+
+
+@router.get("/calls/incoming")
+async def get_pending_incoming_calls(request: Request):
+    actor = await _resolve_call_actor(request)
+    offers = await _fetch_pending_offers(actor)
+    return {"success": True, "calls": offers}
 
 
 @router.post("/calls/signal")
@@ -511,7 +743,7 @@ async def initiate_call(payload: dict, request: Request):
     actor = await _resolve_call_actor(request)
     callee_id = payload.get("callee_id")
     group_id = payload.get("group_id")
-    is_group = bool(payload.get("is_group", False))
+    is_group = bool(payload.get("is_group", False)) or bool(str(group_id or "").strip())
     call_type = str(payload.get("call_type") or "audio").strip().lower()
     if call_type not in ("audio", "video"):
         raise HTTPException(status_code=400, detail="call_type must be 'audio' or 'video'")
@@ -589,6 +821,8 @@ async def update_call_status(session_id: str, payload: dict, request: Request):
     valid = ("answered", "ended", "rejected", "missed")
     if new_status not in valid:
         raise HTTPException(status_code=400, detail=f"status must be one of {valid}")
+
+    await _clear_pending_offer(session_id)
 
     if actor["mode"] == "platform":
         if not _is_uuid(session_id):
