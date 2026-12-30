@@ -13,11 +13,13 @@ import httpx
 from fastapi import APIRouter, Depends, Query
 
 from app.cache.redis_client import get_redis
-from app.middleware.auth import get_current_user
+from app.middleware.auth import get_current_user, require_module_rbac
 
-router = APIRouter(tags=["GIS Routing"])
-
-
+router = APIRouter(tags=["GIS Routing"], dependencies=[Depends(require_module_rbac(
+        read_keys=("platform.offices.crud.read", "platform.dashboard.read"),
+        create_keys=("platform.offices.crud.create",),
+        update_keys=("platform.offices.crud.update",),
+    ))])
 @router.get("/route-geometry")
 async def get_route_geometry(waypoints: str = Query(...), user=Depends(get_current_user)):
     """

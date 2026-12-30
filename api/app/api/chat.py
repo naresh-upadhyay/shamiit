@@ -7,7 +7,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, Form
 from fastapi.responses import StreamingResponse, JSONResponse, FileResponse
 
-from app.middleware.auth import get_current_user, require_institute_id
+from app.middleware.auth import get_current_user, require_institute_id, require_module_rbac
 from app.services.langchain_agent import process_message, load_history
 from app.services.supabase_client import get_supabase
 from app.services.ai_assistant_service import (
@@ -18,9 +18,12 @@ from app.services.ai_assistant_service import (
 )
 from app.tools import get_all_tools, filter_tools_by_role
 
-router = APIRouter()
-
-
+router = APIRouter(dependencies=[Depends(require_module_rbac(
+        read_keys=("platform.ai.crud.read", "ai_chat.screen.main.view"),
+        create_keys=("platform.ai.crud.create", "ai_chat.screen.main.create"),
+        update_keys=("platform.ai.crud.update", "ai_chat.screen.main.update"),
+        delete_keys=("platform.ai.crud.delete", "ai_chat.screen.main.delete"),
+    ))])
 async def _sse_generator(text: str, image_b64: Optional[str], audio_path: Optional[str],
                           doc_b64: Optional[str], doc_name: Optional[str],
                           user: dict, session_id: str, institute_id: str,

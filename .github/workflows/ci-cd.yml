@@ -70,7 +70,7 @@ jobs:
       - name: Build immutable master-api image & run offline unit pytest inside container
         run: |
           docker build -t shamiit-master-api:latest ./api
-          docker run --rm -e TESTING=1 -e PYTHONPATH=/app shamiit-master-api:latest sh -c "python -c 'import app.main; print(\"APP_IMPORT_OK\")' && python -m pytest tests/test_master_security_unit.py tests/test_cloudflare_saas_unit.py tests/test_vault_google_oauth.py -v"
+          docker run --rm -e TESTING=1 -e PYTHONPATH=/app shamiit-master-api:latest sh -c "python -c 'import app.main; print(\"APP_IMPORT_OK\")' && python -m pytest tests/test_master_security_unit.py tests/test_module_rbac_enforcement_unit.py tests/test_cloudflare_saas_unit.py tests/test_vault_google_oauth.py -v"
           docker save shamiit-master-api:latest | gzip > master-api-image.tar.gz
           ls -lh master-api-image.tar.gz
 
@@ -123,11 +123,12 @@ jobs:
       - name: Disable Flutter analytics
         run: flutter config --no-analytics
 
-      - name: Analyze shamiit_core
+      - name: Analyze & test shamiit_core
         working-directory: ui/shamiit_core
         run: |
           flutter pub get
           flutter analyze --no-pub --no-fatal-infos
+          flutter test --no-pub test/api_401_refresh_test.dart
 
       - name: Analyze, test & build master_app Web release
         working-directory: ui/master_app

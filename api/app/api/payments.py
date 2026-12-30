@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional, List
 from pydantic import BaseModel
 from fastapi import APIRouter, Depends, HTTPException, Request
-from app.middleware.auth import get_current_user, require_institute_id
+from app.middleware.auth import get_current_user, require_institute_id, require_module_rbac
 from app.services.db_pool import call_sp
 from app.services.supabase_client import get_supabase
 from app.services.upi_service import generate_upi_link
@@ -44,8 +44,13 @@ class BulkPaymentRequest(BaseModel):
     description: Optional[str] = "SHAMIIT Bulk Payment"
 
 
-router = APIRouter()
-
+router = APIRouter(dependencies=[Depends(require_module_rbac(
+        read_keys=("platform.finance.crud.read", "fee_management.screen.finance_suite.view"),
+        create_keys=("platform.finance.crud.create", "fee_management.screen.finance_suite.create"),
+        update_keys=("platform.finance.crud.update", "fee_management.screen.finance_suite.update"),
+        delete_keys=("platform.finance.crud.delete", "fee_management.screen.finance_suite.delete"),
+        public_path_suffixes=("/webhook",),
+    ))])
 MERCHANT_ID    = os.getenv("UPI_MERCHANT_ID",    "shamiit@ybl")
 MERCHANT_NAME  = os.getenv("UPI_MERCHANT_NAME",  "SHAMIIT")
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "")

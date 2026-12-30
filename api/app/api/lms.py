@@ -20,7 +20,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Respon
 from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
-from app.middleware.auth import get_current_user, require_institute_id
+from app.middleware.auth import get_current_user, require_institute_id, require_module_rbac
 from app.services.badge_rules import evaluate_and_update_student_badges
 from app.services.bulk_spreadsheet import build_csv_bytes, build_xlsx_bytes, parse_tabular_bytes
 from app.services.exam_monitoring_ws import authenticate_ws_jwt
@@ -33,8 +33,13 @@ from app.services.lms_media_service import (
 from app.services.xp_engine import award_xp_event, exec_sql
 
 logger = logging.getLogger("edushamiit.lms")
-router = APIRouter()
-
+router = APIRouter(dependencies=[Depends(require_module_rbac(
+        read_keys=("platform.lms.crud.read", "platform.lms.read", "lms.screen.home.view"),
+        create_keys=("platform.lms.crud.create", "lms.screen.home.create", "lms.screen.studio.create"),
+        update_keys=("platform.lms.crud.update", "lms.screen.home.update", "lms.screen.studio.update"),
+        delete_keys=("platform.lms.crud.delete", "lms.screen.home.delete", "lms.screen.studio.delete"),
+        public_path_prefixes=("/api/lms/assets/", "/api/v1/lms/assets/"),
+    ))])
 _LMS_TEACHING_ROLES: Set[str] = {
     "super_admin",
     "admin",

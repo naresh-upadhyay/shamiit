@@ -5,14 +5,16 @@ import os
 import uuid
 from datetime import datetime
 
-from app.middleware.auth import get_current_user, require_institute_id
+from app.middleware.auth import get_current_user, require_institute_id, require_module_rbac
 from app.services.supabase_client import get_supabase
 from app.services.db_pool import call_sp
 from app.config import settings
 
-router = APIRouter()
-
-
+router = APIRouter(dependencies=[Depends(require_module_rbac(
+        read_keys=("platform.dashboard.crud.read", "platform.dashboard.read", "dashboard.screen.main.view"),
+        create_keys=("platform.messages.crud.create", "dashboard.screen.main.view"),
+        update_keys=("platform.users.crud.update", "dashboard.screen.main.view"),
+    ))])
 def _is_uuid(val: Any) -> bool:
     if not val:
         return False

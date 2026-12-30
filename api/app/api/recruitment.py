@@ -24,11 +24,17 @@ from psycopg2.extras import RealDictCursor
 import threading
 
 from app.config import settings
-from app.middleware.auth import get_current_user, require_institute_id
+from app.middleware.auth import get_current_user, require_institute_id, require_module_rbac
 from app.services.email_service import get_email_service
 
 logger = logging.getLogger(__name__)
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_module_rbac(
+        read_keys=("platform.hr.recruitment.read", "platform.hr.crud.read", "hr_suite.screen.recruitment.view"),
+        create_keys=("platform.hr.crud.create", "hr_suite.screen.recruitment.create"),
+        update_keys=("platform.hr.crud.update", "hr_suite.screen.recruitment.update"),
+        delete_keys=("platform.hr.crud.delete", "hr_suite.screen.recruitment.delete"),
+        block_non_staff_writes=True,
+    ))])
 public_router = APIRouter()
 
 # ============================================================================

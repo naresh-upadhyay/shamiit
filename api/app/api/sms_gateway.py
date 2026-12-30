@@ -25,10 +25,11 @@ from typing import Any, Dict, List, Optional
 
 import httpx
 import psycopg2
-from app.middleware.auth import get_public_base_url
+from app.middleware.auth import get_public_base_url, require_module_rbac
 from fastapi import (
     APIRouter,
     BackgroundTasks,
+    Depends,
     HTTPException,
     Query,
     Request,
@@ -44,8 +45,14 @@ from app.middleware.auth import get_current_user_optional
 register_uuid()
 logger = logging.getLogger(__name__)
 
-router = APIRouter()
-
+router = APIRouter(dependencies=[Depends(require_module_rbac(
+        read_keys=("platform.sms_gateway.crud.read", "sms_gateway.screen.main.view"),
+        create_keys=("platform.sms_gateway.crud.create", "sms_gateway.screen.main.create"),
+        update_keys=("platform.sms_gateway.crud.update", "sms_gateway.screen.main.update"),
+        delete_keys=("platform.sms_gateway.crud.delete", "sms_gateway.screen.main.delete"),
+        public_path_suffixes=("/sms-gateway/health",),
+        allow_device_token_headers=("x-device-token",),
+    ))])
 DEFAULT_INSTITUTE_ID = "11111111-1111-1111-1111-111111111111"
 
 GSM7_BASIC = set(

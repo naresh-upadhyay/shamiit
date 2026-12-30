@@ -33,14 +33,19 @@ from fastapi.responses import StreamingResponse, JSONResponse, FileResponse
 from pydantic import BaseModel, Field
 
 from app.config import settings
-from app.middleware.auth import get_current_user, require_institute_id, require_non_student_admin
+from app.middleware.auth import get_current_user, require_institute_id, require_non_student_admin, require_module_rbac
 from app.api.recruitment import exec_sql, _serialize_datetime
 from app.services.email_service import get_email_service
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter()
-
+router = APIRouter(dependencies=[Depends(require_module_rbac(
+        read_keys=("platform.hr.policies.read", "platform.hr.crud.read", "hr_suite.screen.policies.view"),
+        create_keys=("platform.hr.crud.create", "hr_suite.screen.policies.create"),
+        update_keys=("platform.hr.crud.update", "hr_suite.screen.policies.update"),
+        delete_keys=("platform.hr.crud.delete", "hr_suite.screen.policies.delete"),
+        block_non_staff_writes=True,
+    ))])
 # Storage directory inside container
 STORAGE_BASE_DIR = "/app/assets/hr_documents"
 os.makedirs(STORAGE_BASE_DIR, exist_ok=True)

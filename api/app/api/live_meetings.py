@@ -26,7 +26,7 @@ from psycopg2.extras import RealDictCursor, register_uuid
 
 register_uuid()
 
-from app.middleware.auth import get_current_user, require_institute_id, require_teacher, require_student, require_permission
+from app.middleware.auth import get_current_user, require_institute_id, require_teacher, require_student, require_permission, require_module_rbac
 from app.services.supabase_client import get_supabase
 from app.services.minio_client import minio_client
 from app.config import settings
@@ -40,7 +40,13 @@ require_live_class_host = require_permission(
 )
 
 logger = logging.getLogger(__name__)
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_module_rbac(
+        read_keys=("platform.meetings.crud.read", "live_classes.screen.main.view"),
+        create_keys=("platform.meetings.crud.create", "live_classes.screen.main.create"),
+        update_keys=("platform.meetings.crud.update", "live_classes.screen.main.update"),
+        delete_keys=("platform.meetings.crud.delete", "live_classes.screen.main.delete"),
+        public_path_prefixes=("/api/live-classes/guest/", "/api/live-classes/join-code/", "/api/livekit/guest-token"),
+    ))])
 _SSOT_PROCS_READY = False
 _SSOT_PROCS_LOCK = asyncio.Lock()
 

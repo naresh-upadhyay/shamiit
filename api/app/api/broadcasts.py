@@ -21,13 +21,17 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, R
 from pydantic import BaseModel, Field
 
 from app.config import settings
-from app.middleware.auth import get_current_user, require_institute_id
+from app.middleware.auth import get_current_user, require_institute_id, require_module_rbac
 from app.api.live_meetings import resolve_browser_livekit_url
 
 logger = logging.getLogger("broadcasts_api")
-router = APIRouter()
-
-
+router = APIRouter(dependencies=[Depends(require_module_rbac(
+        read_keys=("platform.announcements.crud.read", "platform.meetings.crud.read", "notices.screen.main.view"),
+        create_keys=("platform.announcements.crud.create", "platform.meetings.crud.create"),
+        update_keys=("platform.announcements.crud.update", "platform.meetings.crud.update"),
+        delete_keys=("platform.announcements.crud.delete", "platform.meetings.crud.delete"),
+        block_non_staff_writes=True,
+    ))])
 def _parse_optional_uuid(val: Optional[str], field_name: str = "id") -> Optional[str]:
     if val is None:
         return None

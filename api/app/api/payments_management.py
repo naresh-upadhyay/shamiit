@@ -28,14 +28,18 @@ from psycopg2.extras import RealDictCursor, register_uuid
 register_uuid()
 
 from app.config import settings
-from app.middleware.auth import get_current_user, resolve_institute_id, require_non_student_admin
+from app.middleware.auth import get_current_user, resolve_institute_id, require_non_student_admin, require_module_rbac
 from app.api.payment_bridge import ws_manager
 from app.services.email_service import get_email_service
 
 logger = logging.getLogger(__name__)
-router = APIRouter()
-
-
+router = APIRouter(dependencies=[Depends(require_module_rbac(
+        read_keys=("platform.finance.crud.read", "platform.hr.payroll.read", "fee_management.screen.student_fees.view", "staff_payroll.screen.staff_salary.view"),
+        create_keys=("platform.finance.crud.create", "fee_management.screen.student_fees.create", "staff_payroll.screen.staff_salary.create"),
+        update_keys=("platform.finance.crud.update", "fee_management.screen.student_fees.update", "staff_payroll.screen.staff_salary.update"),
+        delete_keys=("platform.finance.crud.delete", "fee_management.screen.student_fees.delete", "staff_payroll.screen.staff_salary.delete"),
+        block_non_staff_writes=True,
+    ))])
 # ============================================================================
 # DATABASE EXECUTION & UTILITY HELPERS
 # ============================================================================

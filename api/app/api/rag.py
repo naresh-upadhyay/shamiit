@@ -1,14 +1,15 @@
 """RAG API - Knowledge base document management."""
 from fastapi import APIRouter, Depends, UploadFile, File, Form, HTTPException
-from app.middleware.auth import get_current_user, require_institute_id
+from app.middleware.auth import get_current_user, require_institute_id, require_module_rbac
 from app.services.supabase_client import get_supabase
 from app.services.rag_service import ingest_document
 from app.models import GenericResponse
 from app.config import settings
 
-router = APIRouter()
-
-
+router = APIRouter(dependencies=[Depends(require_module_rbac(
+        read_keys=("platform.ai.crud.read", "ai_chat.screen.main.view"),
+        create_keys=("platform.ai.crud.create", "ai_chat.screen.main.create"),
+    ))])
 @router.post("/ingest", response_model=GenericResponse)
 async def ingest(
     file: UploadFile = File(...),

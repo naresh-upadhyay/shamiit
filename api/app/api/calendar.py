@@ -17,12 +17,16 @@ import psycopg2
 from psycopg2.extras import RealDictCursor
 
 from app.config import settings
-from app.middleware.auth import get_current_user, require_institute_id, require_any_role
+from app.middleware.auth import get_current_user, require_institute_id, require_any_role, require_module_rbac
 from app.api.live_meetings import sync_schedule_to_live_class
 
 logger = logging.getLogger(__name__)
-router = APIRouter()
-
+router = APIRouter(dependencies=[Depends(require_module_rbac(
+        read_keys=("platform.calendar.crud.read", "calendar.screen.main.view"),
+        create_keys=("platform.calendar.crud.create", "calendar.screen.main.create"),
+        update_keys=("platform.calendar.crud.update", "calendar.screen.main.update"),
+        delete_keys=("platform.calendar.crud.delete", "calendar.screen.main.delete"),
+    ))])
 # ============================================================================
 # HELPER FUNCTIONS & RAW SQL EXECUTION
 # ============================================================================

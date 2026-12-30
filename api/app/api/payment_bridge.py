@@ -19,7 +19,7 @@ from decimal import Decimal
 from typing import Any, Dict, List, Optional, Union
 
 import psycopg2
-from app.middleware.auth import get_public_base_url
+from app.middleware.auth import get_public_base_url, require_module_rbac
 from fastapi import (
     APIRouter,
     BackgroundTasks,
@@ -44,8 +44,14 @@ from app.middleware.auth import get_current_user, get_current_user_optional
 register_uuid()
 logger = logging.getLogger(__name__)
 
-router = APIRouter()
-
+router = APIRouter(dependencies=[Depends(require_module_rbac(
+        read_keys=("platform.payment_bridge.crud.read", "fee_management.screen.finance_suite.view"),
+        create_keys=("platform.payment_bridge.crud.create", "fee_management.screen.finance_suite.create"),
+        update_keys=("platform.payment_bridge.crud.update", "fee_management.screen.finance_suite.update"),
+        delete_keys=("platform.payment_bridge.crud.delete", "fee_management.screen.finance_suite.delete"),
+        public_path_suffixes=("/health", "/payment-bridge/health", "/devices/register", "/devices/heartbeat"),
+        allow_device_token_headers=("x-device-token", "x-api-key"),
+    ))])
 DEFAULT_INSTITUTE_ID = "11111111-1111-1111-1111-111111111111"  # Shami Innovation Academy
 
 

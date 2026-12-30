@@ -38,13 +38,19 @@ from psycopg2.extras import RealDictCursor
 from pydantic import BaseModel, Field
 
 from app.config import settings
-from app.middleware.auth import get_current_user, get_current_user_optional, require_institute_id
+from app.middleware.auth import get_current_user, get_current_user_optional, require_institute_id, require_module_rbac
 from app.services.contact_sla_worker import evaluate_contact_sla_once
 from app.services.message_queue_worker import notify_worker_wakeup
 
 logger = logging.getLogger(__name__)
-router = APIRouter()
-
+router = APIRouter(dependencies=[Depends(require_module_rbac(
+        read_keys=("platform.contact_queries.crud.read", "contact_management.screen.main.view"),
+        create_keys=("platform.contact_queries.crud.create", "contact_management.screen.main.create"),
+        update_keys=("platform.contact_queries.crud.update", "contact_management.screen.main.update"),
+        delete_keys=("platform.contact_queries.crud.delete", "contact_management.screen.main.delete"),
+        public_path_prefixes=("/api/contact/public/", "/api/contact/track/"),
+        public_path_suffixes=("/submit", "/download"),
+    ))])
 ATTACHMENT_ROOT = Path(os.environ.get("CONTACT_UPLOAD_DIR", "/app/storage/contact_attachments"))
 ATTACHMENT_ROOT.mkdir(parents=True, exist_ok=True)
 

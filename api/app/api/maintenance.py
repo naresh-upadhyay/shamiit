@@ -32,12 +32,16 @@ from psycopg2.extras import RealDictCursor, register_uuid
 register_uuid()
 
 from app.config import settings
-from app.middleware.auth import get_current_user, require_non_student_admin
+from app.middleware.auth import get_current_user, require_non_student_admin, require_module_rbac
 
 logger = logging.getLogger(__name__)
-router = APIRouter()
-
-
+router = APIRouter(dependencies=[Depends(require_module_rbac(
+        read_keys=("platform.offices.crud.read", "campus.screen.main.view"),
+        create_keys=("platform.offices.crud.create", "campus.screen.main.create"),
+        update_keys=("platform.offices.crud.update", "campus.screen.main.update"),
+        delete_keys=("platform.offices.crud.delete", "campus.screen.main.delete"),
+        block_non_staff_writes=True,
+    ))])
 # ============================================================================
 # DATABASE EXECUTION & UTILITY HELPERS
 # ============================================================================

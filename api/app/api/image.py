@@ -1,13 +1,14 @@
 """Image API - Upload image, base64 encode, analyze via GeminiVision."""
 import base64
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
-from app.middleware.auth import get_current_user
+from app.middleware.auth import get_current_user, require_module_rbac
 from app.services.vision_service import analyze_image
 from app.models import GenericResponse
 
-router = APIRouter()
-
-
+router = APIRouter(dependencies=[Depends(require_module_rbac(
+        read_keys=("platform.ai.crud.read", "ai_chat.screen.main.view"),
+        create_keys=("platform.ai.crud.create", "ai_chat.screen.main.create"),
+    ))])
 @router.post("/image", response_model=GenericResponse)
 async def image_analysis(
     image: UploadFile = File(...),
