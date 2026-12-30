@@ -180,6 +180,7 @@ class DocumentsState {
 
 class DocumentsNotifier extends StateNotifier<DocumentsState> {
   final ApiService _api;
+  String? lastActionError;
 
   DocumentsNotifier(this._api)
       : super(DocumentsState(
@@ -834,6 +835,7 @@ class DocumentsNotifier extends StateNotifier<DocumentsState> {
     String? expiryDate,
     String? message,
   }) async {
+    lastActionError = null;
     try {
       await _api.post('/documents/$docId/share', {
         'share_type': shareType,
@@ -845,11 +847,54 @@ class DocumentsNotifier extends StateNotifier<DocumentsState> {
         'expiry_date': expiryDate,
         'message': message,
       });
-      state = state.copyWith(successMessage: 'Document shared with $targetName');
+      state = state.copyWith(successMessage: 'Document shared with ${targetName ?? "recipient"}');
       await loadDocumentDetails(docId);
       return true;
     } catch (e) {
-      state = state.copyWith(error: e.toString());
+      final msg = e.toString().replaceFirst('Exception: ', '');
+      lastActionError = msg;
+      state = state.copyWith(error: msg);
+      return false;
+    }
+  }
+
+  /// Bulk share all currently selected documents.
+  Future<bool> bulkShare({
+    List<String>? documentIds,
+    required String shareType,
+    String? targetId,
+    String? targetName,
+    String permissionLevel = 'Viewer',
+    bool allowDownload = true,
+    bool allowPrint = true,
+    String? expiryDate,
+    String? message,
+  }) async {
+    final ids = documentIds ?? state.selectedDocumentIds.toList();
+    if (ids.isEmpty) return false;
+    lastActionError = null;
+    try {
+      final res = await _api.post('/documents/bulk/share', {
+        'document_ids': ids,
+        'share_type': shareType,
+        'target_id': targetId,
+        'target_name': targetName,
+        'permission_level': permissionLevel,
+        'allow_download': allowDownload,
+        'allow_print': allowPrint,
+        'expiry_date': expiryDate,
+        'message': message,
+      });
+      state = state.copyWith(
+        selectedDocumentIds: {},
+        successMessage: (res['message'] ?? 'Shared selected documents').toString(),
+      );
+      await loadDocuments();
+      return true;
+    } catch (e) {
+      final msg = e.toString().replaceFirst('Exception: ', '');
+      lastActionError = msg;
+      state = state.copyWith(error: msg);
       return false;
     }
   }
@@ -1028,6 +1073,10 @@ class DocumentsNotifier extends StateNotifier<DocumentsState> {
     String category = 'General',
     String priority = 'Medium',
     String? requiredByDate,
+    String targetType = 'general',
+    List<String> targetRoles = const [],
+    List<String> targetDepartments = const [],
+    List<String> targetUserIds = const [],
   }) async {
     try {
       await _api.post('/documents/requests', {
@@ -1036,6 +1085,10 @@ class DocumentsNotifier extends StateNotifier<DocumentsState> {
         'category': category,
         'priority': priority,
         'required_by_date': requiredByDate,
+        'target_type': targetType,
+        'target_roles': targetRoles,
+        'target_departments': targetDepartments,
+        'target_user_ids': targetUserIds,
       });
       state = state.copyWith(successMessage: 'Document request submitted successfully');
       await loadRequests();
@@ -1049,10 +1102,10 @@ class DocumentsNotifier extends StateNotifier<DocumentsState> {
   /// Fulfill a document request with an uploaded or chosen document.
   Future<bool> fulfillRequest(String requestId, {required String documentId, String? responseNotes}) async {
     try {
-      final endpoint = '/documents/requests/$requestId/fulfill?document_id=$documentId${responseNotes != null ? "&notes=${Uri.encodeComponent(responseNotes)}" : ""}';
+      final endpoint = '/documents/requests/$requestId/fulfill?document_id=$documentId${responseNotes != null && responseNotes.isNotEmpty ? "&notes=${Uri.encodeComponent(responseNotes)}" : ""}';
       await _api.post(endpoint, {});
       state = state.copyWith(successMessage: 'Request fulfilled successfully');
-      await loadRequests();
+      await Future.wait([loadRequests(), loadDocuments(), loadStats()]);
       return true;
     } catch (e) {
       state = state.copyWith(error: e.toString());
@@ -1068,7 +1121,7 @@ class DocumentsNotifier extends StateNotifier<DocumentsState> {
         'response_notes': responseNotes,
       });
       state = state.copyWith(successMessage: 'Request status updated to $status');
-      await loadRequests();
+      await Future.wait([loadRequests(), loadDocuments()]);
       return true;
     } catch (e) {
       state = state.copyWith(error: e.toString());
