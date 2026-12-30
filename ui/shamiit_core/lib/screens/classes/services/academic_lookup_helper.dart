@@ -41,8 +41,9 @@ class AcademicLookupHelper {
   /// Fetch active lookup values for a given key_code. Only active values are returned.
   Future<List<AcademicLookupItem>> getActiveLookup(String keyCode, {List<AcademicLookupItem>? fallbacks, bool forceRefresh = false}) async {
     final upperKey = keyCode.toUpperCase().trim();
-    if (!forceRefresh && _cache.containsKey(upperKey) && _cache[upperKey]!.isNotEmpty) {
-      return _cache[upperKey]!;
+    final cacheKey = '${ApiService.isPlatformMode ? "PLT" : "SCH"}_$upperKey';
+    if (!forceRefresh && _cache.containsKey(cacheKey) && _cache[cacheKey]!.isNotEmpty) {
+      return _cache[cacheKey]!;
     }
 
     if (upperKey == 'DEPARTMENT' || upperKey == 'DEPARTMENTS') {
@@ -63,7 +64,7 @@ class AcademicLookupHelper {
           }).where((item) => item.isActive && item.label.isNotEmpty).toList();
 
           if (list.isNotEmpty) {
-            _cache[upperKey] = list;
+            _cache[cacheKey] = list;
             return list;
           }
         }
@@ -77,29 +78,32 @@ class AcademicLookupHelper {
         useCache: false,
       );
 
-      if (res['success'] == true && res['values'] is List) {
-        final list = (res['values'] as List)
+      final dynamic rawValues = res['values'] ?? res['data'];
+      if (res['success'] == true && rawValues is List) {
+        final list = rawValues
             .map((e) => AcademicLookupItem.fromJson(Map<String, dynamic>.from(e as Map)))
             .where((item) => item.isActive)
             .toList();
 
         if (list.isNotEmpty) {
-          _cache[upperKey] = list;
+          _cache[cacheKey] = list;
           return list;
         }
       }
     } catch (_) {}
 
     // Return cached or fallback if API call fails
-    final fallbackList = _cache[upperKey] ?? fallbacks ?? _getDefaultLookups(upperKey);
-    _cache[upperKey] = fallbackList;
+    final fallbackList = _cache[cacheKey] ?? fallbacks ?? _getDefaultLookups(upperKey);
+    _cache[cacheKey] = fallbackList;
     return fallbackList;
   }
 
   /// Invalidate specific or all cached lookups
   void clearCache([String? keyCode]) {
     if (keyCode != null && keyCode.isNotEmpty) {
-      _cache.remove(keyCode.toUpperCase().trim());
+      final upper = keyCode.toUpperCase().trim();
+      _cache.remove('PLT_$upper');
+      _cache.remove('SCH_$upper');
     } else {
       _cache.clear();
     }
@@ -108,7 +112,8 @@ class AcademicLookupHelper {
   /// Get cached active list synchronously if available, otherwise return defaults
   List<AcademicLookupItem> getCachedLookup(String keyCode) {
     final upperKey = keyCode.toUpperCase().trim();
-    return _cache[upperKey] ?? _getDefaultLookups(upperKey);
+    final cacheKey = '${ApiService.isPlatformMode ? "PLT" : "SCH"}_$upperKey';
+    return _cache[cacheKey] ?? _getDefaultLookups(upperKey);
   }
 
   /// Preload all academic lookup keys in parallel
@@ -278,6 +283,27 @@ class AcademicLookupHelper {
         ];
 
       case 'CALENDAR_CATEGORY':
+      case 'CALENDAR_EVENT_TYPE':
+      case 'SCHEDULE_TYPE':
+        if (ApiService.isPlatformMode) {
+          return const [
+            AcademicLookupItem(id: '1', code: 'operations', label: 'Platform Operations'),
+            AcademicLookupItem(id: '2', code: 'meeting', label: 'Executive Meeting'),
+            AcademicLookupItem(id: '3', code: 'partner_sync', label: 'Partner Alignment'),
+            AcademicLookupItem(id: '4', code: 'onboarding', label: 'Partner & Tenant Onboarding'),
+            AcademicLookupItem(id: '5', code: 'release', label: 'Cloud Release / Rollout'),
+            AcademicLookupItem(id: '6', code: 'maintenance', label: 'Infra Maintenance Window'),
+            AcademicLookupItem(id: '7', code: 'compliance', label: 'Security & DPDP Audit'),
+            AcademicLookupItem(id: '8', code: 'incident', label: 'Incident & SLA Review'),
+            AcademicLookupItem(id: '9', code: 'billing', label: 'Revenue & Billing Review'),
+            AcademicLookupItem(id: '10', code: 'training', label: 'Internal Training'),
+            AcademicLookupItem(id: '11', code: 'task', label: 'Engineering / Ops Task'),
+            AcademicLookupItem(id: '12', code: 'event', label: 'Townhall & Company Event'),
+            AcademicLookupItem(id: '13', code: 'reminder', label: 'Reminder'),
+            AcademicLookupItem(id: '14', code: 'holiday', label: 'Company Holiday'),
+            AcademicLookupItem(id: '15', code: 'personal', label: 'Personal'),
+          ];
+        }
         return const [
           AcademicLookupItem(id: '1', code: 'ACADEMIC', label: 'Academic'),
           AcademicLookupItem(id: '2', code: 'EVENT', label: 'Event'),
@@ -294,6 +320,26 @@ class AcademicLookupHelper {
           AcademicLookupItem(id: '13', code: 'GENERAL', label: 'General'),
           AcademicLookupItem(id: '14', code: 'SPORTS', label: 'Sports'),
           AcademicLookupItem(id: '15', code: 'ANNIVERSARY', label: 'Anniversary'),
+        ];
+
+      case 'CALENDAR_TYPE':
+        if (ApiService.isPlatformMode) {
+          return const [
+            AcademicLookupItem(id: '1', code: 'operations', label: 'Operations Calendar'),
+            AcademicLookupItem(id: '2', code: 'onboarding', label: 'Onboarding & Deployments'),
+            AcademicLookupItem(id: '3', code: 'finance', label: 'Revenue & Billing'),
+            AcademicLookupItem(id: '4', code: 'compliance', label: 'Security & Compliance'),
+            AcademicLookupItem(id: '5', code: 'department', label: 'Department Calendar'),
+            AcademicLookupItem(id: '6', code: 'hr', label: 'HR & People Ops'),
+            AcademicLookupItem(id: '7', code: 'custom', label: 'Custom Calendar'),
+          ];
+        }
+        return const [
+          AcademicLookupItem(id: '1', code: 'custom', label: 'Custom Calendar'),
+          AcademicLookupItem(id: '2', code: 'department', label: 'Department Calendar'),
+          AcademicLookupItem(id: '3', code: 'academic', label: 'Academic / Classes'),
+          AcademicLookupItem(id: '4', code: 'transport', label: 'Transport / Driver Schedule'),
+          AcademicLookupItem(id: '5', code: 'hr', label: 'HR / Staff Management'),
         ];
 
       default:

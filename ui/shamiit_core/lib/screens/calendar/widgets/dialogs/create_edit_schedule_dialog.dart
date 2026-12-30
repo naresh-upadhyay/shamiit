@@ -136,31 +136,43 @@ class _CreateEditScheduleDialogState extends State<CreateEditScheduleDialog>
 
     if (mounted) {
       setState(() {
-        _dbRoles = [
-          {'name': 'owner', 'display_name': 'Owner'},
-          {'name': 'super_admin', 'display_name': 'Super Admin'},
-          {'name': 'admin', 'display_name': 'Institution Admin'},
-          {'name': 'director', 'display_name': 'Director'},
-          {'name': 'principal', 'display_name': 'Academic Admin'},
-          {'name': 'exam_ctrl', 'display_name': 'Examination Controller'},
-          {'name': 'teacher', 'display_name': 'Teacher'},
-          {'name': 'student', 'display_name': 'Student'},
-          {'name': 'parent', 'display_name': 'Student (Parent)'},
-          {'name': 'driver', 'display_name': 'Driver'},
-          {'name': 'finance', 'display_name': 'Accountant'},
-          {'name': 'hr', 'display_name': 'HR Manager'},
-          {'name': 'library', 'display_name': 'Librarian'},
-          {'name': 'security', 'display_name': 'Campus Security'},
-          {'name': 'sports', 'display_name': 'Sports Coach'},
-          {'name': 'support', 'display_name': 'Front Office'},
-          {'name': 'transport', 'display_name': 'Transport Manager'}
-        ];
+        _dbRoles = ApiService.isPlatformMode
+            ? [
+                {'name': 'platform_owner', 'display_name': 'Platform Owner'},
+                {'name': 'platform_super_admin', 'display_name': 'Platform Super Admin'},
+                {'name': 'operations', 'display_name': 'Operations Manager'},
+                {'name': 'partner_manager', 'display_name': 'Partner Success Lead'},
+                {'name': 'devops', 'display_name': 'Cloud & DevOps'},
+                {'name': 'security', 'display_name': 'Security & Compliance'},
+                {'name': 'finance', 'display_name': 'Finance & Billing'},
+                {'name': 'support', 'display_name': 'Support & SLA'},
+              ]
+            : [
+                {'name': 'owner', 'display_name': 'Owner'},
+                {'name': 'super_admin', 'display_name': 'Super Admin'},
+                {'name': 'admin', 'display_name': 'Institution Admin'},
+                {'name': 'director', 'display_name': 'Director'},
+                {'name': 'principal', 'display_name': 'Academic Admin'},
+                {'name': 'exam_ctrl', 'display_name': 'Examination Controller'},
+                {'name': 'teacher', 'display_name': 'Teacher'},
+                {'name': 'student', 'display_name': 'Student'},
+                {'name': 'parent', 'display_name': 'Student (Parent)'},
+                {'name': 'driver', 'display_name': 'Driver'},
+                {'name': 'finance', 'display_name': 'Accountant'},
+                {'name': 'hr', 'display_name': 'HR Manager'},
+                {'name': 'library', 'display_name': 'Librarian'},
+                {'name': 'security', 'display_name': 'Campus Security'},
+                {'name': 'sports', 'display_name': 'Sports Coach'},
+                {'name': 'support', 'display_name': 'Front Office'},
+                {'name': 'transport', 'display_name': 'Transport Manager'}
+              ];
         _isLoadingRoles = false;
       });
     }
   }
 
   Future<void> _fetchAssignableClasses() async {
+    if (ApiService.isPlatformMode) return;
     try {
       setState(() => _isLoadingClasses = true);
       final res = await ApiService()
@@ -284,14 +296,27 @@ class _CreateEditScheduleDialogState extends State<CreateEditScheduleDialog>
       final lookupItems = await AcademicLookupHelper.instance
           .getActiveLookup('CALENDAR_CATEGORY', forceRefresh: true);
       if (lookupItems.isNotEmpty && mounted) {
+        final List<Map<String, String>> loaded = lookupItems
+            .map((item) => <String, String>{
+                  'code': item.code,
+                  'name': item.label,
+                  'label': item.label,
+                })
+            .toList();
         setState(() {
-          _dynamicCategories = lookupItems
-              .map((item) => {
-                    'code': item.code,
-                    'name': item.label,
-                    'label': item.label,
-                  })
-              .toList();
+          _dynamicCategories = loaded;
+          final curLower = _selectedType.toLowerCase();
+          final byNameOrCode = loaded.firstWhere(
+            (c) =>
+                (c['name']?.toLowerCase() == curLower) ||
+                (c['code']?.toLowerCase() == curLower),
+            orElse: () => const <String, String>{},
+          );
+          if (byNameOrCode.isNotEmpty) {
+            _selectedType = byNameOrCode['name'] ?? _selectedType;
+          } else if (widget.initialSchedule == null && loaded.isNotEmpty) {
+            _selectedType = loaded.first['name'] ?? _selectedType;
+          }
         });
       }
     } catch (e) {
@@ -300,6 +325,7 @@ class _CreateEditScheduleDialogState extends State<CreateEditScheduleDialog>
   }
 
   Future<void> _fetchTransportRoutes() async {
+    if (ApiService.isPlatformMode) return;
     try {
       setState(() => _isLoadingRoutes = true);
       List<Map<String, dynamic>> routesList = [];
@@ -1443,23 +1469,41 @@ class _CreateEditScheduleDialogState extends State<CreateEditScheduleDialog>
               final List<Map<String, dynamic>> rawCatList =
                   _dynamicCategories.isNotEmpty
                       ? _dynamicCategories
-                      : [
-                          {'name': 'Academic', 'label': 'Academic'},
-                          {'name': 'Event', 'label': 'Event'},
-                          {'name': 'Holiday', 'label': 'Holiday'},
-                          {'name': 'Meeting', 'label': 'Meeting'},
-                          {'name': 'Examination', 'label': 'Examination'},
-                          {'name': 'Reminder', 'label': 'Reminder'},
-                          {'name': 'Personal', 'label': 'Personal'},
-                          {'name': 'Task', 'label': 'Task'},
-                          {'name': 'Class', 'label': 'Class'},
-                          {'name': 'Training', 'label': 'Training'},
-                          {'name': 'Trip', 'label': 'Trip (Transport)'},
-                          {'name': 'Leave', 'label': 'Leave'},
-                          {'name': 'General', 'label': 'General'},
-                          {'name': 'Sports', 'label': 'Sports'},
-                          {'name': 'Anniversary', 'label': 'Anniversary'},
-                        ];
+                      : (ApiService.isPlatformMode
+                          ? const [
+                              {'code': 'operations', 'name': 'Platform Operations', 'label': 'Platform Operations'},
+                              {'code': 'meeting', 'name': 'Executive Meeting', 'label': 'Executive Meeting'},
+                              {'code': 'partner_sync', 'name': 'Partner Alignment', 'label': 'Partner Alignment'},
+                              {'code': 'onboarding', 'name': 'Partner & Tenant Onboarding', 'label': 'Partner & Tenant Onboarding'},
+                              {'code': 'release', 'name': 'Cloud Release / Rollout', 'label': 'Cloud Release / Rollout'},
+                              {'code': 'maintenance', 'name': 'Infra Maintenance Window', 'label': 'Infra Maintenance Window'},
+                              {'code': 'compliance', 'name': 'Security & DPDP Audit', 'label': 'Security & DPDP Audit'},
+                              {'code': 'incident', 'name': 'Incident & SLA Review', 'label': 'Incident & SLA Review'},
+                              {'code': 'billing', 'name': 'Revenue & Billing Review', 'label': 'Revenue & Billing Review'},
+                              {'code': 'training', 'name': 'Internal Training', 'label': 'Internal Training'},
+                              {'code': 'task', 'name': 'Engineering / Ops Task', 'label': 'Engineering / Ops Task'},
+                              {'code': 'event', 'name': 'Townhall & Company Event', 'label': 'Townhall & Company Event'},
+                              {'code': 'reminder', 'name': 'Reminder', 'label': 'Reminder'},
+                              {'code': 'holiday', 'name': 'Company Holiday', 'label': 'Company Holiday'},
+                              {'code': 'personal', 'name': 'Personal', 'label': 'Personal'},
+                            ]
+                          : const [
+                              {'name': 'Academic', 'label': 'Academic'},
+                              {'name': 'Event', 'label': 'Event'},
+                              {'name': 'Holiday', 'label': 'Holiday'},
+                              {'name': 'Meeting', 'label': 'Meeting'},
+                              {'name': 'Examination', 'label': 'Examination'},
+                              {'name': 'Reminder', 'label': 'Reminder'},
+                              {'name': 'Personal', 'label': 'Personal'},
+                              {'name': 'Task', 'label': 'Task'},
+                              {'name': 'Class', 'label': 'Class'},
+                              {'name': 'Training', 'label': 'Training'},
+                              {'name': 'Trip', 'label': 'Trip (Transport)'},
+                              {'name': 'Leave', 'label': 'Leave'},
+                              {'name': 'General', 'label': 'General'},
+                              {'name': 'Sports', 'label': 'Sports'},
+                              {'name': 'Anniversary', 'label': 'Anniversary'},
+                            ]);
 
               final Map<String, String> dropdownItemsMap = {};
               for (final c in rawCatList) {
@@ -1471,14 +1515,28 @@ class _CreateEditScheduleDialogState extends State<CreateEditScheduleDialog>
                 }
               }
 
-              String currentVal =
-                  _selectedType.isNotEmpty ? _selectedType : 'Event';
-              final matchingKey = dropdownItemsMap.keys.firstWhere(
+              String currentVal = _selectedType.isNotEmpty
+                  ? _selectedType
+                  : (dropdownItemsMap.keys.isNotEmpty
+                      ? dropdownItemsMap.keys.first
+                      : 'Executive Meeting');
+              String matchingKey = dropdownItemsMap.keys.firstWhere(
                 (k) => k.toLowerCase() == currentVal.toLowerCase(),
                 orElse: () => '',
               );
+              if (matchingKey.isEmpty) {
+                for (final c in rawCatList) {
+                  if ((c['code']?.toString() ?? '').toLowerCase() ==
+                      currentVal.toLowerCase()) {
+                    matchingKey = c['name']?.toString() ?? '';
+                    break;
+                  }
+                }
+              }
               if (matchingKey.isNotEmpty) {
                 currentVal = matchingKey;
+              } else if (dropdownItemsMap.isNotEmpty && widget.initialSchedule == null) {
+                currentVal = dropdownItemsMap.keys.first;
               } else {
                 dropdownItemsMap[currentVal] = currentVal;
               }
@@ -3293,11 +3351,12 @@ class _CreateEditScheduleDialogState extends State<CreateEditScheduleDialog>
             },
           ),
 
-        // 3. CLASS-SECTION PRESETS
-        SizedBox(height: isMob ? 6 : 10),
-        Row(
-          children: [
-            Text('Filter by Specific Class / Section', style: labelStyle),
+        // 3. CLASS-SECTION PRESETS (Institute Academic Mode only)
+        if (!ApiService.isPlatformMode) ...[
+          SizedBox(height: isMob ? 6 : 10),
+          Row(
+            children: [
+              Text('Filter by Specific Class / Section', style: labelStyle),
             if (_isLoadingClasses) ...[
               const SizedBox(width: 6),
               const SizedBox(
@@ -3597,6 +3656,7 @@ class _CreateEditScheduleDialogState extends State<CreateEditScheduleDialog>
               ),
             );
           }),
+          ],
         ],
 
         SizedBox(height: isMob ? 6 : 10),
@@ -4249,9 +4309,10 @@ class _CreateEditScheduleDialogState extends State<CreateEditScheduleDialog>
     return ListView(
       padding: EdgeInsets.all(isMob ? 6 : 14),
       children: [
-        // 1. ASSIGN TRANSPORT ROUTE / FLEET RUN
-        Container(
-          padding: EdgeInsets.all(isMob ? 8 : 12),
+        // 1. ASSIGN TRANSPORT ROUTE / FLEET RUN (Institute Academic Mode only)
+        if (!ApiService.isPlatformMode) ...[
+          Container(
+            padding: EdgeInsets.all(isMob ? 8 : 12),
           decoration: BoxDecoration(
             color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
             borderRadius: BorderRadius.circular(10),
@@ -4487,12 +4548,15 @@ class _CreateEditScheduleDialogState extends State<CreateEditScheduleDialog>
             height: 1,
             color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0)),
         SizedBox(height: isMob ? 8 : 12),
+        ],
 
         // 2. BOOK PHYSICAL RESOURCES
         Text('Book Physical Resources', style: labelStyle),
         const SizedBox(height: 3),
         Text(
-            'Reserve classrooms, labs, auditorium, or facilities with conflict detection',
+            ApiService.isPlatformMode
+                ? 'Reserve conference rooms, studios, or shared equipment with conflict detection'
+                : 'Reserve classrooms, labs, auditorium, or facilities with conflict detection',
             style: TextStyle(
                 fontSize: (10 * ts).roundToDouble(),
                 color: isDark

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:shamiit_core/services/api_service.dart';
 import 'package:shamiit_core/theme/responsive_dialog_padding.dart';
 import 'package:shamiit_core/widgets/dropdowns/dropdowns.dart';
 import 'package:flutter/material.dart';
@@ -43,10 +44,18 @@ class _QuickEventCreatePopoverState extends State<QuickEventCreatePopover> {
       final items = await AcademicLookupHelper.instance
           .getActiveLookup('CALENDAR_CATEGORY', forceRefresh: true);
       if (items.isNotEmpty && mounted) {
+        final loaded = items
+            .map((i) => {'code': i.code, 'name': i.label, 'label': i.label})
+            .toList();
         setState(() {
-          _categories = items
-              .map((i) => {'code': i.code, 'name': i.label, 'label': i.label})
-              .toList();
+          _categories = loaded;
+          final curLower = _selectedType.toLowerCase();
+          final hasMatch = loaded.any((c) =>
+              (c['name']?.toString().toLowerCase() == curLower) ||
+              (c['code']?.toString().toLowerCase() == curLower));
+          if (!hasMatch && loaded.isNotEmpty) {
+            _selectedType = loaded.first['name']?.toString() ?? _selectedType;
+          }
         });
       }
     } catch (_) {}
@@ -190,23 +199,41 @@ class _QuickEventCreatePopoverState extends State<QuickEventCreatePopover> {
                 builder: (context) {
                   final List<Map<String, dynamic>> list = _categories.isNotEmpty
                       ? _categories
-                      : [
-                          {'name': 'Academic', 'label': 'Academic'},
-                          {'name': 'Event', 'label': 'Event'},
-                          {'name': 'Holiday', 'label': 'Holiday'},
-                          {'name': 'Meeting', 'label': 'Meeting'},
-                          {'name': 'Examination', 'label': 'Examination'},
-                          {'name': 'Reminder', 'label': 'Reminder'},
-                          {'name': 'Personal', 'label': 'Personal'},
-                          {'name': 'Task', 'label': 'Task'},
-                          {'name': 'Class', 'label': 'Class'},
-                          {'name': 'Training', 'label': 'Training'},
-                          {'name': 'Trip', 'label': 'Trip (Transport)'},
-                          {'name': 'Leave', 'label': 'Leave'},
-                          {'name': 'General', 'label': 'General'},
-                          {'name': 'Sports', 'label': 'Sports'},
-                          {'name': 'Anniversary', 'label': 'Anniversary'},
-                        ];
+                      : (ApiService.isPlatformMode
+                          ? const [
+                              {'code': 'operations', 'name': 'Platform Operations', 'label': 'Platform Operations'},
+                              {'code': 'meeting', 'name': 'Executive Meeting', 'label': 'Executive Meeting'},
+                              {'code': 'partner_sync', 'name': 'Partner Alignment', 'label': 'Partner Alignment'},
+                              {'code': 'onboarding', 'name': 'Partner & Tenant Onboarding', 'label': 'Partner & Tenant Onboarding'},
+                              {'code': 'release', 'name': 'Cloud Release / Rollout', 'label': 'Cloud Release / Rollout'},
+                              {'code': 'maintenance', 'name': 'Infra Maintenance Window', 'label': 'Infra Maintenance Window'},
+                              {'code': 'compliance', 'name': 'Security & DPDP Audit', 'label': 'Security & DPDP Audit'},
+                              {'code': 'incident', 'name': 'Incident & SLA Review', 'label': 'Incident & SLA Review'},
+                              {'code': 'billing', 'name': 'Revenue & Billing Review', 'label': 'Revenue & Billing Review'},
+                              {'code': 'training', 'name': 'Internal Training', 'label': 'Internal Training'},
+                              {'code': 'task', 'name': 'Engineering / Ops Task', 'label': 'Engineering / Ops Task'},
+                              {'code': 'event', 'name': 'Townhall & Company Event', 'label': 'Townhall & Company Event'},
+                              {'code': 'reminder', 'name': 'Reminder', 'label': 'Reminder'},
+                              {'code': 'holiday', 'name': 'Company Holiday', 'label': 'Company Holiday'},
+                              {'code': 'personal', 'name': 'Personal', 'label': 'Personal'},
+                            ]
+                          : const [
+                              {'name': 'Academic', 'label': 'Academic'},
+                              {'name': 'Event', 'label': 'Event'},
+                              {'name': 'Holiday', 'label': 'Holiday'},
+                              {'name': 'Meeting', 'label': 'Meeting'},
+                              {'name': 'Examination', 'label': 'Examination'},
+                              {'name': 'Reminder', 'label': 'Reminder'},
+                              {'name': 'Personal', 'label': 'Personal'},
+                              {'name': 'Task', 'label': 'Task'},
+                              {'name': 'Class', 'label': 'Class'},
+                              {'name': 'Training', 'label': 'Training'},
+                              {'name': 'Trip', 'label': 'Trip (Transport)'},
+                              {'name': 'Leave', 'label': 'Leave'},
+                              {'name': 'General', 'label': 'General'},
+                              {'name': 'Sports', 'label': 'Sports'},
+                              {'name': 'Anniversary', 'label': 'Anniversary'},
+                            ]);
                   final map = <String, String>{};
                   for (final c in list) {
                     final name =
@@ -215,11 +242,22 @@ class _QuickEventCreatePopoverState extends State<QuickEventCreatePopover> {
                     if (name.isNotEmpty) map[name] = label;
                   }
                   String current = _selectedType;
-                  final match = map.keys.firstWhere(
+                  String match = map.keys.firstWhere(
                       (k) => k.toLowerCase() == current.toLowerCase(),
                       orElse: () => '');
+                  if (match.isEmpty) {
+                    for (final c in list) {
+                      if ((c['code']?.toString() ?? '').toLowerCase() ==
+                          current.toLowerCase()) {
+                        match = c['name']?.toString() ?? '';
+                        break;
+                      }
+                    }
+                  }
                   if (match.isNotEmpty) {
                     current = match;
+                  } else if (map.isNotEmpty) {
+                    current = map.keys.first;
                   } else {
                     map[current] = current;
                   }

@@ -18,7 +18,7 @@ import os
 import re
 import secrets
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, Request, Response, UploadFile
@@ -40,6 +40,13 @@ from app.platform.infra_telemetry import (
     update_docker_container_config,
 )
 from app.services.db_pool import call_sp
+from app.services.platform_calendar_recurrence import (
+    build_calendar_export,
+    compute_expanded_summary,
+    expand_platform_schedules,
+    parse_schedule_id_and_date,
+    project_virtual_instance_detail,
+)
 from app.services.supabase_client import get_supabase
 
 router = APIRouter(prefix="/compat", tags=["Platform Compat UI Bridge"])
@@ -507,7 +514,17 @@ async def compat_my_profile_delete_doc(doc_id: str, actor: dict = Depends(get_pl
 
 
 @router.post("/admin-system-config/upload")
-async def compat_system_config_upload(request: Request, file_type: Optional[str] = Query("avatar"), actor: dict = Depends(get_platform_user)):
+async def compat_system_config_upload(
+    request: Request,
+    file_type: Optional[str] = Query("avatar"),
+    actor: dict = Depends(
+        require_platform_permission(
+            "platform.configuration.crud.update",
+            "platform.configuration.update",
+            "platform.users.crud.update",
+        )
+    ),
+):
     import base64
 
     form = await request.form()
@@ -1086,27 +1103,33 @@ async def compat_v1_lookup_code(
     include_inactive: bool = Query(False),
     actor: dict = Depends(get_platform_user),
 ):
+    upper_key = key_code.strip().upper()
+    res = await call_sp("fn_platform_get_lookups", "%s, %s::BOOLEAN", (upper_key, include_inactive)) or {}
+    vals = []
+    for v in res.get("values") or []:
+        meta = v.get("metadata") if isinstance(v.get("metadata"), dict) else {}
+        vals.append({
+            "id": v.get("id"),
+            "value_name": v.get("label"),
+            "label": v.get("label"),
+            "value_code": v.get("code"),
+            "code": v.get("code"),
+            "description": v.get("description") or "",
+            "sort_order": v.get("sort_order") or 0,
+            "status": v.get("status") or "ACTIVE",
+            "metadata": meta,
+            "color": meta.get("color"),
+        })
+    if vals:
+        return {"success": True, "data": vals, "values": vals}
+
     ctx = await _resolve_profile_ctx(actor)
     rows = await call_sp(
         "fn_get_dynamic_lookups_by_code",
         "%s, %s::UUID, %s::BOOLEAN",
-        (key_code.strip(), ctx["institute_id"], include_inactive),
+        (upper_key, ctx["institute_id"], include_inactive),
     ) or []
-    if rows:
-        return {"success": True, "data": rows, "values": rows}
-
-    res = await call_sp("fn_platform_get_lookups", "%s, %s::BOOLEAN", (key_code, include_inactive)) or {}
-    vals = []
-    for v in res.get("values") or []:
-        vals.append({
-            "id": v.get("id"),
-            "value_name": v.get("label"),
-            "value_code": v.get("code"),
-            "description": v.get("description") or "",
-            "sort_order": v.get("sort_order") or 0,
-            "status": v.get("status") or "ACTIVE",
-        })
-    return {"success": True, "data": vals, "values": vals}
+    return {"success": True, "data": rows, "values": rows}
 
 
 @router.get("/lookups")
@@ -1899,7 +1922,18 @@ async def compat_work_sprint_capacity(
 @router.get("/calendar/event-types")
 async def compat_cal_categories(_: dict = Depends(require_platform_permission("platform.calendar.read", "platform.calendar.crud.read"))):
     res = await call_sp("fn_platform_get_lookups", "%s, %s::BOOLEAN", ("CALENDAR_EVENT_TYPE", False)) or {}
-    cats = [{"id": v.get("code"), "name": v.get("label"), "code": v.get("code"), "type": "schedule"} for v in (res.get("values") or [])]
+    cats = []
+    for v in res.get("values") or []:
+        meta = v.get("metadata") if isinstance(v.get("metadata"), dict) else {}
+        cats.append({
+            "id": v.get("id") or v.get("code"),
+            "name": v.get("label") or v.get("code"),
+            "label": v.get("label") or v.get("code"),
+            "code": v.get("code"),
+            "description": v.get("description") or "",
+            "color": meta.get("color") or "#4F46E5",
+            "type": "schedule",
+        })
     return {"success": True, "data": cats}
 
 
@@ -2046,33 +2080,60 @@ async def _sync_platform_schedule_to_live_class(
 async def compat_cal_schedules(
     start_date: Optional[str] = Query(None),
     end_date: Optional[str] = Query(None),
+    calendar_id: Optional[str] = Query(None),
     calendar_ids: Optional[str] = Query(None),
     search: Optional[str] = Query(None),
+    priority: Optional[str] = Query(None),
+    status: Optional[str] = Query(None),
+    schedule_type: Optional[str] = Query(None),
+    category: Optional[str] = Query(None),
+    assigned_to_me: bool = Query(False),
+    limit: int = Query(500, ge=1, le=2000),
     actor: dict = Depends(require_platform_permission("platform.calendar.read", "platform.calendar.crud.read")),
 ):
-    cids = None
+    cid_list = []
     if calendar_ids:
-        cids = [u for u in (_safe_uuid(x) for x in calendar_ids.split(",")) if u] or None
+        cid_list.extend([u for u in (_safe_uuid(x) for x in calendar_ids.split(",")) if u])
+    if calendar_id:
+        single_cid = _safe_uuid(calendar_id)
+        if single_cid and single_cid not in cid_list:
+            cid_list.append(single_cid)
+    cids = cid_list or None
     ctx = await _resolve_profile_ctx(actor)
     rows = await call_sp("fn_platform_compat_cal_list_schedules", "%s::TIMESTAMPTZ, %s::TIMESTAMPTZ, %s::UUID[], %s, %s::UUID", (start_date, end_date, cids, search, ctx["institute_id"])) or []
-    return {"success": True, "data": rows}
+    expanded = expand_platform_schedules(
+        rows,
+        start_date=start_date,
+        end_date=end_date,
+        priority=priority,
+        status=status,
+        schedule_type=schedule_type,
+        category=category,
+        assigned_to_me=assigned_to_me,
+        actor_id=actor.get("id"),
+    )
+    return {"success": True, "data": expanded[:limit]}
 
 
 @router.get("/schedules/{schedule_id}")
 async def compat_cal_get_schedule(schedule_id: str, actor: dict = Depends(require_platform_permission("platform.calendar.read", "platform.calendar.crud.read"))):
-    clean_sid = _safe_uuid(schedule_id)
+    raw_sid, inst_date = parse_schedule_id_and_date(schedule_id)
+    clean_sid = _safe_uuid(raw_sid)
     if not clean_sid:
         raise HTTPException(status_code=400, detail="Invalid schedule_id")
     ctx = await _resolve_profile_ctx(actor)
-    match = await call_sp("fn_compat_get_schedule_details", "%s::UUID, %s::UUID, %s::UUID", (clean_sid, ctx["institute_id"], _safe_uuid(actor.get("id"))))
+    match = await call_sp("fn_compat_get_schedule_details", "%s::UUID, %s::UUID, %s::UUID, %s::DATE", (clean_sid, ctx["institute_id"], _safe_uuid(actor.get("id")), inst_date))
     if not match:
         raise HTTPException(status_code=404, detail="Schedule not found")
+    if inst_date:
+        match = project_virtual_instance_detail(match, inst_date)
     return {"success": True, "data": match}
 
 
 @router.post("/schedules/{schedule_id}/duplicate")
 async def compat_cal_duplicate_schedule(schedule_id: str, actor: dict = Depends(require_platform_permission("platform.calendar.crud.create"))):
-    clean_sid = _safe_uuid(schedule_id)
+    raw_sid, _ = parse_schedule_id_and_date(schedule_id)
+    clean_sid = _safe_uuid(raw_sid)
     if not clean_sid:
         raise HTTPException(status_code=400, detail="Invalid schedule_id")
     ctx = await _resolve_profile_ctx(actor)
@@ -2085,7 +2146,7 @@ async def compat_cal_duplicate_schedule(schedule_id: str, actor: dict = Depends(
         lc_sync = await _sync_platform_schedule_to_live_class(new_sid, {}, actor)
     except Exception:
         pass
-    ev_row = await call_sp("fn_compat_get_schedule_details", "%s::UUID, %s::UUID, %s::UUID", (new_sid, ctx["institute_id"], _safe_uuid(actor.get("id")))) or {"id": new_sid}
+    ev_row = await call_sp("fn_compat_get_schedule_details", "%s::UUID, %s::UUID, %s::UUID, %s::DATE", (new_sid, ctx["institute_id"], _safe_uuid(actor.get("id")), None)) or {"id": new_sid}
     if lc_sync:
         ev_row["live_class_id"] = lc_sync.get("live_class_id")
         ev_row["room_code"] = lc_sync.get("room_code")
@@ -2097,11 +2158,12 @@ async def compat_cal_duplicate_schedule(schedule_id: str, actor: dict = Depends(
 
 @router.post("/schedules/{schedule_id}/rsvp")
 async def compat_cal_rsvp_schedule(schedule_id: str, payload: dict, actor: dict = Depends(require_platform_permission("platform.calendar.crud.update", "platform.calendar.read"))):
-    clean_sid = _safe_uuid(schedule_id)
+    raw_sid, _ = parse_schedule_id_and_date(schedule_id)
+    clean_sid = _safe_uuid(raw_sid)
     if not clean_sid:
         raise HTTPException(status_code=400, detail="Invalid schedule_id")
     ctx = await _resolve_profile_ctx(actor)
-    st = str(payload.get("status") or "accepted").strip().lower()
+    st = str(payload.get("status") or payload.get("rsvp_status") or "accepted").strip().lower()
     res = await call_sp(
         "fn_compat_rsvp_schedule",
         "%s::UUID, %s::UUID, %s, %s, %s, %s::UUID",
@@ -2114,7 +2176,8 @@ async def compat_cal_rsvp_schedule(schedule_id: str, payload: dict, actor: dict 
 
 @router.post("/schedules/{schedule_id}/comments")
 async def compat_cal_comment_schedule(schedule_id: str, payload: dict, actor: dict = Depends(require_platform_permission("platform.calendar.crud.create", "platform.calendar.crud.update"))):
-    clean_sid = _safe_uuid(schedule_id)
+    raw_sid, _ = parse_schedule_id_and_date(schedule_id)
+    clean_sid = _safe_uuid(raw_sid)
     if not clean_sid:
         raise HTTPException(status_code=400, detail="Invalid schedule_id")
     txt = str(payload.get("comment_text") or payload.get("comment") or payload.get("content") or "").strip()
@@ -2133,15 +2196,43 @@ async def compat_cal_comment_schedule(schedule_id: str, payload: dict, actor: di
 
 @router.post("/schedules")
 @router.patch("/schedules/{schedule_id}")
-async def compat_cal_upsert_schedule(payload: dict, schedule_id: Optional[str] = None, actor: dict = Depends(require_platform_permission("platform.calendar.crud.create", "platform.calendar.crud.update"))):
+async def compat_cal_upsert_schedule(
+    payload: dict,
+    schedule_id: Optional[str] = None,
+    recurrence_scope: str = Query("entire_series"),
+    target_instance_date: Optional[str] = Query(None),
+    actor: dict = Depends(require_platform_permission("platform.calendar.crud.create", "platform.calendar.crud.update")),
+):
     ctx = await _resolve_profile_ctx(actor)
+    clean_sid = None
+    eff_date = target_instance_date or (payload or {}).get("target_instance_date")
+    if schedule_id:
+        raw_sid, parsed_date = parse_schedule_id_and_date(schedule_id, eff_date)
+        clean_sid = _safe_uuid(raw_sid)
+        if not clean_sid:
+            raise HTTPException(status_code=400, detail="Invalid schedule_id")
+        eff_date = eff_date or parsed_date
+    eff_scope = str((payload or {}).get("recurrence_scope") or recurrence_scope or "entire_series").strip().lower()
     res = await call_sp(
         "fn_platform_compat_cal_upsert_schedule",
-        "%s::UUID, %s::JSONB, %s::UUID, %s::UUID",
-        (_safe_uuid(schedule_id), json.dumps(payload), actor["id"], ctx["institute_id"]),
+        "%s::UUID, %s::JSONB, %s::UUID, %s::UUID, %s, %s::DATE",
+        (clean_sid, json.dumps(payload), actor["id"], ctx["institute_id"], eff_scope, eff_date),
     )
     if isinstance(res, dict) and not res.get("success"):
-        if str(res.get("code") or "") == "NOT_FOUND":
+        code = str(res.get("code") or "")
+        if code == "SCHEDULE_CONFLICT":
+            conflicts = res.get("conflicts") or []
+            return {
+                "success": False,
+                "code": "SCHEDULE_CONFLICT",
+                "error": {
+                    "code": "SCHEDULE_CONFLICT",
+                    "message": res.get("error") or "Scheduling conflict detected",
+                    "conflicts": conflicts,
+                },
+                "conflicts": conflicts,
+            }
+        if code == "NOT_FOUND":
             raise HTTPException(status_code=404, detail=res.get("error") or "Schedule not found")
         raise HTTPException(status_code=400, detail=res.get("error") or "Failed to save schedule")
     if isinstance(res, dict) and res.get("success") and res.get("id"):
@@ -2154,7 +2245,7 @@ async def compat_cal_upsert_schedule(payload: dict, schedule_id: Optional[str] =
             logging.getLogger(__name__).warning("[compat_cal_upsert_schedule] Live class sync warning: %s", exc)
         ev_row = res.get("data") if isinstance(res.get("data"), dict) else None
         if not ev_row or "participants" not in ev_row:
-            ev_row = await call_sp("fn_compat_get_schedule_details", "%s::UUID, %s::UUID, %s::UUID", (sched_id, ctx["institute_id"], _safe_uuid(actor.get("id")))) or {"id": sched_id}
+            ev_row = await call_sp("fn_compat_get_schedule_details", "%s::UUID, %s::UUID, %s::UUID, %s::DATE", (sched_id, ctx["institute_id"], _safe_uuid(actor.get("id")), None)) or {"id": sched_id}
         if lc_sync:
             ev_row["live_class_id"] = lc_sync.get("live_class_id")
             ev_row["room_code"] = lc_sync.get("room_code")
@@ -2168,17 +2259,23 @@ async def compat_cal_upsert_schedule(payload: dict, schedule_id: Optional[str] =
 async def compat_cal_cancel_schedule(
     schedule_id: str,
     payload: Optional[dict] = Body(default=None),
+    recurrence_scope: str = Query("entire_series"),
+    target_instance_date: Optional[str] = Query(None),
     actor: dict = Depends(require_platform_permission("platform.calendar.crud.update")),
 ):
-    clean_sid = _safe_uuid(schedule_id)
+    eff_date = target_instance_date or (payload or {}).get("target_instance_date")
+    raw_sid, parsed_date = parse_schedule_id_and_date(schedule_id, eff_date)
+    clean_sid = _safe_uuid(raw_sid)
     if not clean_sid:
         raise HTTPException(status_code=400, detail="Invalid schedule_id")
+    eff_date = eff_date or parsed_date
+    eff_scope = str((payload or {}).get("recurrence_scope") or recurrence_scope or "entire_series").strip().lower()
     ctx = await _resolve_profile_ctx(actor)
     reason = str((payload or {}).get("cancellation_reason") or (payload or {}).get("reason") or "").strip() or None
     res = await call_sp(
         "fn_compat_cancel_schedule",
-        "%s::UUID, %s::UUID, %s::UUID, %s",
-        (clean_sid, actor["id"], ctx["institute_id"], reason),
+        "%s::UUID, %s::UUID, %s::UUID, %s, %s, %s::DATE",
+        (clean_sid, actor["id"], ctx["institute_id"], reason, eff_scope, eff_date),
     ) or {}
     if isinstance(res, dict) and not res.get("success"):
         raise HTTPException(status_code=404, detail=res.get("error") or "Schedule not found")
@@ -2192,7 +2289,8 @@ async def compat_cal_cancel_schedule(
 
 @router.post("/schedules/{schedule_id}/restore")
 async def compat_cal_restore_schedule(schedule_id: str, actor: dict = Depends(require_platform_permission("platform.calendar.crud.update"))):
-    clean_sid = _safe_uuid(schedule_id)
+    raw_sid, _ = parse_schedule_id_and_date(schedule_id)
+    clean_sid = _safe_uuid(raw_sid)
     if not clean_sid:
         raise HTTPException(status_code=400, detail="Invalid schedule_id")
     ctx = await _resolve_profile_ctx(actor)
@@ -2212,13 +2310,27 @@ async def compat_cal_restore_schedule(schedule_id: str, actor: dict = Depends(re
 
 
 @router.delete("/schedules/{schedule_id}")
-async def compat_cal_delete_schedule(schedule_id: str, actor: dict = Depends(require_platform_permission("platform.calendar.crud.delete"))):
-    clean_sid = _safe_uuid(schedule_id)
+async def compat_cal_delete_schedule(
+    schedule_id: str,
+    recurrence_scope: str = Query("entire_series"),
+    target_instance_date: Optional[str] = Query(None),
+    actor: dict = Depends(require_platform_permission("platform.calendar.crud.delete")),
+):
+    raw_sid, parsed_date = parse_schedule_id_and_date(schedule_id, target_instance_date)
+    clean_sid = _safe_uuid(raw_sid)
+    if not clean_sid:
+        raise HTTPException(status_code=400, detail="Invalid schedule_id")
+    eff_date = target_instance_date or parsed_date
+    eff_scope = str(recurrence_scope or "entire_series").strip().lower()
     ctx = await _resolve_profile_ctx(actor)
-    res = await call_sp("fn_platform_delete_calendar_event", "%s::UUID, %s::UUID", (schedule_id, ctx["institute_id"]))
+    res = await call_sp(
+        "fn_compat_delete_schedule_scoped",
+        "%s::UUID, %s::UUID, %s, %s::DATE",
+        (clean_sid, ctx["institute_id"], eff_scope, eff_date),
+    )
     if isinstance(res, dict) and not res.get("success"):
         raise HTTPException(status_code=404, detail=res.get("error") or "Schedule not found")
-    if clean_sid:
+    if eff_scope == "entire_series":
         await call_sp(
             "sp_manage_live_class_crud",
             "%s::UUID, %s::UUID, %s::TEXT, %s::UUID, %s::JSONB",
@@ -2227,10 +2339,109 @@ async def compat_cal_delete_schedule(schedule_id: str, actor: dict = Depends(req
     return res
 
 
+@router.get("/schedules/{schedule_id}/history")
+async def compat_cal_schedule_history(schedule_id: str, actor: dict = Depends(require_platform_permission("platform.calendar.read", "platform.calendar.crud.read"))):
+    raw_sid, _ = parse_schedule_id_and_date(schedule_id)
+    clean_sid = _safe_uuid(raw_sid)
+    if not clean_sid:
+        raise HTTPException(status_code=400, detail="Invalid schedule_id")
+    ctx = await _resolve_profile_ctx(actor)
+    rows = await call_sp(
+        "fn_compat_get_schedule_history",
+        "%s::UUID, %s::UUID",
+        (clean_sid, ctx["institute_id"]),
+    ) or []
+    return {"success": True, "data": rows}
+
+
 @router.get("/calendar/summary")
 async def compat_cal_summary(actor: dict = Depends(require_platform_permission("platform.calendar.read", "platform.calendar.crud.read"))):
     ctx = await _resolve_profile_ctx(actor)
-    return {"success": True, "data": await call_sp("fn_platform_compat_cal_summary", "%s::UUID, %s::UUID", (ctx["institute_id"], _safe_uuid(actor.get("id")))) or {}}
+    actor_uid = _safe_uuid(actor.get("id"))
+    base_sum = await call_sp("fn_platform_compat_cal_summary", "%s::UUID, %s::UUID", (ctx["institute_id"], actor_uid)) or {}
+    now_utc = datetime.now(timezone.utc)
+    monday = (now_utc - timedelta(days=now_utc.weekday() + 1)).isoformat()
+    end_w = (now_utc + timedelta(days=15)).isoformat()
+    rows = await call_sp(
+        "fn_platform_compat_cal_list_schedules",
+        "%s::TIMESTAMPTZ, %s::TIMESTAMPTZ, %s::UUID[], %s, %s::UUID",
+        (monday, end_w, None, None, ctx["institute_id"]),
+    ) or []
+    expanded = expand_platform_schedules(rows, start_date=monday, end_date=end_w, actor_id=actor_uid)
+    return {"success": True, "data": compute_expanded_summary(base_sum, expanded, actor_id=actor_uid)}
+
+
+@router.get("/calendar/availability")
+async def compat_cal_availability(
+    target_date: str = Query(..., description="Target date (YYYY-MM-DD)"),
+    user_ids: Optional[str] = Query(None),
+    resource_ids: Optional[str] = Query(None),
+    actor: dict = Depends(require_platform_permission("platform.calendar.read", "platform.calendar.crud.read")),
+):
+    ctx = await _resolve_profile_ctx(actor)
+    start_dt = f"{target_date[:10]}T00:00:00Z"
+    end_dt = f"{target_date[:10]}T23:59:59Z"
+    rows = await call_sp(
+        "fn_platform_compat_cal_list_schedules",
+        "%s::TIMESTAMPTZ, %s::TIMESTAMPTZ, %s::UUID[], %s, %s::UUID",
+        (start_dt, end_dt, None, None, ctx["institute_id"]),
+    ) or []
+    expanded = expand_platform_schedules(rows, start_date=start_dt, end_date=end_dt)
+    busy_slots = []
+    u_filter = {str(u).strip().lower() for u in (user_ids or "").split(",") if u.strip()}
+    r_filter = {str(r).strip().lower() for r in (resource_ids or "").split(",") if r.strip()}
+    for item in expanded:
+        if str(item.get("status") or "").lower() in ("cancelled", "declined"):
+            continue
+        if u_filter:
+            parts = item.get("participants") or []
+            matched_u = [str(p.get("user_id") or "").lower() for p in parts if isinstance(p, dict) and str(p.get("user_id") or "").lower() in u_filter]
+            t_uids = [str(x).lower() for x in (item.get("target_user_ids") or []) if str(x).lower() in u_filter]
+            org_id = str(item.get("organizer_id") or "").lower()
+            for uid in set(matched_u + t_uids + ([org_id] if org_id in u_filter else [])):
+                busy_slots.append({
+                    "entity_type": "user",
+                    "entity_id": uid,
+                    "entity_name": item.get("organizer_name") or "User",
+                    "title": item.get("title"),
+                    "start_time": item.get("start_time"),
+                    "end_time": item.get("end_time"),
+                    "status": "Busy",
+                })
+        if r_filter:
+            for res_item in (item.get("resources") or []):
+                rid = str((res_item or {}).get("resource_id") or (res_item or {}).get("id") or "").lower()
+                if rid in r_filter:
+                    busy_slots.append({
+                        "entity_type": "resource",
+                        "entity_id": rid,
+                        "entity_name": (res_item or {}).get("name") or "Resource",
+                        "title": item.get("title"),
+                        "start_time": item.get("start_time"),
+                        "end_time": item.get("end_time"),
+                        "status": "Booked",
+                    })
+    return {"success": True, "target_date": target_date[:10], "busy_slots": busy_slots}
+
+
+@router.get("/calendar/export")
+async def compat_cal_export(
+    format: str = Query("ics"),
+    calendar_id: Optional[str] = Query(None),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
+    actor: dict = Depends(require_platform_permission("platform.calendar.read", "platform.calendar.crud.read")),
+):
+    ctx = await _resolve_profile_ctx(actor)
+    cids = [_safe_uuid(calendar_id)] if _safe_uuid(calendar_id) else None
+    rows = await call_sp(
+        "fn_platform_compat_cal_list_schedules",
+        "%s::TIMESTAMPTZ, %s::TIMESTAMPTZ, %s::UUID[], %s, %s::UUID",
+        (start_date, end_date, cids, None, ctx["institute_id"]),
+    ) or []
+    expanded = expand_platform_schedules(rows, start_date=start_date, end_date=end_date) if (start_date and end_date) else rows
+    content, media_type, filename = build_calendar_export(expanded, fmt=format, product_name="SHAMIIT Cloud Operations Calendar")
+    return Response(content=content, media_type=media_type, headers={"Content-Disposition": f"attachment; filename={filename}"})
 
 
 @router.get("/calendar/resources")
@@ -2238,6 +2449,38 @@ async def compat_cal_resources(_: dict = Depends(require_platform_permission("pl
     from app.services.db_pool import exec_sql
     rows = await exec_sql("SELECT id::text, name, type, type AS resource_type, capacity, is_active FROM public.calendar_resources ORDER BY name ASC;")
     return {"success": True, "data": rows}
+
+
+@router.post("/calendar/resources")
+async def compat_cal_create_resource(
+    payload: dict,
+    actor: dict = Depends(require_platform_permission("platform.calendar.crud.create")),
+):
+    from app.services.db_pool import exec_sql
+    name = str(payload.get("name") or "").strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Resource name is required")
+    ctx = await _resolve_profile_ctx(actor)
+    res_type = str(payload.get("type") or payload.get("resource_type") or "meeting_room").strip()
+    code = str(payload.get("code") or f"RES-{uuid.uuid4().hex[:8].upper()}").strip()
+    rows = await exec_sql(
+        """
+        INSERT INTO public.calendar_resources (institute_id, name, code, type, capacity, building, room_number, is_exclusive, is_active)
+        VALUES (%s::uuid, %s, %s, %s, %s, %s, %s, %s, TRUE)
+        RETURNING id::text AS id, name, code, type, type AS resource_type, capacity, building, room_number, is_exclusive, is_active;
+        """,
+        (
+            ctx["institute_id"],
+            name,
+            code,
+            res_type,
+            int(payload.get("capacity") or 1),
+            payload.get("building"),
+            payload.get("room_number"),
+            bool(payload.get("is_exclusive", True)),
+        ),
+    ) or []
+    return {"success": True, "data": rows[0] if rows else {}}
 
 
 @router.get("/calendar/assignable-roles")
