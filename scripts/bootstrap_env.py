@@ -65,11 +65,19 @@ def _ensure_missing_env() -> None:
         additions.append(f"LIVEKIT_API_KEY=lk_{secrets.token_hex(8)}")
     if need("LIVEKIT_API_SECRET"):
         additions.append(f"LIVEKIT_API_SECRET={secrets.token_hex(24)}")
+    if need("COTURN_SECRET"):
+        val = _read_running_container_env("shamiit-master-api", "COTURN_SECRET") or secrets.token_hex(24)
+        additions.append(f"COTURN_SECRET={val}")
 
     if additions:
-        with open(".env", "a", encoding="utf-8") as f:
-            if lines and lines[-1] != "":
-                f.write("\n")
+        added_keys = {item.split("=", 1)[0] for item in additions}
+        kept_lines = [
+            ln for ln in lines
+            if not (("=" in ln) and ln.split("=", 1)[0].strip() in added_keys and not ln.split("=", 1)[1].strip())
+        ]
+        with open(".env", "w", encoding="utf-8") as f:
+            if kept_lines:
+                f.write("\n".join(kept_lines).rstrip("\n") + "\n")
             f.write("\n".join(additions) + "\n")
         os.chmod(".env", 0o600)
         print(f"Backfilled {len(additions)} missing required .env variable(s)")
@@ -109,6 +117,7 @@ def main() -> None:
         "change_me_minio_secret_key": secrets.token_hex(24),
         "change_me_livekit_api_key": "lk_" + secrets.token_hex(8),
         "change_me_livekit_api_secret": secrets.token_hex(24),
+        "change_me_coturn_secret": secrets.token_hex(24),
         "replace-with-signed-anon-jwt": sign_jwt("anon", jwt_sec),
         "replace-with-signed-service-role-jwt": sign_jwt("service_role", jwt_sec),
     }
