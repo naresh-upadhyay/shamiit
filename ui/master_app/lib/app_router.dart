@@ -1282,6 +1282,7 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
                   builder: (_) => d_plat.PlatformPartnerManagementScreen(
                     initialTab: tab,
                     initialAppId: state.uri.queryParameters['app_id'],
+                    initialKycId: state.uri.queryParameters['kyc_id'],
                     initialLoanId: state.uri.queryParameters['loan_id'],
                   ),
                 ),
@@ -1562,14 +1563,21 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           ),
           GoRoute(
             path: '/platform/data-management/deletions',
-            pageBuilder: (_, __) => NoTransitionPage(
-              child: DeferredScreen(
-                key: const ValueKey('def_d_backups_86'),
-                chunkId: 'd_plat',
-                loader: d_plat.loadLibrary,
-                builder: (_) => d_plat.PlatformDataBackupsScreen(initialTab: 2),
-              ),
-            ),
+            pageBuilder: (_, state) {
+              final reqId = state.uri.queryParameters['request_id'];
+              return NoTransitionPage(
+                key: ValueKey('plat_del_${reqId ?? 'all'}'),
+                child: DeferredScreen(
+                  key: ValueKey('def_d_backups_86_${reqId ?? 'all'}'),
+                  chunkId: 'd_plat',
+                  loader: d_plat.loadLibrary,
+                  builder: (_) => d_plat.PlatformDataBackupsScreen(
+                    initialTab: 2,
+                    initialRequestId: reqId,
+                  ),
+                ),
+              );
+            },
           ),
           GoRoute(
             path: '/platform/data-management/integrity',
@@ -1732,22 +1740,26 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/platform/finance',
             pageBuilder: (_, state) {
+              final voucherId = state.uri.queryParameters['id'];
               final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '') ??
+                  (voucherId != null ? 4 : null) ??
                   getLastSyncedTab('/platform/finance') ??
                   0;
               final activeOrgId =
+                  state.uri.queryParameters['institute_id'] ??
                   ref.read(masterAuthProvider).user?['institute_id']?.toString() ??
                   ref.read(platformAuthProvider).user?['institute_id']?.toString() ??
                   '00000000-0000-0000-0000-000000000001';
               return NoTransitionPage(
-                key: const ValueKey('plat_fin'),
+                key: ValueKey('plat_fin_${voucherId ?? 'all'}'),
                 child: DeferredScreen(
-                  key: const ValueKey('def_d_fin_98'),
+                  key: ValueKey('def_d_fin_98_${voucherId ?? 'all'}'),
                   chunkId: 'd_plat',
                   loader: d_plat.loadLibrary,
                   builder: (_) => d_plat.FinanceSuiteScreen(
                     initialTab: tab,
                     instituteId: activeOrgId,
+                    initialVoucherId: voucherId,
                   ),
                 ),
               );
@@ -1756,16 +1768,21 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/platform/offices',
             pageBuilder: (_, state) {
+              final bookingId = state.uri.queryParameters['booking_id'];
               final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '') ??
+                  (bookingId != null ? 2 : null) ??
                   getLastSyncedTab('/platform/offices') ??
                   0;
               return NoTransitionPage(
-                key: const ValueKey('plat_off'),
+                key: ValueKey('plat_off_${bookingId ?? 'all'}'),
                 child: DeferredScreen(
-                  key: const ValueKey('def_d_core_99'),
+                  key: ValueKey('def_d_core_99_${bookingId ?? 'all'}'),
                   chunkId: 'd_core',
                   loader: d_core.loadLibrary,
-                  builder: (_) => d_core.CampusManagementScreen(initialTab: tab),
+                  builder: (_) => d_core.CampusManagementScreen(
+                    initialTab: tab,
+                    initialBookingId: bookingId,
+                  ),
                 ),
               );
             },
@@ -1844,16 +1861,21 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/platform/modules',
             pageBuilder: (_, state) {
+              final reqId = state.uri.queryParameters['request_id'];
               final tab = int.tryParse(state.uri.queryParameters['tab'] ?? '') ??
+                  (reqId != null ? 3 : null) ??
                   getLastSyncedTab('/platform/modules') ??
                   0;
               return NoTransitionPage(
-                key: const ValueKey('plat_mod'),
+                key: ValueKey('plat_mod_${reqId ?? 'all'}'),
                 child: DeferredScreen(
-                  key: const ValueKey('def_d_core_104'),
+                  key: ValueKey('def_d_core_104_${reqId ?? 'all'}'),
                   chunkId: 'd_core',
                   loader: d_core.loadLibrary,
-                  builder: (_) => d_core.ModuleToggleScreen(initialTab: tab),
+                  builder: (_) => d_core.ModuleToggleScreen(
+                    initialTab: tab,
+                    initialRequestId: reqId,
+                  ),
                 ),
               );
             },
@@ -1999,43 +2021,65 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
                   key: const ValueKey('def_d_core_114'),
                   chunkId: 'd_core',
                   loader: d_core.loadLibrary,
-                  builder: (_) => d_core.WorkManagementScreen(initialTabIndex: tab),
+                  builder: (_) => d_core.WorkManagementScreen(
+                    initialTabIndex: tab,
+                    initialItemId: state.uri.queryParameters['item_id'],
+                  ),
                 ),
               );
             },
           ),
           GoRoute(
             path: '/platform/work/board',
-            pageBuilder: (_, __) => NoTransitionPage(
-              child: DeferredScreen(
-                key: const ValueKey('def_d_core_115'),
-                chunkId: 'd_core',
-                loader: d_core.loadLibrary,
-                builder: (_) => d_core.WorkManagementScreen(initialTabIndex: 0),
-              ),
-            ),
+            pageBuilder: (_, state) {
+              final itemId = state.uri.queryParameters['item_id'];
+              return NoTransitionPage(
+                key: ValueKey('plat_work_board_${itemId ?? 'all'}'),
+                child: DeferredScreen(
+                  key: ValueKey('def_d_core_115_${itemId ?? 'all'}'),
+                  chunkId: 'd_core',
+                  loader: d_core.loadLibrary,
+                  builder: (_) => d_core.WorkManagementScreen(
+                    initialTabIndex: 0,
+                    initialItemId: itemId,
+                  ),
+                ),
+              );
+            },
           ),
           GoRoute(
             path: '/platform/work/list',
-            pageBuilder: (_, __) => NoTransitionPage(
-              child: DeferredScreen(
-                key: const ValueKey('def_d_core_116'),
-                chunkId: 'd_core',
-                loader: d_core.loadLibrary,
-                builder: (_) => d_core.WorkManagementScreen(initialTabIndex: 1),
-              ),
-            ),
+            pageBuilder: (_, state) {
+              final itemId = state.uri.queryParameters['item_id'];
+              return NoTransitionPage(
+                child: DeferredScreen(
+                  key: const ValueKey('def_d_core_116'),
+                  chunkId: 'd_core',
+                  loader: d_core.loadLibrary,
+                  builder: (_) => d_core.WorkManagementScreen(
+                    initialTabIndex: 1,
+                    initialItemId: itemId,
+                  ),
+                ),
+              );
+            },
           ),
           GoRoute(
             path: '/platform/work/backlog',
-            pageBuilder: (_, __) => NoTransitionPage(
-              child: DeferredScreen(
-                key: const ValueKey('def_d_core_117'),
-                chunkId: 'd_core',
-                loader: d_core.loadLibrary,
-                builder: (_) => d_core.WorkManagementScreen(initialTabIndex: 2),
-              ),
-            ),
+            pageBuilder: (_, state) {
+              final itemId = state.uri.queryParameters['item_id'];
+              return NoTransitionPage(
+                child: DeferredScreen(
+                  key: const ValueKey('def_d_core_117'),
+                  chunkId: 'd_core',
+                  loader: d_core.loadLibrary,
+                  builder: (_) => d_core.WorkManagementScreen(
+                    initialTabIndex: 2,
+                    initialItemId: itemId,
+                  ),
+                ),
+              );
+            },
           ),
           GoRoute(
             path: '/platform/work/sprints',
@@ -2085,7 +2129,7 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/platform/documents',
             pageBuilder: (_, state) {
-              final docId = state.uri.queryParameters['doc_id'];
+              final docId = state.uri.queryParameters['doc_id'] ?? state.uri.queryParameters['id'];
               return NoTransitionPage(
                 key: ValueKey('plat_docs_${docId ?? 'all'}'),
                 child: DeferredScreen(

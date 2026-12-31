@@ -3709,40 +3709,24 @@ async def approve_document(
     user=Depends(get_current_user),
     institute_id=Depends(require_institute_id),
 ):
-    """Approve a pending document (requires Manager permission)."""
+    """Approve a pending document (requires Manager permission or Platform Owner)."""
     user_id = await _resolve_doc_actor_id(user, institute_id)
-    doc_check, _ = await _require_document_access(institute_id, doc_id, user_id, min_rank=4, include_deleted=True)
-    if doc_check.get("is_deleted"):
-        raise HTTPException(status_code=400, detail="Cannot share a document that is in Trash. Restore it first.")
+    is_plat = bool(user.get("is_company_owner") or user.get("is_platform_owner"))
+    if not is_plat:
+        doc_check, _ = await _require_document_access(institute_id, doc_id, user_id, min_rank=4, include_deleted=True)
+        if doc_check.get("is_deleted"):
+            raise HTTPException(status_code=400, detail="Cannot share a document that is in Trash. Restore it first.")
 
-    pending = await exec_sql(
-        """
-        SELECT da.id, da.requester_id::text AS requester_id, d.title, d.owner_id::text AS owner_id
-        FROM document_approvals da
-        JOIN user_documents d ON d.id = da.document_id
-        WHERE da.document_id = %s::uuid AND da.institute_id = %s AND da.status = 'Pending'
-        ORDER BY da.created_at DESC LIMIT 1;
-        """,
-        (doc_id, institute_id),
-    )
-    if not pending:
-        raise HTTPException(status_code=400, detail="Document has no pending approval request")
-    req_uid = pending[0].get("requester_id") or pending[0].get("owner_id")
-    if req_uid and str(req_uid) == str(user_id):
-        raise HTTPException(status_code=403, detail="Requester cannot approve their own document submission")
-    doc_title = pending[0].get("title") or "Document"
+    res = await call_sp(
+        "fn_decide_document_approval",
+        "%s, %s::UUID, %s::UUID, %s, %s, %s::BOOLEAN",
+        (str(institute_id), doc_id, user_id, "approve", body.comments, is_plat),
+    ) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Document approval failed")
 
-    await exec_sql("""
-        UPDATE user_documents
-        SET approval_status = 'Approved', approval_notes = %s, updated_at = NOW()
-        WHERE id = %s::uuid AND institute_id = %s;
-    """, (body.comments or "Approved", doc_id, institute_id), fetch=False)
-
-    await exec_sql("""
-        UPDATE document_approvals
-        SET status = 'Approved', approver_id = %s::uuid, reviewed_at = NOW(), comments = %s
-        WHERE document_id = %s::uuid AND institute_id = %s AND status = 'Pending';
-    """, (user_id, body.comments or "Approved", doc_id, institute_id), fetch=False)
+    doc_title = res.get("title") or "Document"
+    req_uid = res.get("requester_id")
 
     await log_document_activity(
         institute_id=institute_id,
@@ -3765,7 +3749,7 @@ async def approve_document(
                 user_id=str(req_uid),
                 reference_id=doc_id,
                 reference_type="document",
-                action_url=f"/admin/documents?id={doc_id}",
+                action_url=f"{'/platform/documents' if is_plat else '/admin/documents'}?doc_id={doc_id}",
                 actor_id=user_id,
                 actor_name=user.get("full_name"),
             )
@@ -3782,44 +3766,28 @@ async def reject_document(
     user=Depends(get_current_user),
     institute_id=Depends(require_institute_id),
 ):
-    """Reject a pending document with mandatory reason (requires Manager permission)."""
+    """Reject a pending document with mandatory reason (requires Manager permission or Platform Owner)."""
     user_id = await _resolve_doc_actor_id(user, institute_id)
-    doc_check, _ = await _require_document_access(institute_id, doc_id, user_id, min_rank=4, include_deleted=True)
-    if doc_check.get("is_deleted"):
-        raise HTTPException(status_code=400, detail="Cannot share a document that is in Trash. Restore it first.")
+    is_plat = bool(user.get("is_company_owner") or user.get("is_platform_owner"))
+    if not is_plat:
+        doc_check, _ = await _require_document_access(institute_id, doc_id, user_id, min_rank=4, include_deleted=True)
+        if doc_check.get("is_deleted"):
+            raise HTTPException(status_code=400, detail="Cannot share a document that is in Trash. Restore it first.")
 
     reason = (body.reason or body.comments or "").strip()
     if not reason:
         raise HTTPException(status_code=400, detail="Rejection reason is mandatory")
 
-    pending = await exec_sql(
-        """
-        SELECT da.id, da.requester_id::text AS requester_id, d.title, d.owner_id::text AS owner_id
-        FROM document_approvals da
-        JOIN user_documents d ON d.id = da.document_id
-        WHERE da.document_id = %s::uuid AND da.institute_id = %s AND da.status = 'Pending'
-        ORDER BY da.created_at DESC LIMIT 1;
-        """,
-        (doc_id, institute_id),
-    )
-    if not pending:
-        raise HTTPException(status_code=400, detail="Document has no pending approval request")
-    req_uid = pending[0].get("requester_id") or pending[0].get("owner_id")
-    if req_uid and str(req_uid) == str(user_id):
-        raise HTTPException(status_code=403, detail="Requester cannot reject their own document submission")
-    doc_title = pending[0].get("title") or "Document"
+    res = await call_sp(
+        "fn_decide_document_approval",
+        "%s, %s::UUID, %s::UUID, %s, %s, %s::BOOLEAN",
+        (str(institute_id), doc_id, user_id, "reject", reason, is_plat),
+    ) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Document rejection failed")
 
-    await exec_sql("""
-        UPDATE user_documents
-        SET approval_status = 'Rejected', approval_notes = %s, updated_at = NOW()
-        WHERE id = %s::uuid AND institute_id = %s;
-    """, (reason, doc_id, institute_id), fetch=False)
-
-    await exec_sql("""
-        UPDATE document_approvals
-        SET status = 'Rejected', approver_id = %s::uuid, reviewed_at = NOW(), rejection_reason = %s
-        WHERE document_id = %s::uuid AND institute_id = %s AND status = 'Pending';
-    """, (user_id, reason, doc_id, institute_id), fetch=False)
+    doc_title = res.get("title") or "Document"
+    req_uid = res.get("requester_id")
 
     await log_document_activity(
         institute_id=institute_id,
@@ -3842,7 +3810,7 @@ async def reject_document(
                 user_id=str(req_uid),
                 reference_id=doc_id,
                 reference_type="document",
-                action_url=f"/admin/documents?id={doc_id}",
+                action_url=f"{'/platform/documents' if is_plat else '/admin/documents'}?doc_id={doc_id}",
                 actor_id=user_id,
                 actor_name=user.get("full_name"),
             )

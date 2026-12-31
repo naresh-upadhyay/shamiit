@@ -16,12 +16,14 @@ import '../../screens/public/partner_onboarding/partner_onboarding_state.dart';
 class PlatformPartnerManagementScreen extends ConsumerStatefulWidget {
   final int initialTab;
   final String? initialAppId;
+  final String? initialKycId;
   final String? initialLoanId;
 
   const PlatformPartnerManagementScreen({
     super.key,
     this.initialTab = 0,
     this.initialAppId,
+    this.initialKycId,
     this.initialLoanId,
   });
 
@@ -185,6 +187,9 @@ class _PlatformPartnerManagementScreenState
     setState(() {});
   }
 
+  String _resolveKycSearchHint(Map<String, dynamic> k) =>
+      '${k['application_code'] ?? k['applicant_name'] ?? k['pan_masked'] ?? ''}';
+
   @override
   void didUpdateWidget(covariant PlatformPartnerManagementScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -193,6 +198,10 @@ class _PlatformPartnerManagementScreenState
       if (_tabCtrl.index != idx) {
         _tabCtrl.animateTo(idx);
       }
+    }
+    if (widget.initialKycId != oldWidget.initialKycId && (widget.initialKycId ?? '').trim().isNotEmpty) {
+      final m = _kycRows.where((k) => '${k['id'] ?? ''}' == widget.initialKycId!.trim()).firstOrNull;
+      if (m != null) _kycSearch.text = _resolveKycSearchHint(m);
     }
   }
 

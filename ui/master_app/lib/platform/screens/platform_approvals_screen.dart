@@ -71,29 +71,154 @@ class _PlatformApprovalsScreenState
     return raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
   }
 
+  String _domainLabelOf(Map<String, dynamic> item) {
+    final explicit = '${item['domain_label'] ?? item['_domain'] ?? ''}'.trim();
+    if (explicit.isNotEmpty) return explicit;
+    switch ('${item['domain'] ?? ''}') {
+      case 'support_session':
+        return 'Support Access';
+      case 'module_request':
+        return 'Module Request';
+      case 'dpdp_deletion':
+        return 'DPDP Erasure';
+      case 'leave_application':
+        return 'Leave Approval';
+      case 'finance_voucher':
+        return 'Voucher Approval';
+      case 'hr_policy':
+        return 'HR Policy';
+      case 'work_review':
+        return 'Work Review';
+      case 'notice_approval':
+        return 'Notice Approval';
+      case 'document_approval':
+        return 'Document Approval';
+      case 'space_booking':
+        return 'Space Booking';
+      case 'schedule_approval':
+        return 'Schedule Approval';
+      case 'xp_transaction':
+        return 'XP Approval';
+      case 'xp_goal_milestone':
+        return 'Goal Milestone';
+      case 'partner_application':
+        return 'Partner Application';
+      case 'partner_kyc':
+        return 'Partner KYC';
+      case 'partner_loan':
+        return 'Partner Loan';
+      default:
+        return 'Approval';
+    }
+  }
+
+  String _inspectRouteFor(Map<String, dynamic> item) {
+    final raw = '${item['action_url'] ?? item['_route'] ?? ''}'.trim();
+    if (raw.isEmpty ||
+        raw == '/platform/dashboard' ||
+        raw == '/admin/dashboard') {
+      return '';
+    }
+    return raw;
+  }
+
   List<Map<String, dynamic>> _allItems() {
     final explicitItems = _listFor('items');
-    if (explicitItems.isNotEmpty) return explicitItems;
+    if (explicitItems.isNotEmpty) {
+      return explicitItems
+          .map((item) => {
+                ...item,
+                '_domain': _domainLabelOf(item),
+                '_route': _inspectRouteFor(item),
+              })
+          .toList();
+    }
     final combined = <Map<String, dynamic>>[];
-    void addAll(String key, String domain, String route) {
+    void addAll(String key, String domainKey, String label, String route) {
       for (final item in _listFor(key)) {
         combined.add({
           ...item,
-          '_domain': item['domain'] ?? domain,
+          'domain': item['domain'] ?? domainKey,
+          '_domain': item['domain_label'] ?? label,
           '_route': item['action_url'] ?? route,
         });
       }
     }
 
-    addAll('support_sessions', 'Support Sessions', '/platform/support-sessions');
-    addAll('module_requests', 'Module Requests', '/platform/modules');
-    addAll('deletion_requests', 'DPDP Deletions', '/platform/data-management/deletions');
-    addAll('leave_applications', 'Leave Requests', '/platform/hr/attendance?tab=2');
-    addAll('vouchers', 'Finance Vouchers', '/platform/finance');
-    addAll('hr_policies', 'HR Policies', '/platform/hr/policies');
-    addAll('work_items', 'Work Reviews', '/platform/work/board');
-    addAll('notices', 'Notices', '/platform/announcements');
+    addAll('support_sessions', 'support_session', 'Support Access', '/platform/support-sessions');
+    addAll('module_requests', 'module_request', 'Module Request', '/platform/modules?tab=3');
+    addAll('deletion_requests', 'dpdp_deletion', 'DPDP Erasure', '/platform/data-management/deletions');
+    addAll('leave_applications', 'leave_application', 'Leave Approval', '/platform/hr/attendance?tab=2');
+    addAll('vouchers', 'finance_voucher', 'Voucher Approval', '/platform/finance?tab=4');
+    addAll('hr_policies', 'hr_policy', 'HR Policy', '/platform/hr/policies');
+    addAll('work_items', 'work_review', 'Work Review', '/platform/work/board');
+    addAll('notices', 'notice_approval', 'Notice Approval', '/platform/announcements');
     return combined;
+  }
+
+  void _openItemPreview(Map<String, dynamic> item) {
+    final dom = _domainLabelOf(item);
+    final title = '${item['title'] ?? item['id'] ?? 'Approval Item'}';
+    final sub = '${item['subtitle'] ?? item['reason'] ?? ''}'.trim();
+    final req = '${item['requester_name'] ?? ''}'.trim();
+    final status = '${item['status'] ?? 'Pending'}';
+    final inst = '${item['institute_id'] ?? ''}'.trim();
+    final created = '${item['created_at'] ?? ''}'.split('T').first;
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('$dom Details'),
+        content: SizedBox(
+          width: 440,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, style: GoogleFonts.outfit(fontWeight: FontWeight.w700, fontSize: 15)),
+              const SizedBox(height: 8),
+              if (sub.isNotEmpty) Text(sub, style: const TextStyle(fontSize: 13)),
+              const SizedBox(height: 12),
+              if (req.isNotEmpty) Text('Requester: $req', style: const TextStyle(fontSize: 12.5)),
+              Text('Status: $status', style: const TextStyle(fontSize: 12.5)),
+              if (created.isNotEmpty) Text('Raised: $created', style: const TextStyle(fontSize: 12.5)),
+              if (inst.isNotEmpty) Text('Organization ID: $inst', style: const TextStyle(fontSize: 12)),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+          OutlinedButton(
+            style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFFEF4444)),
+            onPressed: _busy
+                ? null
+                : () {
+                    Navigator.pop(ctx);
+                    _decideItem(item, false);
+                  },
+            child: const Text('Reject'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: const Color(0xFF10B981)),
+            onPressed: _busy
+                ? null
+                : () {
+                    Navigator.pop(ctx);
+                    _decideItem(item, true);
+                  },
+            child: const Text('Approve'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _inspectItem(Map<String, dynamic> item) {
+    final route = _inspectRouteFor(item);
+    if (route.isNotEmpty && route.startsWith('/')) {
+      context.go(route);
+      return;
+    }
+    _openItemPreview(item);
   }
 
   Future<String?> _promptRejectReason(String label) async {
@@ -137,74 +262,178 @@ class _PlatformApprovalsScreenState
   }
 
   Future<void> _decideItem(Map<String, dynamic> item, bool approve) async {
-    final domain = '${item['_domain'] ?? item['domain'] ?? ''}';
-    final id = '${item['id'] ?? ''}';
+    final rawDomain = '${item['domain'] ?? ''}'.trim();
+    final label = _domainLabelOf(item);
+    final id = '${item['id'] ?? ''}'.trim();
+    final instId = '${item['institute_id'] ?? ''}'.trim();
+    final extraHeaders = instId.isNotEmpty ? {'X-Institute-Id': instId} : null;
+    final meta = item['metadata'] is Map ? Map<String, dynamic>.from(item['metadata'] as Map) : const <String, dynamic>{};
     if (id.isEmpty) return;
 
     String? reason;
     if (!approve) {
-      reason = await _promptRejectReason(domain);
+      reason = await _promptRejectReason(label);
       if (reason == null || reason.isEmpty) return;
     }
 
     setState(() => _busy = true);
     try {
       final api = ApiService();
-      switch (domain) {
+      switch (rawDomain) {
+        case 'support_session':
         case 'Support Sessions':
+        case 'Support Access':
           await api.post('/platform/support-sessions/$id/decide', {
             'decision': approve ? 'approve' : 'reject',
             if (reason != null) 'note': reason,
           });
           break;
+        case 'module_request':
         case 'Module Requests':
+        case 'Module Request':
           await api.put('/platform/modules/requests/$id', {
             'status': approve ? 'Approved' : 'Rejected',
             if (reason != null) 'rejection_reason': reason,
           });
           break;
+        case 'dpdp_deletion':
         case 'DPDP Deletions':
+        case 'DPDP Erasure':
           await api.post('/platform/data-storage/deletion-requests/$id/process', {
             'action': approve ? 'approve' : 'reject',
             'legal_hold': false,
             if (reason != null) 'legal_hold_reason': reason,
           });
           break;
+        case 'finance_voucher':
         case 'Finance Vouchers':
+        case 'Voucher Approval':
           await api.post('/finance/vouchers/$id/decide', {
+            if (instId.isNotEmpty) 'institute_id': instId,
             'decision': approve ? 'approve' : 'reject',
             if (reason != null) 'reason': reason,
-          });
+          }, extraHeaders: extraHeaders);
           break;
+        case 'hr_policy':
         case 'HR Policies':
+        case 'HR Policy':
           await api.post(
             '/hr/policies/$id/${approve ? 'approve' : 'reject'}',
             approve
                 ? {'comments': 'Approved via My Approvals inbox'}
                 : {'rejection_reason': reason},
+            extraHeaders: extraHeaders,
           );
           break;
-        case 'Work Reviews':
-          await api.patch('/work-management/items/$id', {
-            'status': approve ? 'DONE' : 'IN_PROGRESS',
-            if (reason != null) 'resolution_notes': reason,
-          });
+        case 'leave_application':
+        case 'Leave Approval':
+        case 'Leave Requests':
+          await api.post(
+            '/attendance/leave-requests/$id/action',
+            {
+              'action': approve ? 'APPROVE' : 'REJECT',
+              'remarks': approve ? 'Approved via My Approvals inbox' : reason,
+            },
+            extraHeaders: extraHeaders,
+          );
           break;
+        case 'work_review':
+        case 'Work Reviews':
+        case 'Work Review':
+          final workScope = '${meta['work_scope'] ?? 'platform'}'.toLowerCase();
+          if (workScope == 'institute') {
+            await api.post(
+              '/work-management/items/$id/transition',
+              {
+                'new_status': approve ? 'DONE' : 'IN_PROGRESS',
+                if (reason != null) 'notes': reason,
+              },
+              extraHeaders: extraHeaders,
+            );
+          } else {
+            await api.post('/v1/work/items/$id/transition', {
+              'new_status': approve ? 'DONE' : 'IN_PROGRESS',
+              if (reason != null) 'notes': reason,
+            });
+          }
+          break;
+        case 'notice_approval':
         case 'Notices':
+        case 'Notice Approval':
           await api.post(
             '/notices/$id/${approve ? 'approve' : 'reject'}',
             approve ? {} : {'reason': reason},
+            extraHeaders: extraHeaders,
           );
           break;
+        case 'document_approval':
+          await api.post(
+            '/documents/$id/${approve ? 'approve' : 'reject'}',
+            approve ? {'comments': 'Approved via My Approvals inbox'} : {'reason': reason},
+            extraHeaders: extraHeaders,
+          );
+          break;
+        case 'space_booking':
+          await api.post(
+            '/space-bookings/decision/$id',
+            {
+              'action': approve ? 'APPROVE' : 'REJECT',
+              if (reason != null) 'comments': reason,
+            },
+            extraHeaders: extraHeaders,
+          );
+          break;
+        case 'schedule_approval':
+          await api.post(
+            '/schedules/$id/decision',
+            {
+              'decision': approve ? 'approve' : 'reject',
+              if (reason != null) 'reason': reason,
+            },
+            extraHeaders: extraHeaders,
+          );
+          break;
+        case 'xp_transaction':
+          await api.post(
+            '/v1/xp/transactions/$id/${approve ? 'approve' : 'reject'}',
+            {'comments': approve ? 'Approved via My Approvals inbox' : reason},
+            extraHeaders: extraHeaders,
+          );
+          break;
+        case 'xp_goal_milestone':
+          final goalId = '${meta['goal_id'] ?? ''}'.trim();
+          if (!approve || goalId.isEmpty) {
+            _inspectItem(item);
+            return;
+          }
+          await api.post('/v1/xp/goals/$goalId/milestones/$id/approve', {}, extraHeaders: extraHeaders);
+          break;
+        case 'partner_application':
+          await api.post('/v1/admin/partners/applications/$id/review', {
+            'action': approve ? 'approve' : 'reject',
+            'public_comment': reason ?? (approve ? 'Approved via My Approvals inbox' : ''),
+          });
+          break;
+        case 'partner_kyc':
+          await api.post('/v1/admin/partners/kyc/$id/decision', {
+            'action': approve ? 'approve' : 'reject',
+            'public_notes': reason ?? (approve ? 'Verified via My Approvals inbox' : ''),
+          });
+          break;
+        case 'partner_loan':
+          await api.post('/v1/admin/partners/loans/$id/decision', {
+            'action': approve ? 'approve' : 'reject',
+            'public_comment': reason ?? (approve ? 'Approved via My Approvals inbox' : ''),
+          });
+          break;
         default:
-          final route = '${item['_route'] ?? '/platform/dashboard'}';
-          if (mounted) context.go(route);
+          _inspectItem(item);
           return;
       }
       if (mounted) {
         showPlatformToast(
           context,
-          approve ? '$domain item approved.' : '$domain item rejected.',
+          approve ? '$label approved.' : '$label rejected.',
         );
       }
       await _load();
@@ -221,17 +450,17 @@ class _PlatformApprovalsScreenState
     final items = _allItems();
     final counts = <String, int>{'All': items.length};
     for (final it in items) {
-      final dom = '${it['_domain'] ?? it['domain'] ?? 'Other'}';
+      final dom = _domainLabelOf(it);
       counts[dom] = (counts[dom] ?? 0) + 1;
     }
 
     final filtered = items.where((it) {
-      final dom = '${it['_domain'] ?? it['domain'] ?? ''}';
+      final dom = _domainLabelOf(it);
       if (_selectedDomain != 'All' && dom != _selectedDomain) return false;
       final q = _searchQuery.trim().toLowerCase();
       if (q.isEmpty) return true;
       final title = '${it['title'] ?? it['module_id'] ?? it['session_code'] ?? it['request_code'] ?? ''}'.toLowerCase();
-      final sub = '${it['subtitle'] ?? it['reason'] ?? it['requester_email'] ?? it['institute_name'] ?? ''}'.toLowerCase();
+      final sub = '${it['subtitle'] ?? it['reason'] ?? it['requester_name'] ?? it['requester_email'] ?? it['institute_name'] ?? ''}'.toLowerCase();
       return title.contains(q) || sub.contains(q) || dom.toLowerCase().contains(q);
     }).toList();
 
@@ -334,10 +563,10 @@ class _PlatformApprovalsScreenState
               )
             else
               ...filtered.map((item) {
-                final dom = '${item['_domain'] ?? item['domain'] ?? 'Approval'}';
+                final dom = _domainLabelOf(item);
                 final title = '${item['title'] ?? item['module_name'] ?? item['session_code'] ?? item['request_code'] ?? item['id']}';
                 final subtitle = '${item['subtitle'] ?? item['reason'] ?? item['requester_email'] ?? item['institute_name'] ?? ''}';
-                final route = '${item['_route'] ?? '/platform/dashboard'}';
+                final requester = '${item['requester_name'] ?? ''}'.trim();
                 final created = '${item['created_at'] ?? ''}'.split('T').first;
                 return Card(
                   margin: const EdgeInsets.only(bottom: 10),
@@ -379,12 +608,13 @@ class _PlatformApprovalsScreenState
                                   fontSize: 14.5,
                                 ),
                               ),
-                              if (subtitle.isNotEmpty || created.isNotEmpty)
+                              if (subtitle.isNotEmpty || requester.isNotEmpty || created.isNotEmpty)
                                 Padding(
                                   padding: const EdgeInsets.only(top: 3),
                                   child: Text(
                                     [
                                       if (subtitle.isNotEmpty) subtitle,
+                                      if (requester.isNotEmpty) 'By $requester',
                                       if (created.isNotEmpty) 'Raised $created',
                                     ].join(' • '),
                                     maxLines: 2,
@@ -406,7 +636,7 @@ class _PlatformApprovalsScreenState
                           runSpacing: 6,
                           children: [
                             OutlinedButton(
-                              onPressed: () => context.go(route),
+                              onPressed: () => _inspectItem(item),
                               child: const Text('Inspect'),
                             ),
                             if (ref.watch(platformAuthProvider).canUpdateModule('approvals')) ...[

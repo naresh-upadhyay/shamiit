@@ -45,6 +45,7 @@ int parseXpTabIndex(String? raw) {
     case 'analytics':
       return 6;
     case 'settings':
+    case 'approvals':
       return 7;
     case 'appraisals':
     case 'increment':

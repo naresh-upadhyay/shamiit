@@ -13,8 +13,14 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 class FinanceSuiteScreen extends ConsumerStatefulWidget {
   final int initialTab;
   final String? instituteId;
+  final String? initialVoucherId;
 
-  const FinanceSuiteScreen({super.key, this.initialTab = 0, this.instituteId});
+  const FinanceSuiteScreen({
+    super.key,
+    this.initialTab = 0,
+    this.instituteId,
+    this.initialVoucherId,
+  });
 
   @override
   ConsumerState<FinanceSuiteScreen> createState() => _FinanceTabState();
@@ -45,6 +51,7 @@ class _FinanceTabState extends ConsumerState<FinanceSuiteScreen>
   bool _isLoadingLedger = false;
   bool _isLoadingBreakdown = false;
   String? _loadError;
+  bool _voucherDeepLinkHandled = false;
 
   // Overview / P&L / Budgets / Analytics payload
   List<String> _academicYears = ['All', '2026-27'];
@@ -316,6 +323,30 @@ class _FinanceTabState extends ConsumerState<FinanceSuiteScreen>
         _manualEntries = List<dynamic>.from(data['manual_entries'] ?? []);
         _isLoadingBreakdown = false;
       });
+      final targetVid = widget.initialVoucherId?.trim() ?? '';
+      if (!_voucherDeepLinkHandled && targetVid.isNotEmpty) {
+        _voucherDeepLinkHandled = true;
+        final match = _manualEntries
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .where((e) => '${e['id'] ?? ''}' == targetVid)
+            .firstOrNull;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          _visitedTabs.add(4);
+          if (_tabController.index != 4) _tabController.animateTo(4);
+          if (match != null) {
+            _showVoucherDialog(match);
+          } else {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Finance voucher not found or already settled.'),
+                behavior: SnackBarBehavior.floating,
+              ),
+            );
+          }
+        });
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() => _isLoadingBreakdown = false);

@@ -1548,7 +1548,18 @@ async def compat_work_upsert(payload: dict, item_id: Optional[str] = None, actor
 @router.post("/v1-work/items/{item_id}/transition")
 async def compat_work_transition(item_id: str, payload: dict, actor: dict = Depends(require_platform_permission("platform.work.crud.update"))):
     new_status = payload.get("new_status") or payload.get("status") or payload.get("target_status")
-    return await call_sp("fn_platform_compat_work_upsert_item", "%s::UUID, %s::JSONB, %s::UUID", (_safe_uuid(item_id), json.dumps({"status": new_status}), actor["id"]))
+    notes = str(
+        payload.get("notes")
+        or payload.get("reason")
+        or payload.get("resolution_notes")
+        or payload.get("comments")
+        or ""
+    ).strip() or None
+    return await call_sp(
+        "fn_platform_compat_work_transition",
+        "%s::UUID, %s, %s::UUID, %s",
+        (_safe_uuid(item_id), new_status, actor["id"], notes),
+    )
 
 
 @router.delete("/v1-work/items/{item_id}")

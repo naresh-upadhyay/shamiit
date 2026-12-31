@@ -11,7 +11,8 @@ import 'platform_data_backups_dialogs.dart';
 
 class PlatformDataBackupsScreen extends ConsumerStatefulWidget {
   final int initialTab;
-  const PlatformDataBackupsScreen({super.key, this.initialTab = 0});
+  final String? initialRequestId;
+  const PlatformDataBackupsScreen({super.key, this.initialTab = 0, this.initialRequestId});
 
   @override
   ConsumerState<PlatformDataBackupsScreen> createState() =>
@@ -159,6 +160,25 @@ class _PlatformDataBackupsScreenState
               Map<String, dynamic>.from(d['tenant_integrity'] as Map? ?? {});
           _loading = false;
         });
+        final targetReq = widget.initialRequestId?.trim() ?? '';
+        if (targetReq.isNotEmpty) {
+          final match = _deletions.where((r) => '${r['id'] ?? ''}' == targetReq).firstOrNull;
+          if (match != null) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (!mounted) return;
+              if (_tabCtrl.index != 2) _tabCtrl.animateTo(2);
+              showPlatformConfirmDialog(
+                context,
+                title: 'Approve Deletion (${match['request_code'] ?? match['id']})?',
+                message: 'Scope: ${match['target_scope'] ?? ''} • ${match['target_email'] ?? ''}\nReason: ${match['reason'] ?? ''}',
+                confirmLabel: 'Approve',
+                confirmColor: const Color(0xFF10B981),
+              ).then((ok) {
+                if (ok && mounted) _processDeletion(match, 'approve');
+              });
+            });
+          }
+        }
       } else {
         if (!mounted) return;
         setState(() {

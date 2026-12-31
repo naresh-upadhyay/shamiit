@@ -30,7 +30,7 @@ from psycopg2.extras import RealDictCursor, register_uuid
 register_uuid()
 
 from app.config import settings
-from app.middleware.auth import get_current_user, require_module_rbac
+from app.middleware.auth import get_current_user, require_module_rbac, require_institute_id
 
 logger = logging.getLogger(__name__)
 router = APIRouter(dependencies=[Depends(require_module_rbac(
@@ -537,10 +537,10 @@ async def check_space_slot_availability(
 async def decide_booking_approval(
     booking_id: str,
     decision: ApprovalDecisionSchema,
+    institute_id: str = Depends(require_institute_id),
     current_user: Optional[Dict[str, Any]] = Depends(get_current_user)
 ):
     from app.services.rbac_service import has_permission
-    institute_id = get_institute_id(current_user)
     user_id = get_user_id(current_user)
     act = (decision.action or "").strip().upper()
     role = str((current_user or {}).get("role") or "").lower()

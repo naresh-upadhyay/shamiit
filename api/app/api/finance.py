@@ -6,7 +6,7 @@ manual income/expense vouchers, and department budget allocations.
 All DB operations delegate to multi-tenant PostgreSQL stored procedures.
 """
 from app.utils.csv_safety import SafeCsvDictWriter, SafeCsvWriter
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from typing import Optional, Any
 from datetime import date
@@ -348,13 +348,20 @@ async def update_voucher(voucher_id: str, payload: dict, user=Depends(require_fi
 
 
 @router.post("/vouchers/{voucher_id}/decide")
-async def decide_voucher(voucher_id: str, payload: dict, user=Depends(require_finance_manage)):
-    target_institute = resolve_institute_id(user, explicit_institute_id=payload.get("institute_id"))
+async def decide_voucher(voucher_id: str, payload: dict, request: Request, user=Depends(require_finance_manage)):
+    header_inst = (
+        request.headers.get("x-institute-id")
+        or request.headers.get("X-Institute-Id")
+        or request.headers.get("x-org-id")
+        or request.headers.get("X-Org-ID")
+        or ""
+    ).strip() or None
+    target_institute = resolve_institute_id(user, explicit_institute_id=payload.get("institute_id") or header_inst)
     v_uuid = _safe_uuid(voucher_id)
     if not v_uuid:
         raise HTTPException(status_code=400, detail="Invalid voucher ID")
     actor_id = _safe_uuid(user.get("id") if isinstance(user, dict) else getattr(user, "id", None))
-    action = str(payload.get("action") or payload.get("status") or "").strip()
+    action = str(payload.get("decision") or payload.get("action") or payload.get("status") or "").strip()
     reason = str(payload.get("reason") or payload.get("rejection_reason") or payload.get("comments") or "").strip() or None
     res = await call_sp(
         "fn_finance_decide_voucher",
