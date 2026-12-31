@@ -1009,6 +1009,82 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
     return 'Platform Owner Console';
   }
 
+  static const Set<String> _persistentPlatformRoutes = {
+    '/platform/dashboard',
+    '/platform/approvals',
+    '/platform/ai-chat',
+    '/platform/work/board',
+    '/platform/work/list',
+    '/platform/work/backlog',
+    '/platform/work/sprints',
+    '/platform/work/team',
+    '/platform/calendar',
+    '/platform/messages',
+    '/platform/meetings',
+    '/platform/documents',
+    '/platform/announcements',
+    '/platform/contact-queries',
+    '/platform/live-chat',
+    '/platform/website',
+    '/platform/partners/hub',
+    '/platform/institutes',
+    '/platform/institutes/register',
+    '/platform/institutes/new',
+    '/platform/domains',
+    '/platform/modules',
+    '/platform/analytics',
+    '/platform/finance',
+    '/platform/subscriptions',
+    '/platform/subscriptions/plans',
+    '/platform/billing',
+    '/platform/payment-bridge',
+    '/platform/hr/overview',
+    '/platform/hr/attendance',
+    '/platform/hr/payroll',
+    '/platform/hr/recruitment',
+    '/platform/hr/onboarding',
+    '/platform/hr/training',
+    '/platform/hr/policies',
+    '/platform/lms',
+    '/platform/lms/studio',
+    '/platform/leaderboard',
+    '/platform/offices',
+    '/platform/tickets',
+    '/platform/support-sessions',
+    '/platform/compliance/documents',
+    '/platform/compliance/agreements',
+    '/platform/compliance/data-requests',
+    '/platform/compliance/retention',
+    '/platform/compliance/governance',
+    '/platform/data-management',
+    '/platform/backups',
+    '/platform/data-management/deletions',
+    '/platform/data-management/integrity',
+    '/platform/users',
+    '/platform/roles',
+    '/platform/audit-logs',
+    '/platform/vault',
+    '/platform/infra',
+    '/platform/apis',
+    '/platform/lookups',
+    '/platform/config',
+    '/platform/profile',
+    '/platform/notifications',
+  };
+
+  bool _isTopLevelSidebarRoute(
+      List<_PlatformNavItem> visibleItems, String fullUri, String location) {
+    final locPath = Uri.tryParse(location)?.path ?? location;
+    if (_persistentPlatformRoutes.contains(locPath)) return true;
+    for (final it in visibleItems) {
+      if (_matchesRoute(fullUri, location, it.route)) return true;
+      for (final c in it.children) {
+        if (_matchesRoute(fullUri, location, c.route)) return true;
+      }
+    }
+    return false;
+  }
+
   bool _canAccessSubRoute(PlatformAuthState pAuth, String rawRoute) {
     final parsed = Uri.tryParse(rawRoute);
     if (parsed == null) return true;
@@ -2239,7 +2315,18 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
                               child: Container(
                                 width: double.infinity,
                                 color: isDark ? const Color(0xFF070B14) : const Color(0xFFF8FAFC),
-                                child: SelectionArea(child: widget.child),
+                                child: AppShellNavigationScope(
+                                  hasLeftDrawer: true,
+                                  isTopLevelDrawerRoute: _isTopLevelSidebarRoute(
+                                    visibleItems,
+                                    fullUri,
+                                    location,
+                                  ),
+                                  showShellTopBar: true,
+                                  activeScreenLabel: _currentPageLabel(fullUri, location),
+                                  defaultDashboardRoute: '/platform/dashboard',
+                                  child: SelectionArea(child: widget.child),
+                                ),
                               ),
                             ),
                           ),

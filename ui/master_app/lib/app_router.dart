@@ -2377,10 +2377,22 @@ class _ShamiitNotFoundPage extends StatelessWidget {
                 runSpacing: 10,
                 alignment: WrapAlignment.center,
                 children: [
+                  if (ApiService.isPlatformMode || requestedPath.startsWith('/platform'))
+                    ElevatedButton(
+                      onPressed: () => context.go('/platform/dashboard'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF853BFF),
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                      ),
+                      child: const Text('Back to Platform Dashboard'),
+                    ),
                   ElevatedButton(
                     onPressed: () => context.go('/'),
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF853BFF),
+                      backgroundColor: (ApiService.isPlatformMode || requestedPath.startsWith('/platform'))
+                          ? const Color(0xFF1E293B)
+                          : const Color(0xFF853BFF),
                       foregroundColor: Colors.white,
                       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
                     ),

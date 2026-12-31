@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../utils/nav_helper.dart';
 import '../services/lms_api_service.dart';
 import '../widgets/lms_palette.dart';
 import 'lms_paper_builder_view.dart';
@@ -42,6 +43,13 @@ class _ExamPaperBuilderScreenState extends State<ExamPaperBuilderScreen> {
     return Scaffold(
       backgroundColor: p.bg,
       appBar: AppBar(
+        automaticallyImplyLeading: false,
+        leading: (shouldShowScreenBackButton(context) && canPopRoute(context))
+            ? IconButton(
+                icon: const Icon(Icons.arrow_back_rounded),
+                onPressed: () => Navigator.of(context).maybePop(),
+              )
+            : null,
         backgroundColor: p.surface,
         foregroundColor: p.text,
         elevation: 0,
@@ -116,6 +124,13 @@ class _QuestionBankScreenState extends State<QuestionBankScreen> {
     return Scaffold(
       backgroundColor: p.bg,
       appBar: AppBar(
+        automaticallyImplyLeading: false,
+        leading: (shouldShowScreenBackButton(context) && canPopRoute(context))
+            ? IconButton(
+                icon: const Icon(Icons.arrow_back_rounded),
+                onPressed: () => Navigator.of(context).maybePop(),
+              )
+            : null,
         backgroundColor: p.surface,
         foregroundColor: p.text,
         elevation: 0,

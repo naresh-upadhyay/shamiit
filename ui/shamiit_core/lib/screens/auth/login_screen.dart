@@ -10,6 +10,7 @@ import 'package:shamiit_core/config/app_config.dart';
 import 'package:shamiit_core/providers/auth_provider.dart';
 import 'package:shamiit_core/providers/role_provider.dart';
 import 'package:shamiit_core/providers/system_config_provider.dart';
+import 'package:shamiit_core/services/api_service.dart';
 import 'auth_controls.dart';
 import 'package:shamiit_core/services/tenant_domain_service.dart';
 
@@ -150,6 +151,10 @@ class _SharedLoginScreenState extends ConsumerState<SharedLoginScreen> {
 
     if (widget.isAdmin) {
       context.go('/dashboard');
+      return;
+    }
+    if (ApiService.isPlatformMode) {
+      context.go('/platform/dashboard');
       return;
     }
 

@@ -362,6 +362,7 @@ class _AdminInstitutesScreenState extends State<AdminInstitutesScreen> {
       appBar: shellHasTopBar
           ? null
           : AppBar(
+              automaticallyImplyLeading: false,
               backgroundColor: theme.cardColor,
               elevation: 0,
               title: Text(
