@@ -29,8 +29,8 @@ bind_addresses:
   - ""
 rtc:
   tcp_port: ${LIVEKIT_RTC_TCP_PORT:-7981}
-  port_range_start: ${LIVEKIT_UDP_START:-50100}
-  port_range_end: ${LIVEKIT_UDP_END:-50150}
+  port_range_start: ${LIVEKIT_UDP_START:-50300}
+  port_range_end: ${LIVEKIT_UDP_END:-50550}
   use_external_ip: ${USE_EXTERNAL_IP:-true}
   enable_loopback_candidate: true
 EOF

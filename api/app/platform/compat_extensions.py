@@ -293,6 +293,25 @@ async def compat_lookup_import(
 @router.post("/groups/{group_id}/join")
 async def compat_group_join(group_id: str, actor: dict = Depends(require_platform_permission("platform.messages.crud.create", "platform.messages.read"))):
     gid = _require_uuid(group_id, "group_id")
+    t_rows = await exec_sql(
+        """
+        SELECT id, COALESCE(is_private, FALSE) AS is_private, created_by::text AS created_by
+        FROM public.platform_message_threads
+        WHERE id = %s::uuid AND thread_type = 'group'
+        LIMIT 1;
+        """,
+        (gid,),
+    )
+    if not t_rows:
+        raise HTTPException(status_code=404, detail="Group thread not found")
+    thr = t_rows[0]
+    is_owner = bool(actor.get("is_platform_owner") or actor.get("is_company_owner") or actor.get("is_system_root"))
+    already_member = await exec_sql(
+        "SELECT 1 FROM public.platform_message_participants WHERE thread_id = %s::uuid AND platform_user_id = %s::uuid LIMIT 1;",
+        (gid, actor["id"]),
+    )
+    if thr.get("is_private") and not (is_owner or str(thr.get("created_by") or "") == str(actor["id"]) or already_member):
+        raise HTTPException(status_code=403, detail="Cannot join a private group without an invitation")
     await exec_sql(
         """
         INSERT INTO public.platform_message_participants (thread_id, platform_user_id, last_read_at)

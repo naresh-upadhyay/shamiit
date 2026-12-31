@@ -6,10 +6,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
 import time
 import traceback
+import uuid as _uuid_mod
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket
@@ -140,6 +142,13 @@ async def lifespan(app: FastAPI):
             await start_contact_sla_worker()
         except Exception as e:
             print(f"[ContactSLA] Startup skipped: {e}", flush=True)
+
+        if os.environ.get("TESTING") != "1":
+            try:
+                from app.services.antigravity_cli_service import start_keepalive_scheduler
+                asyncio.create_task(start_keepalive_scheduler(14400))
+            except Exception as _agy_err:
+                print(f"[AntigravityKeepalive] Startup skipped: {_agy_err}", flush=True)
 
         try:
             from app.services.webhook_outbox import start_webhook_outbox_worker
@@ -324,6 +333,58 @@ async def log_api_request_to_db(
         _API_LOG_QUEUE.put_nowait(item)
     except asyncio.QueueFull:
         pass
+
+
+_APP_START_TS = time.time()
+_METRICS = {
+    "requests_total": 0,
+    "requests_5xx": 0,
+    "duration_ms_sum": 0.0,
+    "in_flight": 0,
+}
+
+
+def _redact_query_tokens(query: str) -> str:
+    if not query:
+        return ""
+    return re.sub(
+        r"(?i)(token|secret|key|password|authorization|guest_secret)=([^&]+)",
+        r"\1=REDACTED",
+        query,
+    )
+
+
+@app.middleware("http")
+async def observability_request_id_and_metrics_middleware(request: Request, call_next):
+    request_id = (request.headers.get("X-Request-ID") or "").strip() or _uuid_mod.uuid4().hex[:16]
+    start_ns = time.perf_counter_ns()
+    _METRICS["in_flight"] += 1
+    status_code = 500
+    try:
+        response = await call_next(request)
+        status_code = getattr(response, "status_code", 200)
+        response.headers["X-Request-ID"] = request_id
+        return response
+    finally:
+        elapsed_ms = (time.perf_counter_ns() - start_ns) / 1_000_000.0
+        _METRICS["in_flight"] = max(0, _METRICS["in_flight"] - 1)
+        _METRICS["requests_total"] += 1
+        _METRICS["duration_ms_sum"] += elapsed_ms
+        if status_code >= 500:
+            _METRICS["requests_5xx"] += 1
+        if os.getenv("LOG_JSON_ACCESS", "0").strip() == "1":
+            logging.getLogger("shamiit.access").info(
+                json.dumps(
+                    {
+                        "request_id": request_id,
+                        "method": request.method,
+                        "path": request.url.path,
+                        "query": _redact_query_tokens(request.url.query),
+                        "status": status_code,
+                        "duration_ms": round(elapsed_ms, 2),
+                    }
+                )
+            )
 
 
 @app.middleware("http")
@@ -672,6 +733,14 @@ async def ws_whiteboard_collab(websocket: WebSocket, whiteboard_id: str):
     await whiteboard_ws_manager.handle_connection(websocket, whiteboard_id)
 
 
+@app.api_route("/livez", methods=["GET", "HEAD"])
+@app.api_route("/api/livez", methods=["GET", "HEAD"])
+async def livez():
+    return {"status": "alive", "service": "shamiit-master-api", "uptime_seconds": round(time.time() - _APP_START_TS, 2)}
+
+
+@app.api_route("/readyz", methods=["GET", "HEAD"])
+@app.api_route("/api/readyz", methods=["GET", "HEAD"])
 @app.api_route("/health", methods=["GET", "HEAD"])
 @app.api_route("/api/health", methods=["GET", "HEAD"])
 async def health():
@@ -709,3 +778,27 @@ async def health():
         "checks": checks,
     }
     return JSONResponse(status_code=200 if db_ok else 503, content=payload)
+
+
+@app.get("/metrics")
+async def prometheus_metrics():
+    from fastapi.responses import PlainTextResponse
+    uptime = max(0.0, time.time() - _APP_START_TS)
+    lines = [
+        "# HELP shamiit_uptime_seconds Process uptime in seconds",
+        "# TYPE shamiit_uptime_seconds gauge",
+        f"shamiit_uptime_seconds {uptime:.2f}",
+        "# HELP shamiit_http_requests_total Total HTTP requests handled",
+        "# TYPE shamiit_http_requests_total counter",
+        f"shamiit_http_requests_total {_METRICS['requests_total']}",
+        "# HELP shamiit_http_5xx_total Total HTTP 5xx responses",
+        "# TYPE shamiit_http_5xx_total counter",
+        f"shamiit_http_5xx_total {_METRICS['requests_5xx']}",
+        "# HELP shamiit_http_requests_in_flight Current in-flight HTTP requests",
+        "# TYPE shamiit_http_requests_in_flight gauge",
+        f"shamiit_http_requests_in_flight {_METRICS['in_flight']}",
+        "# HELP shamiit_http_request_duration_ms_sum Sum of HTTP request latencies in ms",
+        "# TYPE shamiit_http_request_duration_ms_sum counter",
+        f"shamiit_http_request_duration_ms_sum {_METRICS['duration_ms_sum']:.2f}",
+    ]
+    return PlainTextResponse("\n".join(lines) + "\n", media_type="text/plain; version=0.0.4")

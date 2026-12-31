@@ -54,6 +54,12 @@ def reset_pool() -> None:
             except Exception:
                 pass
             _pool = None
+        for lname, lconn in list(_leader_conns.items()):
+            try:
+                lconn.close()
+            except Exception:
+                pass
+            _leader_conns.pop(lname, None)
 
 
 def close_pool() -> None:
@@ -182,6 +188,9 @@ async def exec_many(sql: str, params_seq: Sequence[tuple]) -> int:
 
 
 def _call_sp_sync_impl(fn_name: str, arg_casts: str = "", params: tuple = ()) -> Any:
+    import re as _re
+    if not _re.match(r"^[a-zA-Z_][a-zA-Z0-9_]*$", str(fn_name or "")):
+        raise ValueError(f"Invalid stored procedure identifier: {fn_name!r}")
     placeholders = arg_casts if arg_casts else ", ".join(["%s"] * len(params))
     sql = f"SELECT public.{fn_name}({placeholders}) AS result;"
     rows = exec_sql_sync(sql, params, fetch=True)

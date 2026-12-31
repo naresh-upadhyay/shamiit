@@ -40,7 +40,7 @@ async def _exec_sp(sql: str, params: tuple = ()):
 
 
 def authenticate_whiteboard_ws_jwt(websocket: WebSocket) -> Optional[Dict[str, Any]]:
-    """Validate Bearer token or ?token= query parameter for Whiteboard WS."""
+    """Validate Bearer token or ?token= query parameter for Whiteboard WS using central RS256/HS256 verifier."""
     token = None
     auth_header = websocket.headers.get("authorization") or websocket.headers.get("Authorization")
     if auth_header and auth_header.startswith("Bearer "):
@@ -50,59 +50,45 @@ def authenticate_whiteboard_ws_jwt(websocket: WebSocket) -> Optional[Dict[str, A
     if not token:
         return None
 
-    secrets_to_try = [s for s in [settings.SUPABASE_JWT_SECRET, settings.JWT_SECRET] if s]
-    for secret in secrets_to_try:
-        try:
-            payload = jwt.decode(
-                token,
-                secret,
-                algorithms=["HS256"],
-                options={"verify_aud": False},
-            )
-            user_id = payload.get("auth_user_id") or payload.get("sub") or payload.get("user_id")
-            if not user_id:
-                continue
-            role_str = str(payload.get("role") or payload.get("user_role") or "student")
-            role_low = role_str.lower()
-            is_platform_actor = (
-                bool(payload.get("is_company_owner") or payload.get("is_platform_owner"))
-                or str(payload.get("token_domain") or "").lower() == "platform"
-                or role_low in (
-                    "super_admin",
-                    "platform_owner",
-                    "company_owner",
-                    "platform_super_admin",
-                    "platform_staff",
-                    "admin",
-                )
-            )
-            has_explicit_institute = bool(
-                payload.get("institute_id")
-                or websocket.headers.get("x-institute-id")
+    try:
+        from app.services.central_identity_service import decode_central_token
+        payload = decode_central_token(token)
+        if payload.get("mfa_pending"):
+            return None
+        user_id = payload.get("auth_user_id") or payload.get("sub") or payload.get("user_id")
+        if not user_id:
+            return None
+        role_str = str(payload.get("role") or payload.get("user_role") or "student")
+        role_low = role_str.lower()
+        is_platform_actor = (
+            bool(payload.get("is_company_owner") or payload.get("is_platform_owner"))
+            or role_low in ("platform_owner", "company_owner", "platform_super_admin")
+        )
+        has_explicit_institute = bool(
+            payload.get("institute_id")
+            or payload.get("org_id")
+            or websocket.headers.get("x-institute-id")
+            or websocket.query_params.get("institute_id")
+        )
+        institute_id = payload.get("institute_id") or payload.get("org_id")
+        if is_platform_actor and not institute_id:
+            institute_id = (
+                websocket.headers.get("x-institute-id")
                 or websocket.query_params.get("institute_id")
+                or DEFAULT_INSTITUTE_ID
             )
-            institute_id = payload.get("institute_id")
-            if is_platform_actor and not institute_id:
-                institute_id = (
-                    websocket.headers.get("x-institute-id")
-                    or websocket.query_params.get("institute_id")
-                    or DEFAULT_INSTITUTE_ID
-                )
-            if not institute_id:
-                return None
-            return {
-                "id": str(user_id),
-                "institute_id": str(institute_id),
-                "has_explicit_institute": has_explicit_institute,
-                "role": role_str,
-                "is_platform_actor": is_platform_actor,
-                "full_name": payload.get("full_name") or payload.get("name") or payload.get("email") or "User",
-            }
-        except JWTError:
-            continue
-        except Exception:
-            continue
-    return None
+        if not institute_id:
+            return None
+        return {
+            "id": str(user_id),
+            "institute_id": str(institute_id),
+            "has_explicit_institute": has_explicit_institute,
+            "role": role_str,
+            "is_platform_actor": is_platform_actor,
+            "full_name": payload.get("full_name") or payload.get("name") or payload.get("email") or "User",
+        }
+    except Exception:
+        return None
 
 
 class WhiteboardWSManager:

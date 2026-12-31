@@ -43,6 +43,7 @@ services:
     deploy:
       resources:
         limits:
+          cpus: "${DB_CPU_LIMIT:-2.0}"
           memory: ${DB_MEMORY_LIMIT:-1536M}
         reservations:
           memory: 512M
@@ -317,6 +318,7 @@ services:
     deploy:
       resources:
         limits:
+          cpus: "0.5"
           memory: 192M
     networks:
       - master-net
@@ -389,18 +391,24 @@ services:
       LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:?LIVEKIT_API_SECRET must be set in .env}
       REDIS_URL: redis://:${REDIS_PASSWORD}@master-redis:6379
       LIVEKIT_RTC_TCP_PORT: "7981"
-      LIVEKIT_UDP_START: "50100"
-      LIVEKIT_UDP_END: "50150"
+      LIVEKIT_UDP_START: "50300"
+      LIVEKIT_UDP_END: "50360"
       USE_EXTERNAL_IP: ${USE_EXTERNAL_IP:-true}
     ports:
       - "7981:7981/tcp"
-      - "50100-50150:50100-50150/udp"
+      - "50300-50360:50300-50360/udp"
     volumes:
       - ./livekit/entrypoint_livekit.sh:/entrypoint.sh:ro,z
     entrypoint: /entrypoint.sh
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:7880/"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
     deploy:
       resources:
         limits:
+          cpus: "${LIVEKIT_CPU_LIMIT:-2.0}"
           memory: 1024M
         reservations:
           memory: 256M
@@ -416,6 +424,11 @@ services:
     restart: unless-stopped
     logging: *default-logging
     entrypoint: ["/bin/sh", "/entrypoint_egress.sh"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:7980/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
     environment:
       EGRESS_CONFIG_FILE: /tmp/egress.yaml
       LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:?LIVEKIT_API_KEY must be set in .env}
@@ -482,7 +495,7 @@ services:
       COTURN_HOST: ${COTURN_HOST:-}
       COTURN_PORT: ${COTURN_PORT:-3478}
       COTURN_ALT_PORT: ${COTURN_ALT_PORT:-3479}
-      COTURN_SECRET: ${COTURN_SECRET:-shamiit_master_coturn_secret_2026}
+      COTURN_SECRET: ${COTURN_SECRET:?COTURN_SECRET must be set in .env}
       EDUSHAMIIT_EDGE_SYNC_URL: ${EDUSHAMIIT_EDGE_SYNC_URL:-}
       SSL_AGENT_URL: ${SSL_AGENT_URL:-http://host.docker.internal:8899}
       SMTP_HOST: ${SMTP_HOST:-mail.shamiit.com}
@@ -498,11 +511,13 @@ services:
       CONTACT_UPLOAD_DIR: /app/volumes/uploads/contact_attachments
       RESUME_UPLOAD_DIR: /app/volumes/uploads/resumes
       WORK_UPLOAD_DIR: /app/volumes/uploads/work_attachments
+      ANTIGRAVITY_HOME: /app/volumes/antigravity_home
     extra_hosts:
       - "host.docker.internal:host-gateway"
     deploy:
       resources:
         limits:
+          cpus: "${API_CPU_LIMIT:-2.0}"
           memory: ${API_MEMORY_LIMIT:-4096M}
         reservations:
           memory: 512M
@@ -522,6 +537,7 @@ services:
     volumes:
       - ./volumes/uploads:/app/volumes/uploads
       - ./volumes/assets:/app/assets
+      - ./volumes/antigravity_home:/app/volumes/antigravity_home
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
       interval: 10s
@@ -550,7 +566,7 @@ services:
       - "--fingerprint"
       - "--lt-cred-mech"
       - "--use-auth-secret"
-      - "--static-auth-secret=${COTURN_SECRET:-shamiit_master_coturn_secret_2026}"
+      - "--static-auth-secret=${COTURN_SECRET:?COTURN_SECRET must be set in .env}"
       - "--realm=${COTURN_REALM:-shamiit.com}"
       - "--no-tls"
       - "--no-cli"
@@ -582,9 +598,15 @@ services:
         condition: service_healthy
       master-minio:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
     deploy:
       resources:
         limits:
+          cpus: "0.5"
           memory: 192M
     networks:
       - master-net

@@ -126,25 +126,30 @@ done
 run_ssh_retry "Starting/updating backend & Supabase services without building on VPS" \
   ssh $SSH_OPTS "root@$TARGET_HOST" 'bash /root/shamiit-master/scripts/vps_cd_backend.sh'
 
-run_ssh_retry "Running live Master E2E pytest suite inside deployed VPS container (with guaranteed cleanup)" \
+run_ssh_retry "Running post-deploy offline unit smoke checks (live destructive E2E gated behind RUN_PROD_E2E=true)" \
   ssh $SSH_OPTS "root@$TARGET_HOST" '
-    set +e
-    docker exec shamiit-master-api touch /tmp/.shamiit_e2e_running >/dev/null 2>&1 || true
-    docker exec -e TESTING=1 -e PYTHONPATH=/app shamiit-master-api python -m pytest tests/test_master_security_unit.py tests/test_cloudflare_saas_unit.py tests/test_vault_google_oauth.py tests/test_website_cms.py tests/test_partner_activation_flow.py tests/test_central_identity_payment_sms_hub.py tests/test_master_e2e.py -v
-    TEST_EC1=$?
-    docker exec -e TESTING=1 -e PYTHONPATH=/app shamiit-master-api python -m pytest tests/test_partner_onboarding_lifecycle_e2e.py tests/test_dynamic_plans_currencies_deadlines.py tests/test_payment_gateway_priority_and_zoho_e2e.py tests/test_mfa_and_org_isolation_security.py tests/test_partner_archive_restore_and_domain_isolation.py tests/test_notifications_deep_links_e2e.py tests/test_support_tickets_e2e.py tests/test_blog_comments_and_seo.py tests/test_work_leads_and_kpis.py tests/test_gap_fixes_e2e.py tests/test_critic_fixes_and_perf.py tests/test_user_stats_and_documents_e2e.py -v
-    TEST_EC3=$?
-    docker exec -e TESTING=1 -e PYTHONPATH=/app shamiit-master-api python -m pytest tests/test_all_master_endpoints_exhaustive.py -v
-    TEST_EC2=$?
-    docker exec shamiit-master-api rm -f /tmp/.shamiit_e2e_running >/dev/null 2>&1 || true
-    TEST_EC=$((TEST_EC1 != 0 ? TEST_EC1 : (TEST_EC3 != 0 ? TEST_EC3 : TEST_EC2)))
     set -e
-    echo ">>> Purging post-E2E synthetic test rows & flushing SSR cache (test_exit=${TEST_EC})..."
-    cd /root/shamiit-master
-    PG_PW=$(grep "^POSTGRES_PASSWORD=" .env | head -n1 | cut -d= -f2- | tr -d "\r\n")
-    docker exec -i -e PGPASSWORD="$PG_PW" shamiit-master-db psql -h 127.0.0.1 -U supabase_admin -d postgres -v ON_ERROR_STOP=1 < /root/shamiit-master/database/cleanup_synthetic_e2e_data.sql
-    docker exec shamiit-master-redis sh -c "redis-cli -a \"\$REDIS_PASSWORD\" --no-auth-warning --scan --pattern \"seo_ssr:*\" | xargs -r redis-cli -a \"\$REDIS_PASSWORD\" --no-auth-warning del" >/dev/null 2>&1 || true
-    exit $TEST_EC
+    docker exec -e TESTING=1 -e PYTHONPATH=/app shamiit-master-api python -m pytest tests/test_master_security_unit.py tests/test_critic_hardening_suite.py tests/test_module_rbac_enforcement_unit.py tests/test_collab_editor_unit.py tests/test_cloudflare_saas_unit.py tests/test_vault_google_oauth.py -v
+    if [ "'"${RUN_PROD_E2E:-false}"'" = "true" ]; then
+      echo ">>> Running explicit staging/live E2E suite (RUN_PROD_E2E=true)..."
+      docker exec shamiit-master-api touch /tmp/.shamiit_e2e_running >/dev/null 2>&1 || true
+      set +e
+      docker exec -e TESTING=1 -e PYTHONPATH=/app shamiit-master-api python -m pytest tests/test_website_cms.py tests/test_partner_activation_flow.py tests/test_central_identity_payment_sms_hub.py tests/test_master_e2e.py -v
+      TEST_EC1=$?
+      docker exec -e TESTING=1 -e PYTHONPATH=/app shamiit-master-api python -m pytest tests/test_partner_onboarding_lifecycle_e2e.py tests/test_dynamic_plans_currencies_deadlines.py tests/test_payment_gateway_priority_and_zoho_e2e.py tests/test_mfa_and_org_isolation_security.py tests/test_partner_archive_restore_and_domain_isolation.py tests/test_notifications_deep_links_e2e.py tests/test_support_tickets_e2e.py tests/test_blog_comments_and_seo.py tests/test_work_leads_and_kpis.py tests/test_gap_fixes_e2e.py tests/test_critic_fixes_and_perf.py tests/test_user_stats_and_documents_e2e.py -v
+      TEST_EC3=$?
+      docker exec -e TESTING=1 -e PYTHONPATH=/app shamiit-master-api python -m pytest tests/test_all_master_endpoints_exhaustive.py -v
+      TEST_EC2=$?
+      docker exec shamiit-master-api rm -f /tmp/.shamiit_e2e_running >/dev/null 2>&1 || true
+      TEST_EC=$((TEST_EC1 != 0 ? TEST_EC1 : (TEST_EC3 != 0 ? TEST_EC3 : TEST_EC2)))
+      set -e
+      echo ">>> Purging post-E2E synthetic test rows & flushing SSR cache (test_exit=${TEST_EC})..."
+      cd /root/shamiit-master
+      PG_PW=$(grep "^POSTGRES_PASSWORD=" .env | head -n1 | cut -d= -f2- | tr -d "\r\n")
+      docker exec -i -e PGPASSWORD="$PG_PW" shamiit-master-db psql -h 127.0.0.1 -U supabase_admin -d postgres -v ON_ERROR_STOP=1 < /root/shamiit-master/database/cleanup_synthetic_e2e_data.sql
+      docker exec shamiit-master-redis sh -c "redis-cli -a \"\$REDIS_PASSWORD\" --no-auth-warning --scan --pattern \"seo_ssr:*\" | xargs -r redis-cli -a \"\$REDIS_PASSWORD\" --no-auth-warning del" >/dev/null 2>&1 || true
+      exit $TEST_EC
+    fi
   '
 
 run_ssh_retry "Finalizing backend deploy marker" \

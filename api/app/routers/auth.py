@@ -1579,6 +1579,7 @@ async def accept_partner_invite(body: PartnerAcceptInviteRequest):
     except Exception:
         pass
 
+    from app.middleware.auth import get_central_login_url
     portal_url = f"https://{dom_to_bind}/login" if dom_to_bind else get_central_login_url("/login")
     domains_url = f"https://{dom_to_bind}/platform/domains" if dom_to_bind else get_central_login_url("/platform/domains")
 

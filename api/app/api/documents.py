@@ -30,7 +30,7 @@ import logging
 import asyncio
 import re
 import urllib.parse
-from datetime import datetime, date, time, timedelta
+from datetime import datetime, date, time, timedelta, timezone
 from typing import Optional, List, Dict, Any, Union, Tuple
 
 import httpx
@@ -997,24 +997,33 @@ async def resolve_document_user_and_access(
                 payload = None
 
             if not payload:
-                try:
-                    from app.services.central_identity_service import decode_central_token
-                    payload = decode_central_token(extracted_token)
-                except Exception:
-                    payload = None
-            if not payload:
-                try:
-                    from jose import jwt
-                except ImportError:
-                    import jwt
-                jwt_secret = settings.SUPABASE_JWT_SECRET or settings.JWT_SECRET
-                payload = jwt.decode(
-                    extracted_token,
-                    jwt_secret,
-                    algorithms=["HS256"],
-                    options={"verify_aud": False}
-                )
+                from app.services.central_identity_service import decode_central_token
+                payload = decode_central_token(extracted_token)
             if payload:
+                if payload.get("mfa_pending"):
+                    return (None, None, False, "unauthorized", "MFA verification required.")
+                if payload.get("sid"):
+                    ms_rows = await exec_sql(
+                        "SELECT is_revoked, expires_at FROM public.master_sessions WHERE id = %s::uuid AND user_id = %s::uuid LIMIT 1;",
+                        (str(payload["sid"]), str(payload.get("sub"))),
+                    )
+                    if ms_rows:
+                        ms_row = ms_rows[0]
+                        if ms_row.get("is_revoked") or (ms_row.get("expires_at") and ms_row["expires_at"] < datetime.now(timezone.utc)):
+                            return (None, None, False, "unauthorized", "Session expired or revoked.")
+                elif payload.get("jti"):
+                    try:
+                        uuid.UUID(str(payload["jti"]))
+                        cs_rows = await exec_sql(
+                            "SELECT is_revoked, expires_at FROM public.central_sessions WHERE id = %s::uuid LIMIT 1;",
+                            (str(payload["jti"]),),
+                        )
+                        if cs_rows:
+                            cs_row = cs_rows[0]
+                            if cs_row.get("is_revoked") or (cs_row.get("expires_at") and cs_row["expires_at"] < datetime.now(timezone.utc)):
+                                return (None, None, False, "unauthorized", "Session expired or revoked.")
+                    except (ValueError, TypeError):
+                        pass
                 user_id = str(payload.get("sub") or payload.get("user_id"))
                 p_rows = await exec_sql("SELECT id, institute_id, role, full_name, email FROM profiles WHERE id = %s;", (user_id,))
                 if p_rows:
@@ -1548,8 +1557,8 @@ async def post_collab_share(doc_id: str, payload: dict, request: Request, token:
 
     if share_type == "user" and email:
         u_rows = await exec_sql(
-            "SELECT id, full_name FROM profiles WHERE LOWER(email) = LOWER(%s) LIMIT 1;",
-            (email,),
+            "SELECT id, full_name FROM profiles WHERE LOWER(email) = LOWER(%s) AND institute_id::text = %s LIMIT 1;",
+            (email, target_institute),
         )
         if not u_rows:
             raise HTTPException(status_code=404, detail=f"No registered user found for {email}. Leave email empty to generate a public link instead.")
@@ -2886,8 +2895,10 @@ async def bulk_download_zip(
 
             if not added and file_url and file_url.startswith("http"):
                 try:
-                    async with httpx.AsyncClient(timeout=2.0) as client:
-                        resp = await client.get(file_url)
+                    from app.core.ssrf import validate_external_url
+                    safe_ext_url = validate_external_url(file_url)
+                    async with httpx.AsyncClient(timeout=4.0, follow_redirects=False) as client:
+                        resp = await client.get(safe_ext_url)
                         if resp.status_code == 200:
                             zip_file.writestr(fname, resp.content)
                             added = True
@@ -3479,23 +3490,52 @@ async def create_new_version(
     user_id = await _resolve_doc_actor_id(user, institute_id)
     doc, _ = await _require_document_access(institute_id, doc_id, user_id, min_rank=3)
 
-    file_bytes = await file.read()
-    file_size = len(file_bytes)
+    chunks = []
+    file_size = 0
+    _max_ver_bytes = 50 * 1024 * 1024
+    while True:
+        chunk = await file.read(1024 * 1024)
+        if not chunk:
+            break
+        file_size += len(chunk)
+        if file_size > _max_ver_bytes:
+            raise HTTPException(status_code=413, detail="File too large (maximum size is 50 MB)")
+        chunks.append(chunk)
+    file_bytes = b"".join(chunks)
 
     if file_size == 0:
         raise HTTPException(status_code=400, detail="Empty file cannot be uploaded")
 
     new_version_num = (doc.get("version_number") or 1) + 1
-    safe_name = file.filename or doc.get("file_name") or "document"
-    ext = safe_name.rsplit(".", 1)[-1].lower() if "." in safe_name else "bin"
-    mime = file.content_type or mimetypes.guess_type(safe_name)[0] or "application/octet-stream"
+    safe_name = os.path.basename(file.filename or doc.get("file_name") or "document")
+    raw_ext = safe_name.rsplit(".", 1)[-1].lower() if "." in safe_name else ""
+    ext = re.sub(r"[^a-z0-9]", "", raw_ext) or "bin"
+    _ALLOWED_DOC_EXTS = {
+        "pdf", "doc", "docx", "xls", "xlsx", "csv", "ppt", "pptx", "txt", "md",
+        "png", "jpg", "jpeg", "webp", "gif", "zip", "json", "mp3", "wav", "mp4",
+    }
+    if ext not in _ALLOWED_DOC_EXTS:
+        raise HTTPException(status_code=400, detail=f"Unsupported or unsafe file extension '.{ext}'")
+    if ext == "pdf" and not file_bytes[:5] == b"%PDF-":
+        raise HTTPException(status_code=400, detail="File header does not match PDF signature")
+    if ext == "png" and not file_bytes[:8] == b"\x89PNG\r\n\x1a\n":
+        raise HTTPException(status_code=400, detail="File header does not match PNG signature")
+    if ext in ("jpg", "jpeg") and not file_bytes[:2] == b"\xff\xd8":
+        raise HTTPException(status_code=400, detail="File header does not match JPEG signature")
+
+    mime = mimetypes.guess_type(safe_name)[0] or "application/octet-stream"
+    if mime in ("text/html", "image/svg+xml", "application/javascript"):
+        mime = "application/octet-stream"
     file_type = _detect_file_type(safe_name, mime)
     checksum = hashlib.sha256(file_bytes).hexdigest()
 
     version_id = str(uuid.uuid4())
+    base_dir = os.path.realpath(os.path.join(os.getcwd(), "assets", "documents", str(institute_id)))
+    os.makedirs(base_dir, exist_ok=True)
     storage_path = f"assets/documents/{institute_id}/{doc_id}_v{new_version_num}.{ext}"
-    full_local_path = os.path.join(os.getcwd(), storage_path)
-    os.makedirs(os.path.dirname(full_local_path), exist_ok=True)
+    full_local_path = os.path.realpath(os.path.join(os.getcwd(), storage_path))
+    if not full_local_path.startswith(base_dir + os.sep):
+        raise HTTPException(status_code=400, detail="Invalid storage path")
     with open(full_local_path, "wb") as f:
         f.write(file_bytes)
 

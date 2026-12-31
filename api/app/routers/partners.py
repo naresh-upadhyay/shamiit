@@ -23,6 +23,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
+from app.config import settings
 from app.core.security import get_current_user, record_audit_log, require_permission
 from app.services.db_pool import call_sp, exec_one, exec_sql
 
@@ -496,9 +497,9 @@ async def create_partner(
 
     try:
         from app.services.central_identity_service import reconcile_identity_for_email, sync_central_org_from_source
-        await sync_central_org_from_source(partner_id)
-        if updated.get("owner_email"):
-            await reconcile_identity_for_email(str(updated["owner_email"]))
+        await sync_central_org_from_source(str(partner["id"]))
+        if partner.get("owner_email"):
+            await reconcile_identity_for_email(str(partner["owner_email"]))
     except Exception:
         pass
     await record_audit_log(
@@ -716,8 +717,8 @@ async def delete_partner(
     try:
         from app.services.central_identity_service import reconcile_identity_for_email, sync_central_org_from_source
         await sync_central_org_from_source(partner_id)
-        if updated.get("owner_email"):
-            await reconcile_identity_for_email(str(updated["owner_email"]))
+        if isinstance(res, dict) and res.get("owner_email"):
+            await reconcile_identity_for_email(str(res["owner_email"]))
     except Exception:
         pass
     await record_audit_log(
@@ -774,8 +775,8 @@ async def restore_partner(
     try:
         from app.services.central_identity_service import reconcile_identity_for_email, sync_central_org_from_source
         await sync_central_org_from_source(partner_id)
-        if updated.get("owner_email"):
-            await reconcile_identity_for_email(str(updated["owner_email"]))
+        if isinstance(res, dict) and res.get("owner_email"):
+            await reconcile_identity_for_email(str(res["owner_email"]))
     except Exception:
         pass
     await record_audit_log(
@@ -850,8 +851,8 @@ async def transition_partner_status(
     try:
         from app.services.central_identity_service import reconcile_identity_for_email, sync_central_org_from_source
         await sync_central_org_from_source(partner_id)
-        if updated.get("owner_email"):
-            await reconcile_identity_for_email(str(updated["owner_email"]))
+        if isinstance(res, dict) and res.get("owner_email"):
+            await reconcile_identity_for_email(str(res["owner_email"]))
     except Exception:
         pass
     await record_audit_log(
@@ -906,8 +907,8 @@ async def rotate_partner_api_key(
     try:
         from app.services.central_identity_service import reconcile_identity_for_email, sync_central_org_from_source
         await sync_central_org_from_source(partner_id)
-        if updated.get("owner_email"):
-            await reconcile_identity_for_email(str(updated["owner_email"]))
+        if isinstance(res, dict) and res.get("owner_email"):
+            await reconcile_identity_for_email(str(res["owner_email"]))
     except Exception:
         pass
     await record_audit_log(
@@ -1258,10 +1259,8 @@ async def create_support_session(
         (code, body.partner_id, user["id"], body.reason.strip(), json.dumps(body.permissions), max(5, min(180, body.duration_minutes))),
     )
     try:
-        from app.services.central_identity_service import reconcile_identity_for_email, sync_central_org_from_source
-        await sync_central_org_from_source(partner_id)
-        if updated.get("owner_email"):
-            await reconcile_identity_for_email(str(updated["owner_email"]))
+        from app.services.central_identity_service import sync_central_org_from_source
+        await sync_central_org_from_source(str(body.partner_id))
     except Exception:
         pass
     await record_audit_log(

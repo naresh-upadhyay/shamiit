@@ -61,16 +61,17 @@ jobs:
           cache: "pip"
           cache-dependency-path: api/requirements.txt
 
-      - name: Install, compile & run Master pytest suite
+      - name: Install, lint, compile & run Master pytest suite
         run: |
           python -m pip install --upgrade pip
-          pip install -r api/requirements.txt pytest httpx
+          pip install -r api/requirements.txt pytest httpx ruff
+          python -m ruff check api/app
           python -m compileall -q api/app api/tests database/run_migrations.py
 
       - name: Build immutable master-api image & run offline unit pytest inside container
         run: |
           docker build -t shamiit-master-api:latest ./api
-          docker run --rm -e TESTING=1 -e PYTHONPATH=/app shamiit-master-api:latest sh -c "python -c 'import app.main; print(\"APP_IMPORT_OK\")' && python -m pytest tests/test_master_security_unit.py tests/test_module_rbac_enforcement_unit.py tests/test_collab_editor_unit.py tests/test_cloudflare_saas_unit.py tests/test_vault_google_oauth.py -v"
+          docker run --rm -e TESTING=1 -e PYTHONPATH=/app shamiit-master-api:latest sh -c "python -c 'import app.main; print(\"APP_IMPORT_OK\")' && python -m pytest tests/test_master_security_unit.py tests/test_critic_hardening_suite.py tests/test_module_rbac_enforcement_unit.py tests/test_collab_editor_unit.py tests/test_cloudflare_saas_unit.py tests/test_vault_google_oauth.py -v"
           docker save shamiit-master-api:latest | gzip > master-api-image.tar.gz
           ls -lh master-api-image.tar.gz
 

@@ -1075,8 +1075,9 @@ async def refresh_token(request: RefreshRequest):
 
 
 def generate_otp(length: int = 6) -> str:
-    """Generate a secure random OTP."""
-    return ''.join([str(random.randint(0, 9)) for _ in range(length)])
+    """Generate a cryptographically secure random OTP."""
+    import secrets
+    return ''.join([str(secrets.randbelow(10)) for _ in range(length)])
 
 
 async def check_rate_limit(sb, identifier: str) -> bool:
@@ -2044,7 +2045,9 @@ async def list_users(
             query = query.eq("role", eff_role)
             
         if eff_search:
-            query = query.or_(f"full_name.ilike.%{eff_search}%,email.ilike.%{eff_search}%,user_id.ilike.%{eff_search}%")
+            safe_q = re.sub(r"[,()\"'\\]", "", eff_search).strip()
+            if safe_q:
+                query = query.or_(f"full_name.ilike.%{safe_q}%,email.ilike.%{safe_q}%,user_id.ilike.%{safe_q}%")
             
         fallback_sort_map = {
             "user": "full_name", "full_name": "full_name", "name": "full_name",
@@ -2162,7 +2165,14 @@ async def update_user(
         sb = get_supabase()
         
         # Check if profile exists (by id or user_id)
-        profile_res = await sb.table("profiles").select("*").or_(f"id.eq.{user_id},user_id.eq.{user_id}").maybe_single().aexecute()
+        try:
+            uid_val = str(uuid.UUID(str(user_id).strip()))
+            profile_res = await sb.table("profiles").select("*").or_(f"id.eq.{uid_val},user_id.eq.{uid_val}").maybe_single().aexecute()
+        except (ValueError, TypeError):
+            clean_uid = re.sub(r"[^a-zA-Z0-9_-]", "", str(user_id or ""))
+            if not clean_uid:
+                raise HTTPException(status_code=400, detail="Invalid user identifier")
+            profile_res = await sb.table("profiles").select("*").eq("user_id", clean_uid).maybe_single().aexecute()
         if not profile_res.data:
             raise HTTPException(status_code=404, detail="User profile not found")
             
@@ -2266,10 +2276,11 @@ async def update_user(
                     target_email = request.email if email_changed else current_email
                     target_role = request.role if role_changed else current_profile.get("role", "student")
                     create_url = f"{settings.SUPABASE_URL}/auth/v1/admin/users"
+                    import secrets as _secrets
                     create_payload = {
                         "id": real_profile_id,
                         "email": target_email,
-                        "password": request.password or "Password123!",
+                        "password": request.password or _secrets.token_urlsafe(24),
                         "email_confirm": True,
                         "app_metadata": {
                             "role": target_role
@@ -2393,8 +2404,9 @@ async def list_eligible_managers(
             query = query.eq("department", department)
             
         if q and q.strip():
-            search_str = q.strip()
-            query = query.or_(f"full_name.ilike.%{search_str}%,email.ilike.%{search_str}%,user_id.ilike.%{search_str}%")
+            search_str = re.sub(r"[,()\"'\\]", "", q.strip())
+            if search_str:
+                query = query.or_(f"full_name.ilike.%{search_str}%,email.ilike.%{search_str}%,user_id.ilike.%{search_str}%")
             
         res = await query.order("full_name", ascending=True).aexecute()
         raw_profiles = res.data or []
@@ -2855,6 +2867,7 @@ async def _execute_bulk_import_users_logic(
     existing_emails = set(lookups.get("existing_emails") or [])
 
     seen_batch_emails = set()
+    caller_role = str(caller_user.get("role") or "").strip().lower()
     valid_rows: List[Dict[str, Any]] = []
     errors: List[Dict[str, Any]] = []
     is_preview = str(mode or "COMMIT").upper() == "PREVIEW"
@@ -3088,7 +3101,7 @@ class BulkDeleteRequest(BaseModel):
 
 @router.post("/bulk-update",
     summary="Bulk Update Users",
-    description="Bulk update users' institutes or roles. Restricts access to super_admin."
+    description="Bulk update users' institutes or roles with strict tenant isolation."
 )
 async def bulk_update_users(
     request: BulkUpdateRequest,
@@ -3100,14 +3113,22 @@ async def bulk_update_users(
             raise HTTPException(status_code=403, detail="Access denied: Missing permission for bulk updates")
             
         sb = get_supabase()
-        
+        is_cross_inst = is_cross_institution_caller(user)
+        caller_inst = resolve_institute_id(user) if not is_cross_inst else None
+
+        if not is_cross_inst:
+            if request.institute_id is not None and str(request.institute_id) != caller_inst:
+                raise HTTPException(status_code=403, detail="Access denied: Cannot transfer users to another organization")
+            if request.role and str(request.role).strip().lower() in ("super_admin", "platform_owner", "company_owner", "platform_super_admin"):
+                raise HTTPException(status_code=403, detail="Access denied: Cannot assign privileged platform roles")
+
         # If institute_id is provided, validate institute is not suspended
         if request.institute_id:
             institute_res = await sb.table("institutes").select("subscription_status").eq("id", request.institute_id).maybe_single().aexecute()
             if not institute_res.data:
-                raise HTTPException(status_code=400, detail="The specified institute/institute does not exist")
+                raise HTTPException(status_code=400, detail="The specified institute does not exist")
             if institute_res.data.get("subscription_status") == "suspended":
-                raise HTTPException(status_code=400, detail="Cannot update users: The selected institute/institute is suspended")
+                raise HTTPException(status_code=400, detail="Cannot update users: The selected institute is suspended")
                 
         update_data = {}
         if request.institute_id is not None:
@@ -3123,10 +3144,16 @@ async def bulk_update_users(
         
         for uid in request.user_ids:
             try:
-                # Update profiles table
+                if not is_cross_inst:
+                    t_res = await sb.table("profiles").select("institute_id, role").eq("id", uid).maybe_single().aexecute()
+                    t_prof = t_res.data if t_res else None
+                    if not t_prof or str(t_prof.get("institute_id") or "") != caller_inst:
+                        raise PermissionError("Cross-tenant user update forbidden")
+                    if str(t_prof.get("role") or "").lower() in ("super_admin", "platform_owner", "company_owner"):
+                        raise PermissionError("Cannot modify privileged user account")
+
                 await sb.table("profiles").update(update_data).eq("id", uid).aexecute()
                 
-                # If role is updated, sync with auth user app_metadata using GoTrue admin endpoint
                 if "role" in update_data:
                     admin_url = f"{settings.SUPABASE_URL}/auth/v1/admin/users/{uid}"
                     headers = {
@@ -3162,7 +3189,7 @@ async def bulk_update_users(
 
 @router.post("/bulk-delete",
     summary="Bulk Delete Users",
-    description="Bulk delete users from Supabase Auth and profiles. Restricts access to super_admin."
+    description="Bulk delete users from Supabase Auth and profiles with strict tenant isolation."
 )
 async def bulk_delete_users(
     request: BulkDeleteRequest,
@@ -3174,12 +3201,21 @@ async def bulk_delete_users(
             raise HTTPException(status_code=403, detail="Access denied: Missing permission for bulk delete")
             
         sb = get_supabase()
+        is_cross_inst = is_cross_institution_caller(user)
+        caller_inst = resolve_institute_id(user) if not is_cross_inst else None
         success_count = 0
         errors = []
         
         for uid in request.user_ids:
             try:
-                # Delete from Supabase Auth
+                if not is_cross_inst:
+                    t_res = await sb.table("profiles").select("institute_id, role").eq("id", uid).maybe_single().aexecute()
+                    t_prof = t_res.data if t_res else None
+                    if not t_prof or str(t_prof.get("institute_id") or "") != caller_inst:
+                        raise PermissionError("Cross-tenant user deletion forbidden")
+                    if str(t_prof.get("role") or "").lower() in ("super_admin", "platform_owner", "company_owner"):
+                        raise PermissionError("Cannot delete privileged user account")
+
                 admin_url = f"{settings.SUPABASE_URL}/auth/v1/admin/users/{uid}"
                 headers = {
                     "apikey": settings.SUPABASE_SERVICE_ROLE_KEY,
@@ -3190,7 +3226,6 @@ async def bulk_delete_users(
                     if auth_res.status_code not in [200, 204, 404]:
                         raise Exception(f"Auth deletion failed with status {auth_res.status_code}")
                         
-                # Delete from profiles table
                 await sb.table("profiles").delete().eq("id", uid).aexecute()
                 
                 success_count += 1

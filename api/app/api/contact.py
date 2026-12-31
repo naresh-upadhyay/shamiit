@@ -38,7 +38,7 @@ from psycopg2.extras import RealDictCursor
 from pydantic import BaseModel, Field
 
 from app.config import settings
-from app.middleware.auth import get_current_user, get_current_user_optional, require_institute_id, require_module_rbac
+from app.middleware.auth import get_current_user, get_current_user_optional, is_cross_institution_caller, require_institute_id, require_module_rbac, resolve_institute_id
 from app.services.contact_sla_worker import evaluate_contact_sla_once
 from app.services.message_queue_worker import notify_worker_wakeup
 
@@ -892,12 +892,17 @@ async def download_contact_attachment(
 
     if user:
         _check_contact_permission(user, "contact_queries.view")
+        if not is_cross_institution_caller(user):
+            caller_inst = resolve_institute_id(user)
+            if str(att.get("institute_id") or "") != caller_inst:
+                raise HTTPException(status_code=403, detail="Access denied: Cross-organization attachment access forbidden.")
     else:
         if not att.get("is_public") or not reference_number or (att.get("query_ref") or "").upper() != reference_number.strip().upper():
             raise HTTPException(status_code=403, detail="Authentication or matching enquiry reference required.")
 
-    path = Path(att["storage_path"])
-    if not path.exists():
+    path = Path(att["storage_path"]).resolve()
+    upload_root = Path(os.path.join(os.getcwd(), "assets")).resolve()
+    if not str(path).startswith(str(upload_root) + os.sep) or not path.exists():
         raise HTTPException(status_code=404, detail="Stored file not found on disk")
 
     return FileResponse(

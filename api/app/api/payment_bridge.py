@@ -2841,7 +2841,8 @@ async def trigger_sync(request: Request):
 async def test_sync_connectivity(current_user: dict = Depends(get_current_user)):
     """Verify real PostgreSQL + Payment Bridge schema connectivity."""
     t0 = datetime.now(timezone.utc)
-    inst_id = _auth_resolve_or_default(current_user) if callable(globals().get("_auth_resolve_or_default")) else current_user.get("institute_id")
+    _resolver = globals().get("_auth_resolve_or_default")
+    inst_id = _resolver(current_user) if callable(_resolver) else current_user.get("institute_id")
     if not inst_id:
         raise HTTPException(status_code=403, detail="Organization context required")
     rows = await exec_sql(

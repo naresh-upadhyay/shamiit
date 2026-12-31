@@ -1,4 +1,5 @@
 import os
+import re
 import json
 import uuid
 from typing import Optional, List, Dict, Any
@@ -218,107 +219,64 @@ async def get_chat_media(file_name: str, user=Depends(get_current_user)):
 
 @router.get("/image-proxy")
 async def image_proxy(url: str, filename: Optional[str] = None, user=Depends(get_current_user)):
-    """Proxy image requests to bypass CORS with SSRF protection."""
+    """Proxy image requests to bypass CORS with full DNS-resolving SSRF & MIME protection."""
     import httpx
     import urllib.parse
-    import ipaddress
     from fastapi.responses import Response
+    from app.core.ssrf import validate_external_url
 
-    parsed_check = urllib.parse.urlparse(url)
-    if parsed_check.scheme not in ("https", "http") or not parsed_check.hostname:
-        raise HTTPException(status_code=400, detail="Invalid URL")
-    host_lower = parsed_check.hostname.lower()
-    if host_lower in ("localhost", "127.0.0.1", "0.0.0.0", "::1") or host_lower.endswith(".local") or host_lower.endswith(".internal"):
-        raise HTTPException(status_code=403, detail="Access to internal hosts is forbidden")
-    try:
-        ip_obj = ipaddress.ip_address(host_lower)
-        if ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_reserved:
-            raise HTTPException(status_code=403, detail="Access to private/internal IP ranges is forbidden")
-    except ValueError:
-        pass
-    
+    validated_url = validate_external_url(url)
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        "Accept": "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8"
+        "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
     }
-    
+
     urls_to_try = []
-    prompt_part = "image"
-    if "pollinations.ai" in url:
+    if "pollinations.ai" in validated_url:
         try:
-            parsed = urllib.parse.urlparse(url)
+            parsed = urllib.parse.urlparse(validated_url)
             path_parts = parsed.path.split("/")
             raw_prompt = path_parts[-1] if path_parts else "image"
             clean_prompt = urllib.parse.quote(urllib.parse.unquote(raw_prompt))
-            prompt_part = clean_prompt
-            
-            # 1. Clean, free URL with no model restriction and fast 800x800 resolution
             urls_to_try.append(f"https://image.pollinations.ai/prompt/{clean_prompt}?width=800&height=800&nologo=true")
-            # 2. Simple clean URL
             urls_to_try.append(f"https://image.pollinations.ai/prompt/{clean_prompt}?nologo=true")
-            # 3. Model fallbacks
             urls_to_try.append(f"https://image.pollinations.ai/prompt/{clean_prompt}?model=flux&nologo=true")
-            # 4. Original URL requested
-            if url not in urls_to_try:
-                urls_to_try.append(url)
+            if validated_url not in urls_to_try:
+                urls_to_try.append(validated_url)
         except Exception:
-            urls_to_try = [url]
+            urls_to_try = [validated_url]
     else:
-        urls_to_try = [url]
+        urls_to_try = [validated_url]
 
-    async with httpx.AsyncClient(follow_redirects=True) as client:
+    async with httpx.AsyncClient(follow_redirects=False) as client:
         for current_url in urls_to_try:
             try:
-                resp = await client.get(current_url, headers=headers, timeout=20.0)
-                if resp.status_code == 200 and len(resp.content) > 500:
+                safe_target = validate_external_url(current_url)
+                resp = await client.get(safe_target, headers=headers, timeout=20.0)
+                if resp.status_code in (301, 302, 303, 307, 308) and resp.headers.get("location"):
+                    redir = validate_external_url(urllib.parse.urljoin(safe_target, resp.headers["location"]))
+                    resp = await client.get(redir, headers=headers, timeout=20.0)
+                raw_ctype = (resp.headers.get("content-type") or "").split(";")[0].strip().lower()
+                if resp.status_code == 200 and len(resp.content) > 500 and raw_ctype.startswith("image/") and raw_ctype != "image/svg+xml":
                     resp_headers = {
-                        "Access-Control-Allow-Origin": "*",
-                        "Access-Control-Allow-Methods": "GET, OPTIONS",
-                        "Access-Control-Allow-Headers": "*",
-                        "Cache-Control": "public, max-age=86400"
+                        "X-Content-Type-Options": "nosniff",
+                        "Cache-Control": "public, max-age=86400",
                     }
                     if filename:
-                        resp_headers["Content-Disposition"] = f"attachment; filename={filename}"
+                        safe_fname = re.sub(r"[^a-zA-Z0-9._-]", "_", os.path.basename(filename))[:120]
+                        resp_headers["Content-Disposition"] = f'attachment; filename="{safe_fname}"'
                     return Response(
                         content=resp.content,
                         status_code=200,
-                        media_type=resp.headers.get("content-type", "image/jpeg"),
-                        headers=resp_headers
+                        media_type=raw_ctype,
+                        headers=resp_headers,
                     )
+            except HTTPException:
+                raise
             except Exception:
                 continue
 
-    # Graceful fallback: return a generated SVG placeholder if remote generation is temporarily unavailable
-    clean_label = urllib.parse.unquote(prompt_part).replace("<", "").replace(">", "").strip()[:50]
-    svg_content = f'''<svg xmlns="http://www.w3.org/2000/svg" width="800" height="500" viewBox="0 0 800 500">
-      <defs>
-        <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" style="stop-color:#0f172a;stop-opacity:1" />
-          <stop offset="50%" style="stop-color:#1e293b;stop-opacity:1" />
-          <stop offset="100%" style="stop-color:#0f172a;stop-opacity:1" />
-        </linearGradient>
-      </defs>
-      <rect width="100%" height="100%" fill="url(#bg)" rx="16"/>
-      <circle cx="400" cy="190" r="54" fill="#2563eb" fill-opacity="0.18"/>
-      <circle cx="400" cy="190" r="42" fill="#3b82f6" fill-opacity="0.25"/>
-      <path d="M380 205 L395 185 L405 197 L415 178 L430 205 Z" fill="#60a5fa"/>
-      <circle cx="388" cy="172" r="4" fill="#93c5fd"/>
-      <text x="400" y="285" fill="#f8fafc" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="18" font-weight="700" text-anchor="middle">Generated AI Artwork</text>
-      <text x="400" y="318" fill="#94a3b8" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="13" text-anchor="middle">{clean_label}</text>
-      <text x="400" y="360" fill="#38bdf8" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="600" text-anchor="middle">SHAMIIT Creative AI Studio</text>
-    </svg>'''
-
-    return Response(
-        content=svg_content.encode("utf-8"),
-        status_code=200,
-        media_type="image/svg+xml",
-        headers={
-            "Access-Control-Allow-Origin": "*",
-            "Access-Control-Allow-Methods": "GET, OPTIONS",
-            "Access-Control-Allow-Headers": "*",
-            "Cache-Control": "public, max-age=300"
-        }
-    )
+    raise HTTPException(status_code=502, detail="Upstream image generation unavailable. Please retry.")
 
 
 @router.get("/history/{session_id}")

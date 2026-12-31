@@ -3,6 +3,7 @@ My Profile, Appearance Preferences (Light/Dark Theme & Accent Color) & Password 
 """
 from __future__ import annotations
 
+import json
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException

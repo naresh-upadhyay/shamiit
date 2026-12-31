@@ -4,7 +4,10 @@ Controlled Institute Support Access Endpoints (Zero Password Impersonation)
 
 from __future__ import annotations
 
+import logging
 from typing import List, Optional
+
+logger = logging.getLogger(__name__)
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel

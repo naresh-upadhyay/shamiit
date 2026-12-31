@@ -1450,10 +1450,72 @@ class _ChatCenterPane extends ConsumerStatefulWidget {
 class _ChatCenterPaneState extends ConsumerState<_ChatCenterPane> {
   final TextEditingController _msgController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
+  final Map<String, GlobalKey> _messageKeys = {};
+  String? _highlightedMessageId;
+  Timer? _highlightTimer;
   RealtimeChannel? _realtimeChannel;
+  bool _realtimeSubscribed = false;
   Timer? _pollTimer;
   String? _replyToId;
   String? _replyToText;
+
+  void _scrollToRepliedMessage(String targetId) {
+    final targetKey = _messageKeys[targetId];
+    final targetCtx = targetKey?.currentContext;
+    if (targetCtx != null) {
+      Scrollable.ensureVisible(
+        targetCtx,
+        duration: const Duration(milliseconds: 350),
+        curve: Curves.easeInOut,
+        alignment: 0.35,
+      );
+      _highlightTimer?.cancel();
+      if (mounted) {
+        setState(() => _highlightedMessageId = targetId);
+      }
+      _highlightTimer = Timer(const Duration(seconds: 2), () {
+        if (mounted && _highlightedMessageId == targetId) {
+          setState(() => _highlightedMessageId = null);
+        }
+      });
+      return;
+    }
+
+    // Fallback: estimate position in timeline if original message hasn't been laid out yet
+    final history = ref.read(messagingProvider).chatHistory;
+    final idx = history.indexWhere((m) => m.id == targetId);
+    if (idx != -1 && _scrollController.hasClients && history.length > 1) {
+      final ratio = idx / (history.length - 1);
+      final targetOffset =
+          (_scrollController.position.maxScrollExtent * ratio)
+              .clamp(0.0, _scrollController.position.maxScrollExtent);
+      _scrollController.animateTo(
+        targetOffset,
+        duration: const Duration(milliseconds: 350),
+        curve: Curves.easeInOut,
+      );
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final ctxAfter = _messageKeys[targetId]?.currentContext;
+        if (ctxAfter != null) {
+          Scrollable.ensureVisible(
+            ctxAfter,
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOut,
+            alignment: 0.35,
+          );
+        }
+      });
+      _highlightTimer?.cancel();
+      if (mounted) {
+        setState(() => _highlightedMessageId = targetId);
+      }
+      _highlightTimer = Timer(const Duration(seconds: 2), () {
+        if (mounted && _highlightedMessageId == targetId) {
+          setState(() => _highlightedMessageId = null);
+        }
+      });
+    }
+  }
 
   @override
   void initState() {
@@ -1472,6 +1534,8 @@ class _ChatCenterPaneState extends ConsumerState<_ChatCenterPane> {
 
   void _cleanupTimers() {
     _pollTimer?.cancel();
+    _highlightTimer?.cancel();
+    _realtimeSubscribed = false;
     if (_realtimeChannel != null && SupabaseService.isInitialized) {
       try {
         Supabase.instance.client.removeChannel(_realtimeChannel!);
@@ -1496,7 +1560,7 @@ class _ChatCenterPaneState extends ConsumerState<_ChatCenterPane> {
   void _startPollTimer() {
     _pollTimer?.cancel();
     _pollTimer = Timer.periodic(const Duration(seconds: 4), (_) async {
-      if (!mounted) return;
+      if (!mounted || _realtimeSubscribed) return;
       await ref.read(messagingProvider.notifier).fetchChatHistory(
             widget.conversation.id,
             refreshConversations: false,
@@ -1543,8 +1607,30 @@ class _ChatCenterPaneState extends ConsumerState<_ChatCenterPane> {
               }
             },
           )
-          .subscribe();
-    } catch (_) {}
+          .subscribe((status, [error]) {
+            if (!mounted) return;
+            _realtimeSubscribed = (status == RealtimeSubscribeStatus.subscribed);
+          });
+    } catch (_) {
+      _realtimeSubscribed = false;
+    }
+  }
+
+  String _formatDateSeparator(DateTime dt) {
+    final local = dt.toLocal();
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final yesterday = today.subtract(const Duration(days: 1));
+    final msgDay = DateTime(local.year, local.month, local.day);
+    const months = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
+    ];
+    final datePart =
+        '${local.day.toString().padLeft(2, '0')} ${months[local.month - 1]} ${local.year}';
+    if (msgDay == today) return 'Today, $datePart';
+    if (msgDay == yesterday) return 'Yesterday, $datePart';
+    return datePart;
   }
 
   void _scrollToBottom() {
@@ -2390,43 +2476,34 @@ class _ChatCenterPaneState extends ConsumerState<_ChatCenterPane> {
                 padding:
                     const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
                 children: [
-                  // Date separator pill (Matching design: "Today, 28 Oct 2025")
-                  Center(
-                    child: Container(
-                      margin: const EdgeInsets.only(bottom: 20),
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 14, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: widget.isDark
-                            ? const Color(0xFF1E293B)
-                            : const Color(0xFFF1F5F9),
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(
-                            color: borderColor.withValues(alpha: 0.6)),
-                      ),
-                      child: Builder(
-                        builder: (context) {
-                          final now = DateTime.now();
-                          const months = [
-                            'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-                            'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
-                          ];
-                          final label =
-                              'Today, ${now.day.toString().padLeft(2, '0')} ${months[now.month - 1]} ${now.year}';
-                          return Text(
-                            label,
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w500,
-                              color: textSecondary,
-                            ),
-                          );
-                        },
+                  if (messagingState.hasMoreHistory)
+                    Center(
+                      child: Padding(
+                        padding: const EdgeInsets.only(bottom: 14),
+                        child: TextButton.icon(
+                          onPressed: messagingState.isLoadingMore
+                              ? null
+                              : () => ref
+                                  .read(messagingProvider.notifier)
+                                  .loadOlderMessages(widget.conversation.id),
+                          icon: messagingState.isLoadingMore
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(strokeWidth: 2),
+                                )
+                              : const Icon(Icons.history_rounded, size: 15),
+                          label: Text(
+                            messagingState.isLoadingMore
+                                ? 'Loading older messages...'
+                                : 'Load older messages',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                        ),
                       ),
                     ),
-                  ),
 
-                  // Render Messages
+                  // Render Messages with per-day date separator pills
                   if (history.isEmpty)
                     Center(
                       child: Padding(
@@ -2438,24 +2515,69 @@ class _ChatCenterPaneState extends ConsumerState<_ChatCenterPane> {
                       ),
                     )
                   else
-                    ...history.map((msg) {
-                      final msgSenderId = msg.senderId.trim().toLowerCase();
-                      final msgEmail = msg.senderEmail?.trim().toLowerCase();
-                      final isMe = msg.isMe == true ||
-                          (currentUserId != null &&
-                              currentUserId.isNotEmpty &&
-                              msgSenderId == currentUserId) ||
-                          (currentUserEmail != null &&
-                              currentUserEmail.isNotEmpty &&
-                              msgEmail == currentUserEmail);
-                      return _buildTimelineMessage(
-                        msg,
-                        isMe,
-                        textPrimary,
-                        textSecondary,
-                        borderColor,
-                      );
-                    }),
+                    for (int idx = 0; idx < history.length; idx++) ...[
+                      if (idx == 0 ||
+                          DateTime(
+                                history[idx].createdAt.toLocal().year,
+                                history[idx].createdAt.toLocal().month,
+                                history[idx].createdAt.toLocal().day,
+                              ) !=
+                              DateTime(
+                                history[idx - 1].createdAt.toLocal().year,
+                                history[idx - 1].createdAt.toLocal().month,
+                                history[idx - 1].createdAt.toLocal().day,
+                              ))
+                        Center(
+                          child: Container(
+                            margin: EdgeInsets.only(
+                                top: idx == 0 ? 0 : 12, bottom: 16),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 14, vertical: 5),
+                            decoration: BoxDecoration(
+                              color: widget.isDark
+                                  ? const Color(0xFF1E293B)
+                                  : const Color(0xFFF1F5F9),
+                              borderRadius: BorderRadius.circular(20),
+                              border: Border.all(
+                                  color: borderColor.withValues(alpha: 0.6)),
+                            ),
+                            child: Text(
+                              _formatDateSeparator(history[idx].createdAt),
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w500,
+                                color: textSecondary,
+                              ),
+                            ),
+                          ),
+                        ),
+                      Builder(
+                        builder: (context) {
+                          final msg = history[idx];
+                          final key = _messageKeys.putIfAbsent(
+                              msg.id, () => GlobalKey());
+                          final msgSenderId = msg.senderId.trim().toLowerCase();
+                          final msgEmail = msg.senderEmail?.trim().toLowerCase();
+                          final isMe = msg.isMe == true ||
+                              (currentUserId != null &&
+                                  currentUserId.isNotEmpty &&
+                                  msgSenderId == currentUserId) ||
+                              (currentUserEmail != null &&
+                                  currentUserEmail.isNotEmpty &&
+                                  msgEmail == currentUserEmail);
+                          return KeyedSubtree(
+                            key: key,
+                            child: _buildTimelineMessage(
+                              msg,
+                              isMe,
+                              textPrimary,
+                              textSecondary,
+                              borderColor,
+                            ),
+                          );
+                        },
+                      ),
+                    ],
                 ],
               ),
             ),
@@ -3109,8 +3231,23 @@ class _ChatCenterPaneState extends ConsumerState<_ChatCenterPane> {
     final sentBubbleBg =
         widget.isDark ? const Color(0xFF1E3A8A) : const Color(0xFFEFF6FF);
 
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
+    final isHighlighted = _highlightedMessageId == msg.id;
+
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 250),
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: isHighlighted
+          ? const EdgeInsets.symmetric(horizontal: 6, vertical: 4)
+          : EdgeInsets.zero,
+      decoration: isHighlighted
+          ? BoxDecoration(
+              color: Theme.of(context)
+                  .colorScheme
+                  .primary
+                  .withValues(alpha: widget.isDark ? 0.16 : 0.10),
+              borderRadius: BorderRadius.circular(14),
+            )
+          : null,
       child: Row(
         mainAxisAlignment:
             isMe ? MainAxisAlignment.end : MainAxisAlignment.start,
@@ -3379,10 +3516,47 @@ class _ChatCenterPaneState extends ConsumerState<_ChatCenterPane> {
                       timeStr,
                       style: TextStyle(fontSize: 10.5, color: textSecondary),
                     ),
-                    if (isMe) ...[
+                    if (isMe && msg.isFailed) ...[
+                      const SizedBox(width: 6),
+                      InkWell(
+                        onTap: () => ref
+                            .read(messagingProvider.notifier)
+                            .retrySendMessage(
+                              msg,
+                              receiverId: widget.conversation.type == 'group'
+                                  ? null
+                                  : widget.conversation.id,
+                              groupId: widget.conversation.type == 'group'
+                                  ? widget.conversation.id
+                                  : null,
+                            ),
+                        borderRadius: BorderRadius.circular(8),
+                        child: const Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.error_outline_rounded,
+                                  size: 13, color: Color(0xFFEF4444)),
+                              SizedBox(width: 3),
+                              Text(
+                                'Failed • Retry',
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: Color(0xFFEF4444),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ] else if (isMe) ...[
                       const SizedBox(width: 4),
                       Icon(
-                        Icons.done_all_rounded,
+                        msg.id.startsWith('temp_')
+                            ? Icons.schedule_rounded
+                            : Icons.done_all_rounded,
                         size: 14,
                         color: msg.isRead
                             ? Theme.of(context).colorScheme.primary
@@ -3509,41 +3683,46 @@ class _ChatCenterPaneState extends ConsumerState<_ChatCenterPane> {
             : widget.conversation.name);
     final snippet = original?.content ?? 'Replied message';
 
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: isDark
-            ? const Color(0xFF0F172A).withValues(alpha: 0.6)
-            : const Color(0xFFDBEAFE).withValues(alpha: 0.5),
-        borderRadius: BorderRadius.circular(6),
-        border: Border(
-          left: BorderSide(
-              color: Theme.of(context).colorScheme.primary, width: 3.5),
+    return InkWell(
+      onTap: () => _scrollToRepliedMessage(replyToId),
+      borderRadius: BorderRadius.circular(6),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: isDark
+              ? const Color(0xFF0F172A).withValues(alpha: 0.6)
+              : const Color(0xFFDBEAFE).withValues(alpha: 0.5),
+          borderRadius: BorderRadius.circular(6),
+          border: Border(
+            left: BorderSide(
+                color: Theme.of(context).colorScheme.primary, width: 3.5),
+          ),
         ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            senderTitle,
-            style: TextStyle(
-              fontSize: 11.5,
-              fontWeight: FontWeight.w700,
-              color: Theme.of(context).colorScheme.primary,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              senderTitle,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                color: Theme.of(context).colorScheme.primary,
+              ),
             ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            snippet,
-            style: TextStyle(
-              fontSize: 11,
-              color: isDark ? const Color(0xFFCBD5E1) : const Color(0xFF475569),
+            const SizedBox(height: 2),
+            Text(
+              snippet,
+              style: TextStyle(
+                fontSize: 11,
+                color:
+                    isDark ? const Color(0xFFCBD5E1) : const Color(0xFF475569),
+              ),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
             ),
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

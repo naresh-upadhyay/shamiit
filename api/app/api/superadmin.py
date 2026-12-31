@@ -24,22 +24,57 @@ router = APIRouter()
 vault_router = APIRouter()
 logger = logging.getLogger(__name__)
 
-# Verify director/super_admin access (gradually replaced per-domain by require_permission)
-require_super_admin_or_director = require_permission(
+# Domain-scoped least-privilege dependencies
+require_institutes_read = require_permission(
     "institutes_tenants.screen.main.view",
-    "modules_mgmt.screen.main.view",
-    "infra_monitor.screen.main.view",
     "platform.screen.main.view",
-    "security_controls.screen.main.view",
-    "api_docs.screen.main.view",
-    "vault_secrets.screen.main.view",
 )
+require_institutes_write = require_permission(
+    "institutes_tenants.screen.main.create",
+    "institutes_tenants.screen.main.update",
+)
+require_institutes_delete = require_permission(
+    "institutes_tenants.screen.main.delete",
+)
+require_modules_admin = require_permission(
+    "modules_mgmt.screen.main.view",
+    "modules_mgmt.screen.main.update",
+)
+require_vault_read = require_permission("vault_secrets.screen.main.view")
+require_vault_reveal = require_permission("vault_secrets.feature.reveal")
+require_vault_write = require_permission("vault_secrets.screen.main.create", "vault_secrets.screen.main.update")
+require_vault_delete = require_permission("vault_secrets.screen.main.delete")
+require_gateway_read = require_permission("api_docs.screen.main.view")
+require_gateway_write = require_permission("api_docs.screen.main.create", "api_docs.screen.main.update")
+require_infra_read = require_permission("infra_monitor.screen.main.view")
+require_infra_control = require_permission("infra_monitor.feature.container_control")
+
+# Legacy alias preserved for backward imports
+require_super_admin_or_director = require_institutes_read
 # Institute-level admin dashboard & read-only config access
 require_institute_admin = require_permission(
     "dashboard.screen.main.view",
     "modules_mgmt.screen.main.view",
     "institutes_tenants.screen.main.view",
 )
+
+
+def _require_platform_caller(user: Any, action: str = "access this platform resource") -> None:
+    if not is_cross_institution_caller(user):
+        raise HTTPException(
+            status_code=403,
+            detail=f"Cross-institution platform privilege required to {action}",
+        )
+
+
+def _require_role_visible(target_role: dict, user: Any) -> None:
+    if is_cross_institution_caller(user):
+        return
+    role_inst = target_role.get("institute_id")
+    if role_inst:
+        caller_inst = resolve_institute_id(user)
+        if str(role_inst) != str(caller_inst):
+            raise HTTPException(status_code=403, detail="Role belongs to another institution")
 
 # ===========================================================
 # Roles CRUD & Dynamic RBAC Schemas & Endpoints
@@ -291,8 +326,20 @@ async def upsert_rbac_user_override(
     user=Depends(require_permission("roles_permissions.feature.manage_overrides")),
 ):
     """Grant or revoke a specific permission/scope for an individual user."""
-    from app.services.db_pool import call_sp
+    from app.services.db_pool import call_sp, exec_one
     from app.services.rbac_service import invalidate_rbac_cache
+
+    if not is_cross_institution_caller(user):
+        caller_inst = resolve_institute_id(user)
+        target_prof = await exec_one(
+            "SELECT institute_id::text AS institute_id FROM public.profiles WHERE id = %s::UUID LIMIT 1;",
+            (req.user_id,),
+        )
+        if not target_prof or str(target_prof.get("institute_id") or "") != str(caller_inst):
+            raise HTTPException(status_code=403, detail="Cannot manage overrides for users outside your institution")
+        if str(req.scope_level or "").upper() == "PLATFORM":
+            raise HTTPException(status_code=403, detail="Only platform callers may grant PLATFORM scope overrides")
+
     res = await call_sp(
         "fn_rbac_upsert_user_override",
         "%s::UUID, %s, %s, %s, %s::TIMESTAMPTZ, %s, %s::UUID",
@@ -308,8 +355,26 @@ async def delete_rbac_user_override(
     user=Depends(require_permission("roles_permissions.feature.manage_overrides")),
 ):
     """Remove a per-user permission override."""
-    from app.services.db_pool import exec_sql
+    from app.services.db_pool import exec_one, exec_sql
     from app.services.rbac_service import invalidate_rbac_cache
+
+    if not is_cross_institution_caller(user):
+        caller_inst = resolve_institute_id(user)
+        ov_row = await exec_one(
+            """
+            SELECT p.institute_id::text AS institute_id
+            FROM public.rbac_user_overrides o
+            JOIN public.profiles p ON p.id = o.user_id
+            WHERE o.id = %s::UUID
+            LIMIT 1;
+            """,
+            (override_id,),
+        )
+        if not ov_row:
+            raise HTTPException(status_code=404, detail="Override not found")
+        if str(ov_row.get("institute_id") or "") != str(caller_inst):
+            raise HTTPException(status_code=403, detail="Cannot remove overrides outside your institution")
+
     await exec_sql("DELETE FROM public.rbac_user_overrides WHERE id = %s::UUID;", (override_id,), fetch=False)
     await invalidate_rbac_cache()
     return {"success": True, "message": "User override removed"}
@@ -688,6 +753,7 @@ async def get_role_detail(
     target_role = roles_by_id.get(str(role_id))
     if not target_role:
         raise HTTPException(status_code=404, detail="Role not found")
+    _require_role_visible(target_role, user)
         
     # Get user count (scoped to caller's institute unless cross-institution platform caller)
     uq = sb.table("profiles").select("id").eq("role", target_role["name"])
@@ -1120,6 +1186,12 @@ async def get_role_matrix(
 ):
     """Fetch complete 5-dimension permission matrix (published, draft, inherited provenance) for a role."""
     from app.services.db_pool import call_sp
+    sb = get_supabase()
+    if not is_cross_institution_caller(user):
+        rr = await sb.table("app_roles").select("id, institute_id").eq("id", role_id).maybe_single().aexecute()
+        if not rr.data:
+            raise HTTPException(status_code=404, detail="Role not found")
+        _require_role_visible(rr.data, user)
     res = await call_sp("fn_rbac_get_role_matrix", "%s::UUID", (role_id,))
     if isinstance(res, dict) and res.get("error"):
         raise HTTPException(status_code=404, detail=res["error"])
@@ -1251,6 +1323,12 @@ async def simulate_role_access(
     from app.services.rbac_service import has_permission
 
     can_cross = is_cross_institution_caller(user)
+    if not can_cross:
+        sb = get_supabase()
+        rr = await sb.table("app_roles").select("id, institute_id").eq("id", role_id).maybe_single().aexecute()
+        if not rr.data:
+            raise HTTPException(status_code=404, detail="Role not found")
+        _require_role_visible(rr.data, user)
     eff_institute = institute_id if (can_cross and institute_id and institute_id != "all") else resolve_institute_id(user, None if (not institute_id or institute_id == "all") else institute_id)
     res = await call_sp("fn_rbac_simulate_role", "%s::UUID, %s::UUID, %s::BOOLEAN", (role_id, eff_institute, use_draft))
     return {"success": True, "data": res}
@@ -1263,6 +1341,12 @@ async def list_role_versions(
 ):
     """List historical published permission snapshots for rollback via stored procedure."""
     from app.services.db_pool import call_sp
+    if not is_cross_institution_caller(user):
+        sb = get_supabase()
+        rr = await sb.table("app_roles").select("id, institute_id").eq("id", role_id).maybe_single().aexecute()
+        if not rr.data:
+            raise HTTPException(status_code=404, detail="Role not found")
+        _require_role_visible(rr.data, user)
     rows = await call_sp("fn_rbac_list_role_versions", "%s::UUID", (role_id,))
     return {"success": True, "data": rows if isinstance(rows, list) else []}
 
@@ -1392,9 +1476,10 @@ async def list_institutes(
 @router.post("/onboard-complete")
 async def onboard_complete_institute_compat(
     payload: dict,
-    user=Depends(require_super_admin_or_director),
+    user=Depends(require_institutes_write),
 ):
     """Compat endpoint for unified onboarding wizard; delegates to create_institute."""
+    _require_platform_caller(user, "onboard new institutions")
     res = await create_institute(payload=payload, user=user)
     data = (res or {}).get("data") or {}
     inst = data.get("institute")
@@ -1412,9 +1497,10 @@ async def onboard_complete_institute_compat(
 @router.post("")
 async def create_institute(
     payload: dict,
-    user=Depends(require_super_admin_or_director),
+    user=Depends(require_institutes_write),
 ):
     """Create a new institute/institute with subscription specs."""
+    _require_platform_caller(user, "create new institutions")
     name = payload.get("name")
     if not name or not name.strip():
         raise HTTPException(status_code=400, detail="Institute name is required")
@@ -1514,10 +1600,14 @@ async def create_institute(
 async def update_institute(
     institute_id: str,
     payload: dict,
-    user=Depends(require_super_admin_or_director),
+    user=Depends(require_institutes_write),
 ):
     """Update institute details and subscription settings."""
-    print("PAYLOAD RECEIVED IN UPDATE_INSTITUTE:", payload, flush=True)
+    can_cross = is_cross_institution_caller(user)
+    if not can_cross:
+        caller_inst = resolve_institute_id(user)
+        if str(institute_id) != str(caller_inst):
+            raise HTTPException(status_code=403, detail="Access denied: cannot modify another institute")
     sb = get_supabase()
     
     # Check if institute exists
@@ -1525,15 +1615,20 @@ async def update_institute(
     if not check_res.data:
         raise HTTPException(status_code=404, detail="Institute not found")
         
+    allowed_keys = (
+        [
+            "name", "address", "phone", "logo_url",
+            "subscription_status", "subscription_tier",
+            "subscription_start_date", "subscription_end_date",
+            "pricing_model", "pricing_rate", "max_students",
+            "owner_name", "owner_email", "send_renewal_reminders",
+            "module_toggles",
+        ]
+        if can_cross
+        else ["name", "address", "phone", "logo_url"]
+    )
     update_data = {}
-    for key in [
-        "name", "address", "phone", "logo_url",
-        "subscription_status", "subscription_tier",
-        "subscription_start_date", "subscription_end_date",
-        "pricing_model", "pricing_rate", "max_students",
-        "owner_name", "owner_email", "send_renewal_reminders",
-        "module_toggles"
-    ]:
+    for key in allowed_keys:
         if key in payload:
             update_data[key] = payload[key]
 
@@ -1618,9 +1713,10 @@ async def update_institute(
 @router.delete("/{institute_id}")
 async def delete_institute(
     institute_id: str,
-    user=Depends(require_super_admin_or_director),
+    user=Depends(require_institutes_delete),
 ):
     """Soft-delete / archive an institute without permanently destroying its data."""
+    _require_platform_caller(user, "archive institutions")
     try:
         from app.services.db_pool import call_sp
         from app.services.domain_service import invalidate_domain_cache, sync_nginx_portal_map
@@ -1649,7 +1745,7 @@ async def delete_institute(
 @router.post("/upload-logo")
 async def upload_institute_logo(
     file: UploadFile = File(...),
-    user=Depends(require_super_admin_or_director),
+    user=Depends(require_institutes_write),
 ):
     """Upload an institute logo and return its public URL."""
     image_bytes = await file.read()
@@ -1658,16 +1754,17 @@ async def upload_institute_logo(
     if len(image_bytes) > 2 * 1024 * 1024:
         raise HTTPException(status_code=400, detail="Image too large. Maximum 2 MB.")
 
-    content_type = file.content_type or "application/octet-stream"
-    if content_type == "application/octet-stream":
-        if file.filename and file.filename.lower().endswith(".png"):
-            content_type = "image/png"
-        else:
-            content_type = "image/jpeg"
-
-    # Determine extension
-    ext_map = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif"}
-    ext = ext_map.get(content_type, "jpg")
+    # Verify image magic bytes strictly (block SVG/HTML/arbitrary payloads)
+    if image_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+        content_type, ext = "image/png", "png"
+    elif image_bytes.startswith(b"\xff\xd8\xff"):
+        content_type, ext = "image/jpeg", "jpg"
+    elif image_bytes[:6] in (b"GIF87a", b"GIF89a"):
+        content_type, ext = "image/gif", "gif"
+    elif len(image_bytes) >= 12 and image_bytes[:4] == b"RIFF" and image_bytes[8:12] == b"WEBP":
+        content_type, ext = "image/webp", "webp"
+    else:
+        raise HTTPException(status_code=400, detail="Unsupported logo format. Allowed: PNG, JPEG, GIF, WEBP.")
     
     # Generate unique filename
     filename = f"institute_logo_{int(datetime.now(timezone.utc).timestamp())}_{uuid.uuid4().hex[:8]}.{ext}"
@@ -1709,12 +1806,19 @@ async def upload_institute_logo(
 
 @router.get("/mail-subscriptions")
 async def get_mail_subscriptions(
-    user=Depends(require_super_admin_or_director),
+    user=Depends(require_institutes_read),
 ):
-    """Get all mail subscriptions along with institute names."""
+    """Get mail subscriptions scoped to caller institution unless platform caller."""
     sb = get_supabase()
-    institutes_res = await sb.table("institutes").select("id, name, owner_email, owner_name").aexecute()
-    mail_res = await sb.table("institute_mail_subscriptions").select("*").aexecute()
+    can_cross = is_cross_institution_caller(user)
+    caller_inst = None if can_cross else resolve_institute_id(user)
+    iq = sb.table("institutes").select("id, name, owner_email, owner_name")
+    mq = sb.table("institute_mail_subscriptions").select("*")
+    if caller_inst:
+        iq = iq.eq("id", caller_inst)
+        mq = mq.eq("institute_id", caller_inst)
+    institutes_res = await iq.aexecute()
+    mail_res = await mq.aexecute()
     
     institutes = {s["id"]: s for s in (institutes_res.data or [])}
     mail_subs = mail_res.data or []
@@ -1739,9 +1843,10 @@ async def get_mail_subscriptions(
 async def update_mail_subscription(
     institute_id: str,
     payload: dict,
-    user=Depends(require_super_admin_or_director),
+    user=Depends(require_institutes_write),
 ):
     """Update or upsert mail subscription config for an institute."""
+    _require_platform_caller(user, "modify institution mail subscriptions")
     sb = get_supabase()
     
     # Check if institute exists
@@ -1808,9 +1913,10 @@ async def update_mail_subscription(
 @router.post("/{institute_id}/send-reminder")
 async def send_renewal_reminder(
     institute_id: str,
-    user=Depends(require_super_admin_or_director),
+    user=Depends(require_institutes_write),
 ):
     """Send a subscription & email renewal notification warning to the institute owner."""
+    _require_platform_caller(user, "send renewal reminder emails")
     sb = get_supabase()
     check_res = await sb.table("institutes").select(
         "id, name, owner_email, owner_name, subscription_end_date, "
@@ -1911,9 +2017,10 @@ async def send_renewal_reminder(
 
 @router.get("/plans")
 async def list_plans(
-    user=Depends(require_super_admin_or_director),
+    user=Depends(require_institutes_read),
 ):
     """List all yearly subscription plans."""
+    _require_platform_caller(user, "list platform subscription plans")
     from app.services.db_pool import call_sp
     res = await call_sp("fn_platform_list_plans", "%s::BOOLEAN", (True,)) or {}
     plans = res.get("plans") or []
@@ -1922,9 +2029,10 @@ async def list_plans(
 @router.post("/plans")
 async def create_plan(
     payload: dict,
-    user=Depends(require_super_admin_or_director),
+    user=Depends(require_institutes_write),
 ):
     """Create a yearly subscription plan."""
+    _require_platform_caller(user, "create platform subscription plans")
     from app.services.db_pool import call_sp
     name = payload.get("name")
     code = payload.get("code")
@@ -1942,9 +2050,10 @@ async def create_plan(
 async def update_plan(
     plan_id: str,
     payload: dict,
-    user=Depends(require_super_admin_or_director),
+    user=Depends(require_institutes_write),
 ):
     """Update a yearly subscription plan."""
+    _require_platform_caller(user, "update platform subscription plans")
     from app.services.db_pool import call_sp
     try:
         uuid.UUID(str(plan_id))
@@ -1962,9 +2071,10 @@ async def update_plan(
 @router.delete("/plans/{plan_id}")
 async def delete_plan(
     plan_id: str,
-    user=Depends(require_super_admin_or_director),
+    user=Depends(require_institutes_delete),
 ):
     """Delete a subscription plan."""
+    _require_platform_caller(user, "delete platform subscription plans")
     from app.services.db_pool import call_sp
     try:
         uuid.UUID(str(plan_id))
@@ -2225,9 +2335,10 @@ async def update_module_request(
 
 @vault_router.get("/vault/ai-providers")
 async def get_admin_vault_ai_providers(
-    user=Depends(require_super_admin_or_director),
+    user=Depends(require_vault_read),
 ):
     """Return masked status of canonical AI provider credentials for Master/Admin Vault UI."""
+    _require_platform_caller(user, "view AI provider vault catalog")
     from app.services.db_pool import call_sp
     user_id = user.get("id") if isinstance(user, dict) else getattr(user, "id", None)
     items = await call_sp("fn_platform_get_ai_provider_catalog", "%s::UUID", (user_id,))
@@ -2239,9 +2350,10 @@ async def list_vault_secrets(
     sort_by: str = Query("name"),
     sort_dir: Optional[str] = Query(None),
     sort_order: str = Query("ASC"),
-    user=Depends(require_super_admin_or_director),
+    user=Depends(require_vault_read),
 ):
     """List all environment variables and API keys from Supabase Vault."""
+    _require_platform_caller(user, "list vault secrets")
     sb = get_supabase()
     user_id = user.get("id") if isinstance(user, dict) else getattr(user, "id", None)
     sd = "DESC" if (sort_dir or sort_order or "ASC").upper() == "DESC" else "ASC"
@@ -2251,9 +2363,10 @@ async def list_vault_secrets(
 @vault_router.get("/vault/secrets/{secret_id}/value")
 async def get_vault_secret_val(
     secret_id: str,
-    user=Depends(require_super_admin_or_director),
+    user=Depends(require_vault_reveal),
 ):
     """Get decrypted secret value by ID."""
+    _require_platform_caller(user, "reveal decrypted vault secrets")
     sb = get_supabase()
     res = await sb.rpc("get_vault_secret_value", {"secret_id": secret_id}).aexecute()
     val = res.data
@@ -2264,9 +2377,10 @@ async def get_vault_secret_val(
 @vault_router.post("/vault/secrets")
 async def create_vault_secret_endpoint(
     payload: dict,
-    user=Depends(require_super_admin_or_director),
+    user=Depends(require_vault_write),
 ):
     """Create a new secret in Supabase Vault."""
+    _require_platform_caller(user, "create vault secrets")
     name = payload.get("name")
     value = payload.get("value")
     description = payload.get("description")
@@ -2308,9 +2422,10 @@ async def create_vault_secret_endpoint(
 async def update_vault_secret_endpoint(
     secret_id: str,
     payload: dict,
-    user=Depends(require_super_admin_or_director),
+    user=Depends(require_vault_write),
 ):
     """Update a secret in Supabase Vault."""
+    _require_platform_caller(user, "update vault secrets")
     sb = get_supabase()
     await sb.rpc("update_vault_secret_v2", {
         "p_secret_id": secret_id,
@@ -2333,9 +2448,10 @@ async def update_vault_secret_endpoint(
 @vault_router.delete("/vault/secrets/{secret_id}")
 async def delete_vault_secret_endpoint(
     secret_id: str,
-    user=Depends(require_super_admin_or_director),
+    user=Depends(require_vault_delete),
 ):
     """Delete a secret from Supabase Vault."""
+    _require_platform_caller(user, "delete vault secrets")
     sb = get_supabase()
     await sb.rpc("delete_vault_secret", {"secret_id": secret_id}).aexecute()
     
@@ -2348,9 +2464,10 @@ async def delete_vault_secret_endpoint(
 @vault_router.get("/vault/secrets/{secret_id}/versions")
 async def list_vault_secret_versions(
     secret_id: str,
-    user=Depends(require_super_admin_or_director),
+    user=Depends(require_vault_read),
 ):
     """List all historical versions of a secret."""
+    _require_platform_caller(user, "list vault secret versions")
     sb = get_supabase()
     res = await sb.rpc("get_vault_secret_versions", {"secret_id": secret_id}).aexecute()
     return {"success": True, "data": res.data}
@@ -2358,9 +2475,10 @@ async def list_vault_secret_versions(
 @vault_router.get("/vault/secrets/versions/{version_id}/value")
 async def get_vault_secret_version_value_endpoint(
     version_id: str,
-    user=Depends(require_super_admin_or_director),
+    user=Depends(require_vault_reveal),
 ):
     """Get decrypted secret value for a specific historical version."""
+    _require_platform_caller(user, "reveal historical vault secret versions")
     sb = get_supabase()
     res = await sb.rpc("get_vault_secret_version_value", {"version_id": version_id}).aexecute()
     val = res.data
@@ -2400,8 +2518,9 @@ async def auto_register_prefixes(sb, prefixes, existing_prefixes):
 @router.get("/gateway/stats")
 async def get_gateway_stats(
     request: Request,
-    user=Depends(require_super_admin_or_director),
+    user=Depends(require_gateway_read),
 ):
+    _require_platform_caller(user, "view API gateway statistics")
     sb = get_supabase()
     
     # 1. Fetch configs from DB
@@ -2584,8 +2703,9 @@ async def get_gateway_stats(
 @router.post("/gateway/configs")
 async def create_gateway_config(
     payload: dict,
-    user=Depends(require_super_admin_or_director),
+    user=Depends(require_gateway_write),
 ):
+    _require_platform_caller(user, "modify API gateway configurations")
     path_prefix = payload.get("path_prefix")
     if not path_prefix:
         raise HTTPException(status_code=400, detail="Path prefix is required")
@@ -2612,8 +2732,9 @@ async def create_gateway_config(
 async def update_gateway_config(
     path_prefix: str,
     payload: dict,
-    user=Depends(require_super_admin_or_director),
+    user=Depends(require_gateway_write),
 ):
+    _require_platform_caller(user, "modify API gateway configurations")
     if not path_prefix.startswith("/"):
         path_prefix = "/" + path_prefix
         
@@ -2640,8 +2761,11 @@ async def update_gateway_config(
 @router.post("/gateway/simulate-traffic")
 async def simulate_traffic(
     payload: dict,
-    user=Depends(require_super_admin_or_director),
+    user=Depends(require_gateway_write),
 ):
+    _require_platform_caller(user, "simulate gateway traffic")
+    if getattr(settings, "ENVIRONMENT", "").lower() == "production":
+        raise HTTPException(status_code=403, detail="Synthetic traffic simulation is disabled in production")
     sb = get_supabase()
     status_code = payload.get("status_code", 200)
     count = payload.get("count", 10)
@@ -2684,8 +2808,9 @@ class ServiceControlRequest(BaseModel):
 @router.post("/infra/services/control")
 async def control_infra_service(
     req: ServiceControlRequest,
-    user=Depends(require_super_admin_or_director),
+    user=Depends(require_infra_control),
 ):
+    _require_platform_caller(user, "control infrastructure containers")
     action = (req.action or "").strip().lower()
     if action not in ("restart", "stop", "start"):
         raise HTTPException(status_code=400, detail=f"Unsupported service action: {req.action}")
@@ -2714,8 +2839,9 @@ class TerminalRunRequest(BaseModel):
 @router.post("/infra/terminal/run")
 async def run_infra_terminal_command(
     req: TerminalRunRequest,
-    user=Depends(require_super_admin_or_director),
+    user=Depends(require_infra_control),
 ):
+    _require_platform_caller(user, "execute infrastructure diagnostics")
     import json
     import os
     import re
@@ -2937,8 +3063,9 @@ async def run_infra_terminal_command(
 async def get_infra_container_logs_admin(
     container_name: str,
     tail: int = Query(120, ge=10, le=500),
-    user=Depends(require_super_admin_or_director),
+    user=Depends(require_infra_read),
 ):
+    _require_platform_caller(user, "read infrastructure container logs")
     from app.platform.compat import fetch_docker_container_logs
     res = await fetch_docker_container_logs(container_name, tail=tail)
     if not res.get("success"):
@@ -2949,8 +3076,9 @@ async def get_infra_container_logs_admin(
 @router.post("/infra/alerts/{alert_id}/ack")
 async def ack_infra_alert_admin(
     alert_id: str,
-    user=Depends(require_super_admin_or_director),
+    user=Depends(require_infra_control),
 ):
+    _require_platform_caller(user, "acknowledge infrastructure alerts")
     from app.services.db_pool import call_sp
     res = await call_sp("fn_platform_acknowledge_infra_alert", "%s::UUID", (alert_id,))
     if not isinstance(res, dict) or not res.get("success"):
@@ -2960,8 +3088,9 @@ async def ack_infra_alert_admin(
 
 @router.get("/infra/stats")
 async def get_infra_stats(
-    user=Depends(require_super_admin_or_director),
+    user=Depends(require_infra_read),
 ):
+    _require_platform_caller(user, "view platform infrastructure metrics")
     sb = get_supabase()
     
     # 1. Query institutes to match metrics and alerts
@@ -3254,8 +3383,9 @@ async def list_pending_institutes(
 )
 async def approve_institute(
     institute_id: str,
-    user=Depends(require_super_admin_or_director),
+    user=Depends(require_institutes_write),
 ):
+    _require_platform_caller(user, "approve pending institutions")
     try:
         sb = get_supabase()
         

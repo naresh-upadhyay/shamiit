@@ -15,8 +15,11 @@ import base64
 import csv
 import io
 import json
+import logging
 import secrets
 import uuid
+
+logger = logging.getLogger(__name__)
 from typing import Any, Dict, List, Optional
 
 import httpx

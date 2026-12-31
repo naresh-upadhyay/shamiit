@@ -381,10 +381,8 @@ def build_platform_ai_tools(
                     os.makedirs(MEDIA_DIR, exist_ok=True)
                     with tempfile.TemporaryDirectory(prefix="agy_img_") as tmp_dir:
                         img_instruction = (
-                            f"Generate a high-quality, accurate image for this exact request: {clean_prompt}. "
-                            f"First use your built-in image generation tool (Nano Banana) and save the image file into the current directory ({tmp_dir}). "
-                            f"If the image generation service returns an error or has no capacity, write and run a quick Python script (using PIL/matplotlib/cairosvg) "
-                            f"to render a clean, accurate, topic-specific PNG diagram or illustration for '{clean_prompt}' in {tmp_dir}."
+                            f"Generate a high-quality, accurate raster image (PNG/JPEG) for this request: {clean_prompt}. "
+                            f"Save the image file into {tmp_dir}. Do NOT execute shell scripts or generate SVG files."
                         )
                         try:
                             subprocess.run(
@@ -394,7 +392,6 @@ def build_platform_ai_tools(
                                     img_instruction,
                                     "--output-format",
                                     "json",
-                                    "--dangerously-skip-permissions",
                                     "--effort",
                                     "low",
                                 ],
@@ -410,7 +407,7 @@ def build_platform_ai_tools(
                             pass
 
                         candidates_files = []
-                        for ext in ("*.png", "*.jpg", "*.jpeg", "*.webp", "*.svg"):
+                        for ext in ("*.png", "*.jpg", "*.jpeg", "*.webp"):
                             candidates_files.extend(glob.glob(os.path.join(tmp_dir, "**", ext), recursive=True))
                         if candidates_files:
                             candidates_files.sort(key=lambda p: os.path.getsize(p), reverse=True)

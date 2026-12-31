@@ -48,15 +48,27 @@ def test_master_fail_closed_security_endpoints():
 
 
 def test_infra_terminal_blocks_arbitrary_shell_commands():
-    from app.api.superadmin import require_super_admin_or_director
+    from app.api.superadmin import require_infra_control, require_super_admin_or_director
 
+    # Overriding broad read/director dependency must NOT unlock terminal execution
     app.dependency_overrides[require_super_admin_or_director] = lambda: {
+        "id": "00000000-0000-0000-0000-000000000001",
+        "role": "super_admin",
+        "is_platform_owner": False,
+    }
+    client = TestClient(app)
+    assert client.post(
+        "/api/admin/institutes/infra/terminal/run",
+        json={"server_name": "master", "command": "uptime"},
+    ).status_code in (401, 403)
+    app.dependency_overrides.clear()
+
+    app.dependency_overrides[require_infra_control] = lambda: {
         "id": "00000000-0000-0000-0000-000000000001",
         "role": "super_admin",
         "is_platform_owner": True,
     }
     try:
-        client = TestClient(app)
         blocked = client.post(
             "/api/admin/institutes/infra/terminal/run",
             json={"server_name": "master", "command": "echo pwned; cat /etc/passwd"},
@@ -88,7 +100,7 @@ def test_infra_terminal_blocks_arbitrary_shell_commands():
         assert ok_free.json().get("success") is True
         assert "mem" in (ok_free.json().get("output") or "").lower()
     finally:
-        app.dependency_overrides.pop(require_super_admin_or_director, None)
+        app.dependency_overrides.pop(require_infra_control, None)
 
 
 def test_infra_monitor_uses_docker_proxy_without_unix_socket(monkeypatch):

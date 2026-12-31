@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 import '../../../../config/app_config.dart';
@@ -19,6 +20,7 @@ class WhiteboardWsService {
 
   void Function(Map<String, dynamic> event)? onEvent;
   void Function(bool connected)? onConnectionChanged;
+  void Function()? onReconnected;
 
   bool get isConnected => _isConnected && _channel != null;
 
@@ -46,9 +48,13 @@ class WhiteboardWsService {
       _sub = _channel!.stream.listen(
         (raw) {
           if (!_isConnected) {
+            final wasReconnect = _reconnectAttempts > 0;
             _isConnected = true;
             onConnectionChanged?.call(true);
             _reconnectAttempts = 0;
+            if (wasReconnect) {
+              onReconnected?.call();
+            }
           }
           try {
             final decoded = jsonDecode(raw.toString());
@@ -97,14 +103,14 @@ class WhiteboardWsService {
     onConnectionChanged?.call(false);
 
     if (_manualDisconnect || _whiteboardId == null) return;
-    if (_reconnectAttempts >= 5) {
-      debugPrint('[WhiteboardWS] Max reconnect attempts (5) reached. Stopping.');
+    if (_reconnectAttempts >= 15) {
+      debugPrint('[WhiteboardWS] Max reconnect attempts (15) reached. Stopping.');
       return;
     }
     _reconnectAttempts++;
-    final delaySec = (_reconnectAttempts * 2).clamp(2, 20);
+    final expDelay = math.min(30, 1 << (_reconnectAttempts - 1).clamp(0, 5));
     _reconnectTimer?.cancel();
-    _reconnectTimer = Timer(Duration(seconds: delaySec), () {
+    _reconnectTimer = Timer(Duration(seconds: expDelay), () {
       if (!_manualDisconnect && _whiteboardId != null) {
         connect(_whiteboardId!);
       }

@@ -101,14 +101,25 @@ def invalidate_status_cache(user_id: Optional[str] = None, scope: Optional[str] 
 
 
 def _get_global_home() -> Path:
+    env_home = (os.environ.get("ANTIGRAVITY_HOME") or "").strip()
+    if env_home:
+        p = Path(env_home)
+        p.mkdir(parents=True, exist_ok=True)
+        return p
     if os.name == "nt":
         return Path.home()
+    volume_home = Path("/app/volumes/antigravity_home")
+    try:
+        volume_home.mkdir(parents=True, exist_ok=True)
+        if os.access(volume_home, os.W_OK):
+            return volume_home
+    except Exception:
+        pass
     home = Path.home()
     if os.access(home, os.W_OK):
         return home
-    fallback = Path("/app/volumes/antigravity_home")
-    fallback.mkdir(parents=True, exist_ok=True)
-    return fallback
+    volume_home.mkdir(parents=True, exist_ok=True)
+    return volume_home
 
 
 def _get_writable_home(user_id: Optional[str] = None, scope: str = "global") -> Path:
@@ -130,6 +141,17 @@ def _cli_env(user_id: Optional[str] = None, scope: str = "global") -> Dict[str, 
     global_home = _get_global_home()
     writable_home = _get_writable_home(user_id=user_id, scope=scope)
     env["HOME"] = str(writable_home)
+    # Pin XDG state/config/data/cache dirs inside persistent home so OAuth refresh tokens survive restarts
+    xdg_config = writable_home / ".config"
+    xdg_data = writable_home / ".local" / "share"
+    xdg_state = writable_home / ".local" / "state"
+    xdg_cache = writable_home / ".cache"
+    for d in (xdg_config, xdg_data, xdg_state, xdg_cache):
+        d.mkdir(parents=True, exist_ok=True)
+    env["XDG_CONFIG_HOME"] = str(xdg_config)
+    env["XDG_DATA_HOME"] = str(xdg_data)
+    env["XDG_STATE_HOME"] = str(xdg_state)
+    env["XDG_CACHE_HOME"] = str(xdg_cache)
     extra_bins = os.pathsep.join([
         str(writable_home / ".local" / "bin"),
         str(writable_home / ".gemini" / "bin"),
@@ -138,6 +160,56 @@ def _cli_env(user_id: Optional[str] = None, scope: str = "global") -> Dict[str, 
     ])
     env["PATH"] = f"{extra_bins}{os.pathsep}{env.get('PATH', '')}"
     return env
+
+
+def _get_session_marker_path(user_id: Optional[str] = None, scope: str = "global") -> Path:
+    writable_home = _get_writable_home(user_id=user_id, scope=scope)
+    cfg_dir = writable_home / ".gemini"
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    return cfg_dir / ".antigravity_session.json"
+
+
+def _write_session_marker(
+    *,
+    user_id: Optional[str] = None,
+    scope: str = "global",
+    email: Optional[str] = None,
+    auth_method: Optional[str] = None,
+) -> None:
+    try:
+        marker = _get_session_marker_path(user_id=user_id, scope=scope)
+        payload = {
+            "logged_in": True,
+            "scope": _normalize_scope(scope),
+            "user_id": _safe_user_key(user_id),
+            "email": email,
+            "auth_method": auth_method,
+            "updated_at": time.time(),
+        }
+        marker.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def _clear_session_marker(user_id: Optional[str] = None, scope: str = "global") -> None:
+    try:
+        marker = _get_session_marker_path(user_id=user_id, scope=scope)
+        if marker.is_file():
+            marker.unlink()
+    except Exception:
+        pass
+
+
+def _read_session_marker(user_id: Optional[str] = None, scope: str = "global") -> Optional[Dict[str, Any]]:
+    try:
+        marker = _get_session_marker_path(user_id=user_id, scope=scope)
+        if marker.is_file():
+            data = json.loads(marker.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and data.get("logged_in"):
+                return data
+    except Exception:
+        pass
+    return None
 
 
 def _get_config_path(user_id: Optional[str] = None, scope: str = "global") -> Path:
@@ -375,11 +447,13 @@ async def get_status(
         _STATUS_CACHE[ck] = {"ts": now, "data": dict(res)}
         return res
 
+    transient_error = False
     try:
         proc = await asyncio.to_thread(_run_sync_cli, ["login", "--status"], 12, None, None, user_id, sc)
         combined = f"{proc.stdout}\n{proc.stderr}".strip()
         parsed = _parse_status_output(combined, proc.returncode)
     except subprocess.TimeoutExpired:
+        transient_error = True
         parsed = {
             "logged_in": False,
             "email": None,
@@ -387,12 +461,21 @@ async def get_status(
             "status_message": "Timed out checking `agy login --status`.",
         }
     except Exception as exc:
+        transient_error = True
         parsed = {
             "logged_in": False,
             "email": None,
             "auth_method": None,
             "status_message": f"Error checking status: {exc}",
         }
+
+    if parsed["logged_in"]:
+        _write_session_marker(
+            user_id=user_id,
+            scope=sc,
+            email=parsed.get("email"),
+            auth_method=parsed.get("auth_method"),
+        )
 
     usage = await get_usage_summary(user_id=user_id, scope=sc) if (include_usage and parsed["logged_in"]) else None
     cfg = get_model_config(user_id=user_id, scope=sc)
@@ -407,7 +490,9 @@ async def get_status(
         "usage": usage,
         "model_config": cfg,
     }
-    _STATUS_CACHE[ck] = {"ts": now, "data": {**res, "usage": None}}
+    # Never cache transient timeout/error responses as logged_out
+    if not transient_error:
+        _STATUS_CACHE[ck] = {"ts": now, "data": {**res, "usage": None}}
     return res
 
 
@@ -659,6 +744,13 @@ async def submit_login_code(
     sc = res.get("scope", "global")
     uid = res.get("user_id")
     status = await get_status(force_refresh=True, include_usage=True, user_id=uid, scope=sc)
+    if status.get("logged_in"):
+        _write_session_marker(
+            user_id=uid,
+            scope=sc,
+            email=status.get("email"),
+            auth_method=status.get("auth_method"),
+        )
     return {
         "success": bool(status.get("logged_in")),
         "scope": sc,
@@ -671,6 +763,7 @@ async def logout(user_id: Optional[str] = None, scope: str = "global") -> Dict[s
     """Sign out of Antigravity CLI for the specified scope and clear cached credentials."""
     sc = _normalize_scope(scope)
     _cleanup_login_sessions()
+    _clear_session_marker(user_id=user_id, scope=sc)
     for sid in list(_LOGIN_SESSIONS.keys()):
         sess = _LOGIN_SESSIONS.get(sid)
         if sess and sess.get("scope") == sc and (sc == "global" or str(sess.get("user_id")) == str(user_id)):
@@ -694,6 +787,51 @@ async def logout(user_id: Optional[str] = None, scope: str = "global") -> Dict[s
         "message": raw or f"Signed out from {sc} Antigravity CLI.",
         "status": status,
     }
+
+
+async def refresh_active_sessions() -> int:
+    """Keep active Antigravity CLI OAuth tokens warm so sessions never silently expire."""
+    refreshed = 0
+    if not find_agy_binary():
+        return 0
+    global_home = _get_global_home()
+    if _read_session_marker(scope="global") is not None:
+        try:
+            st = await get_status(force_refresh=True, include_usage=False, scope="global")
+            if st.get("logged_in"):
+                refreshed += 1
+        except Exception:
+            pass
+    users_base = (global_home / ".gemini" / "antigravity_users") if os.name == "nt" else (global_home / "users")
+    if users_base.is_dir():
+        for child in users_base.iterdir():
+            if child.is_dir() and _read_session_marker(user_id=child.name, scope="private") is not None:
+                try:
+                    st = await get_status(force_refresh=True, include_usage=False, user_id=child.name, scope="private")
+                    if st.get("logged_in"):
+                        refreshed += 1
+                except Exception:
+                    pass
+    return refreshed
+
+
+async def start_keepalive_scheduler(interval_seconds: int = 14400) -> None:
+    """Periodically ping/refresh persisted Antigravity CLI sessions until explicit logout."""
+    try:
+        await asyncio.sleep(45)
+    except asyncio.CancelledError:
+        return
+    while True:
+        try:
+            await refresh_active_sessions()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            pass
+        try:
+            await asyncio.sleep(max(300, int(interval_seconds)))
+        except asyncio.CancelledError:
+            break
 
 
 def _append_install_log(line: str) -> None:

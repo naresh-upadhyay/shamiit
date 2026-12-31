@@ -41,7 +41,7 @@ class _FakeMessagingNotifier extends MessagingNotifier {
   }
 
   @override
-  Future<void> fetchChatHistory(String chatId, {bool refreshConversations = true}) async {
+  Future<void> fetchChatHistory(String chatId, {bool refreshConversations = true, int limit = 50}) async {
     state = state.copyWith(isLoading: false, chatHistory: []);
   }
 

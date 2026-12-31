@@ -1464,8 +1464,10 @@ async def compat_work_item_detail(item_id: str, _: dict = Depends(require_platfo
     # Enrich with comments, checklists, activity logs, and children so WorkItemDetailDrawer has full 1:1 parity
     comments = await exec_sql(
         """
-        SELECT c.id, c.work_item_id, c.author_id, c.comment AS content, c.comment, c.created_at,
-               u.full_name AS author_name, u.avatar_url AS author_avatar
+        SELECT c.id, c.work_item_id, c.author_id,
+               c.comment AS comment_text, c.comment AS content, c.comment, c.created_at,
+               COALESCE(NULLIF(TRIM(u.full_name), ''), NULLIF(TRIM(u.email), ''), 'Team Member') AS author_name,
+               u.avatar_url AS author_avatar
         FROM public.platform_work_comments c
         LEFT JOIN public.platform_users u ON u.id = c.author_id
         WHERE c.work_item_id = %s::UUID
@@ -1497,8 +1499,42 @@ async def compat_work_item_detail(item_id: str, _: dict = Depends(require_platfo
 @router.post("/v1-work/items")
 @router.patch("/v1-work/items/{item_id}")
 async def compat_work_upsert(payload: dict, item_id: Optional[str] = None, actor: dict = Depends(require_platform_permission("platform.work.crud.create", "platform.work.crud.update"))):
-    res = await call_sp("fn_platform_compat_work_upsert_item", "%s::UUID, %s::JSONB, %s::UUID", (_safe_uuid(item_id), json.dumps(payload), actor["id"])) or {}
+    from app.services.db_pool import exec_sql
+
+    clean_payload = dict(payload or {})
+    checklists_payload = clean_payload.pop("checklists", None)
+    if item_id is not None:
+        # XP reward can only be assigned during creation
+        clean_payload.pop("xp_reward", None)
+
+    res = await call_sp("fn_platform_compat_work_upsert_item", "%s::UUID, %s::JSONB, %s::UUID", (_safe_uuid(item_id), json.dumps(clean_payload), actor["id"])) or {}
     saved_id = res.get("id") or item_id
+
+    if saved_id and isinstance(checklists_payload, list):
+        for idx, entry in enumerate(checklists_payload):
+            if isinstance(entry, dict):
+                entry_id = _safe_uuid(entry.get("id"))
+                c_title = str(entry.get("title") or entry.get("text") or "").strip()
+                c_done = bool(entry.get("is_completed", False))
+            else:
+                entry_id = None
+                c_title = str(entry or "").strip()
+                c_done = False
+            if not c_title:
+                continue
+            if entry_id:
+                await exec_sql(
+                    "UPDATE public.platform_work_checklists SET title = %s, is_completed = %s, sort_order = %s WHERE id = %s::UUID AND work_item_id = %s::UUID;",
+                    (c_title, c_done, idx, entry_id, saved_id),
+                    fetch=False,
+                )
+            else:
+                await exec_sql(
+                    "INSERT INTO public.platform_work_checklists (work_item_id, title, is_completed, sort_order) VALUES (%s::UUID, %s, %s, %s);",
+                    (saved_id, c_title, c_done, idx),
+                    fetch=False,
+                )
+
     item_obj = None
     if saved_id:
         all_res = await call_sp("fn_platform_compat_work_items", "%s::UUID, %s::UUID, %s, %s, %s, %s, %s::INT, %s::INT", (None, None, None, None, None, None, 500, 0)) or {}
@@ -1552,8 +1588,33 @@ async def compat_work_backlog_reorder(payload: dict, actor: dict = Depends(requi
 
 @router.post("/v1-work/items/{item_id}/comments")
 async def compat_work_add_comment(item_id: str, payload: dict, actor: dict = Depends(require_platform_permission("platform.work.crud.create", "platform.work.crud.update"))):
-    body = str(payload.get("comment") or payload.get("body") or payload.get("content") or "").strip()
-    return await call_sp("fn_platform_compat_work_add_comment", "%s::UUID, %s::UUID, %s", (item_id, actor["id"], body))
+    from app.services.work_mention_helper import notify_comment_mentions
+
+    body = str(
+        payload.get("comment_text")
+        or payload.get("comment")
+        or payload.get("body")
+        or payload.get("content")
+        or ""
+    ).strip()
+    if not body:
+        raise HTTPException(status_code=400, detail="Comment text cannot be empty")
+    res = await call_sp("fn_platform_compat_work_add_comment", "%s::UUID, %s::UUID, %s", (item_id, actor["id"], body)) or {}
+    if isinstance(res, dict) and res.get("success") is False:
+        raise HTTPException(status_code=400, detail=res.get("error") or "Failed to post comment")
+    mentioned = await notify_comment_mentions(
+        item_id=item_id,
+        comment_text=body,
+        actor=actor,
+        mentioned_user_ids=payload.get("mentioned_user_ids"),
+        is_platform_work=True,
+        is_root=True,
+    )
+    if isinstance(res, dict):
+        res.setdefault("comment_text", body)
+        res.setdefault("content", body)
+        res["mentioned_users"] = mentioned
+    return res
 
 
 @router.post("/v1-work/items/{item_id}/checklists")
@@ -2535,10 +2596,38 @@ async def _upload_compat_message_media(file: UploadFile, actor_id: str, prefix: 
 
     supabase_url = settings.SUPABASE_URL
     public_url_base = os.environ.get("PUBLIC_URL", supabase_url)
-    content_type = file.content_type or "application/octet-stream"
-    filename = file.filename or "file.bin"
-    raw_ext = filename.rsplit(".", 1)[-1] if "." in filename else "bin"
-    ext = re.sub(r"[^a-zA-Z0-9]", "", raw_ext)[:10] or "bin"
+    content_type = (file.content_type or "application/octet-stream").lower()
+    filename = os.path.basename(file.filename or "file.bin")
+    raw_ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+    ext = re.sub(r"[^a-z0-9]", "", raw_ext)[:10] or "bin"
+    _ALLOWED_EXTS = {
+        "png": "image/png",
+        "jpg": "image/jpeg",
+        "jpeg": "image/jpeg",
+        "webp": "image/webp",
+        "gif": "image/gif",
+        "pdf": "application/pdf",
+        "doc": "application/msword",
+        "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "xls": "application/vnd.ms-excel",
+        "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "csv": "text/csv",
+        "txt": "text/plain",
+        "mp3": "audio/mpeg",
+        "wav": "audio/wav",
+        "m4a": "audio/mp4",
+        "mp4": "video/mp4",
+        "webm": "video/webm",
+    }
+    if ext not in _ALLOWED_EXTS:
+        raise HTTPException(status_code=400, detail=f"Unsupported or unsafe file type '.{ext}'")
+    if ext == "png" and not file_bytes[:8] == b"\x89PNG\r\n\x1a\n":
+        raise HTTPException(status_code=400, detail="File header does not match PNG signature")
+    if ext in ("jpg", "jpeg") and not file_bytes[:2] == b"\xff\xd8":
+        raise HTTPException(status_code=400, detail="File header does not match JPEG signature")
+    if ext == "pdf" and not file_bytes[:5] == b"%PDF-":
+        raise HTTPException(status_code=400, detail="File header does not match PDF signature")
+    content_type = _ALLOWED_EXTS[ext]
     unique_id = uuid.uuid4().hex
     storage_path = f"avatars/{prefix}_{actor_id}_{unique_id}.{ext}"
     storage_url = f"{supabase_url}/storage/v1/object/{storage_path}"
@@ -2565,16 +2654,45 @@ async def _upload_compat_message_media(file: UploadFile, actor_id: str, prefix: 
 @router.get("/messages")
 async def compat_msg_list(actor: dict = Depends(require_platform_permission("platform.messages.read", "platform.messages.crud.read"))):
     convs = await call_sp("fn_platform_compat_msg_conversations", "%s::UUID", (actor["id"],)) or []
-    return {"success": True, "data": {"conversations": convs}, "conversations": convs}
+    pinned_ids = [str(c.get("id")) for c in convs if c.get("is_pinned") and c.get("id")]
+    muted_ids = [str(c.get("id")) for c in convs if c.get("is_muted") and c.get("id")]
+    return {
+        "success": True,
+        "data": {
+            "conversations": convs,
+            "pinned_conversations": pinned_ids,
+            "muted_conversations": muted_ids,
+        },
+        "conversations": convs,
+    }
 
 
 @router.get("/messages/chat")
-async def compat_msg_chat(chat_id: str = Query(...), actor: dict = Depends(require_platform_permission("platform.messages.read", "platform.messages.crud.read"))):
+async def compat_msg_chat(
+    chat_id: str = Query(...),
+    before: Optional[str] = Query(None),
+    limit: int = Query(50, ge=1, le=200),
+    actor: dict = Depends(require_platform_permission("platform.messages.read", "platform.messages.crud.read")),
+):
     clean_cid = _safe_uuid(chat_id)
     if not clean_cid:
-        return {"success": True, "data": {"messages": []}}
-    msgs = await call_sp("fn_platform_compat_msg_chat", "%s::UUID, %s::UUID", (clean_cid, actor["id"])) or []
-    return {"success": True, "data": {"messages": msgs}, "messages": msgs}
+        return {"success": True, "has_more": False, "next_before": None, "data": {"messages": [], "has_more": False, "next_before": None}, "messages": []}
+    before_arg = before.strip() if before and before.strip() else None
+    page = await call_sp(
+        "fn_platform_compat_msg_chat_page",
+        "%s::UUID, %s::UUID, %s::TIMESTAMPTZ, %s::INT",
+        (clean_cid, actor["id"], before_arg, limit),
+    ) or {}
+    msgs = page.get("items") or []
+    has_more = bool(page.get("has_more", False))
+    next_before = page.get("next_before")
+    return {
+        "success": True,
+        "has_more": has_more,
+        "next_before": next_before,
+        "data": {"messages": msgs, "has_more": has_more, "next_before": next_before},
+        "messages": msgs,
+    }
 
 
 @router.post("/messages/upload")
@@ -2610,6 +2728,22 @@ async def compat_msg_send(payload: dict, actor: dict = Depends(require_platform_
         status_code = 403 if code in ("FORBIDDEN", "BLOCKED") else (404 if code == "NOT_FOUND" else 400)
         raise HTTPException(status_code=status_code, detail=res.get("error") or "Failed to send message")
     return res
+
+
+@router.post("/messages/pin-conversation")
+async def compat_msg_pin_conv(payload: dict, actor: dict = Depends(require_platform_permission("platform.messages.crud.update"))):
+    cid = _safe_uuid(payload.get("chat_id") or payload.get("conversation_id") or payload.get("thread_id"))
+    if not cid:
+        raise HTTPException(status_code=400, detail="chat_id is required")
+    return await call_sp("fn_platform_compat_msg_pin_conv", "%s::UUID, %s::UUID, %s::BOOLEAN", (cid, actor["id"], bool(payload.get("is_pinned", True)))) or {"success": True}
+
+
+@router.post("/messages/mute-conversation")
+async def compat_msg_mute_conv(payload: dict, actor: dict = Depends(require_platform_permission("platform.messages.crud.update"))):
+    cid = _safe_uuid(payload.get("chat_id") or payload.get("conversation_id") or payload.get("thread_id"))
+    if not cid:
+        raise HTTPException(status_code=400, detail="chat_id is required")
+    return await call_sp("fn_platform_compat_msg_mute_conv", "%s::UUID, %s::UUID, %s::BOOLEAN", (cid, actor["id"], bool(payload.get("is_muted", True)))) or {"success": True}
 
 
 @router.post("/messages/react")
@@ -2863,26 +2997,34 @@ async def compat_ai_feedback(msg_id: str, payload: dict, _: dict = Depends(requi
 
 @router.get("/chat/download/{file_name}")
 @router.get("/chat/media/{file_name}")
-async def compat_ai_media(file_name: str, request: Request):
+async def compat_ai_media(
+    file_name: str,
+    request: Request,
+    _: dict = Depends(require_platform_permission("platform.ai.crud.read", "platform.ai.use", "platform.ai.read")),
+):
     """Serve generated AI chat images and downloadable files safely for Platform AI Chat."""
     from fastapi.responses import FileResponse
 
     safe_name = os.path.basename(file_name or "")
     if not safe_name or safe_name != file_name:
         raise HTTPException(status_code=400, detail="Invalid file name")
+    ext = os.path.splitext(safe_name)[1].lower()
+    if ext in (".html", ".htm", ".svg", ".js", ".xml", ".xhtml"):
+        raise HTTPException(status_code=403, detail="Unsafe active media format blocked")
 
     media_dirs = [
-        os.path.abspath(os.path.join(os.getcwd(), "assets", "generated_files")),
-        os.path.abspath(os.path.join(os.getcwd(), "assets", "generated_images")),
-        os.path.abspath(os.path.join(os.getcwd(), "assets", "uploads")),
+        os.path.realpath(os.path.join(os.getcwd(), "assets", "generated_files")),
+        os.path.realpath(os.path.join(os.getcwd(), "assets", "generated_images")),
+        os.path.realpath(os.path.join(os.getcwd(), "assets", "uploads")),
     ]
-    is_download = "/chat/download/" in str(request.url.path)
+    is_download = "/chat/download/" in str(request.url.path) or ext not in (".png", ".jpg", ".jpeg", ".webp", ".gif")
     for d in media_dirs:
-        candidate = os.path.abspath(os.path.join(d, safe_name))
-        if candidate.startswith(d) and os.path.isfile(candidate):
+        candidate = os.path.realpath(os.path.join(d, safe_name))
+        if candidate.startswith(d + os.sep) and os.path.isfile(candidate):
+            sec_headers = {"X-Content-Type-Options": "nosniff"}
             if is_download:
-                return FileResponse(candidate, filename=safe_name)
-            return FileResponse(candidate)
+                return FileResponse(candidate, filename=safe_name, headers=sec_headers)
+            return FileResponse(candidate, headers=sec_headers)
     raise HTTPException(status_code=404, detail="File not found")
 
 

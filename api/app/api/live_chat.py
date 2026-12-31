@@ -35,7 +35,7 @@ from pydantic import BaseModel, Field
 
 from app.api.contact import _check_rate_limit, _detect_verified_mime, _enqueue_contact_email, _sanitize_html, _strip_html
 from app.config import settings
-from app.middleware.auth import get_current_user, get_current_user_optional, require_module_rbac
+from app.middleware.auth import get_current_user, get_current_user_optional, is_cross_institution_caller, require_module_rbac, resolve_institute_id
 from app.services.langchain_agent import (
     generate_agent_reply_suggestion,
     generate_public_support_summary,
@@ -153,17 +153,14 @@ async def _write_lc_audit_log(
 
 
 def _decode_ws_jwt(token: str) -> Optional[Dict[str, Any]]:
-    from jose import jwt
-    secrets = []
-    for s in (getattr(settings, "SUPABASE_JWT_SECRET", None), getattr(settings, "JWT_SECRET", None)):
-        if s and s not in secrets:
-            secrets.append(s)
-    for secret in secrets:
-        try:
-            return jwt.decode(token, secret, algorithms=["HS256"], options={"verify_aud": False})
-        except Exception:
-            continue
-    return None
+    try:
+        from app.services.central_identity_service import decode_central_token
+        payload = decode_central_token(token)
+        if payload.get("mfa_pending"):
+            return None
+        return payload
+    except Exception:
+        return None
 
 
 async def _verify_visitor_conversation(conversation_id: str, session_token: str) -> Dict[str, Any]:
@@ -1109,11 +1106,16 @@ async def download_live_chat_attachment(
         raise HTTPException(status_code=404, detail="Attachment not found")
     if user:
         _check_lc_permission(user, "live_chat.view")
+        if not is_cross_institution_caller(user):
+            caller_inst = resolve_institute_id(user)
+            if str(att.get("institute_id") or "") != caller_inst:
+                raise HTTPException(status_code=403, detail="Access denied: Cross-organization attachment access forbidden.")
     elif not session_token or att.get("session_token") != session_token.strip():
         raise HTTPException(status_code=403, detail="Unauthorized attachment access")
 
-    p = Path(att["storage_path"])
-    if not p.exists():
+    p = Path(att["storage_path"]).resolve()
+    upload_root = Path(os.path.join(os.getcwd(), "assets")).resolve()
+    if not str(p).startswith(str(upload_root) + os.sep) or not p.exists():
         raise HTTPException(status_code=404, detail="File not found on disk")
     return FileResponse(path=str(p), filename=att["original_filename"], media_type=att["mime_type"])
 
@@ -1882,12 +1884,14 @@ async def ws_live_chat_admin_inbox(websocket: WebSocket):
     except Exception:
         pass
 
-    from app.services.rbac_service import get_effective_permissions
+    from app.services.rbac_service import get_effective_permissions, has_permission
     from app.middleware.auth import is_cross_institution_caller
     eff = await get_effective_permissions(uid, institute_id, role_name=role or None)
     eff_with_home = {**eff, "institute_id": institute_id}
     is_cross_inst = is_cross_institution_caller(eff_with_home)
-    if not is_cross_inst and not institute_id:
+    if (not is_cross_inst and not institute_id) or role in ("student", "parent") or not (
+        is_cross_inst or eff.get("is_system_root") or has_permission(eff, "live_chat.view", "live_chat.screen.main.view")
+    ):
         await websocket.close(code=4403)
         return
     inbox_key = "*" if is_cross_inst else institute_id
@@ -1920,18 +1924,32 @@ async def ws_live_chat_conversation(conversation_id: str, websocket: WebSocket):
             await websocket.close(code=4401)
             return
         uid = str(payload.get("sub") or payload.get("user_id") or "")
+        role = str(payload.get("role") or "").lower()
         institute_id = str(payload.get("institute_id") or "")
-        if not uid or not institute_id:
+        if not uid:
             await websocket.close(code=4401)
+            return
+        from app.services.rbac_service import get_effective_permissions, has_permission
+        from app.middleware.auth import is_cross_institution_caller
+        eff = await get_effective_permissions(uid, institute_id, role_name=role or None)
+        is_cross_inst = is_cross_institution_caller({**eff, "institute_id": institute_id})
+        if role in ("student", "parent") or not (
+            is_cross_inst or eff.get("is_system_root") or has_permission(eff, "live_chat.view", "live_chat.screen.main.view")
+        ):
+            await websocket.close(code=4403)
+            return
+        if not is_cross_inst and not institute_id:
+            await websocket.close(code=4403)
             return
         try:
             conv_check = await exec_sql(
                 "SELECT institute_id::text FROM public.live_chat_conversations WHERE id = %s::uuid LIMIT 1;",
                 (conversation_id,),
             )
-            if not conv_check or str(conv_check[0]["institute_id"]) != institute_id:
+            if not conv_check or (not is_cross_inst and str(conv_check[0]["institute_id"]) != institute_id):
                 await websocket.close(code=4403)
                 return
+            institute_id = str(conv_check[0]["institute_id"])
         except Exception:
             await websocket.close(code=4403)
             return

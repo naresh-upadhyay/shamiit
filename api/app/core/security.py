@@ -129,12 +129,25 @@ async def load_user_permissions(
     return perms
 
 
+def _is_query_token_allowed(request: Request) -> bool:
+    if request.scope.get("type") == "websocket":
+        return True
+    path = (request.url.path or "").lower()
+    if "/ws/" in path or path.endswith("/ws"):
+        return True
+    if path.endswith(("/download", "/stream", "/preview", "/editor")):
+        return True
+    if any(seg in path for seg in ("/assets/", "/ai-media/", "/attachments/", "/recording")):
+        return True
+    return False
+
+
 async def get_current_user(
     request: Request,
     creds: Optional[HTTPAuthorizationCredentials] = Depends(_bearer),
 ) -> Dict[str, Any]:
     token: Optional[str] = creds.credentials if creds else None
-    if not token:
+    if not token and _is_query_token_allowed(request):
         token = request.query_params.get("token")
     if not token:
         raise HTTPException(status_code=401, detail="Authentication required")

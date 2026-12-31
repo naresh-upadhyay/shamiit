@@ -41,9 +41,17 @@ def _extract_bearer_token(request: Request) -> str:
         token = auth_header[7:].strip()
         if token:
             return token
-    token_q = (request.query_params.get("token") or "").strip()
-    if token_q:
-        return token_q
+    path = (getattr(request.url, "path", "") or "").lower()
+    is_media_or_ws = (
+        request.scope.get("type") == "websocket"
+        or "/ws/" in path
+        or path.endswith(("/ws", "/download", "/stream", "/preview", "/editor"))
+        or any(seg in path for seg in ("/assets/", "/ai-media/", "/attachments/", "/recording"))
+    )
+    if is_media_or_ws:
+        token_q = (request.query_params.get("token") or "").strip()
+        if token_q:
+            return token_q
     raise HTTPException(status_code=401, detail="Not authenticated")
 
 

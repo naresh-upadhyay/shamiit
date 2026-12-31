@@ -934,28 +934,49 @@ async def retry_single_message(
 
 @router.websocket("/ws")
 async def message_queue_websocket(websocket: WebSocket, institute_id: Optional[str] = None, token: Optional[str] = None):
-    """Institution-scoped real-time WebSocket stream for Message Queue updates."""
+    """Institution-scoped authenticated real-time WebSocket stream for Message Queue updates."""
+    if not token:
+        auth_h = websocket.headers.get("authorization") or websocket.headers.get("Authorization") or ""
+        if auth_h.startswith("Bearer "):
+            token = auth_h[7:].strip()
+    if not token:
+        await websocket.close(code=1008)
+        return
+
     resolved_institute_id = None
-    if token:
-        try:
-            from jose import jwt
-            jwt_secret = settings.SUPABASE_JWT_SECRET or settings.JWT_SECRET
-            payload = jwt.decode(token, jwt_secret, algorithms=["HS256"], options={"verify_aud": False})
-            tok_institute = payload.get("institute_id")
-            tok_role = (payload.get("role") or "").lower()
-            if tok_role in ("super_admin", "director") and institute_id:
-                resolved_institute_id = institute_id
-            elif tok_institute:
-                if institute_id and str(institute_id) != str(tok_institute):
-                    await websocket.close(code=1008)
-                    return
-                resolved_institute_id = str(tok_institute)
-        except Exception:
+    try:
+        from app.services.central_identity_service import decode_central_token
+        payload = decode_central_token(token)
+        if payload.get("mfa_pending"):
             await websocket.close(code=1008)
             return
-    if not resolved_institute_id:
-        resolved_institute_id = institute_id
-    if not resolved_institute_id:
+        tok_uid = str(payload.get("sub") or payload.get("user_id") or "")
+        if not tok_uid:
+            await websocket.close(code=1008)
+            return
+        tok_institute = payload.get("institute_id") or payload.get("org_id")
+        tok_role = str(payload.get("role") or "").lower()
+        is_cross_inst = bool(
+            payload.get("is_company_owner")
+            or payload.get("is_platform_owner")
+            or tok_role in ("platform_owner", "company_owner")
+        )
+        if is_cross_inst and institute_id:
+            resolved_institute_id = institute_id
+        elif tok_institute:
+            if institute_id and str(institute_id) != str(tok_institute):
+                await websocket.close(code=1008)
+                return
+            resolved_institute_id = str(tok_institute)
+        if not resolved_institute_id:
+            await websocket.close(code=1008)
+            return
+        from app.services.rbac_service import get_effective_permissions, has_permission
+        eff = await get_effective_permissions(tok_uid, resolved_institute_id, role_name=tok_role or None)
+        if not (is_cross_inst or eff.get("is_system_root") or has_permission(eff, "message_queue.view", "message_queue.screen.main.view")):
+            await websocket.close(code=1008)
+            return
+    except Exception:
         await websocket.close(code=1008)
         return
 
