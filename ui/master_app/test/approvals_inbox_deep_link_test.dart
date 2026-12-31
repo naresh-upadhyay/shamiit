@@ -385,4 +385,131 @@ void main() {
     expect(hub.initialKycId, 'kyc-1');
     expect(parseXpTabIndex('approvals'), 7);
   });
+
+  testWidgets(
+      'PlatformApprovalsScreen KPI cards, CommonGrid pagination/sort/filters, Card Grid & Bulk Approve work across breakpoints',
+      (tester) async {
+    Future<void> pumpInbox(Size size) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1.0;
+      await tester.pumpWidget(
+        const ProviderScope(
+          child: MaterialApp(
+            home: PlatformApprovalsScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> tapVisible(Finder finder) async {
+      await tester.ensureVisible(finder);
+      await tester.pumpAndSettle();
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final nowUtc = DateTime.now().toUtc();
+    _ApprovalsHttpOverrides.pendingPayload = {
+      'success': true,
+      'data': {
+        'total': 12,
+        'items': List.generate(12, (idx) {
+          final n = idx + 1;
+          final isUrgent = idx < 4;
+          final isAging = idx >= 8;
+          final dt = isAging
+              ? nowUtc.subtract(const Duration(days: 6))
+              : nowUtc.subtract(Duration(hours: idx + 1));
+          return {
+            'id': 'wrk-$n',
+            'domain': 'work_review',
+            'domain_label': 'Work Review',
+            'title': 'REQ-${n.toString().padLeft(2, '0')}: Work Review Item',
+            'subtitle': 'Automated verification batch #$n',
+            'requester_name': 'Reviewer $n',
+            'priority': isUrgent ? 'high' : 'normal',
+            'status': 'Pending',
+            'created_at': dt.toIso8601String(),
+            'metadata': {'work_scope': 'platform'},
+          };
+        }),
+      },
+    };
+
+    await pumpInbox(const Size(1440, 900));
+
+    // KPI strip cards present with accurate counts
+    expect(find.text('Total Pending'), findsOneWidget);
+    expect(find.text('Urgent Priority'), findsOneWidget);
+    expect(find.text('Recent (48h)'), findsOneWidget);
+    expect(find.text('Aging (> 3 Days)'), findsOneWidget);
+    expect(find.text('12'), findsOneWidget);
+    expect(find.text('4'), findsAtLeastNWidgets(2)); // urgent=4, aging=4
+    expect(find.text('8'), findsOneWidget); // recent 48h=8
+
+    // CommonGrid pagination page 1 -> page 2 -> page 1
+    expect(find.text('Approval Queue (12)'), findsOneWidget);
+    expect(find.text('Showing 1–10 of 12 items'), findsOneWidget);
+    expect(find.text('REQ-01: Work Review Item'), findsOneWidget);
+    expect(find.text('REQ-11: Work Review Item'), findsNothing);
+
+    await tapVisible(find.byTooltip('Next page').first);
+    expect(find.text('Showing 11–12 of 12 items'), findsOneWidget);
+    expect(find.text('REQ-11: Work Review Item'), findsOneWidget);
+    expect(find.text('REQ-12: Work Review Item'), findsOneWidget);
+
+    await tapVisible(find.byTooltip('First page').first);
+    expect(find.text('Showing 1–10 of 12 items'), findsOneWidget);
+
+    // Click Urgent Priority KPI -> filters down to 4 items; tap again to reset
+    await tapVisible(find.text('Urgent Priority'));
+    expect(find.text('Approval Queue (4)'), findsOneWidget);
+    expect(find.text('Showing 1–4 of 4 items'), findsOneWidget);
+    expect(find.text('REQ-05: Work Review Item'), findsNothing);
+
+    await tapVisible(find.text('Urgent Priority'));
+    expect(find.text('Approval Queue (12)'), findsOneWidget);
+
+    // Column sort on Request & Reference (ascending then descending -> puts REQ-12 first)
+    await tapVisible(find.text('Request & Reference'));
+    await tapVisible(find.text('Request & Reference'));
+    expect(find.text('REQ-12: Work Review Item'), findsOneWidget);
+
+    // Reset Filters restores default sort order
+    await tapVisible(find.textContaining('Reset Filters').first);
+    expect(find.text('REQ-01: Work Review Item'), findsOneWidget);
+
+    // Switch to Grid View & verify AppPaginationBar + Priority filter + Select Page Bulk Approve
+    await tapVisible(find.byKey(const ValueKey('approvals_view_toggle_grid')));
+    expect(find.text('Showing 1–10 of 12 items'), findsOneWidget);
+    expect(find.text('Select Page'), findsOneWidget);
+
+    await tapVisible(find.byTooltip('Next page').first);
+    expect(find.text('Showing 11–12 of 12 items'), findsOneWidget);
+    expect(find.text('REQ-11: Work Review Item'), findsOneWidget);
+
+    await tapVisible(find.text('Select Page'));
+    expect(find.text('Approve Selected (2)'), findsOneWidget);
+    expect(find.text('Reject Selected (2)'), findsOneWidget);
+
+    await tapVisible(find.text('Approve Selected (2)'));
+    expect(
+      _ApprovalsHttpOverrides.calls
+          .any((c) => c == 'POST /api/platform/compat/v1-work/items/wrk-11/transition'),
+      isTrue,
+    );
+    expect(
+      _ApprovalsHttpOverrides.calls
+          .any((c) => c == 'POST /api/platform/compat/v1-work/items/wrk-12/transition'),
+      isTrue,
+    );
+
+    // Responsive check at tablet & mobile sizes with 12 items
+    await pumpInbox(const Size(768, 1024));
+    await pumpInbox(const Size(390, 844));
+    expect(find.text('Total Pending'), findsOneWidget);
+  });
 }
