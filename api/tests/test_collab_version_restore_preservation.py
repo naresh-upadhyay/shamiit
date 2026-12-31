@@ -39,19 +39,20 @@ def test_collab_version_snapshots_immutable_and_html_docx_preserves_div_and_img(
     user_id = "91000000-0000-0000-0000-000000000001"
     versions = []
 
-    async def fake_exec_sql(sql, params=(), fetch=True):
-        low = sql.lower()
-        if "select coalesce(max(version_number), 0)" in low:
-            mx = max((v["version_number"] for v in versions), default=1)
-            return [{"max_ver": mx}]
-        if "insert into document_versions" in low:
+    async def fake_call_sp(fn_name, arg_casts="", params=()):
+        if fn_name == "fn_next_document_version_number":
+            _, curr_ver = params
+            mx = max([v["version_number"] for v in versions] + [int(curr_ver or 1)])
+            return {"next_version": mx + 1}
+        if fn_name == "sp_save_collaborative_document_version":
             versions.append({
-                "id": str(params[0]),
+                "id": str(params[1]),
                 "version_number": int(params[2]),
                 "storage_path": str(params[7]),
+                "content": params[11],
             })
-            return []
-        return []
+            return {"success": True, "version_number": int(params[2])}
+        return None
 
     async def fake_resolve_actor(user, institute_id):
         return user_id
@@ -59,7 +60,7 @@ def test_collab_version_snapshots_immutable_and_html_docx_preserves_div_and_img(
     async def fake_log(*args, **kwargs):
         return None
 
-    monkeypatch.setattr(docs_mod, "exec_sql", fake_exec_sql)
+    monkeypatch.setattr(docs_mod, "call_sp", fake_call_sp)
     monkeypatch.setattr(docs_mod, "_resolve_doc_actor_id", fake_resolve_actor)
     monkeypatch.setattr(docs_mod, "log_document_activity", fake_log)
     monkeypatch.setattr(docs_mod, "_SUPABASE_STORAGE_DISABLED_UNTIL", 9e18)

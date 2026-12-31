@@ -84,6 +84,8 @@ class _LiveClassroomStageState extends ConsumerState<LiveClassroomStage>
   bool _isRecording = false;
   bool _isRecordingPaused = false;
   bool _isRecordingTransitioning = false;
+  bool _hasShownRecordingWarning = false;
+  String _recordingStartedBy = '';
   Duration _recordingDuration = Duration.zero;
   Timer? _recordingTimer;
 
@@ -169,11 +171,162 @@ class _LiveClassroomStageState extends ConsumerState<LiveClassroomStage>
               _stageMode = StageMode.teacherPresentation;
             }
           });
+        } else if (type == 'recording.status_changed') {
+          final recStatus = (evt['recording_status'] ?? '').toString().toUpperCase();
+          final active = evt['is_recording'] == true || recStatus == 'RECORDING' || recStatus == 'ACTIVE';
+          final startedBy = (evt['started_by'] ?? 'Host').toString();
+          final startedById = (evt['started_by_id'] ?? '').toString();
+          final myId = ref.read(liveRoomServiceProvider).currentUserId;
+          if (active) {
+            final wasRecording = _isRecording;
+            setState(() {
+              _isRecording = true;
+              _isRecordingPaused = false;
+              _recordingStartedBy = startedBy;
+              if (!wasRecording) _recordingDuration = Duration.zero;
+            });
+            if (!wasRecording) {
+              _recordingTimer?.cancel();
+              _startRecordingTimer();
+            }
+            if ((startedById.isEmpty || startedById != myId) && !_hasShownRecordingWarning) {
+              _hasShownRecordingWarning = true;
+              _showZoomRecordingWarningDialog(startedBy);
+            }
+          } else {
+            _recordingTimer?.cancel();
+            setState(() {
+              _isRecording = false;
+              _isRecordingPaused = false;
+              _hasShownRecordingWarning = false;
+              _recordingStartedBy = '';
+            });
+            if (startedById.isEmpty || startedById != myId) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('Meeting recording has stopped.'),
+                  backgroundColor: Color(0xFF334155),
+                  duration: Duration(seconds: 3),
+                ),
+              );
+            }
+          }
         }
       });
+      final rs = ref.read(liveRoomServiceProvider);
+      if (rs.isRecording && !_isRecording) {
+        setState(() {
+          _isRecording = true;
+          _recordingStartedBy = rs.recordingStartedBy.isNotEmpty ? rs.recordingStartedBy : 'Host';
+        });
+        _recordingTimer?.cancel();
+        _startRecordingTimer();
+        if (!_canRecordSession(rs, widget.session ?? ref.read(liveClassManagementProvider).conductSessionData?.activeSession, ref.read(liveClassManagementProvider).conductSessionData, rs.currentUserId) && !_hasShownRecordingWarning) {
+          _hasShownRecordingWarning = true;
+          _showZoomRecordingWarningDialog(_recordingStartedBy);
+        }
+      }
       _autoConnectLiveRoom();
       _keyboardFocusNode.requestFocus();
     });
+  }
+
+  void _showZoomRecordingWarningDialog(String startedBy) {
+    if (!mounted) return;
+    final who = startedBy.trim().isNotEmpty ? startedBy.trim() : 'The Host';
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) {
+        final theme = Theme.of(ctx);
+        final isDark = theme.brightness == Brightness.dark;
+        return AlertDialog(
+          backgroundColor: isDark ? const Color(0xFF1E222D) : theme.colorScheme.surface,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: Row(
+            children: [
+              Container(
+                width: 12,
+                height: 12,
+                decoration: const BoxDecoration(
+                  color: Colors.redAccent,
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'This meeting is being recorded',
+                  style: TextStyle(
+                    color: isDark ? Colors.white : theme.colorScheme.onSurface,
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          content: Text(
+            '$who has started recording this meeting.\n\nAudio, video, shared screens, and meeting chat may be saved in the recording. By remaining in the meeting, you acknowledge that you are being recorded.',
+            style: TextStyle(
+              color: isDark ? const Color(0xFFCBD5E1) : theme.colorScheme.onSurfaceVariant,
+              fontSize: 13,
+              height: 1.45,
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                Navigator.pop(ctx);
+                widget.onLeaveClass?.call();
+              },
+              style: TextButton.styleFrom(foregroundColor: Colors.redAccent),
+              child: const Text('Leave Meeting'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: theme.colorScheme.primary,
+                foregroundColor: theme.colorScheme.onPrimary,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              ),
+              child: const Text('Got it'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  bool _canRecordSession(
+    InAppLiveRoomService roomService,
+    ActiveLiveSession? sess,
+    ConductClassSessionData? conductData,
+    String localUserId,
+  ) {
+    if (roomService.canRecord || roomService.isHost || roomService.isCoHost) {
+      return true;
+    }
+    final role = roomService.currentUserRole.toLowerCase();
+    if (role == 'host' || role == 'co_host' || role == 'co-host' || role == 'cohost') {
+      return true;
+    }
+    if (sess != null && localUserId.isNotEmpty) {
+      if (sess.teacherId == localUserId || sess.coHostId == localUserId) {
+        return true;
+      }
+    }
+    if (conductData != null && localUserId.isNotEmpty) {
+      for (final p in conductData.participants) {
+        if (p.userId == localUserId || p.id == localUserId) {
+          final pr = p.role.toLowerCase();
+          if (pr == 'host' || pr == 'co_host' || pr == 'co-host' || pr == 'cohost') {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
   }
 
   @override
@@ -203,9 +356,11 @@ class _LiveClassroomStageState extends ConsumerState<LiveClassroomStage>
     _isRecordingTransitioning = true;
 
     // Instant UI feedback (do NOT mutate InAppLiveRoomService.isRecording before startRecordingWithCapture)
+    // Suppress the Zoom-style "recording started" modal on the starter's own screen.
     setState(() {
       _isRecording = true;
       _isRecordingPaused = false;
+      _hasShownRecordingWarning = true;
       _recordingDuration = Duration.zero;
     });
     _recordingTimer?.cancel();
@@ -222,6 +377,7 @@ class _LiveClassroomStageState extends ConsumerState<LiveClassroomStage>
           setState(() {
             _isRecording = false;
             _isRecordingPaused = false;
+            _hasShownRecordingWarning = false;
             _recordingTimer?.cancel();
           });
           InAppLiveRoomService.instance.setIsRecording(false);
@@ -283,15 +439,16 @@ class _LiveClassroomStageState extends ConsumerState<LiveClassroomStage>
       final roomId = sess?.id ?? '';
       if (roomId.isEmpty) return;
 
-      if (roomService.liveClassId == roomId &&
-          roomService.currentUserId == currentUserId &&
-          (roomService.isConnected ||
-              roomService.localAudioTrack != null ||
-              roomService.localCameraTrack != null ||
-              !roomService.isMicMuted ||
-              !roomService.isCamOff)) {
+      if (roomService.isInitializing ||
+          (roomService.liveClassId == roomId &&
+              roomService.currentUserId == currentUserId &&
+              (roomService.isConnected ||
+                  roomService.localAudioTrack != null ||
+                  roomService.localCameraTrack != null ||
+                  !roomService.isMicMuted ||
+                  !roomService.isCamOff))) {
         debugPrint(
-            '[LiveClassroomStage] Room service is already active for roomId: $roomId, preserving active connection & media.');
+            '[LiveClassroomStage] Room service is already active/connecting for roomId: $roomId, preserving connection & media.');
         return;
       }
 
@@ -310,13 +467,7 @@ class _LiveClassroomStageState extends ConsumerState<LiveClassroomStage>
         currentUserName: currentUserName,
         currentUserRole: currentUserRole,
       );
-      await roomService.initializeRoom().timeout(
-        const Duration(seconds: 15),
-        onTimeout: () {
-          debugPrint(
-              '[LiveClassroomStage] auto-connect timeout (smooth fallback active).');
-        },
-      );
+      await roomService.initializeRoom();
       if (!mounted) return;
 
       // Check Auto Recording Rules (Assigned Classes or SHAMIIT query clauses)
@@ -1086,11 +1237,14 @@ class _LiveClassroomStageState extends ConsumerState<LiveClassroomStage>
   }
 
   bool get _isStudentParticipant {
-    final role =
-        ref.read(liveRoomServiceProvider).currentUserRole.toLowerCase();
+    final rs = ref.read(liveRoomServiceProvider);
+    if (rs.isHost || rs.isCoHost) return false;
+    final role = rs.currentUserRole.toLowerCase();
     return role != 'teacher' &&
         role != 'host' &&
         role != 'co-host' &&
+        role != 'co_host' &&
+        role != 'cohost' &&
         role != 'super_admin' &&
         role != 'admin';
   }
@@ -1550,15 +1704,28 @@ class _LiveClassroomStageState extends ConsumerState<LiveClassroomStage>
                                     .toList(),
                               };
 
-                              final success = await notifier.createPoll(
+                              final createdPoll = await notifier.createPollWithResult(
                                   pollPayload, targetSessId);
 
-                              if (success) {
+                              if (createdPoll != null) {
+                                final broadcastPayload = {
+                                  'id': createdPoll.id,
+                                  'poll_id': createdPoll.id,
+                                  'title': createdPoll.title,
+                                  'question': createdPoll.question,
+                                  'options': createdPoll.options
+                                      .map((o) => {
+                                            'id': o.id,
+                                            'text': o.text,
+                                            'votes': o.votes,
+                                          })
+                                      .toList(),
+                                };
                                 try {
                                   await roomService.broadcastData({
                                     'type': 'poll_launched',
-                                    'poll': pollPayload,
-                                    'question': question,
+                                    'poll': broadcastPayload,
+                                    'question': createdPoll.question,
                                     'session_id': targetSessId,
                                   });
                                 } catch (_) {}
@@ -2160,12 +2327,16 @@ class _LiveClassroomStageState extends ConsumerState<LiveClassroomStage>
                               'Board',
                               showLabel: !isCompact,
                               onCustomTap: () {
+                                final next = _stageMode ==
+                                        StageMode.interactiveWhiteboard
+                                    ? StageMode.teacherPresentation
+                                    : StageMode.interactiveWhiteboard;
                                 setState(() {
-                                  _stageMode = _stageMode ==
-                                          StageMode.interactiveWhiteboard
-                                      ? StageMode.teacherPresentation
-                                      : StageMode.interactiveWhiteboard;
+                                  _stageMode = next;
                                 });
+                                unawaited(roomService.setWhiteboardShared(
+                                  next == StageMode.interactiveWhiteboard,
+                                ));
                               },
                             ),
                             _buildModeButton(
@@ -2187,14 +2358,85 @@ class _LiveClassroomStageState extends ConsumerState<LiveClassroomStage>
                       ),
                       const SizedBox(width: 6),
 
-                      // Recording Indicator with elapsed timer (Compact & overflow-safe)
+                      // Recording Indicator with elapsed timer (Interactive ONLY for Host/Co-Host; read-only active indicator for attendees)
                       Builder(
                         builder: (context) {
                           final activeRecording = _isRecording ||
-                              InAppLiveRoomService.instance.isRecording ||
+                              roomService.isRecording ||
                               LiveClassBrowserRecorder.instance.isRecording;
                           final isPaused = _isRecordingPaused ||
                               LiveClassBrowserRecorder.instance.isPaused;
+                          final canRecordHere = _canRecordSession(
+                            roomService,
+                            resolvedSession,
+                            conductData,
+                            localUserId,
+                          );
+                          if (!canRecordHere && !activeRecording) {
+                            return const SizedBox.shrink();
+                          }
+                          final badge = Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 7, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: !activeRecording
+                                  ? Colors.white.withValues(alpha: 0.08)
+                                  : (isPaused
+                                      ? Colors.amber.withValues(alpha: 0.2)
+                                      : Colors.redAccent
+                                          .withValues(alpha: 0.22)),
+                              borderRadius: BorderRadius.circular(20),
+                              border: Border.all(
+                                color: !activeRecording
+                                    ? Colors.white24
+                                    : (isPaused
+                                        ? Colors.amberAccent
+                                        : Colors.redAccent),
+                                width: 0.8,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  width: 6,
+                                  height: 6,
+                                  decoration: BoxDecoration(
+                                    color: !activeRecording
+                                        ? Colors.redAccent
+                                        : (isPaused
+                                            ? Colors.amberAccent
+                                            : Colors.redAccent),
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  !activeRecording
+                                      ? (isCompact ? 'Rec' : 'Start Rec')
+                                      : (isPaused
+                                          ? 'Paused'
+                                          : 'Rec ${_formatDuration(_recordingDuration)}'),
+                                  style: TextStyle(
+                                    color: !activeRecording
+                                        ? Colors.white
+                                        : (isPaused
+                                            ? Colors.amberAccent
+                                            : Colors.redAccent),
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 10,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                          if (!canRecordHere) {
+                            return Tooltip(
+                              message:
+                                  'This meeting is being recorded by ${_recordingStartedBy.isNotEmpty ? _recordingStartedBy : "Host"}',
+                              child: badge,
+                            );
+                          }
                           return InkWell(
                             onTap: () {
                               if (!activeRecording) {
@@ -2204,61 +2446,7 @@ class _LiveClassroomStageState extends ConsumerState<LiveClassroomStage>
                               }
                             },
                             borderRadius: BorderRadius.circular(20),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 7, vertical: 3),
-                              decoration: BoxDecoration(
-                                color: !activeRecording
-                                    ? Colors.white.withValues(alpha: 0.08)
-                                    : (isPaused
-                                        ? Colors.amber.withValues(alpha: 0.2)
-                                        : Colors.redAccent
-                                            .withValues(alpha: 0.18)),
-                                borderRadius: BorderRadius.circular(20),
-                                border: Border.all(
-                                  color: !activeRecording
-                                      ? Colors.white24
-                                      : (isPaused
-                                          ? Colors.amberAccent
-                                          : Colors.redAccent),
-                                  width: 0.8,
-                                ),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Container(
-                                    width: 6,
-                                    height: 6,
-                                    decoration: BoxDecoration(
-                                      color: !activeRecording
-                                          ? Colors.redAccent
-                                          : (isPaused
-                                              ? Colors.amberAccent
-                                              : Colors.redAccent),
-                                      shape: BoxShape.circle,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    !activeRecording
-                                        ? (isCompact ? 'Rec' : 'Start Rec')
-                                        : (isPaused
-                                            ? 'Paused'
-                                            : 'Rec ${_formatDuration(_recordingDuration)}'),
-                                    style: TextStyle(
-                                      color: !activeRecording
-                                          ? Colors.white
-                                          : (isPaused
-                                              ? Colors.amberAccent
-                                              : Colors.redAccent),
-                                      fontWeight: FontWeight.w600,
-                                      fontSize: 10,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
+                            child: badge,
                           );
                         },
                       ),
@@ -2438,6 +2626,47 @@ class _LiveClassroomStageState extends ConsumerState<LiveClassroomStage>
                 },
               ),
             ),
+
+            // Zoom-style Recording Active Banner for all participants
+            if (_isRecording ||
+                roomService.isRecording ||
+                LiveClassBrowserRecorder.instance.isRecording)
+              Container(
+                margin: const EdgeInsets.fromLTRB(10, 4, 10, 2),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF7F1D1D).withValues(alpha: 0.92),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: Colors.redAccent, width: 0.9),
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 8,
+                      height: 8,
+                      decoration: const BoxDecoration(
+                        color: Colors.redAccent,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _recordingStartedBy.isNotEmpty
+                            ? 'Recording in progress • $_recordingStartedBy is recording this meeting.'
+                            : 'Recording in progress • This meeting is being recorded.',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
 
             // Waiting Room Knocking Banner for Host / Teacher
             if (conductData != null && conductData.waitingRoom.isNotEmpty)
@@ -2902,15 +3131,14 @@ class _LiveClassroomStageState extends ConsumerState<LiveClassroomStage>
                                   try {
                                     await roomService.toggleMic();
                                     if (mounted && context.mounted) {
-                                      setState(() =>
-                                          _isMicMuted = roomService.isMicMuted);
+                                      setState(() {});
                                       ScaffoldMessenger.of(context)
                                           .showSnackBar(
                                         SnackBar(
-                                          content: Text(_isMicMuted
+                                          content: Text(roomService.isMicMuted
                                               ? 'Microphone muted.'
                                               : 'Microphone unmuted & streaming.'),
-                                          backgroundColor: _isMicMuted
+                                          backgroundColor: roomService.isMicMuted
                                               ? const Color(0xFF334155)
                                               : const Color(0xFF10B981),
                                           duration: const Duration(seconds: 2),
@@ -2919,7 +3147,7 @@ class _LiveClassroomStageState extends ConsumerState<LiveClassroomStage>
                                     }
                                   } catch (e) {
                                     if (mounted && context.mounted) {
-                                      setState(() => _isMicMuted = true);
+                                      setState(() {});
                                       ScaffoldMessenger.of(context)
                                           .showSnackBar(
                                         const SnackBar(
@@ -2966,8 +3194,7 @@ class _LiveClassroomStageState extends ConsumerState<LiveClassroomStage>
                                     await roomService.toggleCamera();
                                     if (mounted && context.mounted) {
                                       setState(() {
-                                        _isVideoOff = roomService.isCamOff;
-                                        if (!_isVideoOff &&
+                                        if (!roomService.isCamOff &&
                                             _stageMode ==
                                                 StageMode.screenShare &&
                                             activeScreenShareTrack == null) {
@@ -2978,10 +3205,10 @@ class _LiveClassroomStageState extends ConsumerState<LiveClassroomStage>
                                       ScaffoldMessenger.of(context)
                                           .showSnackBar(
                                         SnackBar(
-                                          content: Text(_isVideoOff
+                                          content: Text(roomService.isCamOff
                                               ? 'Camera turned off.'
                                               : 'Camera turned on & streaming.'),
-                                          backgroundColor: _isVideoOff
+                                          backgroundColor: roomService.isCamOff
                                               ? const Color(0xFF334155)
                                               : const Color(0xFF10B981),
                                           duration: const Duration(seconds: 2),
@@ -2990,7 +3217,7 @@ class _LiveClassroomStageState extends ConsumerState<LiveClassroomStage>
                                     }
                                   } catch (e) {
                                     if (mounted && context.mounted) {
-                                      setState(() => _isVideoOff = true);
+                                      setState(() {});
                                       ScaffoldMessenger.of(context)
                                           .showSnackBar(
                                         const SnackBar(

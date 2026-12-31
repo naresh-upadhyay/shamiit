@@ -34,18 +34,14 @@ def test_master_compat_work_upload_download_delete(tmp_path, monkeypatch):
     stored_rows = {}
     item_id = str(uuid.uuid4())
 
-    async def fake_exec_one(sql, params=()):
-        s = sql.lower()
-        if "from public.platform_work_items" in s:
-            return {"id": item_id} if str(params[0]) == item_id else None
-        if "insert into public.platform_work_attachments" in s:
-            if len(params) == 7:
-                aid, wid, fname, furl, fsize, mtype, up = params
-            else:
-                wid, fname, furl, fsize, mtype, up = params
-                aid = str(uuid.uuid4())
+    async def fake_call_sp(fn_name, arg_casts="", params=()):
+        if fn_name == "fn_platform_compat_work_add_attachment":
+            att_id, wid, fname, furl, fsize, mtype, up = params
+            if str(wid) != item_id:
+                return {"success": False, "error": "Work item not found"}
+            aid = str(att_id or uuid.uuid4())
             row = {
-                "id": str(aid),
+                "id": aid,
                 "work_item_id": str(wid),
                 "file_name": fname,
                 "file_url": furl,
@@ -55,22 +51,21 @@ def test_master_compat_work_upload_download_delete(tmp_path, monkeypatch):
                 "file_type": mtype,
                 "created_at": "2026-12-31T00:00:00Z",
             }
-            stored_rows[str(aid)] = row
-            return row
-        if "select id::text as id, work_item_id::text" in s or "select work_item_id::text" in s:
-            return stored_rows.get(str(params[0]))
+            stored_rows[aid] = row
+            return {"success": True, "data": row}
+        if fn_name == "fn_platform_compat_work_get_attachment":
+            row = stored_rows.get(str(params[0]))
+            return {"success": True, "data": row} if row else {"success": False, "error": "Attachment not found"}
+        if fn_name == "fn_platform_compat_work_delete_attachment":
+            row = stored_rows.pop(str(params[0]), None)
+            if not row:
+                return {"success": False, "error": "Attachment not found"}
+            return {"success": True, "work_item_id": row["work_item_id"], "file_name": row["file_name"]}
         return None
-
-    async def fake_exec_sql(sql, params=(), fetch=True):
-        if "delete from public.platform_work_attachments" in sql.lower():
-            stored_rows.pop(str(params[0]), None)
-            return []
-        return []
 
     from app.platform import compat_extensions as ce
 
-    monkeypatch.setattr(ce, "exec_one", fake_exec_one)
-    monkeypatch.setattr(ce, "exec_sql", fake_exec_sql)
+    monkeypatch.setattr(ce, "call_sp", fake_call_sp)
 
     app = FastAPI()
     app.include_router(ce.router, prefix="/api/platform/compat")

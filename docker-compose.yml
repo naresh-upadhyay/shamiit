@@ -391,6 +391,7 @@ services:
       LIVEKIT_RTC_TCP_PORT: "7981"
       LIVEKIT_UDP_START: "50100"
       LIVEKIT_UDP_END: "50150"
+      USE_EXTERNAL_IP: ${USE_EXTERNAL_IP:-true}
     ports:
       - "7981:7981/tcp"
       - "50100-50150:50100-50150/udp"
@@ -478,6 +479,10 @@ services:
       LIVEKIT_PUBLIC_URL: ${LIVEKIT_PUBLIC_URL:-wss://shamiit.com}
       LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:?LIVEKIT_API_KEY must be set in .env}
       LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:?LIVEKIT_API_SECRET must be set in .env}
+      COTURN_HOST: ${COTURN_HOST:-}
+      COTURN_PORT: ${COTURN_PORT:-3478}
+      COTURN_ALT_PORT: ${COTURN_ALT_PORT:-3479}
+      COTURN_SECRET: ${COTURN_SECRET:-shamiit_master_coturn_secret_2026}
       EDUSHAMIIT_EDGE_SYNC_URL: ${EDUSHAMIIT_EDGE_SYNC_URL:-}
       SSL_AGENT_URL: ${SSL_AGENT_URL:-http://host.docker.internal:8899}
       SMTP_HOST: ${SMTP_HOST:-mail.shamiit.com}
@@ -522,6 +527,40 @@ services:
       interval: 10s
       timeout: 5s
       retries: 12
+    networks:
+      - master-net
+
+  master-coturn:
+    container_name: shamiit-master-coturn
+    image: coturn/coturn:latest
+    restart: unless-stopped
+    logging: *default-logging
+    ports:
+      - "${COTURN_PORT:-3478}:3478/udp"
+      - "${COTURN_PORT:-3478}:3478/tcp"
+      - "${COTURN_ALT_PORT:-3479}:3479/tcp"
+      - "50200-50220:50200-50220/udp"
+    command:
+      - "-n"
+      - "--listening-ip=0.0.0.0"
+      - "--listening-port=3478"
+      - "--alt-listening-port=3479"
+      - "--min-port=50200"
+      - "--max-port=50220"
+      - "--fingerprint"
+      - "--lt-cred-mech"
+      - "--use-auth-secret"
+      - "--static-auth-secret=${COTURN_SECRET:-shamiit_master_coturn_secret_2026}"
+      - "--realm=${COTURN_REALM:-shamiit.com}"
+      - "--no-tls"
+      - "--no-cli"
+      - "--allow-loopback-peers"
+      - "--no-multicast-peers"
+      - "--stale-nonce=600"
+    deploy:
+      resources:
+        limits:
+          memory: 256M
     networks:
       - master-net
 
