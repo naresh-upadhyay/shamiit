@@ -2428,111 +2428,125 @@ class _NavTileState extends State<_NavTile> {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final primary = Theme.of(context).colorScheme.primary;
-    final showPinBtn =
-        !widget.collapsed && widget.onTogglePin != null && (_hovered || widget.isPinned);
+    final showPinBtn = !widget.collapsed && widget.onTogglePin != null;
 
     return Tooltip(
       message: widget.collapsed ? '${widget.item.section} → ${widget.item.label}' : '',
       child: MouseRegion(
         onEnter: (_) => setState(() => _hovered = true),
         onExit: (_) => setState(() => _hovered = false),
-        child: ShamiitRouteLink(
-          route: widget.item.route,
-          onTapOverride: widget.onTap,
-          child: InkWell(
-            onTap: () {
-              if (!shamiitShouldHandleNormalTap()) return;
-              widget.onTap();
-            },
-            borderRadius: BorderRadius.circular(10),
-            child: Container(
-              padding: EdgeInsets.symmetric(
-                horizontal: widget.collapsed ? 0 : 10,
-                vertical: widget.collapsed ? 10 : 8,
-              ),
-              decoration: BoxDecoration(
-                gradient: widget.selected
-                    ? LinearGradient(
-                        colors: [
-                          primary.withValues(alpha: isDark ? 0.24 : 0.13),
-                          primary.withValues(alpha: isDark ? 0.08 : 0.04),
-                        ],
-                      )
-                    : null,
-                color: widget.selected
-                    ? null
-                    : (_hovered
-                        ? (isDark ? Colors.white.withValues(alpha: 0.04) : const Color(0xFFF1F5F9))
-                        : Colors.transparent),
-                borderRadius: BorderRadius.circular(10),
-                border: widget.selected
-                    ? Border.all(color: primary.withValues(alpha: 0.35))
-                    : null,
-              ),
-              child: Row(
-                mainAxisAlignment:
-                    widget.collapsed ? MainAxisAlignment.center : MainAxisAlignment.start,
-                children: [
-                  if (!widget.collapsed && widget.selected)
-                    Container(
-                      width: 3,
-                      height: 16,
-                      margin: const EdgeInsets.only(right: 8),
-                      decoration: BoxDecoration(
-                        color: primary,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                  Icon(
-                    widget.item.icon,
-                    size: 18,
-                    color: widget.selected
-                        ? primary
-                        : (_hovered
-                            ? (isDark ? Colors.white : const Color(0xFF0F172A))
-                            : (isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569))),
-                  ),
-                  if (!widget.collapsed) ...[
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        widget.item.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: GoogleFonts.dmSans(
-                          fontSize: 13,
-                          fontWeight: widget.selected ? FontWeight.w700 : FontWeight.w500,
-                          color: widget.selected
-                              ? (isDark ? Colors.white : Color.lerp(primary, Colors.black, 0.35))
-                              : (isDark ? const Color(0xFFCBD5E1) : const Color(0xFF334155)),
+        child: Material(
+          type: MaterialType.transparency,
+          child: Container(
+            decoration: BoxDecoration(
+              gradient: widget.selected
+                  ? LinearGradient(
+                      colors: [
+                        primary.withValues(alpha: isDark ? 0.24 : 0.13),
+                        primary.withValues(alpha: isDark ? 0.08 : 0.04),
+                      ],
+                    )
+                  : null,
+              color: widget.selected
+                  ? null
+                  : (_hovered
+                      ? (isDark ? Colors.white.withValues(alpha: 0.04) : const Color(0xFFF1F5F9))
+                      : Colors.transparent),
+              borderRadius: BorderRadius.circular(10),
+              border: widget.selected
+                  ? Border.all(color: primary.withValues(alpha: 0.35))
+                  : null,
+            ),
+            child: Row(
+              mainAxisAlignment:
+                  widget.collapsed ? MainAxisAlignment.center : MainAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: ShamiitRouteLink(
+                    route: widget.item.route,
+                    onTapOverride: widget.onTap,
+                    child: InkWell(
+                      onTap: () {
+                        if (!shamiitShouldHandleNormalTap()) return;
+                        widget.onTap();
+                      },
+                      borderRadius: BorderRadius.circular(10),
+                      child: Padding(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: widget.collapsed ? 0 : 10,
+                          vertical: widget.collapsed ? 10 : 8,
                         ),
-                      ),
-                    ),
-                    if (showPinBtn)
-                      Tooltip(
-                        message: widget.isPinned ? 'Unpin shortcut' : 'Pin to top',
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(6),
-                          onTap: widget.onTogglePin,
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                            child: Icon(
-                              widget.isPinned ? Icons.star_rounded : Icons.star_outline_rounded,
-                              size: 15,
-                              color: widget.isPinned
-                                  ? const Color(0xFFF59E0B)
-                                  : (isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8)),
+                        child: Row(
+                          mainAxisAlignment:
+                              widget.collapsed ? MainAxisAlignment.center : MainAxisAlignment.start,
+                          children: [
+                            if (!widget.collapsed && widget.selected)
+                              Container(
+                                width: 3,
+                                height: 16,
+                                margin: const EdgeInsets.only(right: 8),
+                                decoration: BoxDecoration(
+                                  color: primary,
+                                  borderRadius: BorderRadius.circular(2),
+                                ),
+                              ),
+                            Icon(
+                              widget.item.icon,
+                              size: 18,
+                              color: widget.selected
+                                  ? primary
+                                  : (_hovered
+                                      ? (isDark ? Colors.white : const Color(0xFF0F172A))
+                                      : (isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569))),
                             ),
-                          ),
+                            if (!widget.collapsed) ...[
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  widget.item.label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: GoogleFonts.dmSans(
+                                    fontSize: 13,
+                                    fontWeight: widget.selected ? FontWeight.w700 : FontWeight.w500,
+                                    color: widget.selected
+                                        ? (isDark ? Colors.white : Color.lerp(primary, Colors.black, 0.35))
+                                        : (isDark ? const Color(0xFFCBD5E1) : const Color(0xFF334155)),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
                       ),
-                    if (widget.trailing != null) ...[
-                      if (showPinBtn) const SizedBox(width: 2),
-                      widget.trailing!,
-                    ],
-                  ],
-                ],
-              ),
+                    ),
+                  ),
+                ),
+                if (showPinBtn)
+                  Tooltip(
+                    message: widget.isPinned ? 'Remove from top favorites' : 'Favorite / pin to top',
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(6),
+                      onTap: widget.onTogglePin,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 5),
+                        child: Icon(
+                          widget.isPinned ? Icons.star_rounded : Icons.star_outline_rounded,
+                          size: 15,
+                          color: widget.isPinned
+                              ? const Color(0xFFF59E0B)
+                              : (isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B))
+                                  .withValues(alpha: _hovered ? 0.92 : 0.45),
+                        ),
+                      ),
+                    ),
+                  ),
+                if (!widget.collapsed && widget.trailing != null)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: widget.trailing!,
+                  ),
+              ],
             ),
           ),
         ),
