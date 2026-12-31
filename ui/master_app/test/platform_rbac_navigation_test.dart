@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:ui' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -213,6 +214,99 @@ void main() {
       final subsText = tester.widget<Text>(find.text('Partner Subscriptions'));
       expect(couponsText.style?.fontWeight, FontWeight.w700);
       expect(subsText.style?.fontWeight, FontWeight.w500);
+    });
+
+    testWidgets('renders logical sidebar sections, Fold/Open Sections toggle, and Pinned shortcuts', (tester) async {
+      tester.view.physicalSize = const Size(1440, 960);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+
+      SharedPreferences.setMockInitialValues({
+        'platform_auth_token': 'test.jwt.token',
+        'platform_user_json': jsonEncode({
+          'id': 'u-owner',
+          'email': 'owner@shamiit.com',
+          'full_name': 'Platform Owner',
+          'is_platform_owner': true,
+        }),
+      });
+
+      const ownerAuth = PlatformAuthState(
+        isAuthenticated: true,
+        token: 'test.jwt.token',
+        isPlatformOwner: true,
+        permissions: {'*'},
+        user: {
+          'id': 'u-owner',
+          'email': 'owner@shamiit.com',
+          'full_name': 'Platform Owner',
+          'is_platform_owner': true,
+        },
+      );
+
+      final router = GoRouter(
+        initialLocation: '/platform/contact-queries',
+        routes: [
+          ShellRoute(
+            builder: (context, state, child) => PlatformShellScreen(child: child),
+            routes: [
+              GoRoute(
+                path: '/platform/contact-queries',
+                builder: (_, __) => const Center(child: Text('Queries Body')),
+              ),
+              GoRoute(
+                path: '/platform/dashboard',
+                builder: (_, __) => const Center(child: Text('Overview Body')),
+              ),
+            ],
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            platformAuthProvider.overrideWith((ref) => _FixedPlatformAuthNotifier(ownerAuth)),
+          ],
+          child: MaterialApp.router(
+            theme: buildMasterTheme(brightness: Brightness.light),
+            routerConfig: router,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Verify clean domain section headers & logical grouping
+      expect(find.text('WORKSPACE & COMMAND'), findsOneWidget);
+      expect(find.text('TEAM & COLLABORATION'), findsOneWidget);
+      expect(find.text('WEBSITE, LEADS & GROWTH'), findsOneWidget);
+      expect(find.text('PARTNERS & ECOSYSTEM'), findsOneWidget);
+      expect(find.text('Fold Sections'), findsOneWidget);
+
+      // Fold Sections collapses inactive sections while keeping active section open
+      await tester.tap(find.text('Fold Sections'));
+      await tester.pumpAndSettle();
+      expect(find.text('Open Sections'), findsOneWidget);
+      expect(find.text('Website Inquiries'), findsWidgets);
+      expect(find.text('Live Chat Concierge'), findsOneWidget);
+      expect(find.text('Website CMS & Careers'), findsOneWidget);
+      expect(find.text('Company Overview'), findsNothing);
+
+      // Restore sections
+      await tester.tap(find.text('Open Sections'));
+      await tester.pumpAndSettle();
+      expect(find.text('Company Overview'), findsOneWidget);
+      expect(find.text('PINNED'), findsNothing);
+
+      // Hover Website Inquiries tile & pin it to top
+      final inqTile = find.text('Website Inquiries').first;
+      final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await gesture.addPointer(location: tester.getCenter(inqTile));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.star_outline_rounded).first);
+      await tester.pumpAndSettle();
+      expect(find.text('PINNED'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
   });
 }

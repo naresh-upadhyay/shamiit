@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shamiit_core/shamiit_core.dart';
 import '../screens/public/widgets/shamiit_design_tokens.dart';
 import 'global_search_palette.dart';
@@ -59,6 +60,7 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
   final Set<String> _expandedGroups = {};
   final Set<String> _manuallyCollapsedGroups = {};
   final Set<String> _collapsedSections = {};
+  final List<String> _pinnedRoutes = [];
   StreamSubscription? _tabChangeSub;
   StreamSubscription<TabSyncEvent>? _tabSyncSub;
   StreamSubscription<Map<String, dynamic>>? _realtimeNotifSub;
@@ -70,37 +72,55 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
   int _unreadAlertsCount = 0;
   List<TopBarAlertItem> _recentAlerts = const [];
 
+  static const _pinnedPrefsKey = 'platform_sidebar_pinned_routes_v1';
+  static const _collapsedSecPrefsKey = 'platform_sidebar_collapsed_sections_v1';
+
+  static const Map<String, IconData> _sectionIcons = {
+    'PINNED': Icons.push_pin_rounded,
+    'WORKSPACE & COMMAND': Icons.space_dashboard_outlined,
+    'TEAM & COLLABORATION': Icons.groups_2_outlined,
+    'WEBSITE, LEADS & GROWTH': Icons.public_rounded,
+    'PARTNERS & ECOSYSTEM': Icons.hub_outlined,
+    'FINANCE & BILLING': Icons.payments_outlined,
+    'PEOPLE & WORKPLACE': Icons.badge_outlined,
+    'SUPPORT, LEGAL & DATA': Icons.support_agent_outlined,
+    'ACCESS & INFRASTRUCTURE': Icons.security_outlined,
+    'ACCOUNT': Icons.person_outline_rounded,
+  };
+
   static const List<_PlatformNavItem> _items = [
-    // 1. COMPANY COMMAND
+    // 1. WORKSPACE & COMMAND
     _PlatformNavItem(
       label: 'Company Overview',
       route: '/platform/dashboard',
       icon: Icons.space_dashboard_rounded,
-      section: 'COMPANY COMMAND',
+      section: 'WORKSPACE & COMMAND',
       permission: 'platform.dashboard.read',
-      keywords: 'overview kpi executive company summary metrics',
+      keywords: 'overview kpi executive company summary metrics dashboard',
     ),
     _PlatformNavItem(
       label: 'My Approvals',
       route: '/platform/approvals',
       icon: Icons.approval_rounded,
-      section: 'COMPANY COMMAND',
+      section: 'WORKSPACE & COMMAND',
       permission: 'platform.approvals.read',
       keywords: 'approvals pending inbox decisions support module leave voucher',
     ),
     _PlatformNavItem(
       label: 'AI Intelligence Chat',
       route: '/platform/ai-chat',
-      icon: Icons.smart_toy_rounded,
-      section: 'COMPANY COMMAND',
+      icon: Icons.auto_awesome_rounded,
+      section: 'WORKSPACE & COMMAND',
       permission: 'platform.ai.use',
       keywords: 'assistant copilot insights ai prompt',
     ),
+
+    // 2. TEAM & COLLABORATION
     _PlatformNavItem(
       label: 'Work Management',
       route: '/platform/work/board',
       icon: Icons.view_kanban_rounded,
-      section: 'COMPANY COMMAND',
+      section: 'TEAM & COLLABORATION',
       permission: 'platform.work.read',
       keywords: 'tasks jira sprint board kanban issues xp',
       children: [
@@ -115,7 +135,7 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
       label: 'Operations Calendar',
       route: '/platform/calendar',
       icon: Icons.calendar_month_rounded,
-      section: 'COMPANY COMMAND',
+      section: 'TEAM & COLLABORATION',
       permission: 'platform.calendar.read',
       keywords: 'events schedule reminders dates',
     ),
@@ -123,7 +143,7 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
       label: 'Team Messages',
       route: '/platform/messages',
       icon: Icons.chat_bubble_outline_rounded,
-      section: 'COMPANY COMMAND',
+      section: 'TEAM & COLLABORATION',
       permission: 'platform.messages.read',
       keywords: 'chat direct messaging inbox',
     ),
@@ -131,50 +151,33 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
       label: 'Meetings & Townhalls',
       route: '/platform/meetings',
       icon: Icons.video_call_rounded,
-      section: 'COMPANY COMMAND',
+      section: 'TEAM & COLLABORATION',
       permission: 'platform.meetings.read',
       keywords: 'meetings video syncs calls whiteboards recordings townhalls',
-    ),
-    _PlatformNavItem(
-      label: 'Corporate LMS',
-      route: '/platform/lms',
-      icon: Icons.workspace_premium_rounded,
-      section: 'COMPANY COMMAND',
-      permission: 'platform.lms.read',
-      keywords: 'lms training courses upskilling certification onboarding academy',
-      children: [
-        _PlatformSubNavItem(label: 'Course Catalog', route: '/platform/lms'),
-        _PlatformSubNavItem(label: 'L&D Content Studio', route: '/platform/lms/studio'),
-      ],
-    ),
-    _PlatformNavItem(
-      label: 'Leaderboard & XP',
-      route: '/platform/leaderboard',
-      icon: Icons.emoji_events_rounded,
-      section: 'COMPANY COMMAND',
-      permission: 'platform.leaderboard.read',
-      keywords: 'xp points rankings badges achievements leaderboard increment appraisal',
-      children: [
-        _PlatformSubNavItem(label: 'Performance Overview', route: '/platform/leaderboard?tab=0'),
-        _PlatformSubNavItem(label: 'Workforce Rankings', route: '/platform/leaderboard?tab=1'),
-        _PlatformSubNavItem(label: 'Salary Increment Engine', route: '/platform/leaderboard?tab=8'),
-      ],
     ),
     _PlatformNavItem(
       label: 'Documents',
       route: '/platform/documents',
       icon: Icons.folder_copy_rounded,
-      section: 'COMPANY COMMAND',
+      section: 'TEAM & COLLABORATION',
       permission: 'platform.documents.read',
       keywords: 'files vault collaborative docs templates pdf',
     ),
+    _PlatformNavItem(
+      label: 'Announcements',
+      route: '/platform/announcements',
+      icon: Icons.campaign_rounded,
+      section: 'TEAM & COLLABORATION',
+      permission: 'platform.announcements.read',
+      keywords: 'broadcast circulars updates notices partners',
+    ),
 
-    // 2. CRM & PEOPLE
+    // 3. WEBSITE, LEADS & GROWTH
     _PlatformNavItem(
       label: 'Website Inquiries',
       route: '/platform/contact-queries',
       icon: Icons.contact_mail_rounded,
-      section: 'CRM & PEOPLE',
+      section: 'WEBSITE, LEADS & GROWTH',
       permission: 'platform.contact_queries.read',
       keywords: 'contact inquiries leads partner website queries',
     ),
@@ -182,54 +185,32 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
       label: 'Live Chat Concierge',
       route: '/platform/live-chat',
       icon: Icons.forum_rounded,
-      section: 'CRM & PEOPLE',
+      section: 'WEBSITE, LEADS & GROWTH',
       permission: 'platform.live_chat.read',
       keywords: 'live chat visitor concierge handoff support',
     ),
     _PlatformNavItem(
-      label: 'HR & Workforce Suite',
-      route: '/platform/hr/overview',
-      icon: Icons.groups_rounded,
-      section: 'CRM & PEOPLE',
-      permission: 'platform.hr.read',
-      keywords: 'hr employees recruitment onboarding training policies attendance payroll salary increment',
+      label: 'Website CMS & Careers',
+      route: '/platform/website',
+      icon: Icons.web_rounded,
+      section: 'WEBSITE, LEADS & GROWTH',
+      permission: 'platform.website.read',
+      keywords: 'website cms pages footer header store seo redirects products bookings enquiries careers jobs blogs legal',
       children: [
-        _PlatformSubNavItem(label: 'HR Overview', route: '/platform/hr/overview'),
-        _PlatformSubNavItem(label: 'Staff Attendance & Leave', route: '/platform/hr/attendance'),
-        _PlatformSubNavItem(label: 'Staff Payroll & Salary', route: '/platform/hr/payroll'),
-        _PlatformSubNavItem(label: 'Merit & Increments', route: '/platform/leaderboard?tab=8'),
-        _PlatformSubNavItem(label: 'Recruitment', route: '/platform/hr/recruitment'),
-        _PlatformSubNavItem(label: 'Onboarding', route: '/platform/hr/onboarding'),
-        _PlatformSubNavItem(label: 'Training & Learning', route: '/platform/hr/training'),
-        _PlatformSubNavItem(label: 'Policies & Documents', route: '/platform/hr/policies'),
-      ],
-    ),
-    _PlatformNavItem(
-      label: 'Corporate Finance Suite',
-      route: '/platform/finance',
-      icon: Icons.account_balance_rounded,
-      section: 'CRM & PEOPLE',
-      permission: 'platform.finance.read',
-      keywords: 'finance ledger pnl budgets expenses vouchers revenue payroll accounts',
-    ),
-    _PlatformNavItem(
-      label: 'Offices & Facilities',
-      route: '/platform/offices?tab=0',
-      icon: Icons.apartment_rounded,
-      section: 'CRM & PEOPLE',
-      permission: 'platform.offices.read',
-      keywords: 'offices branches buildings rooms desk booking maintenance safety devices utilities',
-      children: [
-        _PlatformSubNavItem(label: 'Offices & Workspaces', route: '/platform/offices?tab=0'),
-        _PlatformSubNavItem(label: 'Room & Desk Booking', route: '/platform/offices?tab=2'),
-        _PlatformSubNavItem(label: 'Facility Maintenance', route: '/platform/offices?tab=3'),
-        _PlatformSubNavItem(label: 'Safety & Compliance', route: '/platform/offices?tab=4'),
-        _PlatformSubNavItem(label: 'Smart Office Devices', route: '/platform/offices?tab=5'),
-        _PlatformSubNavItem(label: 'Utilities & Energy', route: '/platform/offices?tab=6'),
+        _PlatformSubNavItem(label: 'Header & Footer', route: '/platform/website?tab=0'),
+        _PlatformSubNavItem(label: 'Pages & Sections', route: '/platform/website?tab=1'),
+        _PlatformSubNavItem(label: 'Products & External', route: '/platform/website?tab=2'),
+        _PlatformSubNavItem(label: 'Store SKUs & Orders', route: '/platform/website?tab=3'),
+        _PlatformSubNavItem(label: 'Services & Sectors', route: '/platform/website?tab=4'),
+        _PlatformSubNavItem(label: 'Blogs, Legal & FAQs', route: '/platform/website?tab=5'),
+        _PlatformSubNavItem(label: 'Meeting Bookings', route: '/platform/website?tab=6'),
+        _PlatformSubNavItem(label: 'Project Enquiries', route: '/platform/website?tab=7'),
+        _PlatformSubNavItem(label: 'Careers Control', route: '/platform/website?tab=8'),
+        _PlatformSubNavItem(label: '301 Redirects', route: '/platform/website?tab=9'),
       ],
     ),
 
-    // 3. PARTNERS & ECOSYSTEM
+    // 4. PARTNERS & ECOSYSTEM
     _PlatformNavItem(
       label: 'Partner Management Hub',
       route: '/platform/partners/hub',
@@ -241,7 +222,7 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
     _PlatformNavItem(
       label: 'Partner Directory',
       route: '/platform/institutes',
-      icon: Icons.apartment_rounded,
+      icon: Icons.corporate_fare_rounded,
       section: 'PARTNERS & ECOSYSTEM',
       permission: 'platform.institutes.read',
       keywords: 'partners tenants b2b network 360 directory',
@@ -277,12 +258,30 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
       ],
     ),
     _PlatformNavItem(
+      label: 'Partner SaaS Analytics',
+      route: '/platform/analytics',
+      icon: Icons.trending_up_rounded,
+      section: 'PARTNERS & ECOSYSTEM',
+      permission: 'platform.analytics.read',
+      keywords: 'revenue telemetry growth churn usage metrics cohorts',
+    ),
+
+    // 5. FINANCE & BILLING
+    _PlatformNavItem(
+      label: 'Corporate Finance Suite',
+      route: '/platform/finance',
+      icon: Icons.account_balance_rounded,
+      section: 'FINANCE & BILLING',
+      permission: 'platform.finance.read',
+      keywords: 'finance ledger pnl budgets expenses vouchers revenue payroll accounts',
+    ),
+    _PlatformNavItem(
       label: 'Partner Plans & Billing',
       route: '/platform/subscriptions',
-      icon: Icons.workspace_premium_rounded,
-      section: 'PARTNERS & ECOSYSTEM',
+      icon: Icons.receipt_long_rounded,
+      section: 'FINANCE & BILLING',
       permission: 'platform.subscriptions.read',
-      keywords: 'plans pricing mrr arr invoices payments razorpay gst revenue share',
+      keywords: 'plans pricing mrr arr invoices payments razorpay gst revenue share coupons',
       children: [
         _PlatformSubNavItem(label: 'Partner Licensing Plans', route: '/platform/subscriptions/plans'),
         _PlatformSubNavItem(label: 'Partner Subscriptions', route: '/platform/subscriptions'),
@@ -291,34 +290,97 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
       ],
     ),
     _PlatformNavItem(
-      label: 'Partner SaaS Analytics',
-      route: '/platform/analytics',
-      icon: Icons.trending_up_rounded,
-      section: 'PARTNERS & ECOSYSTEM',
-      permission: 'platform.analytics.read',
-      keywords: 'revenue telemetry growth churn usage metrics cohorts',
+      label: 'Payment Bridge Hub',
+      route: '/platform/payment-bridge',
+      icon: Icons.account_balance_wallet_rounded,
+      section: 'FINANCE & BILLING',
+      permission: 'platform.payment_bridge.read',
+      keywords: 'payment bridge upi intent webhooks devices transactions',
+    ),
+
+    // 6. PEOPLE & WORKPLACE
+    _PlatformNavItem(
+      label: 'HR & Workforce Suite',
+      route: '/platform/hr/overview',
+      icon: Icons.groups_rounded,
+      section: 'PEOPLE & WORKPLACE',
+      permission: 'platform.hr.read',
+      keywords: 'hr employees recruitment onboarding training policies attendance payroll salary increment',
+      children: [
+        _PlatformSubNavItem(label: 'HR Overview', route: '/platform/hr/overview'),
+        _PlatformSubNavItem(label: 'Staff Attendance & Leave', route: '/platform/hr/attendance'),
+        _PlatformSubNavItem(label: 'Staff Payroll & Salary', route: '/platform/hr/payroll'),
+        _PlatformSubNavItem(label: 'Merit & Increments', route: '/platform/leaderboard?tab=8'),
+        _PlatformSubNavItem(label: 'Recruitment', route: '/platform/hr/recruitment'),
+        _PlatformSubNavItem(label: 'Onboarding', route: '/platform/hr/onboarding'),
+        _PlatformSubNavItem(label: 'Training & Learning', route: '/platform/hr/training'),
+        _PlatformSubNavItem(label: 'Policies & Documents', route: '/platform/hr/policies'),
+      ],
+    ),
+    _PlatformNavItem(
+      label: 'Corporate LMS',
+      route: '/platform/lms',
+      icon: Icons.school_rounded,
+      section: 'PEOPLE & WORKPLACE',
+      permission: 'platform.lms.read',
+      keywords: 'lms training courses upskilling certification onboarding academy',
+      children: [
+        _PlatformSubNavItem(label: 'Course Catalog', route: '/platform/lms'),
+        _PlatformSubNavItem(label: 'L&D Content Studio', route: '/platform/lms/studio'),
+      ],
+    ),
+    _PlatformNavItem(
+      label: 'Leaderboard & XP',
+      route: '/platform/leaderboard',
+      icon: Icons.emoji_events_rounded,
+      section: 'PEOPLE & WORKPLACE',
+      permission: 'platform.leaderboard.read',
+      keywords: 'xp points rankings badges achievements leaderboard increment appraisal',
+      children: [
+        _PlatformSubNavItem(label: 'Performance Overview', route: '/platform/leaderboard?tab=0'),
+        _PlatformSubNavItem(label: 'Workforce Rankings', route: '/platform/leaderboard?tab=1'),
+        _PlatformSubNavItem(label: 'Salary Increment Engine', route: '/platform/leaderboard?tab=8'),
+      ],
+    ),
+    _PlatformNavItem(
+      label: 'Offices & Facilities',
+      route: '/platform/offices?tab=0',
+      icon: Icons.apartment_rounded,
+      section: 'PEOPLE & WORKPLACE',
+      permission: 'platform.offices.read',
+      keywords: 'offices branches buildings rooms desk booking maintenance safety devices utilities',
+      children: [
+        _PlatformSubNavItem(label: 'Offices & Workspaces', route: '/platform/offices?tab=0'),
+        _PlatformSubNavItem(label: 'Room & Desk Booking', route: '/platform/offices?tab=2'),
+        _PlatformSubNavItem(label: 'Facility Maintenance', route: '/platform/offices?tab=3'),
+        _PlatformSubNavItem(label: 'Safety & Compliance', route: '/platform/offices?tab=4'),
+        _PlatformSubNavItem(label: 'Smart Office Devices', route: '/platform/offices?tab=5'),
+        _PlatformSubNavItem(label: 'Utilities & Energy', route: '/platform/offices?tab=6'),
+      ],
+    ),
+
+    // 7. SUPPORT, LEGAL & DATA
+    _PlatformNavItem(
+      label: 'Partner Helpdesk',
+      route: '/platform/tickets',
+      icon: Icons.support_agent_rounded,
+      section: 'SUPPORT, LEGAL & DATA',
+      permission: 'platform.tickets.read',
+      keywords: 'tickets sla issues support desk escalations',
     ),
     _PlatformNavItem(
       label: 'Partner Support Sessions',
       route: '/platform/support-sessions',
       icon: Icons.admin_panel_settings_rounded,
-      section: 'PARTNERS & ECOSYSTEM',
+      section: 'SUPPORT, LEGAL & DATA',
       permission: 'platform.support.read',
       keywords: 'impersonation remote troubleshooting partner session',
-    ),
-    _PlatformNavItem(
-      label: 'Partner Helpdesk',
-      route: '/platform/tickets',
-      icon: Icons.support_agent_rounded,
-      section: 'PARTNERS & ECOSYSTEM',
-      permission: 'platform.tickets.read',
-      keywords: 'tickets sla issues support desk escalations',
     ),
     _PlatformNavItem(
       label: 'Partner Legal & DPDP',
       route: '/platform/compliance/documents',
       icon: Icons.gavel_rounded,
-      section: 'PARTNERS & ECOSYSTEM',
+      section: 'SUPPORT, LEGAL & DATA',
       permission: 'platform.compliance.read',
       keywords: 'dpdp gdpr legal agreements retention breaches ropa',
       children: [
@@ -333,7 +395,7 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
       label: 'Partner Data & Backups',
       route: '/platform/data-management',
       icon: Icons.storage_rounded,
-      section: 'PARTNERS & ECOSYSTEM',
+      section: 'SUPPORT, LEGAL & DATA',
       permission: 'platform.data.read',
       keywords: 'backup restore storage deletion rls isolation telemetry',
       children: [
@@ -344,12 +406,12 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
       ],
     ),
 
-    // 4. INFRASTRUCTURE & GOVERNANCE
+    // 8. ACCESS & INFRASTRUCTURE
     _PlatformNavItem(
       label: 'Company Team Users',
       route: '/platform/users',
       icon: Icons.badge_rounded,
-      section: 'INFRASTRUCTURE & GOVERNANCE',
+      section: 'ACCESS & INFRASTRUCTURE',
       permission: 'platform.users.read',
       keywords: 'staff admins team accounts users company',
     ),
@@ -357,7 +419,7 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
       label: 'Roles & Permissions',
       route: '/platform/roles?tab=0',
       icon: Icons.verified_user_rounded,
-      section: 'INFRASTRUCTURE & GOVERNANCE',
+      section: 'ACCESS & INFRASTRUCTURE',
       permission: 'platform.roles.read',
       keywords: 'rbac access control hierarchy matrix overrides',
       children: [
@@ -369,34 +431,34 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
       ],
     ),
     _PlatformNavItem(
-      label: 'Vault Secrets',
-      route: '/platform/vault',
-      icon: Icons.vpn_key_rounded,
-      section: 'INFRASTRUCTURE & GOVERNANCE',
-      permission: 'platform.vault.read',
-      keywords: 'keys credentials secrets encryption',
-    ),
-    _PlatformNavItem(
       label: 'Identity & Orgs',
       route: '/platform/identity',
-      icon: Icons.verified_user_rounded,
-      section: 'INFRASTRUCTURE & GOVERNANCE',
+      icon: Icons.fingerprint_rounded,
+      section: 'ACCESS & INFRASTRUCTURE',
       permission: 'platform.identity.read',
       keywords: 'identity oidc jwks sso organizations sessions webhooks',
     ),
     _PlatformNavItem(
-      label: 'Payment Bridge Hub',
-      route: '/platform/payment-bridge',
-      icon: Icons.account_balance_wallet_rounded,
-      section: 'INFRASTRUCTURE & GOVERNANCE',
-      permission: 'platform.payment_bridge.read',
-      keywords: 'payment bridge upi intent webhooks devices transactions',
+      label: 'Vault Secrets',
+      route: '/platform/vault',
+      icon: Icons.vpn_key_rounded,
+      section: 'ACCESS & INFRASTRUCTURE',
+      permission: 'platform.vault.read',
+      keywords: 'keys credentials secrets encryption',
+    ),
+    _PlatformNavItem(
+      label: 'API Gateway',
+      route: '/platform/apis',
+      icon: Icons.api_rounded,
+      section: 'ACCESS & INFRASTRUCTURE',
+      permission: 'platform.apis.read',
+      keywords: 'endpoints webhooks rate limit telemetry',
     ),
     _PlatformNavItem(
       label: 'SMS Gateway Hub',
       route: '/platform/sms-gateway',
       icon: Icons.sms_rounded,
-      section: 'INFRASTRUCTURE & GOVERNANCE',
+      section: 'ACCESS & INFRASTRUCTURE',
       permission: 'platform.sms_gateway.read',
       keywords: 'sms gateway android relay queue sim delivery webhooks',
     ),
@@ -404,67 +466,15 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
       label: 'Infra Monitor',
       route: '/platform/infra',
       icon: Icons.dns_rounded,
-      section: 'INFRASTRUCTURE & GOVERNANCE',
+      section: 'ACCESS & INFRASTRUCTURE',
       permission: 'platform.infra.read',
       keywords: 'docker containers cpu ram server health logs',
-    ),
-    _PlatformNavItem(
-      label: 'API Gateway',
-      route: '/platform/apis',
-      icon: Icons.hub_rounded,
-      section: 'INFRASTRUCTURE & GOVERNANCE',
-      permission: 'platform.apis.read',
-      keywords: 'endpoints webhooks rate limit telemetry',
-    ),
-    _PlatformNavItem(
-      label: 'Lookup Management',
-      route: '/platform/lookups',
-      icon: Icons.tune_rounded,
-      section: 'INFRASTRUCTURE & GOVERNANCE',
-      permission: 'platform.lookups.read',
-      keywords: 'enums master values dropdowns config',
-    ),
-    _PlatformNavItem(
-      label: 'Company Configuration',
-      route: '/platform/config',
-      icon: Icons.settings_suggest_rounded,
-      section: 'INFRASTRUCTURE & GOVERNANCE',
-      permission: 'platform.configuration.read',
-      keywords: 'settings timezone security email integrations dr',
-    ),
-    _PlatformNavItem(
-      label: 'Website CMS & Careers',
-      route: '/platform/website',
-      icon: Icons.web_rounded,
-      section: 'INFRASTRUCTURE & GOVERNANCE',
-      permission: 'platform.website.read',
-      keywords: 'website cms pages footer header store seo redirects products bookings enquiries careers jobs',
-      children: [
-        _PlatformSubNavItem(label: 'Header & Footer', route: '/platform/website?tab=0'),
-        _PlatformSubNavItem(label: 'Pages & Sections', route: '/platform/website?tab=1'),
-        _PlatformSubNavItem(label: 'Products & External', route: '/platform/website?tab=2'),
-        _PlatformSubNavItem(label: 'Store SKUs & Orders', route: '/platform/website?tab=3'),
-        _PlatformSubNavItem(label: 'Services & Sectors', route: '/platform/website?tab=4'),
-        _PlatformSubNavItem(label: 'Blogs, Legal & FAQs', route: '/platform/website?tab=5'),
-        _PlatformSubNavItem(label: 'Meeting Bookings', route: '/platform/website?tab=6'),
-        _PlatformSubNavItem(label: 'Project Enquiries', route: '/platform/website?tab=7'),
-        _PlatformSubNavItem(label: 'Careers Control', route: '/platform/website?tab=8'),
-        _PlatformSubNavItem(label: '301 Redirects', route: '/platform/website?tab=9'),
-      ],
-    ),
-    _PlatformNavItem(
-      label: 'Announcements',
-      route: '/platform/announcements',
-      icon: Icons.campaign_rounded,
-      section: 'INFRASTRUCTURE & GOVERNANCE',
-      permission: 'platform.announcements.read',
-      keywords: 'broadcast circulars updates notices partners',
     ),
     _PlatformNavItem(
       label: 'Alerts & Notifications',
       route: '/platform/notifications',
       icon: Icons.notifications_active_rounded,
-      section: 'INFRASTRUCTURE & GOVERNANCE',
+      section: 'ACCESS & INFRASTRUCTURE',
       permission: 'platform.notifications.read',
       keywords: 'alerts system notifications push warnings',
     ),
@@ -472,12 +482,28 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
       label: 'Audit Logs',
       route: '/platform/audit-logs',
       icon: Icons.policy_rounded,
-      section: 'INFRASTRUCTURE & GOVERNANCE',
+      section: 'ACCESS & INFRASTRUCTURE',
       permission: 'platform.audit.read',
       keywords: 'security trail activity forensic logs',
     ),
+    _PlatformNavItem(
+      label: 'Lookup Management',
+      route: '/platform/lookups',
+      icon: Icons.tune_rounded,
+      section: 'ACCESS & INFRASTRUCTURE',
+      permission: 'platform.lookups.read',
+      keywords: 'enums master values dropdowns config',
+    ),
+    _PlatformNavItem(
+      label: 'Company Configuration',
+      route: '/platform/config',
+      icon: Icons.settings_suggest_rounded,
+      section: 'ACCESS & INFRASTRUCTURE',
+      permission: 'platform.configuration.read',
+      keywords: 'settings timezone security email integrations dr',
+    ),
 
-    // 5. ACCOUNT
+    // 9. ACCOUNT
     _PlatformNavItem(
       label: 'My Profile & Theme',
       route: '/platform/profile',
@@ -501,6 +527,7 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
       if (mounted) setState(() {});
     });
     Future.microtask(() {
+      _loadSidebarPreferences();
       ref.read(platformLookupsProvider.notifier).load();
       SystemLookupService.instance.ensureLoaded(platformMode: true);
       final authState = ref.read(platformAuthProvider);
@@ -539,6 +566,48 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
         _fetchMasterAlerts();
       });
     });
+  }
+
+  Future<void> _loadSidebarPreferences() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final pinned = prefs.getStringList(_pinnedPrefsKey);
+      final collapsedSec = prefs.getStringList(_collapsedSecPrefsKey);
+      if (!mounted) return;
+      setState(() {
+        if (pinned != null) {
+          _pinnedRoutes
+            ..clear()
+            ..addAll(pinned);
+        }
+        if (collapsedSec != null) {
+          _collapsedSections
+            ..clear()
+            ..addAll(collapsedSec);
+        }
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _togglePinnedRoute(String route) async {
+    setState(() {
+      if (_pinnedRoutes.contains(route)) {
+        _pinnedRoutes.remove(route);
+      } else {
+        _pinnedRoutes.add(route);
+      }
+    });
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(_pinnedPrefsKey, _pinnedRoutes);
+    } catch (_) {}
+  }
+
+  Future<void> _saveCollapsedSections() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(_collapsedSecPrefsKey, _collapsedSections.toList());
+    } catch (_) {}
   }
 
   Future<void> _fetchMasterAlerts() async {
@@ -1036,10 +1105,23 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
 
     Widget buildSidebar({bool inDrawer = false}) {
       final targetWidth = inDrawer ? 284.0 : (_collapsed ? 74.0 : 272.0);
-      final grouped = <String, List<_PlatformNavItem>>{};
+    final grouped = <String, List<_PlatformNavItem>>{};
+      if (_search.trim().isEmpty && _pinnedRoutes.isNotEmpty) {
+        final pinnedList = <_PlatformNavItem>[];
+        for (final r in _pinnedRoutes) {
+          final match = visibleItems.where((it) => it.route == r).firstOrNull;
+          if (match != null) pinnedList.add(match);
+        }
+        if (pinnedList.isNotEmpty) {
+          grouped['PINNED'] = pinnedList;
+        }
+      }
       for (final item in visibleItems) {
         grouped.putIfAbsent(item.section, () => []).add(item);
       }
+      final sectionNames = grouped.keys.where((k) => k != 'PINNED').toList();
+      final allSectionsCollapsed = sectionNames.isNotEmpty &&
+          sectionNames.every((s) => _collapsedSections.contains(s));
 
       return AnimatedContainer(
         duration: const Duration(milliseconds: 200),
@@ -1172,7 +1254,7 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
                 // Quick Search & Expand/Collapse All Bar
                 if (!effectiveCollapsed)
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
+                    padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
                     child: Column(
                       children: [
                         TextField(
@@ -1181,7 +1263,7 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
                           onChanged: (v) => setState(() => _search = v),
                           style: GoogleFonts.dmSans(fontSize: 12.5),
                           decoration: InputDecoration(
-                            hintText: 'Filter sidebar menus...',
+                            hintText: 'Filter menus or Ctrl+K...',
                             prefixIcon: const Icon(Icons.filter_list_rounded, size: 16),
                             suffixIcon: _search.isNotEmpty
                                 ? IconButton(
@@ -1192,7 +1274,32 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
                                       setState(() => _search = '');
                                     },
                                   )
-                                : null,
+                                : Padding(
+                                    padding: const EdgeInsets.only(right: 6),
+                                    child: TextButton(
+                                      style: TextButton.styleFrom(
+                                        minimumSize: Size.zero,
+                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                      ),
+                                      onPressed: _openGlobalSearch,
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: isDark ? const Color(0xFF1E293B) : const Color(0xFFE2E8F0),
+                                          borderRadius: BorderRadius.circular(5),
+                                        ),
+                                        child: Text(
+                                          'Ctrl+K',
+                                          style: GoogleFonts.jetBrainsMono(
+                                            fontSize: 9.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: isDark ? const Color(0xFFCBD5E1) : const Color(0xFF475569),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
                             isDense: true,
                             contentPadding: const EdgeInsets.symmetric(vertical: 9),
                             filled: true,
@@ -1211,63 +1318,106 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
                             ),
                           ),
                         ),
-                        if (visibleGroupLabels.isNotEmpty)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 6),
-                            child: Row(
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: SizedBox(
+                            width: double.infinity,
+                            child: Wrap(
+                              alignment: WrapAlignment.spaceBetween,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: 6,
+                              runSpacing: 4,
                               children: [
-                                Expanded(
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+                                  decoration: BoxDecoration(
+                                    color: primary.withValues(alpha: isDark ? 0.16 : 0.08),
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
                                   child: Text(
                                     '${visibleItems.length} modules',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
                                     style: GoogleFonts.dmSans(
-                                      fontSize: 10.5,
-                                      fontWeight: FontWeight.w600,
-                                      color: isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8),
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w700,
+                                      color: primary,
                                     ),
                                   ),
                                 ),
-                                const SizedBox(width: 6),
-                                InkWell(
-                                  borderRadius: BorderRadius.circular(6),
-                                  onTap: () {
-                                    setState(() {
-                                      if (anyGroupExpanded) {
-                                        _expandedGroups.clear();
-                                        _manuallyCollapsedGroups.addAll(visibleGroupLabels);
-                                      } else {
-                                        _manuallyCollapsedGroups.clear();
-                                        _expandedGroups.addAll(visibleGroupLabels);
-                                      }
-                                    });
-                                  },
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Icon(
-                                          anyGroupExpanded ? Icons.unfold_less_rounded : Icons.unfold_more_rounded,
-                                          size: 13,
-                                          color: primary,
-                                        ),
-                                        const SizedBox(width: 4),
-                                        Text(
-                                          anyGroupExpanded ? 'Collapse menus' : 'Expand menus',
-                                          style: GoogleFonts.dmSans(
-                                            fontSize: 10.5,
-                                            fontWeight: FontWeight.w700,
-                                            color: primary,
+                                Wrap(
+                                  spacing: 4,
+                                  runSpacing: 4,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    if (sectionNames.length > 1)
+                                      InkWell(
+                                        borderRadius: BorderRadius.circular(6),
+                                        onTap: () {
+                                          setState(() {
+                                            if (allSectionsCollapsed) {
+                                              _collapsedSections.clear();
+                                            } else {
+                                              _collapsedSections
+                                                ..clear()
+                                                ..addAll(sectionNames);
+                                            }
+                                          });
+                                          _saveCollapsedSections();
+                                        },
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
+                                          child: Text(
+                                            allSectionsCollapsed ? 'Open Sections' : 'Fold Sections',
+                                            style: GoogleFonts.dmSans(
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                                            ),
                                           ),
                                         ),
-                                      ],
-                                    ),
-                                  ),
+                                      ),
+                                    if (visibleGroupLabels.isNotEmpty)
+                                      InkWell(
+                                        borderRadius: BorderRadius.circular(6),
+                                        onTap: () {
+                                          setState(() {
+                                            if (anyGroupExpanded) {
+                                              _expandedGroups.clear();
+                                              _manuallyCollapsedGroups.addAll(visibleGroupLabels);
+                                            } else {
+                                              _manuallyCollapsedGroups.clear();
+                                              _expandedGroups.addAll(visibleGroupLabels);
+                                            }
+                                          });
+                                        },
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Icon(
+                                                anyGroupExpanded ? Icons.unfold_less_rounded : Icons.unfold_more_rounded,
+                                                size: 13,
+                                                color: primary,
+                                              ),
+                                              const SizedBox(width: 3),
+                                              Text(
+                                                anyGroupExpanded ? 'Collapse menus' : 'Expand menus',
+                                                style: GoogleFonts.dmSans(
+                                                  fontSize: 10.5,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: primary,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                  ],
                                 ),
                               ],
                             ),
                           ),
+                        ),
                       ],
                     ),
                   ),
@@ -1303,50 +1453,111 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
                         if (!effectiveCollapsed)
                           Builder(
                             builder: (_) {
-                              final sectionCollapsed =
-                                  _search.isEmpty && _collapsedSections.contains(entry.key);
+                              final isPinnedSec = entry.key == 'PINNED';
                               final sectionActive =
                                   entry.value.any((it) => _groupHasMatch(it, fullUri, location));
-                              return InkWell(
-                                borderRadius: BorderRadius.circular(6),
-                                onTap: () {
-                                  setState(() {
-                                    if (sectionCollapsed) {
-                                      _collapsedSections.remove(entry.key);
-                                    } else {
-                                      _collapsedSections.add(entry.key);
-                                    }
-                                  });
-                                },
-                                child: Padding(
-                                  padding: const EdgeInsets.fromLTRB(8, 10, 6, 4),
-                                  child: Row(
-                                    children: [
-                                      Expanded(
-                                        child: Text(
-                                          entry.key,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: GoogleFonts.dmSans(
-                                            fontSize: 10,
-                                            fontWeight: FontWeight.w700,
-                                            letterSpacing: 1.05,
-                                            color: sectionActive
+                              final sectionCollapsed = !isPinnedSec &&
+                                  _search.isEmpty &&
+                                  !sectionActive &&
+                                  _collapsedSections.contains(entry.key);
+                              final secIcon = _sectionIcons[entry.key] ?? Icons.folder_outlined;
+                              final isFirst = entry.key == grouped.keys.first;
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  if (!isFirst)
+                                    Padding(
+                                      padding: const EdgeInsets.fromLTRB(6, 8, 6, 4),
+                                      child: Divider(
+                                        height: 1,
+                                        color: isDark
+                                            ? const Color(0xFF1E293B)
+                                            : const Color(0xFFE2E8F0),
+                                      ),
+                                    ),
+                                  InkWell(
+                                    borderRadius: BorderRadius.circular(8),
+                                    onTap: isPinnedSec
+                                        ? null
+                                        : () {
+                                            setState(() {
+                                              if (sectionCollapsed) {
+                                                _collapsedSections.remove(entry.key);
+                                              } else {
+                                                _collapsedSections.add(entry.key);
+                                              }
+                                            });
+                                            _saveCollapsedSections();
+                                          },
+                                    child: Padding(
+                                      padding: EdgeInsets.fromLTRB(
+                                          6, isFirst ? 4 : 6, 6, 5),
+                                      child: Row(
+                                        children: [
+                                          Icon(
+                                            secIcon,
+                                            size: 13,
+                                            color: (sectionActive || isPinnedSec)
                                                 ? primary
-                                                : (isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8)),
+                                                : (isDark
+                                                    ? const Color(0xFF64748B)
+                                                    : const Color(0xFF94A3B8)),
                                           ),
-                                        ),
+                                          const SizedBox(width: 6),
+                                          Expanded(
+                                            child: Text(
+                                              entry.key,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: GoogleFonts.dmSans(
+                                                fontSize: 10.2,
+                                                fontWeight: FontWeight.w800,
+                                                letterSpacing: 0.9,
+                                                color: (sectionActive || isPinnedSec)
+                                                    ? primary
+                                                    : (isDark
+                                                        ? const Color(0xFF94A3B8)
+                                                        : const Color(0xFF64748B)),
+                                              ),
+                                            ),
+                                          ),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 5.5, vertical: 1),
+                                            decoration: BoxDecoration(
+                                              color: isDark
+                                                  ? const Color(0xFF1E293B)
+                                                  : const Color(0xFFF1F5F9),
+                                              borderRadius: BorderRadius.circular(999),
+                                            ),
+                                            child: Text(
+                                              '${entry.value.length}',
+                                              style: GoogleFonts.dmSans(
+                                                fontSize: 9.5,
+                                                fontWeight: FontWeight.w700,
+                                                color: isDark
+                                                    ? const Color(0xFF94A3B8)
+                                                    : const Color(0xFF64748B),
+                                              ),
+                                            ),
+                                          ),
+                                          if (!isPinnedSec) ...[
+                                            const SizedBox(width: 4),
+                                            Icon(
+                                              sectionCollapsed
+                                                  ? Icons.keyboard_arrow_right_rounded
+                                                  : Icons.keyboard_arrow_down_rounded,
+                                              size: 15,
+                                              color: isDark
+                                                  ? const Color(0xFF64748B)
+                                                  : const Color(0xFF94A3B8),
+                                            ),
+                                          ],
+                                        ],
                                       ),
-                                      Icon(
-                                        sectionCollapsed
-                                            ? Icons.keyboard_arrow_right_rounded
-                                            : Icons.keyboard_arrow_down_rounded,
-                                        size: 14,
-                                        color: isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8),
-                                      ),
-                                    ],
+                                    ),
                                   ),
-                                ),
+                                ],
                               );
                             },
                           )
@@ -1359,10 +1570,12 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
                             ),
                           ),
                         if (effectiveCollapsed ||
+                            entry.key == 'PINNED' ||
                             _search.isNotEmpty ||
+                            entry.value.any((it) => _groupHasMatch(it, fullUri, location)) ||
                             !_collapsedSections.contains(entry.key))
                           for (final item in entry.value)
-                            if (item.children.isNotEmpty)
+                            if (item.children.isNotEmpty && entry.key != 'PINNED')
                               Builder(builder: (tileCtx) {
                                 final groupActive = _groupHasMatch(item, fullUri, location);
                                 final isExpanded = _isGroupExpanded(item, groupActive);
@@ -1375,6 +1588,10 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
                                         item: item,
                                         collapsed: effectiveCollapsed,
                                         selected: groupActive && (!isExpanded || effectiveCollapsed),
+                                        isPinned: _pinnedRoutes.contains(item.route),
+                                        onTogglePin: effectiveCollapsed
+                                            ? null
+                                            : () => _togglePinnedRoute(item.route),
                                         trailing: !effectiveCollapsed
                                             ? _GroupChevronButton(
                                                 isExpanded: isExpanded,
@@ -1522,7 +1739,13 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
                                 child: _NavTile(
                                   item: item,
                                   collapsed: effectiveCollapsed,
-                                  selected: _matchesRoute(fullUri, location, item.route),
+                                  selected: _matchesRoute(fullUri, location, item.route) ||
+                                      (entry.key == 'PINNED' &&
+                                          _groupHasMatch(item, fullUri, location)),
+                                  isPinned: _pinnedRoutes.contains(item.route),
+                                  onTogglePin: effectiveCollapsed
+                                      ? null
+                                      : () => _togglePinnedRoute(item.route),
                                   onTap: () {
                                     if (inDrawer) Navigator.pop(context);
                                     context.go(item.route);
@@ -2088,11 +2311,13 @@ class _GroupChevronButton extends StatelessWidget {
   }
 }
 
-class _NavTile extends StatelessWidget {
+class _NavTile extends StatefulWidget {
   final _PlatformNavItem item;
   final bool collapsed;
   final bool selected;
+  final bool isPinned;
   final VoidCallback onTap;
+  final VoidCallback? onTogglePin;
   final Widget? trailing;
 
   const _NavTile({
@@ -2100,77 +2325,127 @@ class _NavTile extends StatelessWidget {
     required this.collapsed,
     required this.selected,
     required this.onTap,
+    this.isPinned = false,
+    this.onTogglePin,
     this.trailing,
   });
+
+  @override
+  State<_NavTile> createState() => _NavTileState();
+}
+
+class _NavTileState extends State<_NavTile> {
+  bool _hovered = false;
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final primary = Theme.of(context).colorScheme.primary;
+    final showPinBtn =
+        !widget.collapsed && widget.onTogglePin != null && (_hovered || widget.isPinned);
+
     return Tooltip(
-      message: collapsed ? item.label : '',
-      child: ShamiitRouteLink(
-        route: item.route,
-        onTapOverride: onTap,
-        child: InkWell(
-          onTap: () {
-            if (!shamiitShouldHandleNormalTap()) return;
-            onTap();
-          },
-          borderRadius: BorderRadius.circular(10),
-          child: Container(
-            padding: EdgeInsets.symmetric(
-              horizontal: collapsed ? 0 : 10,
-              vertical: collapsed ? 10 : 8,
-            ),
-            decoration: BoxDecoration(
-              color: selected
-                  ? primary.withValues(alpha: isDark ? 0.22 : 0.11)
-                  : Colors.transparent,
-              borderRadius: BorderRadius.circular(10),
-              border: selected
-                  ? Border.all(color: primary.withValues(alpha: 0.4))
-                  : null,
-            ),
-            child: Row(
-              mainAxisAlignment: collapsed ? MainAxisAlignment.center : MainAxisAlignment.start,
-              children: [
-                if (!collapsed && selected)
-                  Container(
-                    width: 3,
-                    height: 16,
-                    margin: const EdgeInsets.only(right: 8),
-                    decoration: BoxDecoration(
-                      color: primary,
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                Icon(
-                  item.icon,
-                  size: 18,
-                  color: selected
-                      ? primary
-                      : (isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569)),
-                ),
-                if (!collapsed) ...[
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      item.label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: GoogleFonts.dmSans(
-                        fontSize: 13,
-                        fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                        color: selected
-                            ? (isDark ? Colors.white : Color.lerp(primary, Colors.black, 0.35))
-                            : (isDark ? const Color(0xFFCBD5E1) : const Color(0xFF334155)),
+      message: widget.collapsed ? '${widget.item.section} → ${widget.item.label}' : '',
+      child: MouseRegion(
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: ShamiitRouteLink(
+          route: widget.item.route,
+          onTapOverride: widget.onTap,
+          child: InkWell(
+            onTap: () {
+              if (!shamiitShouldHandleNormalTap()) return;
+              widget.onTap();
+            },
+            borderRadius: BorderRadius.circular(10),
+            child: Container(
+              padding: EdgeInsets.symmetric(
+                horizontal: widget.collapsed ? 0 : 10,
+                vertical: widget.collapsed ? 10 : 8,
+              ),
+              decoration: BoxDecoration(
+                gradient: widget.selected
+                    ? LinearGradient(
+                        colors: [
+                          primary.withValues(alpha: isDark ? 0.24 : 0.13),
+                          primary.withValues(alpha: isDark ? 0.08 : 0.04),
+                        ],
+                      )
+                    : null,
+                color: widget.selected
+                    ? null
+                    : (_hovered
+                        ? (isDark ? Colors.white.withValues(alpha: 0.04) : const Color(0xFFF1F5F9))
+                        : Colors.transparent),
+                borderRadius: BorderRadius.circular(10),
+                border: widget.selected
+                    ? Border.all(color: primary.withValues(alpha: 0.35))
+                    : null,
+              ),
+              child: Row(
+                mainAxisAlignment:
+                    widget.collapsed ? MainAxisAlignment.center : MainAxisAlignment.start,
+                children: [
+                  if (!widget.collapsed && widget.selected)
+                    Container(
+                      width: 3,
+                      height: 16,
+                      margin: const EdgeInsets.only(right: 8),
+                      decoration: BoxDecoration(
+                        color: primary,
+                        borderRadius: BorderRadius.circular(2),
                       ),
                     ),
+                  Icon(
+                    widget.item.icon,
+                    size: 18,
+                    color: widget.selected
+                        ? primary
+                        : (_hovered
+                            ? (isDark ? Colors.white : const Color(0xFF0F172A))
+                            : (isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569))),
                   ),
-                  if (trailing != null) trailing!,
+                  if (!widget.collapsed) ...[
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        widget.item.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.dmSans(
+                          fontSize: 13,
+                          fontWeight: widget.selected ? FontWeight.w700 : FontWeight.w500,
+                          color: widget.selected
+                              ? (isDark ? Colors.white : Color.lerp(primary, Colors.black, 0.35))
+                              : (isDark ? const Color(0xFFCBD5E1) : const Color(0xFF334155)),
+                        ),
+                      ),
+                    ),
+                    if (showPinBtn)
+                      Tooltip(
+                        message: widget.isPinned ? 'Unpin shortcut' : 'Pin to top',
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(6),
+                          onTap: widget.onTogglePin,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                            child: Icon(
+                              widget.isPinned ? Icons.star_rounded : Icons.star_outline_rounded,
+                              size: 15,
+                              color: widget.isPinned
+                                  ? const Color(0xFFF59E0B)
+                                  : (isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8)),
+                            ),
+                          ),
+                        ),
+                      ),
+                    if (widget.trailing != null) ...[
+                      if (showPinBtn) const SizedBox(width: 2),
+                      widget.trailing!,
+                    ],
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ),
