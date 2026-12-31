@@ -3,6 +3,7 @@ Operations, Governance, Infra Telemetry, Support Tickets, Lookups, Vault, Roles 
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import secrets
@@ -10,7 +11,7 @@ from typing import Any, Dict, List, Optional
 
 import psutil
 import redis
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 
 from app.cache.public_response_cache import (
@@ -379,7 +380,8 @@ async def upsert_vault_secret(body: VaultSecretRequest, user: dict = Depends(req
     except Exception:
         pass
     try:
-        from app.services.supabase_client import sync_vault_secrets_to_environ
+        from app.services.supabase_client import invalidate_vault_secret_cache, sync_vault_secrets_to_environ
+        invalidate_vault_secret_cache()
         await sync_vault_secrets_to_environ()
     except Exception:
         pass
@@ -638,7 +640,7 @@ async def _fetch_public_chat_bundle(conversation_id: str) -> Dict[str, Any]:
         "mode": conv["mode"],
         "handover_status": conv["handover_status"],
         "assigned_agent_name": conv.get("assigned_agent_name"),
-        "ai_paused": str(conv.get("handover_status") or "").upper() in ("AGENT_JOINED", "BOT_PAUSED", "QUEUED") or str(conv.get("mode") or "").lower() == "human",
+        "ai_paused": str(conv.get("handover_status") or "").upper() in ("AGENT_JOINED", "BOT_PAUSED") or str(conv.get("mode") or "").lower() in ("human_only", "agent_joined"),
         "visitor": {
             "name": conv.get("visitor_name") or "Website Visitor",
             "email": conv.get("visitor_email") or "",
@@ -646,6 +648,144 @@ async def _fetch_public_chat_bundle(conversation_id: str) -> Dict[str, Any]:
         },
         "messages": msgs,
     }
+
+
+async def _build_master_public_catalog_facts() -> str:
+    """Build strictly public SHAMIIT catalog summary (plans + features, zero private tenant data)."""
+    parts = [
+        "Company: SHAMIIT (Shami Innovation and Technologies LLP), LLPIN ABZ-3395, Greater Noida, India.",
+        "Custom Software Development: Full-stack web/mobile/cloud systems, AI-enabled automation workflows to keep clients ranked #1, and war-level testing (exhaustive automated regression suites, RBAC/tenant isolation, DDoS shield & auto-ban hardening).",
+        "B2B Partner Wealth Model: Mathematically driven wholesale-to-retail leverage where Partners acquire discounted multi-tenant SaaS capacity and resell to institutions/businesses at up to 10x value with recurring margins while SHAMIIT handles infrastructure, security, and updates.",
+    ]
+    try:
+        plans = await call_sp("fn_partner_list_public_plans", "%s", ("india",)) or []
+        plan_lines = []
+        for p in plans[:6]:
+            if not isinstance(p, dict):
+                continue
+            name = p.get("name") or "Plan"
+            disc = p.get("discount_percent", 0)
+            max_orgs = p.get("max_institutes", 25)
+            price = p.get("discounted_yearly_price") or p.get("yearly_price") or p.get("monthly_price")
+            price_txt = f", Starting ₹{price}" if price else ""
+            plan_lines.append(f"{name} (up to {max_orgs} orgs, {disc}% yearly savings{price_txt})")
+        if plan_lines:
+            parts.append("Active B2B Partner Plans: " + "; ".join(plan_lines))
+    except Exception:
+        pass
+    return "\n".join(parts)
+
+
+async def _execute_master_handover_ring(
+    conversation_id: str,
+    hq_id: str,
+    session_token: str,
+    clean_name: str,
+    clean_email: Optional[str],
+    clean_phone: Optional[str],
+    source_page: str = "/",
+) -> dict:
+    """Evaluate working hours, check available agents, trigger ring, and keep AI active while waiting."""
+    from app.api.live_chat import (
+        _evaluate_support_availability,
+        _notify_agents_in_app,
+        _schedule_ring_timeout,
+        live_chat_ws_manager,
+    )
+    from app.services.langchain_agent import generate_public_support_summary
+
+    chat_ctx = await call_sp("fn_lc_get_ai_chat_context", "%s::UUID, %s::UUID, 24", (conversation_id, hq_id)) or {}
+    hist = chat_ctx.get("history") or []
+    ai_summary = await generate_public_support_summary(hist)
+
+    avail = await _evaluate_support_availability(hq_id)
+    if not avail.get("support_available"):
+        notice_msg = avail.get("availability_reason") or "Our live advisors are outside working hours right now. Shami AI Concierge is active 24/7 to assist you!"
+        try:
+            sys_msg = await call_sp(
+                "fn_lc_set_handover_unavailable",
+                "%s::UUID, %s::UUID, %s, %s, %s::JSONB, %s",
+                (conversation_id, hq_id, "GENERAL", "GENERAL", json.dumps(ai_summary), notice_msg),
+            )
+            if sys_msg:
+                await live_chat_ws_manager.broadcast_conversation(conversation_id, {"type": "new_message", "message": sys_msg})
+        except Exception:
+            await exec_sql(
+                "INSERT INTO public.live_chat_messages (conversation_id, institute_id, sender_type, sender_name, body_text) VALUES (%s::uuid, %s::uuid, 'SYSTEM', 'SHAMIIT Concierge', %s);",
+                (conversation_id, hq_id, notice_msg),
+                fetch=False,
+            )
+        await live_chat_ws_manager.broadcast_inbox(hq_id, {"type": "inbox_refresh", "conversation_id": conversation_id})
+        return {"support_available": False, "availability": avail, "handover_status": "SUPPORT_UNAVAILABLE", "system_message": notice_msg}
+
+    sp_payload = {
+        "full_name": clean_name,
+        "email": clean_email,
+        "mobile_number": clean_phone,
+        "category_code": "GENERAL",
+        "department_code": "GENERAL",
+        "ai_summary": ai_summary,
+    }
+    res = await call_sp(
+        "fn_lc_request_human_handover",
+        "%s::UUID, %s, %s::JSONB",
+        (conversation_id, session_token, json.dumps(sp_payload)),
+    ) or {}
+    if not res.get("success"):
+        await exec_sql(
+            "UPDATE public.live_chat_conversations SET mode = 'HYBRID', handover_status = 'WAITING_FOR_AGENT', updated_at = NOW(), last_activity_at = NOW() WHERE id = %s::uuid;",
+            (conversation_id,),
+            fetch=False,
+        )
+
+    friendly_wait_msg = "Alerting available SHAMIIT advisors now — someone will join shortly. In the meantime, ask me anything!"
+    ring_timeout_sec = int(avail.get("ring_timeout_seconds") or 300)
+    target_ids: List[str] = list(avail.get("selected_agent_ids") or [])
+    assigned_id = str(res["assigned_agent_id"]) if res.get("assigned_agent_id") else None
+    if not avail.get("ring_all_selected_agents", True) and assigned_id:
+        target_ids = [assigned_id]
+    elif assigned_id and assigned_id not in target_ids:
+        target_ids.append(assigned_id)
+
+    ring_info = await call_sp(
+        "fn_lc_start_conversation_ring",
+        "%s::UUID, %s::INT, %s::UUID[], %s",
+        (conversation_id, ring_timeout_sec, target_ids, friendly_wait_msg),
+    ) or {}
+
+    notify_targets = target_ids if target_ids else ([assigned_id] if assigned_id else [None])
+    ref_no = str(res.get("reference_number") or conversation_id[:8])
+    for tid in notify_targets:
+        await _notify_agents_in_app(
+            hq_id,
+            f"Incoming Live Chat Ring [{ref_no}]",
+            f"{clean_name} requested a live SHAMIIT advisor. AI Concierge is keeping them engaged while ringing.",
+            conversation_id,
+            target_agent_id=tid,
+        )
+
+    ring_payload = {
+        "type": "handover_ring_start",
+        "conversation_id": str(conversation_id),
+        "reference_number": ref_no,
+        "visitor_name": clean_name,
+        "visitor_contact": clean_phone or clean_email or "",
+        "source_page": source_page or "/",
+        "ai_summary": ai_summary,
+        "ring_status": "RINGING",
+        "ring_started_at": ring_info.get("ring_started_at"),
+        "ring_expires_at": ring_info.get("ring_expires_at"),
+        "ring_timeout_seconds": ring_timeout_sec,
+        "target_agent_ids": target_ids,
+    }
+    await live_chat_ws_manager.broadcast_inbox(hq_id, ring_payload)
+    await live_chat_ws_manager.broadcast_inbox(hq_id, {"type": "inbox_refresh", "conversation_id": conversation_id})
+    await live_chat_ws_manager.broadcast_conversation(
+        conversation_id,
+        {"type": "handover_status", "data": {"handover_status": "WAITING_FOR_AGENT", "ring_status": "RINGING", "availability": avail}},
+    )
+    asyncio.create_task(_schedule_ring_timeout(conversation_id, hq_id, ring_timeout_sec))
+    return {"support_available": True, "availability": avail, "handover_status": "WAITING_FOR_AGENT", "ring_status": "RINGING", "system_message": friendly_wait_msg}
 
 
 @router.get("/public/live-chat/{conversation_id}/messages")
@@ -657,37 +797,37 @@ async def get_public_live_chat_messages(conversation_id: str, session_token: Opt
 
 
 @router.post("/public/live-chat/{conversation_id}/handover")
-async def request_public_live_chat_handover(conversation_id: str, session_token: Optional[str] = Query(None)):
+async def request_public_live_chat_handover(
+    conversation_id: str,
+    session_token: Optional[str] = Query(None),
+    payload: Optional[Dict[str, Any]] = Body(default=None),
+):
+    eff_token = (session_token or (payload or {}).get("session_token") or "").strip()
     bundle_chk = await _fetch_public_chat_bundle(conversation_id)
-    if not session_token or not bundle_chk["session_token"] or not secrets.compare_digest(session_token.strip(), str(bundle_chk["session_token"])):
+    if not eff_token or not bundle_chk["session_token"] or not secrets.compare_digest(eff_token, str(bundle_chk["session_token"])):
         raise HTTPException(status_code=403, detail="Valid chat session token is required")
     conv = await exec_one(
-        "SELECT id::text, institute_id::text, handover_status FROM public.live_chat_conversations WHERE id = %s::uuid LIMIT 1;",
+        "SELECT id::text, institute_id::text, handover_status, source_page FROM public.live_chat_conversations WHERE id = %s::uuid LIMIT 1;",
         (conversation_id,),
     )
     if not conv:
         raise HTTPException(status_code=404, detail="Conversation not found")
     from app.services.db_pool import get_dynamic_hq_institute_id
     hq_id = conv["institute_id"] or await get_dynamic_hq_institute_id()
+    vis = bundle_chk.get("visitor") or {}
+    handover_meta = {}
     if str(conv.get("handover_status") or "").upper() != "AGENT_JOINED":
-        await exec_sql(
-            """
-            UPDATE public.live_chat_conversations
-            SET mode = 'human', handover_status = 'QUEUED', updated_at = NOW(), last_activity_at = NOW()
-            WHERE id = %s::uuid;
-            """,
-            (conversation_id,),
-            fetch=False,
-        )
-        await exec_sql(
-            """
-            INSERT INTO public.live_chat_messages (conversation_id, institute_id, sender_type, sender_name, body_text)
-            VALUES (%s::uuid, %s::uuid, 'system', 'SHAMIIT Concierge', 'Live engineer handover requested. An advisor will reply here shortly.');
-            """,
-            (conversation_id, hq_id),
-            fetch=False,
+        handover_meta = await _execute_master_handover_ring(
+            conversation_id,
+            hq_id,
+            eff_token,
+            str(vis.get("name") or "Website Visitor"),
+            vis.get("email") or None,
+            vis.get("phone") or None,
+            str(conv.get("source_page") or "/"),
         )
     bundle = await _fetch_public_chat_bundle(conversation_id)
+    bundle.update(handover_meta)
     return {"success": True, "data": bundle}
 
 
@@ -695,6 +835,9 @@ async def request_public_live_chat_handover(conversation_id: str, session_token:
 async def public_live_chat(body: PublicLiveChatRequest, request: Request):
     from app.services.domain_service import resolve_tenant_by_host
     from app.services.db_pool import get_dynamic_hq_institute_id
+    from app.api.live_chat import _evaluate_support_availability, live_chat_ws_manager
+    from app.services.langchain_agent import process_public_support_message
+
     cid = body.conversation_id
     host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(":")[0].strip().lower()
     domain_tenant = await resolve_tenant_by_host(host) if host else None
@@ -705,6 +848,7 @@ async def public_live_chat(body: PublicLiveChatRequest, request: Request):
     clean_email = (body.visitor_email or "").strip().lower() or None
     clean_phone = (body.visitor_phone or "").strip() or None
     clean_msg = (body.message or "").strip()
+    sess_tok = (body.session_token or "").strip()
 
     if not cid:
         ref_no = f"SHM-LC-{secrets.randbelow(900000) + 100000}"
@@ -718,15 +862,13 @@ async def public_live_chat(body: PublicLiveChatRequest, request: Request):
             """,
             (hq_id, sess_tok, f"VIS-{secrets.token_hex(4).upper()}", clean_name, clean_email, clean_phone),
         )
-        init_mode = "human" if body.request_handover else "ai"
-        init_handover = "QUEUED" if body.request_handover else "AI_ACTIVE"
         conv = await exec_one(
             """
             INSERT INTO public.live_chat_conversations (institute_id, visitor_id, reference_number, mode, status, handover_status, source_channel, metadata, last_activity_at)
-            VALUES (%s::uuid, %s::uuid, %s, %s, 'open', %s, 'website_widget', %s::jsonb, NOW())
+            VALUES (%s::uuid, %s::uuid, %s, 'HYBRID', 'open', 'AI_ACTIVE', 'website_widget', %s::jsonb, NOW())
             RETURNING id::text, mode, handover_status;
             """,
-            (hq_id, vis["id"], ref_no, init_mode, init_handover, meta),
+            (hq_id, vis["id"], ref_no, meta),
         )
         cid = conv["id"]
     else:
@@ -736,8 +878,9 @@ async def public_live_chat(body: PublicLiveChatRequest, request: Request):
         )
         if not existing:
             raise HTTPException(status_code=404, detail="Conversation not found")
-        if not body.session_token or not existing.get("session_token") or not secrets.compare_digest(body.session_token.strip(), str(existing["session_token"])):
+        if not sess_tok or not existing.get("session_token") or not secrets.compare_digest(sess_tok, str(existing["session_token"])):
             raise HTTPException(status_code=403, detail="Valid chat session token is required")
+        sess_tok = str(existing["session_token"])
         if clean_name != "Website Visitor" or clean_email or clean_phone:
             await exec_sql(
                 """
@@ -765,17 +908,12 @@ async def public_live_chat(body: PublicLiveChatRequest, request: Request):
                 fetch=False,
             )
 
-    conv_state = await exec_one(
-        "SELECT mode, handover_status FROM public.live_chat_conversations WHERE id = %s::uuid LIMIT 1;",
-        (cid,),
-    ) or {"mode": "ai", "handover_status": "AI_ACTIVE"}
-
     if clean_msg:
         vis_msg = await exec_one(
             """
             INSERT INTO public.live_chat_messages (conversation_id, institute_id, sender_type, sender_name, body_text)
-            VALUES (%s::uuid, %s::uuid, 'visitor', %s, %s)
-            RETURNING id::text, sender_type, sender_name, body_text AS content, created_at;
+            VALUES (%s::uuid, %s::uuid, 'VISITOR', %s, %s)
+            RETURNING id::text, sender_type, sender_name, body_text AS content, body_text, created_at;
             """,
             (cid, hq_id, clean_name, clean_msg),
         )
@@ -792,65 +930,94 @@ async def public_live_chat(body: PublicLiveChatRequest, request: Request):
             fetch=False,
         )
         try:
-            from app.api.live_chat import live_chat_ws_manager
-            await live_chat_ws_manager.broadcast_conversation(cid, {"type": "message.created", "conversation_id": cid, "message": vis_msg})
+            await live_chat_ws_manager.broadcast_conversation(cid, {"type": "new_message", "message": vis_msg})
+            await live_chat_ws_manager.broadcast_inbox(hq_id, {"type": "inbox_refresh", "conversation_id": cid})
         except Exception:
             pass
 
+    conv_state = await exec_one(
+        "SELECT mode, handover_status FROM public.live_chat_conversations WHERE id = %s::uuid LIMIT 1;",
+        (cid,),
+    ) or {"mode": "HYBRID", "handover_status": "AI_ACTIVE"}
+
+    handover_meta = {}
     if body.request_handover and str(conv_state.get("handover_status") or "").upper() != "AGENT_JOINED":
-        await exec_sql(
-            "UPDATE public.live_chat_conversations SET mode = 'human', handover_status = 'QUEUED', updated_at = NOW() WHERE id = %s::uuid;",
-            (cid,),
-            fetch=False,
+        handover_meta = await _execute_master_handover_ring(
+            cid, hq_id, sess_tok, clean_name, clean_email, clean_phone, "/"
         )
-        conv_state["mode"] = "human"
-        conv_state["handover_status"] = "QUEUED"
+        conv_state["handover_status"] = handover_meta.get("handover_status") or "WAITING_FOR_AGENT"
 
     handover_up = str(conv_state.get("handover_status") or "AI_ACTIVE").upper()
-    mode_low = str(conv_state.get("mode") or "ai").lower()
-    ai_paused = handover_up in ("AGENT_JOINED", "BOT_PAUSED", "QUEUED") or mode_low == "human"
+    ai_paused = handover_up in ("AGENT_JOINED", "BOT_PAUSED")
 
     msg = None
     if clean_msg and not ai_paused:
-        plans = await call_sp("fn_partner_list_public_plans", "%s", ("india",)) or []
-        plan_summary = ", ".join(
-            f"{p.get('name')} (Yearly Plan, up to {p.get('discount_percent', 0)}% Off, up to {p.get('max_institutes', 25)} orgs)"
-            for p in plans[:5]
-            if isinstance(p, dict)
-        )
-        ai_reply = None
-        if settings.OPENAI_API_KEY and settings.OPENAI_API_KEY.startswith("sk-"):
-            try:
-                from openai import AsyncOpenAI
-                oai = AsyncOpenAI(api_key=settings.OPENAI_API_KEY)
-                resp = await oai.chat.completions.create(
-                    model="gpt-4o-mini",
-                    messages=[
-                        {"role": "system", "content": f"You are Shami Assistant on SHAMIIT Master Cloud (shamiit.com). Active Partner Plans: {plan_summary or 'Starter, Growth, Enterprise'}."},
-                        {"role": "user", "content": f"{clean_name}: {clean_msg}"},
-                    ],
-                    max_tokens=240,
-                )
-                ai_reply = (resp.choices[0].message.content or "").strip() or None
-            except Exception:
-                ai_reply = None
-        if not ai_reply:
+        chat_ctx = await call_sp("fn_lc_get_ai_chat_context", "%s::UUID, %s::UUID, 24", (cid, hq_id)) or {}
+        hist = chat_ctx.get("history") or []
+        inst_info = chat_ctx.get("institution") or {
+            "name": "SHAMIIT",
+            "support_email": "support@shamiit.com",
+            "support_phone": "+91 98765 43210",
+        }
+        kb_chunks = await call_sp("fn_lc_public_search_knowledge", "%s::UUID, %s, 4", (hq_id, clean_msg)) or []
+        public_facts = await _build_master_public_catalog_facts()
+        waiting_for_agent = handover_up in ("WAITING_FOR_AGENT", "AGENT_ASSIGNED", "CONNECTING", "QUEUED")
+        avail = handover_meta.get("availability") or await _evaluate_support_availability(hq_id)
+        avail_note = "" if avail.get("support_available") else str(avail.get("availability_reason") or "")
+
+        chunks: List[str] = []
+        meta_done: Dict[str, Any] = {}
+        async for ev in process_public_support_message(
+            question=clean_msg,
+            institute_id=hq_id,
+            history=hist[:-1] if hist else [],
+            knowledge_chunks=kb_chunks,
+            ai_config={"assistant_name": "Shami AI Concierge"},
+            institution_info=inst_info,
+            language="English",
+            stream=False,
+            waiting_for_agent=waiting_for_agent,
+            availability_note=avail_note,
+            visitor_name=clean_name,
+            portal_scope="master",
+            public_facts=public_facts,
+        ):
+            if ev.get("type") == "text":
+                chunks.append(ev.get("content") or "")
+            elif ev.get("type") == "done":
+                meta_done = ev
+
+        ai_reply = "".join(chunks).strip()
+        if not ai_reply or "I could not find an approved public article covering that exact detail" in ai_reply:
             ai_reply = (
-                f"Thanks for reaching out to SHAMIIT, {clean_name}! "
-                f"Our active B2B Partner licensing tiers are: {plan_summary or 'Starter, Growth & Enterprise Alliance'}. "
-                "Share your work email/phone or click 'Talk to Live Agent' to connect directly with our engineering team."
+                f"Hello{'' if clean_name == 'Website Visitor' else ' ' + clean_name}! I'm Shami AI Concierge from SHAMIIT. "
+                "Whether you're looking to build custom high-speed software backed by AI automation and war-level security/DDoS testing, "
+                "or partner with us on our discounted B2B licensing tiers to multiply your recurring revenue, I'd love to help. "
+                "Tell me what you're looking to achieve — or click **Talk to Live Agent** to connect with our team!"
             )
+
         msg = await exec_one(
-            "INSERT INTO public.live_chat_messages (conversation_id, institute_id, sender_type, sender_name, body_text) VALUES (%s::uuid, %s::uuid, 'ai', 'Shami AI Concierge', %s) RETURNING id::text, sender_type, sender_name, body_text AS content, created_at;",
-            (cid, hq_id, ai_reply),
+            """
+            INSERT INTO public.live_chat_messages (conversation_id, institute_id, sender_type, sender_name, body_text, ai_model)
+            VALUES (%s::uuid, %s::uuid, 'AI', 'Shami AI Concierge', %s, %s)
+            RETURNING id::text, sender_type, sender_name, body_text AS content, body_text, ai_model, created_at;
+            """,
+            (cid, hq_id, ai_reply, meta_done.get("model_used")),
         )
         await exec_sql(
             "UPDATE public.live_chat_conversations SET last_message_preview = %s, last_activity_at = NOW(), ai_handled = TRUE, updated_at = NOW() WHERE id = %s::uuid;",
             (ai_reply[:180], cid),
             fetch=False,
         )
+        try:
+            await live_chat_ws_manager.broadcast_conversation(cid, {"type": "new_message", "message": msg})
+            await live_chat_ws_manager.broadcast_inbox(hq_id, {"type": "inbox_refresh", "conversation_id": cid})
+        except Exception:
+            pass
 
     bundle = await _fetch_public_chat_bundle(cid)
+    if handover_meta:
+        bundle.update(handover_meta)
     bundle["reply"] = msg
     return {"success": True, "data": bundle}
 

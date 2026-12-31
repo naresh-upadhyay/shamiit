@@ -11,6 +11,8 @@ import 'package:shamiit_core/config/master_config.dart';
 import 'package:shamiit_core/providers/auth_provider.dart';
 import 'package:shamiit_core/providers/master_auth_provider.dart';
 import 'package:shamiit_core/providers/user_appearance_provider.dart';
+import 'package:shamiit_core/screens/live_chat/services/live_chat_ring_service.dart';
+import 'package:shamiit_core/screens/live_chat/widgets/live_chat_ring_overlay.dart';
 import 'package:shamiit_core/services/api_service.dart';
 import 'package:shamiit_core/services/cache_service.dart';
 import 'package:shamiit_core/services/call_service.dart';
@@ -160,6 +162,8 @@ void main() async {
   );
 }
 
+String _syncedMasterLiveChatRingKey = '';
+
 class ShamiitMasterApp extends ConsumerWidget {
   const ShamiitMasterApp({super.key});
 
@@ -167,9 +171,36 @@ class ShamiitMasterApp extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final router = ref.watch(masterRouterProvider);
     final userAppearance = ref.watch(userAppearanceProvider);
-    final isAuthenticated = ref.watch(platformAuthProvider).isAuthenticated ||
-        ref.watch(masterAuthProvider).isAuthenticated ||
-        ref.watch(authProvider).isAuthenticated;
+    final pAuth = ref.watch(platformAuthProvider);
+    final mAuth = ref.watch(masterAuthProvider);
+    final cAuth = ref.watch(authProvider);
+    final isAuthenticated = pAuth.isAuthenticated ||
+        mAuth.isAuthenticated ||
+        cAuth.isAuthenticated;
+    final activeUser = pAuth.user ?? mAuth.user ?? cAuth.userData;
+    final ringUserId =
+        (activeUser?['id'] ?? activeUser?['user_id'] ?? '').toString().trim();
+    final ringRole = (activeUser?['role'] ??
+            (pAuth.isPlatformOwner
+                ? 'platform_owner'
+                : 'platform_admin'))
+        .toString()
+        .trim();
+    final nextRingKey =
+        (isAuthenticated && ringUserId.isNotEmpty) ? '$ringUserId|$ringRole' : '';
+    if (nextRingKey != _syncedMasterLiveChatRingKey) {
+      _syncedMasterLiveChatRingKey = nextRingKey;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (nextRingKey.isNotEmpty) {
+          LiveChatRingService.instance.initialize(
+            userId: ringUserId,
+            role: ringRole,
+          );
+        } else {
+          LiveChatRingService.instance.dispose();
+        }
+      });
+    }
     final double activeZoomScale =
         isAuthenticated ? userAppearance.desktopZoomScale : 1.0;
     final bool hideHorizontalScrollbar =
@@ -233,7 +264,12 @@ class ShamiitMasterApp extends ConsumerWidget {
             scale: activeZoomScale,
             child: CallNotificationOverlay(
               navigatorKey: masterRootNavigatorKey,
-              child: child ?? const SizedBox.shrink(),
+              child: LiveChatRingOverlay(
+                onOpenConversation: (convId) {
+                  router.go('/platform/live-chat?tab=0&conv_id=$convId');
+                },
+                child: child ?? const SizedBox.shrink(),
+              ),
             ),
           ),
         );

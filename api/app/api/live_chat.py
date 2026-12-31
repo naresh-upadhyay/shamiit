@@ -780,6 +780,8 @@ async def send_public_chat_message(conversation_id: str, payload: PublicMessageP
     avail = await _evaluate_support_availability(institute_id, cfg)
     avail_note = "" if avail["support_available"] else avail["availability_reason"]
     visitor_name = (conv.get("visitor_full_name") or "").strip()
+    from app.routers.operations import _build_master_public_catalog_facts
+    public_facts = await _build_master_public_catalog_facts()
 
     chunks: List[str] = []
     meta_done: Dict[str, Any] = {}
@@ -795,6 +797,8 @@ async def send_public_chat_message(conversation_id: str, payload: PublicMessageP
         waiting_for_agent=waiting_for_agent,
         availability_note=avail_note,
         visitor_name=visitor_name,
+        portal_scope="master",
+        public_facts=public_facts,
     ):
         if ev.get("type") == "text":
             chunks.append(ev.get("content") or "")
@@ -863,6 +867,8 @@ async def stream_public_chat_message(conversation_id: str, payload: PublicMessag
         avail = await _evaluate_support_availability(institute_id, cfg)
         avail_note = "" if avail["support_available"] else avail["availability_reason"]
         visitor_name = (conv.get("visitor_full_name") or "").strip()
+        from app.routers.operations import _build_master_public_catalog_facts
+        public_facts = await _build_master_public_catalog_facts()
 
         chunks: List[str] = []
         meta_done: Dict[str, Any] = {}
@@ -878,6 +884,8 @@ async def stream_public_chat_message(conversation_id: str, payload: PublicMessag
             waiting_for_agent=waiting_for_agent,
             availability_note=avail_note,
             visitor_name=visitor_name,
+            portal_scope="master",
+            public_facts=public_facts,
         ):
             if ev.get("type") == "text":
                 chunks.append(ev.get("content") or "")
@@ -1261,6 +1269,42 @@ async def handover_conversation_to_ai(
         conversation_id,
         {"type": "new_message", "message": sys_msg},
     )
+
+    # Generate an immediate context-aware AI follow-up reading recent agent + visitor messages
+    try:
+        from app.services.langchain_agent import generate_handover_to_ai_greeting
+        from app.routers.operations import _build_master_public_catalog_facts
+
+        chat_ctx = await call_sp("fn_lc_get_ai_chat_context", "%s::UUID, %s::UUID, 24", (conversation_id, institute_id)) or {}
+        conv_row = await exec_sql(
+            "SELECT v.full_name AS visitor_name FROM public.live_chat_conversations c JOIN public.live_chat_visitors v ON v.id = c.visitor_id WHERE c.id = %s::uuid LIMIT 1;",
+            (conversation_id,),
+        )
+        v_name = str((conv_row[0] if conv_row else {}).get("visitor_name") or "")
+        hist = chat_ctx.get("history") or []
+        inst_info = chat_ctx.get("institution") or {"name": "SHAMIIT", "support_email": "support@shamiit.com", "support_phone": "+91 98765 43210"}
+        cfg_ctx = await call_sp("fn_lc_get_availability_context", "%s::UUID", (institute_id,)) or {}
+        ai_cfg = (cfg_ctx.get("cfg") or {}).get("ai") or {}
+        public_facts = await _build_master_public_catalog_facts()
+        ai_text, ai_model = await generate_handover_to_ai_greeting(
+            history=hist,
+            ai_config=ai_cfg,
+            institution_info=inst_info,
+            visitor_name=v_name,
+            agent_name=agent_name,
+            portal_scope="master",
+            public_facts=public_facts,
+        )
+        if ai_text:
+            ai_msg = await call_sp(
+                "fn_lc_save_ai_message",
+                "%s::UUID, %s::UUID, %s, %s, %s::JSONB, %s::JSONB, %s, %s::INT, %s::INT, %s::INT, %s::BOOLEAN",
+                (conversation_id, institute_id, assistant_name, ai_text, "[]", "[]", ai_model, 0, 0, 0, False),
+            )
+            await live_chat_ws_manager.broadcast_conversation(conversation_id, {"type": "new_message", "message": ai_msg})
+    except Exception as _ai_hb_err:
+        logger.warning("Handover-to-AI contextual greeting failed: %s", _ai_hb_err)
+
     await live_chat_ws_manager.broadcast_inbox(institute_id, {"type": "inbox_refresh", "conversation_id": conversation_id})
     return {
         "success": True,

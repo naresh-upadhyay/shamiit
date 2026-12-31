@@ -1298,7 +1298,8 @@ class _LiveChatSupportScreenState extends ConsumerState<LiveChatSupportScreen> {
                       if (canHandoverAi &&
                           status != 'Closed' &&
                           (handover != 'AI_ACTIVE' ||
-                              conv['mode'] == 'LIVE_AGENT'))
+                              conv['mode'] == 'LIVE_AGENT' ||
+                              conv['mode'] == 'human'))
                         const PopupMenuItem(
                           value: 'handover',
                           child: Row(
@@ -1349,7 +1350,8 @@ class _LiveChatSupportScreenState extends ConsumerState<LiveChatSupportScreen> {
                         if (canHandoverAi &&
                             status != 'Closed' &&
                             (handover != 'AI_ACTIVE' ||
-                                conv['mode'] == 'LIVE_AGENT'))
+                                conv['mode'] == 'LIVE_AGENT' ||
+                                conv['mode'] == 'human'))
                           OutlinedButton.icon(
                             onPressed: () =>
                                 _handoverChatToAi(conv['id'].toString()),
@@ -1435,8 +1437,9 @@ class _LiveChatSupportScreenState extends ConsumerState<LiveChatSupportScreen> {
                   ),
                 ..._messages.map((m) {
                   final timeStr = DateFormatter.formatTime(m.createdAt, fallback: '');
-                  final isVis = m.senderType == 'VISITOR';
-                  final isSys = m.senderType == 'SYSTEM' && !m.isInternal;
+                  final senderTypeUpper = m.senderType.toUpperCase();
+                  final isVis = senderTypeUpper == 'VISITOR';
+                  final isSys = senderTypeUpper == 'SYSTEM' && !m.isInternal;
                   if (isSys) {
                     return Center(
                       child: Padding(

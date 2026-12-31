@@ -56,6 +56,7 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
   String? _convId;
   String? _sessionToken;
   String _handoverStatus = 'AI_ACTIVE';
+  String _ringStatus = 'NONE';
   String? _assignedAgentName;
   Timer? _chatPollTimer;
   final List<Map<String, String>> _chatMsgs = [
@@ -100,7 +101,11 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
   void _startChatPolling() {
     _chatPollTimer?.cancel();
     if (_convId == null || !_chatOpen) return;
-    _chatPollTimer = Timer.periodic(const Duration(seconds: 8), (_) {
+    final fast = _handoverStatus == 'WAITING_FOR_AGENT' ||
+        _handoverStatus == 'QUEUED' ||
+        _handoverStatus == 'AGENT_JOINED' ||
+        _ringStatus == 'RINGING';
+    _chatPollTimer = Timer.periodic(Duration(seconds: fast ? 3 : 8), (_) {
       if (PageVisibilityService.instance.isVisible) {
         _pollChatMessages();
       }
@@ -128,6 +133,11 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
       if (data['session_token'] != null) _sessionToken = data['session_token'].toString();
       if (data['handover_status'] != null) {
         _handoverStatus = data['handover_status'].toString().toUpperCase();
+      }
+      if (data['ring_status'] != null) {
+        _ringStatus = data['ring_status'].toString().toUpperCase();
+      } else if (_handoverStatus == 'AI_ACTIVE' || _handoverStatus == 'AGENT_JOINED') {
+        _ringStatus = 'NONE';
       }
       _assignedAgentName = data['assigned_agent_name']?.toString();
       if (serverMsgs.isNotEmpty) {
@@ -165,8 +175,13 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
             overrideMessage: 'Please connect me with a live SHAMIIT engineer.');
         return;
       }
+      final tok = _sessionToken != null
+          ? '?session_token=${Uri.encodeQueryComponent(_sessionToken!)}'
+          : '';
       final res = await MasterApiService()
-          .post('/api/public/live-chat/$_convId/handover', {});
+          .post('/api/public/live-chat/$_convId/handover$tok', {
+        if (_sessionToken != null) 'session_token': _sessionToken,
+      });
       final data = res['data'] as Map<String, dynamic>?;
       if (data != null && mounted) {
         _syncChatStateFromBundle(data);
@@ -1163,8 +1178,10 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
                       Text(
                         _handoverStatus == 'AGENT_JOINED'
                             ? '${_assignedAgentName ?? 'SHAMIIT Engineer'} (Live)'
-                            : (_handoverStatus == 'QUEUED'
-                                ? 'Connecting to Engineer...'
+                            : (_handoverStatus == 'WAITING_FOR_AGENT' ||
+                                    _handoverStatus == 'QUEUED' ||
+                                    _ringStatus == 'RINGING'
+                                ? 'Ringing Engineers • AI Active'
                                 : 'Shami AI & Live Concierge'),
                         style: ShamiitPalette.sans(
                             color: Colors.white,
@@ -1173,8 +1190,12 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
                       ),
                       Text(
                         _handoverStatus == 'AGENT_JOINED'
-                            ? 'Human agent active • AI paused'
-                            : 'Ask AI or request human help',
+                            ? 'Live Engineer active • AI standing by'
+                            : (_handoverStatus == 'WAITING_FOR_AGENT' ||
+                                    _handoverStatus == 'QUEUED' ||
+                                    _ringStatus == 'RINGING'
+                                ? 'Alerting team • Keep asking AI anytime'
+                                : 'Ask AI or request human help'),
                         style: ShamiitPalette.sans(
                             color: ShamiitPalette.cyan, fontSize: 10.5),
                       ),
@@ -1196,7 +1217,9 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
                 ),
                 const SizedBox(width: 8),
                 if (_handoverStatus != 'AGENT_JOINED' &&
-                    _handoverStatus != 'QUEUED')
+                    _handoverStatus != 'QUEUED' &&
+                    _handoverStatus != 'WAITING_FOR_AGENT' &&
+                    _ringStatus != 'RINGING')
                   InkWell(
                     onTap: _requestHumanAgent,
                     borderRadius: BorderRadius.circular(8),
@@ -1212,6 +1235,22 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
                               fontSize: 10.5,
                               fontWeight: FontWeight.w700)),
                     ),
+                  )
+                else if (_handoverStatus == 'WAITING_FOR_AGENT' ||
+                    _handoverStatus == 'QUEUED' ||
+                    _ringStatus == 'RINGING')
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF59E0B).withValues(alpha: 0.28),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: const Text('Ringing...',
+                        style: TextStyle(
+                            color: Color(0xFFFDE68A),
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700)),
                   ),
                 const SizedBox(width: 6),
                 IconButton(
@@ -1293,6 +1332,27 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
                 final role = (m['role'] ?? 'ai').toLowerCase();
                 final isUser = role == 'visitor';
                 final isAgent = role == 'agent';
+                if (role == 'system') {
+                  return Center(
+                    child: Container(
+                      margin: const EdgeInsets.symmetric(vertical: 6),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFE0F2FE),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        m['text'] ?? '',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                            fontSize: 11,
+                            color: Color(0xFF0369A1),
+                            fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  );
+                }
                 return Align(
                   alignment:
                       isUser ? Alignment.centerRight : Alignment.centerLeft,

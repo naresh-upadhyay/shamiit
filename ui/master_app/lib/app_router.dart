@@ -1638,7 +1638,9 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
                   loader: d_plat.loadLibrary,
                   builder: (_) => d_plat.LiveChatSupportScreen(
                     initialTab: tab,
-                    initialConversationId: state.uri.queryParameters['conv_id'],
+                    initialConversationId:
+                        state.uri.queryParameters['conv_id'] ??
+                            state.uri.queryParameters['conv'],
                   ),
                 ),
               );

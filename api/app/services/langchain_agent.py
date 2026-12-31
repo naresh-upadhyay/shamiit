@@ -1109,6 +1109,9 @@ async def process_public_support_message(
     waiting_for_agent: bool = False,
     availability_note: str = "",
     visitor_name: str = "",
+    portal_scope: str = "master",
+    public_facts: str = "",
+    partner_id: Optional[str] = None,
 ) -> AsyncGenerator[dict, None]:
     """
     Executes PUBLIC_SUPPORT_ASSISTANT via the shared multi-provider router (get_candidate_chain),
@@ -1150,23 +1153,9 @@ async def process_public_support_message(
         }
         return
 
-    sys_prompt = get_public_support_system_prompt(
-        institution_name=institution_info.get("name") or "Institute ERP",
-        assistant_name=ai_config.get("assistant_name") or "EduAI",
-        tone=ai_config.get("tone") or "Friendly & Professional",
-        response_style=ai_config.get("response_style") or "Concise with clear bullet points",
-        language=language or "English",
-        custom_prompt=ai_config.get("system_prompt") or "",
-        knowledge_chunks=knowledge_chunks,
-        support_email=institution_info.get("support_email") or "support@instituteerp.com",
-        support_phone=institution_info.get("support_phone") or "+91 98765 43210",
-        waiting_for_agent=waiting_for_agent,
-        availability_note=availability_note,
-        visitor_name=visitor_name,
-    )
-
     chat_msgs = []
-    for h in (history or [])[-16:]:
+    has_prior_agent_turns = False
+    for h in (history or [])[-20:]:
         st = (h.get("sender_type") or "").upper()
         txt = (h.get("body_text") or "").strip()
         if not txt or st == "SYSTEM":
@@ -1174,8 +1163,30 @@ async def process_public_support_message(
         if st == "VISITOR":
             clean_txt, _ = sanitize_untrusted_text(txt, label="visitor_history", max_chars=2500, wrap_spotlight=False)
             chat_msgs.append(HumanMessage(content=clean_txt))
-        elif st in ("AI", "AGENT"):
+        elif st == "AGENT":
+            has_prior_agent_turns = True
+            sname = (h.get("sender_name") or "Live Support Advisor").strip()
+            chat_msgs.append(AIMessage(content=f"[Live Agent - {sname}]: {txt}"))
+        elif st == "AI":
             chat_msgs.append(AIMessage(content=txt))
+
+    sys_prompt = get_public_support_system_prompt(
+        institution_name=institution_info.get("name") or "SHAMIIT",
+        assistant_name=ai_config.get("assistant_name") or "Shami AI Concierge",
+        tone=ai_config.get("tone") or "Warm, Confident & Consultative",
+        response_style=ai_config.get("response_style") or "Persuasive, genuinely helpful, clear bullet points",
+        language=language or "English",
+        custom_prompt=ai_config.get("system_prompt") or "",
+        knowledge_chunks=knowledge_chunks,
+        support_email=institution_info.get("support_email") or "support@shamiit.com",
+        support_phone=institution_info.get("support_phone") or "+91 98765 43210",
+        waiting_for_agent=waiting_for_agent,
+        availability_note=availability_note,
+        visitor_name=visitor_name,
+        portal_scope=portal_scope,
+        public_facts=public_facts,
+        has_prior_agent_turns=has_prior_agent_turns,
+    )
 
     wrapped_question, _ = wrap_untrusted_user_query(question)
 
@@ -1186,7 +1197,7 @@ async def process_public_support_message(
     ])
 
     preferred_model = ai_config.get("model_name") or None
-    candidates = get_candidate_chain(user_id=None, preferred_model=preferred_model)
+    candidates = get_candidate_chain(user_id=None, preferred_model=preferred_model, partner_id=partner_id)
 
     full_output = ""
     used_model = "kb-grounded-fallback"
@@ -1382,3 +1393,92 @@ async def generate_agent_reply_suggestion(
             "Please let me know if you need any further help!"
         )
     return f"Hello {visitor_name}, thank you for contacting support. How can I assist you further with your enquiry?"
+
+
+async def generate_handover_to_ai_greeting(
+    *,
+    history: list[dict],
+    ai_config: dict,
+    institution_info: dict,
+    visitor_name: str = "",
+    agent_name: str = "Support Advisor",
+    portal_scope: str = "master",
+    public_facts: str = "",
+    partner_id: Optional[str] = None,
+) -> tuple[str, str]:
+    """Generate a seamless context-aware AI message immediately after a human agent hands the conversation back to AI."""
+    from app.agents.prompts import get_public_support_system_prompt
+    from app.agents.router import get_candidate_chain
+    from app.services.ai_security import redact_sensitive_output, sanitize_untrusted_text
+
+    assistant_name = ai_config.get("assistant_name") or "Shami AI Concierge"
+    chat_msgs = []
+    for h in (history or [])[-20:]:
+        st = (h.get("sender_type") or "").upper()
+        txt = (h.get("body_text") or "").strip()
+        if not txt or st == "SYSTEM":
+            continue
+        if st == "VISITOR":
+            clean_txt, _ = sanitize_untrusted_text(txt, label="visitor_history", max_chars=2000, wrap_spotlight=False)
+            chat_msgs.append(HumanMessage(content=clean_txt))
+        elif st == "AGENT":
+            sname = (h.get("sender_name") or agent_name or "Live Advisor").strip()
+            chat_msgs.append(AIMessage(content=f"[Live Agent - {sname}]: {txt}"))
+        elif st == "AI":
+            chat_msgs.append(AIMessage(content=txt))
+
+    sys_prompt = get_public_support_system_prompt(
+        institution_name=institution_info.get("name") or "SHAMIIT",
+        assistant_name=assistant_name,
+        tone=ai_config.get("tone") or "Warm, Confident & Consultative",
+        response_style=ai_config.get("response_style") or "Concise and helpful",
+        language="English",
+        custom_prompt=ai_config.get("system_prompt") or "",
+        knowledge_chunks=[],
+        support_email=institution_info.get("support_email") or "support@shamiit.com",
+        support_phone=institution_info.get("support_phone") or "+91 98765 43210",
+        waiting_for_agent=False,
+        availability_note="",
+        visitor_name=visitor_name,
+        portal_scope=portal_scope,
+        public_facts=public_facts,
+        has_prior_agent_turns=True,
+    )
+
+    prompt = ChatPromptTemplate.from_messages([
+        ("system", "{system_prompt}"),
+        MessagesPlaceholder("chat_history"),
+        ("human", "[SYSTEM EVENT: {agent_name} just handed this conversation back to you ({assistant_name}). Briefly greet the visitor, concisely show you understood what {agent_name} and they were discussing, and proactively ask how else you can help them move forward.]"),
+    ])
+
+    try:
+        candidates = get_candidate_chain(user_id=None, preferred_model=ai_config.get("model_name") or None, partner_id=partner_id)
+        for cand in candidates[:3]:
+            llm = cand.get("llm")
+            if not llm:
+                continue
+            try:
+                res = await (prompt | llm).ainvoke({
+                    "system_prompt": sys_prompt,
+                    "chat_history": chat_msgs,
+                    "agent_name": agent_name or "our live advisor",
+                    "assistant_name": assistant_name,
+                })
+                txt = redact_sensitive_output(str(getattr(res, "content", "") or "").strip())
+                if txt:
+                    return txt, str(cand.get("model") or "llm")
+            except Exception:
+                continue
+    except Exception:
+        pass
+
+    last_topic = next(
+        (str(m.get("body_text") or "").strip() for m in reversed(history or []) if (m.get("sender_type") or "").upper() in ("VISITOR", "AGENT") and str(m.get("body_text") or "").strip()),
+        "",
+    )
+    snippet = f' regarding "{last_topic[:90]}..."' if len(last_topic) > 90 else (f' regarding "{last_topic}"' if last_topic else "")
+    vname_prefix = f"Hi {visitor_name}, " if visitor_name and visitor_name.lower() not in ("visitor", "website visitor", "guest") else "Hello! "
+    return (
+        f"{vname_prefix}I'm {assistant_name}, picking right back up where {agent_name} left off{snippet}. How else can I assist you next?",
+        "handover-bridge",
+    )

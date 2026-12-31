@@ -11,6 +11,7 @@ import hashlib
 import os
 import re
 import sys
+from urllib.parse import urlparse, urlunparse, quote
 
 try:
     import psycopg2
@@ -47,6 +48,44 @@ def _load_dotenv_vars() -> dict[str, str]:
     return out
 
 
+def _replace_dsn_user(dsn: str, new_user: str, new_password: str | None = None) -> str:
+    """Return a copy of dsn with its username (and optionally password) replaced."""
+    try:
+        parsed = urlparse(dsn)
+        if not parsed.scheme or not parsed.hostname:
+            return dsn
+        pwd = new_password if new_password is not None else (parsed.password or "")
+        user_enc = quote(new_user, safe="")
+        pwd_enc = quote(pwd, safe="") if pwd else ""
+        auth = f"{user_enc}:{pwd_enc}@" if pwd_enc else f"{user_enc}@"
+        host_part = f"[{parsed.hostname}]" if ":" in parsed.hostname else parsed.hostname
+        port_part = f":{parsed.port}" if parsed.port else ""
+        return urlunparse((
+            parsed.scheme,
+            f"{auth}{host_part}{port_part}",
+            parsed.path,
+            parsed.params,
+            parsed.query,
+            parsed.fragment,
+        ))
+    except Exception:
+        return dsn
+
+
+def _role_info(conn) -> tuple[str, bool]:
+    """Return (current_user, is_superuser) for an open connection."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT current_user, COALESCE(r.rolsuper, FALSE)
+            FROM pg_roles r
+            WHERE r.rolname = current_user;
+            """
+        )
+        row = cur.fetchone()
+        return (row[0], bool(row[1])) if row else ("unknown", False)
+
+
 def resolve_db_url() -> str:
     for arg in sys.argv[1:]:
         if arg.startswith("postgres"):
@@ -67,6 +106,39 @@ def resolve_db_url() -> str:
             "POSTGRES_PASSWORD / DATABASE_URL must be set in environment or .env before running migrations."
         )
     return f"postgresql://{user}:{pwd}@{host}:{port}/{db}"
+
+
+def connect_with_superuser(dsn: str):
+    """Connect to PostgreSQL, upgrading to supabase_admin when the default role lacks superuser."""
+    dotenv = _load_dotenv_vars()
+    pg_password = os.environ.get("POSTGRES_PASSWORD") or dotenv.get("POSTGRES_PASSWORD")
+    conn = psycopg2.connect(dsn)
+    conn.autocommit = True
+    cur_user, is_super = _role_info(conn)
+    if not is_super or cur_user != "supabase_admin":
+        upgrade_dsns = [_replace_dsn_user(dsn, "supabase_admin")]
+        if pg_password:
+            upgrade_dsns.append(_replace_dsn_user(dsn, "supabase_admin", pg_password))
+        for upg_dsn in upgrade_dsns:
+            if not upg_dsn or upg_dsn == dsn:
+                continue
+            try:
+                supa_conn = psycopg2.connect(upg_dsn, connect_timeout=4)
+                supa_conn.autocommit = True
+                supa_user, supa_super = _role_info(supa_conn)
+                if supa_super and (not is_super or supa_user == "supabase_admin"):
+                    conn.close()
+                    conn = supa_conn
+                    dsn = upg_dsn
+                    cur_user, is_super = supa_user, supa_super
+                    print("[DB] Selected superuser role 'supabase_admin' for migration DDL")
+                    break
+                supa_conn.close()
+            except Exception:
+                continue
+    masked_dsn = re.sub(r":([^@]+)@", r":****@", dsn)
+    print(f"[DB] Connected: {masked_dsn} (role={cur_user}, superuser={is_super})")
+    return conn
 
 
 def get_tracking_info(cur) -> tuple[str, bool]:
@@ -132,8 +204,7 @@ def main() -> None:
         return
 
     dsn = resolve_db_url()
-    conn = psycopg2.connect(dsn)
-    conn.autocommit = True
+    conn = connect_with_superuser(dsn)
 
     with conn.cursor() as lock_cur:
         lock_cur.execute("SELECT pg_advisory_lock(hashtext('shamiit_master_migrations'));")
