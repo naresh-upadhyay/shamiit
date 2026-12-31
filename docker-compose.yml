@@ -492,6 +492,7 @@ services:
       INFRA_ALERT_SUSTAINED_CHECKS: ${INFRA_ALERT_SUSTAINED_CHECKS:-2}
       CONTACT_UPLOAD_DIR: /app/volumes/uploads/contact_attachments
       RESUME_UPLOAD_DIR: /app/volumes/uploads/resumes
+      WORK_UPLOAD_DIR: /app/volumes/uploads/work_attachments
     extra_hosts:
       - "host.docker.internal:host-gateway"
     deploy:
