@@ -164,12 +164,17 @@ def _derive_fernet_key(passphrase: str, salt: bytes) -> bytes:
 
 
 def _default_vault_passphrase() -> str:
-    return (
+    key = (
         os.environ.get("VAULT_ENCRYPTION_KEY")
         or os.environ.get("JWT_SECRET")
         or os.environ.get("SUPABASE_JWT_SECRET")
-        or "edushamiit-dr-backup-key"
+        or os.environ.get("APP_SECRET_KEY")
     )
+    if key:
+        return key
+    if os.environ.get("TESTING") == "1":
+        return "pytest-ephemeral-backup-key"
+    raise RuntimeError("VAULT_ENCRYPTION_KEY or JWT_SECRET must be set for backup encryption")
 
 
 def _json_safe_value(val: Any) -> Any:
@@ -438,7 +443,7 @@ def _export_storage_assets_sync(
     except Exception:
         buckets = []
 
-    sb_url = os.environ.get("SUPABASE_URL", "http://kong:8000").rstrip("/")
+    sb_url = os.environ.get("SUPABASE_URL", "http://master-kong:8000").rstrip("/")
     service_key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", os.environ.get("SERVICE_ROLE_KEY", ""))
     headers = {"Authorization": f"Bearer {service_key}", "apikey": service_key} if service_key else {}
 
@@ -555,7 +560,7 @@ def _restore_storage_assets_sync(storage_doc: Dict[str, Any]) -> Dict[str, Any]:
     objects = storage_doc.get("objects") or []
     local_assets = storage_doc.get("local_assets") or []
 
-    sb_url = os.environ.get("SUPABASE_URL", "http://kong:8000").rstrip("/")
+    sb_url = os.environ.get("SUPABASE_URL", "http://master-kong:8000").rstrip("/")
     service_key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", os.environ.get("SERVICE_ROLE_KEY", ""))
     headers = {"Authorization": f"Bearer {service_key}", "apikey": service_key} if service_key else {}
 

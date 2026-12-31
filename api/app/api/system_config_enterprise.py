@@ -554,7 +554,7 @@ async def test_connector_health(
                 detail = f"Verified internal Storage bucket '{minio_client.bucket_name}'"
             else:
                 # Test Supabase Storage REST reachability
-                sb_url = os.environ.get("SUPABASE_URL", "http://kong:8000").rstrip("/")
+                sb_url = os.environ.get("SUPABASE_URL", "http://master-kong:8000").rstrip("/")
                 async with httpx.AsyncClient(timeout=4.0) as client:
                     r = await client.get(f"{sb_url}/storage/v1/bucket")
                     detail = f"Storage gateway reachable (HTTP {r.status_code})"

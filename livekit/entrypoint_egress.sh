@@ -4,7 +4,11 @@ if [ -f /health.py ]; then
 fi
 
 API_KEY="${LIVEKIT_API_KEY:-devkey}"
-API_SECRET="${LIVEKIT_API_SECRET:-secretkey_shamiit_master_livekit_2026}"
+API_SECRET="${LIVEKIT_API_SECRET:-}"
+if [ -z "$API_SECRET" ]; then
+  echo "ERROR: LIVEKIT_API_SECRET must be set" >&2
+  exit 1
+fi
 REDIS_HOST="${REDIS_HOST:-master-redis}"
 REDIS_PORT="${REDIS_PORT:-6379}"
 REDIS_PASSWORD="${REDIS_PASSWORD:-}"

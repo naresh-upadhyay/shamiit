@@ -106,7 +106,7 @@ def get_tracking_info(cur) -> tuple[str, bool]:
 
 
 def validate_migration_prefixes(files: list[str]) -> None:
-    legacy_dup_prefixes = {"083", "094", "096", "115", "119", "120", "122", "124"}
+    legacy_dup_prefixes = {"083", "094", "096", "115", "119", "120", "122", "124", "129"}
     seen_prefixes: dict[str, str] = {}
     for fp in files:
         bn = os.path.basename(fp)
