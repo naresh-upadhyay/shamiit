@@ -15,8 +15,25 @@ for i in $(seq 1 30); do
   sleep 2
 done
 
-docker exec -e PGPASSWORD="$PG_PW" shamiit-master-db psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 \
-  -c "CREATE TABLE IF NOT EXISTS public.schema_migrations (version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now(), checksum text); ALTER TABLE public.schema_migrations OWNER TO supabase_admin; ALTER TABLE public.schema_migrations ADD COLUMN IF NOT EXISTS checksum text;"
+HAS_SM=$(docker exec shamiit-master-db psql -U postgres -d postgres -tAc "SELECT 1 FROM pg_tables WHERE schemaname='public' AND tablename='schema_migrations' LIMIT 1;" || true)
+if [ "$HAS_SM" != "1" ]; then
+  docker exec -e PGPASSWORD="$PG_PW" shamiit-master-db psql -h 127.0.0.1 -U supabase_admin -d postgres -v ON_ERROR_STOP=1 \
+    -c "CREATE TABLE IF NOT EXISTS public.schema_migrations (version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now(), checksum text);" \
+  || docker exec shamiit-master-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+    -c "CREATE TABLE IF NOT EXISTS public.schema_migrations (version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now(), checksum text);"
+else
+  HAS_CHECKSUM=$(docker exec shamiit-master-db psql -U postgres -d postgres -tAc "SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='schema_migrations' AND column_name='checksum' LIMIT 1;" || true)
+  if [ "$HAS_CHECKSUM" != "1" ]; then
+    SM_OWNER=$(docker exec shamiit-master-db psql -U postgres -d postgres -tAc "SELECT tableowner FROM pg_tables WHERE schemaname='public' AND tablename='schema_migrations' LIMIT 1;" || true)
+    ( [ -n "$SM_OWNER" ] && docker exec shamiit-master-db psql -U "$SM_OWNER" -d postgres -v ON_ERROR_STOP=1 -c "ALTER TABLE public.schema_migrations ADD COLUMN IF NOT EXISTS checksum text;" ) \
+    || docker exec -e PGPASSWORD="$PG_PW" shamiit-master-db psql -h 127.0.0.1 -U supabase_admin -d postgres -v ON_ERROR_STOP=1 -c "ALTER TABLE public.schema_migrations ADD COLUMN IF NOT EXISTS checksum text;" \
+    || docker exec shamiit-master-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 -c "ALTER TABLE public.schema_migrations ADD COLUMN IF NOT EXISTS checksum text;"
+  fi
+fi
+SM_OWNER=$(docker exec shamiit-master-db psql -U postgres -d postgres -tAc "SELECT tableowner FROM pg_tables WHERE schemaname='public' AND tablename='schema_migrations' LIMIT 1;" || true)
+docker exec -e PGPASSWORD="$PG_PW" shamiit-master-db psql -h 127.0.0.1 -U supabase_admin -d postgres -c "GRANT ALL ON TABLE public.schema_migrations TO supabase_admin, postgres;" >/dev/null 2>&1 \
+|| { [ -n "$SM_OWNER" ] && docker exec shamiit-master-db psql -U "$SM_OWNER" -d postgres -c "GRANT ALL ON TABLE public.schema_migrations TO supabase_admin, postgres;" >/dev/null 2>&1; } \
+|| docker exec shamiit-master-db psql -U postgres -d postgres -c "GRANT ALL ON TABLE public.schema_migrations TO supabase_admin, postgres;" >/dev/null 2>&1 || true
 
 BASE_DONE=$(docker exec shamiit-master-db psql -U postgres -d postgres -tAc "SELECT CASE WHEN to_regclass('public.master_users') IS NOT NULL AND to_regclass('public.platform_lookup_keys') IS NOT NULL THEN 1 ELSE 0 END;" || echo 0)
 if [ "$BASE_DONE" = "1" ]; then
@@ -29,6 +46,8 @@ if [ "$BASE_DONE" = "1" ]; then
     006_rls_policies_and_grants.sql \
     007_system_config_lookups_and_owner_bootstrap.sql; do
     docker exec -e PGPASSWORD="$PG_PW" shamiit-master-db psql -h 127.0.0.1 -U supabase_admin -d postgres \
+      -c "INSERT INTO public.schema_migrations (version) VALUES ('$base_mf') ON CONFLICT (version) DO NOTHING;" >/dev/null 2>&1 \
+    || docker exec shamiit-master-db psql -U "${SM_OWNER:-postgres}" -d postgres \
       -c "INSERT INTO public.schema_migrations (version) VALUES ('$base_mf') ON CONFLICT (version) DO NOTHING;" >/dev/null
   done
 fi
@@ -72,6 +91,9 @@ for mf in /root/shamiit-master/database/migrations/*.sql; do
       docker exec -i -e PGPASSWORD="$PG_PW" shamiit-master-db psql -h 127.0.0.1 -U supabase_admin -d postgres -v ON_ERROR_STOP=1 --single-transaction < "$mf"
     fi
     docker exec -e PGPASSWORD="$PG_PW" shamiit-master-db psql -h 127.0.0.1 -U supabase_admin -d postgres \
+      -v ON_ERROR_STOP=1 \
+      -c "INSERT INTO public.schema_migrations (version, checksum) VALUES ('$bname', '$csum') ON CONFLICT (version) DO UPDATE SET checksum = EXCLUDED.checksum;" 2>/dev/null \
+    || docker exec shamiit-master-db psql -U "${SM_OWNER:-postgres}" -d postgres \
       -v ON_ERROR_STOP=1 \
       -c "INSERT INTO public.schema_migrations (version, checksum) VALUES ('$bname', '$csum') ON CONFLICT (version) DO UPDATE SET checksum = EXCLUDED.checksum;"
   fi
