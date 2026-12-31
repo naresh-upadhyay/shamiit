@@ -1270,6 +1270,15 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
                     label:
                         const Text('Archive', style: TextStyle(fontSize: 11)),
                   ),
+                  if (_selectedStatus.toLowerCase() == 'archived')
+                    TextButton.icon(
+                      onPressed: _isActionLoading
+                          ? null
+                          : () => _executeBulkAnnouncementAction('draft'),
+                      icon: const Icon(Icons.restore_from_trash_rounded, size: 14, color: Color(0xFF10B981)),
+                      label: const Text('Restore',
+                          style: TextStyle(fontSize: 11, color: Color(0xFF10B981))),
+                    ),
                   TextButton.icon(
                     onPressed: _isActionLoading
                         ? null
@@ -1572,6 +1581,23 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
                                             tooltip: "Email Delivery Log",
                                           ),
                                         ],
+                                        if ('${ann['status'] ?? ''}'.toLowerCase() == 'archived' &&
+                                            (!ApiService.isPlatformMode ||
+                                                ref.read(permissionProvider).hasPermission('platform.announcements.crud.update')))
+                                          IconButton(
+                                            padding: EdgeInsets.zero,
+                                            constraints: const BoxConstraints(
+                                                minWidth: 28, minHeight: 28),
+                                            icon: const Icon(
+                                                Icons.restore_from_trash_rounded,
+                                                size: 16,
+                                                color: Color(0xFF10B981)),
+                                            onPressed: () async {
+                                              await ApiService().put('/admin/announcements/${ann['id']}', {'status': 'Draft'});
+                                              _refreshData();
+                                            },
+                                            tooltip: "Restore to Draft",
+                                          ),
                                         if (!ApiService.isPlatformMode ||
                                             ref.read(permissionProvider).hasPermission('platform.announcements.crud.update'))
                                           IconButton(

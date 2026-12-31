@@ -747,7 +747,12 @@ class _PlatformInstituteDetailScreenState
                       runSpacing: 4,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        Text('PARTNER 360', style: GoogleFonts.dmSans(fontSize: 10.5, fontWeight: FontWeight.w800, color: primary, letterSpacing: 1.1)),
+                        Text(_detail['is_partner'] == false ? 'INSTITUTE 360' : 'PARTNER 360', style: GoogleFonts.dmSans(fontSize: 10.5, fontWeight: FontWeight.w800, color: primary, letterSpacing: 1.1)),
+                        if (_detail['owner_partner'] is Map && (_detail['owner_partner'] as Map)['id'] != null)
+                          InkWell(
+                            onTap: () => context.go('/platform/institutes/${(_detail['owner_partner'] as Map)['id']}'),
+                            child: _miniPill('Owned by ${(_detail['owner_partner'] as Map)['company_name'] ?? 'Partner'}', const Color(0xFF7C3AED)),
+                          ),
                         InkWell(
                           onTap: () {
                             Clipboard.setData(ClipboardData(text: widget.instituteId));
@@ -897,6 +902,18 @@ class _PlatformInstituteDetailScreenState
     final openTickets = tickets.where((t) => '${t['status']}'.toLowerCase() != 'closed').length;
     final signedMand = (dpdpSum['mandatory_signed'] as num?)?.toInt() ?? 0;
     final totalMand = (dpdpSum['mandatory_total'] as num?)?.toInt() ?? 4;
+    final ownedInstitutes = (_detail['owned_institutes'] as List<dynamic>? ?? [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+    final ownerPartner = Map<String, dynamic>.from((_detail['owner_partner'] as Map?) ?? {});
+    final taggedPeople = (_detail['tagged_people'] as List<dynamic>? ?? [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+    final taggedDirectCount = (_detail['tagged_people_count'] as num?)?.toInt() ?? taggedPeople.length;
+    final taggedNetworkCount = (_detail['network_tagged_people_count'] as num?)?.toInt() ?? taggedDirectCount;
+    final isPartnerOrg = _detail['is_partner'] != false;
 
     return SingleChildScrollView(
       child: Column(
@@ -904,13 +921,14 @@ class _PlatformInstituteDetailScreenState
         children: [
           LayoutBuilder(
             builder: (ctx, c) {
-              final cols = c.maxWidth >= 1100 ? 5 : (c.maxWidth >= 680 ? 3 : 1);
+              final cols = c.maxWidth >= 1100 ? 6 : (c.maxWidth >= 680 ? 3 : 1);
               final w = cols == 1 ? c.maxWidth : (c.maxWidth - (cols - 1) * 12) / cols;
               return Wrap(
                 spacing: 12,
                 runSpacing: 12,
                 children: [
-                  SizedBox(width: w, child: PlatformKpiCard(label: 'Institutes Under Partner', value: '$tea / $maxTea', sublabel: '${((tea / (maxTea > 0 ? maxTea : 1)) * 100).toStringAsFixed(1)}% institute quota used', icon: Icons.apartment_rounded, color: primary)),
+                  SizedBox(width: w, child: PlatformKpiCard(label: isPartnerOrg ? 'Institutes Under Partner' : 'Owning Partner', value: isPartnerOrg ? '$tea / $maxTea' : (ownerPartner['company_name']?.toString() ?? 'Direct / HQ'), sublabel: isPartnerOrg ? '${ownedInstitutes.length} linked (${((tea / (maxTea > 0 ? maxTea : 1)) * 100).toStringAsFixed(1)}% quota)' : '${ownerPartner['partner_code'] ?? 'Company Managed'}', icon: Icons.apartment_rounded, color: primary)),
+                  SizedBox(width: w, child: PlatformKpiCard(label: 'Central Login Tagged', value: '$taggedDirectCount', sublabel: isPartnerOrg && taggedNetworkCount > taggedDirectCount ? '$taggedNetworkCount across network' : 'Tagged in Central Identity', icon: Icons.fingerprint_rounded, color: const Color(0xFF7C3AED))),
                   SizedBox(width: w, child: PlatformKpiCard(label: 'Managed Students', value: '$stu / $maxStu', sublabel: '${institute['active_users_reported'] ?? usage['staff'] ?? 0} active portal users', icon: Icons.groups_rounded, color: const Color(0xFF06B6D4))),
                   SizedBox(width: w, child: PlatformKpiCard(label: 'Storage Footprint', value: '${usedMb.toStringAsFixed(0)} MB', sublabel: 'of ${quotaMb.toStringAsFixed(0)} MB quota', icon: Icons.storage_rounded, color: const Color(0xFF8B5CF6))),
                   SizedBox(width: w, child: PlatformKpiCard(label: 'Agreements & DPDP', value: '$signedMand / $totalMand', sublabel: '${dpdpSum['open_dsar'] ?? 0} open DSARs', icon: Icons.gavel_rounded, color: signedMand >= totalMand ? const Color(0xFF10B981) : const Color(0xFFF59E0B))),
@@ -918,6 +936,98 @@ class _PlatformInstituteDetailScreenState
                 ],
               );
             },
+          ),
+          if (isPartnerOrg) ...[
+            const SizedBox(height: 14),
+            PlatformSectionCard(
+              title: 'Owned Institutes Under This Partner (${ownedInstitutes.length} / $maxTea)',
+              subtitle: 'All schools and educational institutes provisioned by ${institute['company_name'] ?? institute['name']}',
+              trailing: [
+                if (ownedInstitutes.isNotEmpty)
+                  TextButton.icon(
+                    onPressed: () => context.go('/platform/institutes'),
+                    icon: const Icon(Icons.filter_list_rounded, size: 15),
+                    label: const Text('Directory'),
+                  ),
+              ],
+              child: ownedInstitutes.isEmpty
+                  ? Text('No child institutes have been added under this partner yet.', style: GoogleFonts.dmSans(fontSize: 12.5, color: Colors.grey))
+                  : Column(
+                      children: ownedInstitutes.map((oi) => ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        leading: CircleAvatar(
+                          radius: 16,
+                          backgroundColor: const Color(0xFF0EA5E9).withValues(alpha: 0.14),
+                          child: const Icon(Icons.school_rounded, size: 16, color: Color(0xFF0284C7)),
+                        ),
+                        title: Text('${oi['name'] ?? ''}', style: GoogleFonts.dmSans(fontWeight: FontWeight.w700, fontSize: 13)),
+                        subtitle: Text('${oi['institute_code'] ?? ''} • ${oi['primary_domain'] ?? 'No custom domain'} • ${oi['tagged_people_count'] ?? 0} tagged users', style: const TextStyle(fontSize: 11.5)),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            PlatformStatusBadge('${oi['status'] ?? 'active'}'),
+                            const SizedBox(width: 8),
+                            const Icon(Icons.chevron_right_rounded, size: 18),
+                          ],
+                        ),
+                        onTap: () => context.go('/platform/institutes/${oi['id']}'),
+                      )).toList(),
+                    ),
+            ),
+          ] else if (ownerPartner['id'] != null) ...[
+            const SizedBox(height: 14),
+            PlatformSectionCard(
+              title: 'Parent Partner Attribution',
+              subtitle: 'This institute is owned and managed under a B2B Partner organization',
+              child: ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: CircleAvatar(
+                  radius: 18,
+                  backgroundColor: const Color(0xFF7C3AED).withValues(alpha: 0.14),
+                  child: const Icon(Icons.business_center_rounded, size: 18, color: Color(0xFF7C3AED)),
+                ),
+                title: Text('${ownerPartner['company_name'] ?? ''}', style: GoogleFonts.dmSans(fontWeight: FontWeight.w700, fontSize: 14)),
+                subtitle: Text('${ownerPartner['partner_code'] ?? ''} • ${ownerPartner['owner_email'] ?? ''} • ${ownerPartner['primary_domain'] ?? ''}', style: const TextStyle(fontSize: 12)),
+                trailing: FilledButton.tonalIcon(
+                  onPressed: () => context.go('/platform/institutes/${ownerPartner['id']}'),
+                  icon: const Icon(Icons.open_in_new_rounded, size: 15),
+                  label: const Text('Open Partner'),
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: 14),
+          PlatformSectionCard(
+            title: 'Centralized Login — Tagged People ($taggedDirectCount direct${isPartnerOrg && taggedNetworkCount > taggedDirectCount ? ' · $taggedNetworkCount network' : ''})',
+            subtitle: 'Users linked to this organization across SHAMIIT Centralized Identity',
+            trailing: [
+              TextButton.icon(
+                onPressed: () => context.go('/platform/identity?tab=1&org_id=${widget.instituteId}'),
+                icon: const Icon(Icons.fingerprint_rounded, size: 15),
+                label: const Text('Open in Identity Hub'),
+              ),
+            ],
+            child: taggedPeople.isEmpty
+                ? Text('No identities are currently tagged to this organization in Central Login.', style: GoogleFonts.dmSans(fontSize: 12.5, color: Colors.grey))
+                : Column(
+                    children: taggedPeople.take(20).map((tp) => ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: CircleAvatar(
+                        radius: 15,
+                        backgroundColor: const Color(0xFF7C3AED).withValues(alpha: 0.12),
+                        child: Text(
+                          '${tp['full_name'] ?? tp['email'] ?? 'U'}'.trim().isNotEmpty ? '${tp['full_name'] ?? tp['email'] ?? 'U'}'.trim()[0].toUpperCase() : 'U',
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF7C3AED)),
+                        ),
+                      ),
+                      title: Text('${tp['full_name'] ?? tp['email'] ?? ''}', style: GoogleFonts.dmSans(fontWeight: FontWeight.w600, fontSize: 12.5)),
+                      subtitle: Text('${tp['email'] ?? ''} • Role: ${tp['role_code'] ?? 'user'} • Scope: ${tp['portal_scope'] ?? ''}${tp['org_name'] != null ? ' • Org: ${tp['org_name']}' : ''}', style: const TextStyle(fontSize: 11)),
+                      trailing: PlatformStatusBadge('${tp['membership_status'] ?? tp['identity_status'] ?? 'active'}'),
+                    )).toList(),
+                  ),
           ),
           const SizedBox(height: 14),
           LayoutBuilder(

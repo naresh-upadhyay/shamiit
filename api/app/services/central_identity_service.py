@@ -227,7 +227,10 @@ async def ensure_central_org(
             %s, %s, %s::jsonb, NULL, NOW()
         )
         ON CONFLICT (id) DO UPDATE SET
-            parent_org_id = COALESCE(EXCLUDED.parent_org_id, central_organizations.parent_org_id),
+            parent_org_id = CASE
+                WHEN EXCLUDED.parent_org_id IS NOT NULL AND EXCLUDED.parent_org_id <> %s::uuid THEN EXCLUDED.parent_org_id
+                ELSE COALESCE(central_organizations.parent_org_id, EXCLUDED.parent_org_id)
+            END,
             root_partner_id = COALESCE(EXCLUDED.root_partner_id, central_organizations.root_partner_id),
             org_type = EXCLUDED.org_type,
             app_code = COALESCE(NULLIF(EXCLUDED.app_code, ''), central_organizations.app_code),
@@ -265,22 +268,29 @@ async def ensure_central_org(
             product_api_base_url.strip(),
             webhook_url.strip(),
             json.dumps(metadata or {}),
+            settings.SHAMIIT_HQ_INSTITUTE_ID,
         ),
     )
 
     # Keep lightweight shadow row in public.institutes so legacy FK/JOIN queries continue working cleanly
     try:
         inst_code = f"ORG-{clean_id[:8].upper()}"
+        shadow_partner_id = clean_partner if (org_type or "").upper() == "INSTITUTE" else None
         await exec_sql(
             """
-            INSERT INTO public.institutes (id, name, institute_code, institute_email, custom_domain, logo_url, subscription_status, updated_at)
-            VALUES (%s::uuid, %s, %s, %s, %s, %s, %s, NOW())
+            INSERT INTO public.institutes (id, name, institute_code, institute_email, custom_domain, logo_url, subscription_status, partner_id, updated_at)
+            VALUES (
+                %s::uuid, %s, %s, %s, %s, %s, %s,
+                (SELECT mp.id FROM public.master_partners mp WHERE mp.id = %s::uuid LIMIT 1),
+                NOW()
+            )
             ON CONFLICT (id) DO UPDATE SET
                 name = COALESCE(NULLIF(EXCLUDED.name, ''), institutes.name),
                 institute_email = CASE WHEN EXCLUDED.institute_email <> '' THEN EXCLUDED.institute_email ELSE institutes.institute_email END,
                 custom_domain = CASE WHEN COALESCE(EXCLUDED.custom_domain, '') <> '' THEN EXCLUDED.custom_domain ELSE institutes.custom_domain END,
                 logo_url = COALESCE(EXCLUDED.logo_url, institutes.logo_url),
                 subscription_status = COALESCE(NULLIF(EXCLUDED.subscription_status, ''), institutes.subscription_status),
+                partner_id = COALESCE(EXCLUDED.partner_id, institutes.partner_id),
                 deleted_at = NULL,
                 updated_at = NOW();
             """,
@@ -292,9 +302,23 @@ async def ensure_central_org(
                 clean_dom or None,
                 logo_url,
                 "active" if status in ("active", "trial") else status,
+                shadow_partner_id,
             ),
             fetch=False,
         )
+        if shadow_partner_id:
+            await exec_sql(
+                """
+                UPDATE public.master_partners mp
+                SET institutes_count_reported = GREATEST(
+                    COALESCE(mp.institutes_count_reported, 0),
+                    (SELECT COUNT(*) FROM public.institutes ci WHERE ci.partner_id = mp.id AND ci.deleted_at IS NULL)
+                )
+                WHERE mp.id = %s::uuid;
+                """,
+                (shadow_partner_id,),
+                fetch=False,
+            )
     except Exception as exc:
         logger.debug("Shadow institutes upsert skipped (%s): %s", clean_id, exc)
 

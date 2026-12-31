@@ -697,11 +697,15 @@ class _HRPoliciesScreenState extends State<HRPoliciesScreen> {
     }
 
     final isDelete = action == 'delete';
-    final actionTitle =
-        isDelete ? 'Delete Selected Items' : 'Archive Selected Items';
-    final actionPrompt = isDelete
-        ? 'Are you sure you want to permanently delete ${_selectedItemIds.length} selected item(s)? This action cannot be undone.'
-        : 'Are you sure you want to archive ${_selectedItemIds.length} selected item(s)? Archived items can be restored at any time.';
+    final isRestore = action == 'restore';
+    final actionTitle = isRestore
+        ? 'Restore Selected Items'
+        : (isDelete ? 'Delete Selected Items' : 'Archive Selected Items');
+    final actionPrompt = isRestore
+        ? 'Are you sure you want to restore ${_selectedItemIds.length} selected archived item(s) back to active/draft listings?'
+        : (isDelete
+            ? 'Are you sure you want to permanently delete ${_selectedItemIds.length} selected item(s)? This action cannot be undone.'
+            : 'Are you sure you want to archive ${_selectedItemIds.length} selected item(s)? Archived items can be restored at any time.');
 
     final confirm = await showDialog<bool>(
       context: context,
@@ -716,11 +720,12 @@ class _HRPoliciesScreenState extends State<HRPoliciesScreen> {
               child: const Text('Cancel')),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
-              backgroundColor:
-                  isDelete ? const Color(0xFFEF4444) : Colors.amber.shade800,
+              backgroundColor: isRestore
+                  ? const Color(0xFF10B981)
+                  : (isDelete ? const Color(0xFFEF4444) : Colors.amber.shade800),
             ),
             onPressed: () => Navigator.pop(ctx, true),
-            child: Text(isDelete ? 'Delete' : 'Archive',
+            child: Text(isRestore ? 'Restore' : (isDelete ? 'Delete' : 'Archive'),
                 style: const TextStyle(color: Colors.white)),
           ),
         ],
@@ -2062,6 +2067,25 @@ class _HRPoliciesScreenState extends State<HRPoliciesScreen> {
                     borderRadius: BorderRadius.circular(6)),
               ),
             ),
+            // Restore Selected
+            OutlinedButton.icon(
+              onPressed: () => _executeBulkAction('restore'),
+              icon: const Icon(Icons.restore_from_trash_rounded,
+                  size: 15, color: Color(0xFF10B981)),
+              label: const Text('Restore Selected',
+                  style: TextStyle(
+                      color: Color(0xFF10B981),
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600)),
+              style: OutlinedButton.styleFrom(
+                side: BorderSide(color: const Color(0xFF10B981).withValues(alpha: 0.5)),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
+                visualDensity: VisualDensity.compact,
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(6)),
+              ),
+            ),
             // Download All (ZIP)
             ElevatedButton.icon(
               onPressed: () => _executeBulkAction('download'),
@@ -2567,6 +2591,9 @@ class _HRPoliciesScreenState extends State<HRPoliciesScreen> {
                       } else if (action == 'archive') {
                         _selectedItemIds = {id};
                         _executeBulkAction('archive');
+                      } else if (action == 'restore') {
+                        _selectedItemIds = {id};
+                        _executeBulkAction('restore');
                       }
                     },
                     itemBuilder: (ctx) {
@@ -2669,16 +2696,30 @@ class _HRPoliciesScreenState extends State<HRPoliciesScreen> {
                               ],
                             ),
                           ),
-                          const PopupMenuItem(
-                            value: 'archive',
-                            child: Row(
-                              children: [
-                                Icon(Icons.archive_outlined, size: 16),
-                                SizedBox(width: 8),
-                                Text('Archive'),
-                              ],
+                          if ((item['status'] ?? '').toString().toUpperCase() == 'ARCHIVED' ||
+                              item['is_deleted'] == true ||
+                              item['is_archived'] == true)
+                            const PopupMenuItem(
+                              value: 'restore',
+                              child: Row(
+                                children: [
+                                  Icon(Icons.restore_from_trash_rounded, size: 16, color: Color(0xFF10B981)),
+                                  SizedBox(width: 8),
+                                  Text('Restore from Archive', style: TextStyle(color: Color(0xFF10B981))),
+                                ],
+                              ),
+                            )
+                          else
+                            const PopupMenuItem(
+                              value: 'archive',
+                              child: Row(
+                                children: [
+                                  Icon(Icons.archive_outlined, size: 16),
+                                  SizedBox(width: 8),
+                                  Text('Archive'),
+                                ],
+                              ),
                             ),
-                          ),
                         ];
                       }
                     },

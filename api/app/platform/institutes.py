@@ -540,11 +540,17 @@ async def list_platform_institutes(
     sort_dir: str = Query("desc"),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=200),
+    entity_type: str = Query("all"),
+    partner_id: Optional[str] = Query(None),
+    include_archived: bool = Query(False),
     actor: dict = Depends(require_platform_permission("platform.institutes.read")),
 ):
+    clean_pid = None
+    if partner_id and partner_id.strip().lower() not in ("", "all", "null", "none"):
+        clean_pid = partner_id.strip()
     data = await call_sp(
         "fn_platform_list_institutes",
-        "%s, %s, %s, %s, %s::TIMESTAMPTZ, %s::TIMESTAMPTZ, %s, %s, %s::INT, %s::INT, %s::UUID, %s",
+        "%s, %s, %s, %s, %s::TIMESTAMPTZ, %s::TIMESTAMPTZ, %s, %s, %s::INT, %s::INT, %s::UUID, %s, %s, %s::UUID, %s::BOOLEAN",
         (
             search,
             status,
@@ -558,9 +564,12 @@ async def list_platform_institutes(
             page_size,
             actor["id"],
             region,
+            entity_type or "all",
+            clean_pid,
+            bool(include_archived),
         ),
     )
-    return {"success": True, "data": data or {"items": [], "total": 0, "page": page, "page_size": page_size}}
+    return {"success": True, "data": data or {"items": [], "total": 0, "page": page, "page_size": page_size, "summary": {}}}
 
 
 @router.get("/partners/export")
@@ -569,21 +578,31 @@ async def export_platform_institutes(
     request: Request,
     status: Optional[str] = Query(None),
     plan_code: Optional[str] = Query(None),
+    entity_type: str = Query("all"),
+    partner_id: Optional[str] = Query(None),
+    include_archived: bool = Query(False),
     actor: dict = Depends(require_platform_permission("platform.institutes.read")),
 ):
+    clean_pid = None
+    if partner_id and partner_id.strip().lower() not in ("", "all", "null", "none"):
+        clean_pid = partner_id.strip()
     data = await call_sp(
         "fn_platform_list_institutes",
-        "%s, %s, %s, %s, %s::TIMESTAMPTZ, %s::TIMESTAMPTZ, %s, %s, %s::INT, %s::INT, %s::UUID",
-        (None, status, None, plan_code, None, None, "created_at", "desc", 1, 200, actor["id"]),
+        "%s, %s, %s, %s, %s::TIMESTAMPTZ, %s::TIMESTAMPTZ, %s, %s, %s::INT, %s::INT, %s::UUID, %s, %s, %s::UUID, %s::BOOLEAN",
+        (None, status, None, plan_code, None, None, "created_at", "desc", 1, 200, actor["id"], None, entity_type or "all", clean_pid, bool(include_archived)),
     )
     items = (data or {}).get("items") or []
     buf = io.StringIO()
     w = SafeCsvWriter(buf)
-    w.writerow(["Partner ID", "Partner Code", "Organization", "Region", "Status", "Plan", "Institutes Managed", "Max Institutes Quota", "Students Managed", "Monthly Base Fee", "Owner Email", "Primary Domain", "Created At"])
+    w.writerow(["Organization ID", "Type", "Code", "Organization", "Owning Partner", "Region", "Status", "Plan", "Institutes Managed", "Max Institutes Quota", "Tagged People (Direct)", "Tagged People (Network)", "Students Managed", "Monthly Base Fee", "Owner Email", "Primary Domain", "Created At"])
     for s in items:
         w.writerow([
-            s.get("id"), s.get("partner_code") or s.get("institute_code"), s.get("company_name") or s.get("name"), s.get("region") or s.get("board"),
+            s.get("id"), s.get("entity_type") or ("PARTNER" if s.get("is_partner") else "INSTITUTE"),
+            s.get("partner_code") or s.get("institute_code"), s.get("company_name") or s.get("name"),
+            s.get("owner_partner_name") or ("Self (B2B Partner)" if s.get("is_partner") else "Direct / HQ"),
+            s.get("region") or s.get("board"),
             s.get("status"), s.get("plan_code"), s.get("institutes_count_reported") or 0, s.get("max_institutes_quota") or 25,
+            s.get("tagged_people_count") or 0, s.get("network_tagged_people_count") or 0,
             s.get("students_count_reported") or s.get("students_count") or 0, s.get("monthly_base_fee") or 0,
             s.get("owner_email"), s.get("primary_domain") or s.get("custom_domain") or "", s.get("created_at"),
         ])

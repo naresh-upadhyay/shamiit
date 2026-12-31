@@ -25,6 +25,11 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
   int _pageSize = 20;
   int _gridSelectionReset = 0;
   final TextEditingController _searchCtrl = TextEditingController();
+  String _entityTypeFilter = 'all'; // all | partner | institute
+  String _partnerOwnerFilter = 'All';
+  bool _includeArchived = false;
+  Map<String, dynamic> _summary = {};
+  List<Map<String, dynamic>> _partnerOwnerOpts = [];
   String _search = '';
   String _statusFilter = 'All';
   String _planFilter = 'All';
@@ -49,6 +54,9 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
       _statusFilter = 'All';
       _planFilter = 'All';
       _regionFilter = 'All';
+      _entityTypeFilter = 'all';
+      _partnerOwnerFilter = 'All';
+      _includeArchived = false;
       _sortBy = 'created_at';
       _sortDir = 'desc';
       _page = 1;
@@ -62,6 +70,31 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
     super.initState();
     _load();
     _loadPlans();
+    _loadPartnerOwnerOptions();
+  }
+
+  Future<void> _loadPartnerOwnerOptions() async {
+    try {
+      final res = await ApiService().get(
+        '/platform/institutes',
+        query: {
+          'entity_type': 'partner',
+          'include_archived': 'true',
+          'page': 1,
+          'page_size': 200,
+          'sort_by': 'name',
+          'sort_dir': 'asc',
+        },
+        useCache: false,
+      );
+      if (res['success'] == true && res['data'] is Map && mounted) {
+        final list = ((res['data'] as Map)['items'] as List? ?? [])
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+        setState(() => _partnerOwnerOpts = list);
+      }
+    } catch (_) {}
   }
 
   Future<void> _loadPlans() async {
@@ -88,6 +121,9 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
           if (_statusFilter != 'All') 'status': _statusFilter,
           if (_planFilter != 'All') 'plan_code': _planFilter,
           if (_regionFilter != 'All') 'region': _regionFilter,
+          'entity_type': _entityTypeFilter,
+          if (_partnerOwnerFilter != 'All') 'partner_id': _partnerOwnerFilter,
+          if (_includeArchived) 'include_archived': 'true',
           'sort_by': _sortBy,
           'sort_dir': _sortDir,
           'page': _page,
@@ -103,6 +139,7 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
               .map((e) => Map<String, dynamic>.from(e))
               .toList();
           _total = (d['total'] as num?)?.toInt() ?? _institutes.length;
+          _summary = Map<String, dynamic>.from((d['summary'] as Map?) ?? {});
           _loading = false;
         });
       }
@@ -593,12 +630,32 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
   @override
   Widget build(BuildContext context) {
     final lookups = ref.watch(platformLookupsProvider);
-    final statusOpts = ['All', ...lookups.optionsFor('INSTITUTE_STATUS').map((e) => e.code)];
+    final statusOpts = ['All', 'all_incl_archived', ...lookups.optionsFor('INSTITUTE_STATUS').map((e) => e.code)];
     for (final st in const ['active', 'trial', 'grace_period', 'suspended', 'inactive', 'archived']) {
       if (!statusOpts.any((s) => s.toLowerCase() == st)) {
         statusOpts.add(st);
       }
     }
+    String statusLabel(String code) {
+      switch (code.toLowerCase()) {
+        case 'all':
+          return 'Active (Non-Archived)';
+        case 'all_incl_archived':
+          return 'All (incl. Archived)';
+        case 'archived':
+          return 'Archived Only';
+        case 'grace_period':
+          return 'Grace Period';
+        default:
+          return code.isEmpty ? code : '${code[0].toUpperCase()}${code.substring(1)}';
+      }
+    }
+    final activeTotal = (_summary['active_total'] as num?)?.toInt() ?? _total;
+    final partnersCount = (_summary['partners_count'] as num?)?.toInt() ?? 0;
+    final institutesCount = (_summary['institutes_count'] as num?)?.toInt() ?? 0;
+    final archivedCount = (_summary['archived_count'] as num?)?.toInt() ?? 0;
+    final totalTaggedPeople = (_summary['total_tagged_people'] as num?)?.toInt() ?? 0;
+
     final regionOpts = ['All', ...lookups.optionsFor('PARTNER_REGION').map((e) => e.code)];
     if (regionOpts.length == 1) {
       regionOpts.addAll(['IN-NORTH', 'IN-WEST', 'IN-SOUTH', 'IN-EAST', 'GLOBAL']);
@@ -609,14 +666,57 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
             .where((s) => '${s['region'] ?? s['board'] ?? ''}'.toUpperCase() == _regionFilter.toUpperCase())
             .toList();
 
+    Widget buildViewChip({
+      required String label,
+      required IconData icon,
+      required bool selected,
+      required VoidCallback onTap,
+      Color? accent,
+    }) {
+      final cs = Theme.of(context).colorScheme;
+      final isDark = Theme.of(context).brightness == Brightness.dark;
+      final col = accent ?? cs.primary;
+      return InkWell(
+        borderRadius: BorderRadius.circular(20),
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          decoration: BoxDecoration(
+            color: selected ? col : (isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9)),
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: selected ? col : (accent != null ? accent.withValues(alpha: 0.4) : (isDark ? const Color(0xFF334155) : const Color(0xFFCBD5E1))),
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 14, color: selected ? Colors.white : (accent ?? (isDark ? Colors.white70 : const Color(0xFF475569)))),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: GoogleFonts.dmSans(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: selected ? Colors.white : (accent ?? (isDark ? Colors.white : const Color(0xFF1E293B))),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
     return Padding(
       padding: const EdgeInsets.all(20),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           PlatformPageHeader(
             eyebrow: 'Partner Ecosystem',
             title: 'Partner Directory',
-            subtitle: 'Manage EduSHAMIIT B2B Partners, institute licensing quotas, student capacity, revenue share terms, and custom domains.',
+            subtitle: 'Manage EduSHAMIIT B2B Partners, track owned Institutes per Partner, inspect Centralized Login tagged people, and restore archived records.',
             icon: Icons.apartment_rounded,
             isLoading: _loading,
             onRefresh: _load,
@@ -642,10 +742,91 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
                 ),
             ],
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              buildViewChip(
+                label: 'All Active ($activeTotal)',
+                icon: Icons.apps_rounded,
+                selected: _entityTypeFilter == 'all' && _statusFilter.toLowerCase() != 'archived' && _partnerOwnerFilter == 'All',
+                onTap: () {
+                  setState(() {
+                    _entityTypeFilter = 'all';
+                    _statusFilter = 'All';
+                    _partnerOwnerFilter = 'All';
+                    _includeArchived = false;
+                    _page = 1;
+                  });
+                  _load();
+                },
+              ),
+              buildViewChip(
+                label: 'B2B Partners ($partnersCount)',
+                icon: Icons.business_center_rounded,
+                selected: _entityTypeFilter == 'partner' && _statusFilter.toLowerCase() != 'archived',
+                onTap: () {
+                  setState(() {
+                    _entityTypeFilter = 'partner';
+                    if (_statusFilter.toLowerCase() == 'archived') _statusFilter = 'All';
+                    _partnerOwnerFilter = 'All';
+                    _includeArchived = false;
+                    _page = 1;
+                  });
+                  _load();
+                },
+              ),
+              buildViewChip(
+                label: 'Owned Institutes ($institutesCount)',
+                icon: Icons.school_rounded,
+                selected: _entityTypeFilter == 'institute' && _statusFilter.toLowerCase() != 'archived',
+                onTap: () {
+                  setState(() {
+                    _entityTypeFilter = 'institute';
+                    if (_statusFilter.toLowerCase() == 'archived') _statusFilter = 'All';
+                    _includeArchived = false;
+                    _page = 1;
+                  });
+                  _load();
+                },
+              ),
+              buildViewChip(
+                label: 'Archived ($archivedCount)',
+                icon: Icons.inventory_2_outlined,
+                selected: _statusFilter.toLowerCase() == 'archived',
+                accent: const Color(0xFFD97706),
+                onTap: () {
+                  setState(() {
+                    _entityTypeFilter = 'all';
+                    _statusFilter = 'archived';
+                    _includeArchived = false;
+                    _page = 1;
+                  });
+                  _load();
+                },
+              ),
+              if (totalTaggedPeople > 0)
+                buildViewChip(
+                  label: '$totalTaggedPeople Central Login Users',
+                  icon: Icons.fingerprint_rounded,
+                  selected: false,
+                  accent: const Color(0xFF7C3AED),
+                  onTap: () => context.go('/platform/identity?tab=1'),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
           Expanded(
             child: CommonGrid<Map<String, dynamic>>(
-              title: 'Registered B2B Partners',
+              title: _statusFilter.toLowerCase() == 'archived'
+                  ? 'Archived Partners & Institutes'
+                  : (_entityTypeFilter == 'partner'
+                      ? 'Registered B2B Partners'
+                      : (_entityTypeFilter == 'institute'
+                          ? 'Partner-Owned Institutes'
+                          : 'Partners & Institutes Directory')),
               items: visibleInstitutes,
               itemKey: (s) => '${s['id'] ?? s['partner_code'] ?? s['institute_code']}',
               selectionResetVersion: _gridSelectionReset,
@@ -655,6 +836,9 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
                   _statusFilter != 'All' ||
                   _planFilter != 'All' ||
                   _regionFilter != 'All' ||
+                  _entityTypeFilter != 'all' ||
+                  _partnerOwnerFilter != 'All' ||
+                  _includeArchived ||
                   _sortBy != 'created_at' ||
                   _sortDir != 'desc',
               onResetFilters: _resetFilters,
@@ -715,15 +899,17 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
                   ),
                 ),
                 SizedBox(
-                  width: 150,
+                  width: 170,
                   child: AppSearchableDropdown<String>(
-                    value: _statusFilter,
+                    value: statusOpts.contains(_statusFilter) ? _statusFilter : 'All',
                     label: 'Status',
                     items: statusOpts,
+                    itemLabel: statusLabel,
                     onChanged: (v) {
                       if (v != null) {
                         setState(() {
                           _statusFilter = v;
+                          _includeArchived = v == 'all_incl_archived';
                           _page = 1;
                         });
                         _load();
@@ -731,6 +917,32 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
                     },
                   ),
                 ),
+                if (_partnerOwnerOpts.isNotEmpty)
+                  SizedBox(
+                    width: 185,
+                    child: AppSearchableDropdown<String>(
+                      value: _partnerOwnerOpts.any((p) => '${p['id']}' == _partnerOwnerFilter)
+                          ? _partnerOwnerFilter
+                          : 'All',
+                      label: 'Owner Partner',
+                      items: ['All', ..._partnerOwnerOpts.map((p) => '${p['id']}')],
+                      itemLabel: (id) {
+                        if (id == 'All') return 'All Partners';
+                        final m = _partnerOwnerOpts.firstWhere((p) => '${p['id']}' == id, orElse: () => {});
+                        return '${m['company_name'] ?? m['name'] ?? id}';
+                      },
+                      onChanged: (v) {
+                        if (v != null) {
+                          setState(() {
+                            _partnerOwnerFilter = v;
+                            if (v != 'All') _entityTypeFilter = 'institute';
+                            _page = 1;
+                          });
+                          _load();
+                        }
+                      },
+                    ),
+                  ),
                 SizedBox(
                   width: 150,
                   child: AppSearchableDropdown<String>(
@@ -808,20 +1020,67 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
               },
               columns: [
                 CommonGridColumn(
-                  label: 'Partner Organization',
-                  width: 180,
+                  label: 'Organization & Type',
+                  width: 235,
                   sortKey: 'name',
-                  cellBuilder: (s) => InkWell(
-                    onTap: () => context.go('/platform/institutes/${s['id']}'),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Text('${s['company_name'] ?? s['name']}', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontWeight: FontWeight.w700, color: Theme.of(context).colorScheme.primary)),
-                        Text('${s['partner_code'] ?? s['institute_code'] ?? ''} • ${s['region'] ?? s['board'] ?? 'IN-NORTH'} • ${s['primary_domain'] ?? s['custom_domain'] ?? 'No custom domain'}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
-                      ],
-                    ),
-                  ),
+                  cellBuilder: (s) {
+                    final isPartner = s['is_partner'] == true || '${s['entity_type']}'.toUpperCase() == 'PARTNER';
+                    final ownerName = '${s['owner_partner_name'] ?? ''}'.trim();
+                    final ownerId = '${s['owner_partner_id'] ?? ''}'.trim();
+                    return InkWell(
+                      onTap: () => context.go('/platform/institutes/${s['id']}'),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                                margin: const EdgeInsets.only(right: 6),
+                                decoration: BoxDecoration(
+                                  color: (isPartner ? const Color(0xFF7C3AED) : const Color(0xFF0EA5E9)).withValues(alpha: 0.14),
+                                  borderRadius: BorderRadius.circular(5),
+                                ),
+                                child: Text(
+                                  isPartner ? 'PARTNER' : 'INSTITUTE',
+                                  style: TextStyle(
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: isPartner ? const Color(0xFF7C3AED) : const Color(0xFF0284C7),
+                                  ),
+                                ),
+                              ),
+                              Expanded(
+                                child: Text(
+                                  '${s['company_name'] ?? s['name']}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontWeight: FontWeight.w700, color: Theme.of(context).colorScheme.primary),
+                                ),
+                              ),
+                            ],
+                          ),
+                          Text(
+                            '${s['partner_code'] ?? s['institute_code'] ?? ''} • ${s['region'] ?? s['board'] ?? 'IN-NORTH'} • ${s['primary_domain'] ?? s['custom_domain'] ?? 'No domain'}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                          ),
+                          if (!isPartner && ownerName.isNotEmpty)
+                            InkWell(
+                              onTap: ownerId.isNotEmpty ? () => context.go('/platform/institutes/$ownerId') : null,
+                              child: Text(
+                                'Partner: $ownerName',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w700, color: Color(0xFF7C3AED)),
+                              ),
+                            ),
+                        ],
+                      ),
+                    );
+                  },
                 ),
                 CommonGridColumn(
                   label: 'Status',
@@ -851,7 +1110,7 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
                 ),
                 CommonGridColumn(
                   label: 'License & Billing',
-                  width: 138,
+                  width: 130,
                   sortKey: 'plan_name',
                   cellBuilder: (s) => InkWell(
                     onTap: () => context.go('/platform/billing?institute_id=${s['id']}'),
@@ -872,20 +1131,122 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
                   ),
                 ),
                 CommonGridColumn(
-                  label: 'Institutes',
-                  width: 82,
+                  label: 'Institutes / Owner',
+                  width: 145,
                   sortKey: 'institutes_managed',
-                  cellBuilder: (s) => Text('${s['institutes_count_reported'] ?? s['institutes_managed'] ?? 0} / ${s['max_institutes_quota'] ?? 25}'),
+                  cellBuilder: (s) {
+                    final isPartner = s['is_partner'] == true || '${s['entity_type']}'.toUpperCase() == 'PARTNER';
+                    if (isPartner) {
+                      final ownedCnt = (s['institutes_count_reported'] ?? s['institutes_managed'] ?? 0) as num;
+                      final quota = (s['max_institutes_quota'] ?? 25) as num;
+                      return Tooltip(
+                        message: ownedCnt > 0 ? 'Click to filter Institutes owned by ${s['company_name'] ?? s['name']}' : '0 institutes added under this partner',
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(8),
+                          onTap: () {
+                            setState(() {
+                              _entityTypeFilter = 'institute';
+                              _partnerOwnerFilter = '${s['id']}';
+                              _statusFilter = 'All';
+                              _includeArchived = false;
+                              _page = 1;
+                            });
+                            _load();
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: (ownedCnt > 0 ? const Color(0xFF10B981) : const Color(0xFF64748B)).withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              '$ownedCnt / $quota inst.',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: ownedCnt > 0 ? const Color(0xFF059669) : const Color(0xFF64748B),
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    }
+                    final ownerName = '${s['owner_partner_name'] ?? 'Direct / HQ'}'.trim();
+                    final ownerId = '${s['owner_partner_id'] ?? ''}'.trim();
+                    return InkWell(
+                      onTap: ownerId.isNotEmpty ? () => context.go('/platform/institutes/$ownerId') : null,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.business_rounded, size: 13, color: Color(0xFF7C3AED)),
+                          const SizedBox(width: 4),
+                          Expanded(
+                            child: Text(
+                              ownerName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: ownerId.isNotEmpty ? const Color(0xFF7C3AED) : const Color(0xFF64748B),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+                CommonGridColumn(
+                  label: 'Tagged People',
+                  width: 118,
+                  sortKey: 'tagged_people_count',
+                  cellBuilder: (s) {
+                    final direct = (s['tagged_people_count'] as num?)?.toInt() ?? 0;
+                    final net = (s['network_tagged_people_count'] as num?)?.toInt() ?? direct;
+                    final isPartner = s['is_partner'] == true || '${s['entity_type']}'.toUpperCase() == 'PARTNER';
+                    return Tooltip(
+                      message: isPartner && net > direct
+                          ? '$direct direct Partner user(s) • $net total across Partner & owned Institutes (click to view in Identity Hub)'
+                          : '$direct person(s) tagged in Central Login (click to view in Identity Hub)',
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: () => context.go('/platform/identity?tab=1&org_id=${s['id']}'),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF8B5CF6).withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text(
+                                '$direct tagged',
+                                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF7C3AED)),
+                              ),
+                            ),
+                            if (isPartner && net > direct)
+                              Text(
+                                '$net in network',
+                                style: const TextStyle(fontSize: 10, color: Color(0xFF64748B)),
+                              ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
                 ),
                 CommonGridColumn(
                   label: 'Students',
-                  width: 72,
+                  width: 68,
                   sortKey: 'students_count',
                   cellBuilder: (s) => Text('${s['students_count_reported'] ?? s['students_count'] ?? 0}'),
                 ),
                 CommonGridColumn(
-                  label: 'Partner Owner',
-                  width: 126,
+                  label: 'Owner Email',
+                  width: 128,
                   sortKey: 'owner_email',
                   cellBuilder: (s) => Text('${s['owner_email'] ?? '-'}', maxLines: 1, overflow: TextOverflow.ellipsis),
                 ),

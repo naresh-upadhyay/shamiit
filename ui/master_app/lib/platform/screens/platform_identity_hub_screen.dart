@@ -13,7 +13,8 @@ import '../platform_providers.dart';
 /// Powered by PostgreSQL stored functions (`fn_identity_admin_*`) with multi-filter, dynamic multi-column sorting & DB pagination.
 class PlatformIdentityHubScreen extends ConsumerStatefulWidget {
   final int initialTab;
-  const PlatformIdentityHubScreen({super.key, this.initialTab = 0});
+  final String? initialOrgId;
+  const PlatformIdentityHubScreen({super.key, this.initialTab = 0, this.initialOrgId});
 
   @override
   ConsumerState<PlatformIdentityHubScreen> createState() =>
@@ -34,6 +35,7 @@ class _PlatformIdentityHubScreenState
   // Tab 0: Organizations server-side grid state
   List<Map<String, dynamic>> _orgs = [];
   int _orgTotal = 0;
+  int _orgArchivedCount = 0;
   int _orgPage = 0;
   int _orgPageSize = 10;
   String _orgSearch = '';
@@ -120,6 +122,10 @@ class _PlatformIdentityHubScreenState
   @override
   void initState() {
     super.initState();
+    final initOrg = (widget.initialOrgId ?? '').trim();
+    if (initOrg.isNotEmpty) {
+      _userOrgFilter = initOrg;
+    }
     _tabIndex = _resolveIdentityTab(widget.initialTab);
     _tabController =
         TabController(length: 4, vsync: this, initialIndex: _tabIndex);
@@ -172,6 +178,14 @@ class _PlatformIdentityHubScreenState
       if (_tabController.index != target) {
         _tabController.animateTo(target);
       }
+    }
+    final newOrg = (widget.initialOrgId ?? '').trim();
+    if (newOrg.isNotEmpty && newOrg != _userOrgFilter) {
+      setState(() {
+        _userOrgFilter = newOrg;
+        _userPage = 0;
+      });
+      _reloadUsers();
     }
   }
 
@@ -244,6 +258,25 @@ class _PlatformIdentityHubScreenState
         .map((e) => Map<String, dynamic>.from(e))
         .toList();
     _orgTotal = (d['total'] as num?)?.toInt() ?? _orgs.length;
+    _orgArchivedCount = (d['archived_count'] as num?)?.toInt() ?? _orgArchivedCount;
+  }
+
+  Future<void> _restoreCentralOrg(Map<String, dynamic> org) async {
+    final ok = await showPlatformConfirmDialog(
+      context,
+      title: 'Restore "${org['name']}"?',
+      message: 'Restore this archived organization and re-enable its Central Identity login access.',
+      confirmLabel: 'Restore Organization',
+      confirmColor: const Color(0xFF10B981),
+    );
+    if (!ok) return;
+    try {
+      await ApiService().post('/platform/partners/${org['id']}/restore', {});
+      if (mounted) showPlatformToast(context, 'Organization "${org['name']}" restored cleanly.');
+      await _load();
+    } catch (e) {
+      if (mounted) showPlatformToast(context, e.toString(), isError: true);
+    }
   }
 
   Future<void> _reloadOrgs() async {
@@ -873,10 +906,11 @@ class _PlatformIdentityHubScreenState
                   ),
                   CommonGridFilter<Map<String, dynamic>>(
                     label: 'Status',
-                    options: const ['active', 'trial', 'suspended', 'inactive'],
+                    options: const ['active', 'trial', 'suspended', 'inactive', 'archived', 'all_incl_archived'],
                     filterFn: (o, opt) =>
+                        opt == 'all_incl_archived' ||
                         '${o['status'] ?? 'active'}'.toLowerCase() ==
-                        opt.toLowerCase(),
+                            opt.toLowerCase(),
                   ),
                   CommonGridFilter<Map<String, dynamic>>(
                     label: 'Domain',
@@ -887,27 +921,69 @@ class _PlatformIdentityHubScreenState
                     },
                   ),
                 ],
+                extraCommandFilters: [
+                  OutlinedButton.icon(
+                    onPressed: () {
+                      setState(() {
+                        _orgStatusFilter = _orgStatusFilter == 'archived' ? 'All' : 'archived';
+                        _orgPage = 0;
+                      });
+                      _reloadOrgs();
+                    },
+                    icon: Icon(
+                      Icons.inventory_2_outlined,
+                      size: 15,
+                      color: _orgStatusFilter == 'archived' ? Colors.white : const Color(0xFFD97706),
+                    ),
+                    label: Text(
+                      _orgStatusFilter == 'archived'
+                          ? 'Showing Archived ($_orgArchivedCount)'
+                          : 'Archived ($_orgArchivedCount)',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: _orgStatusFilter == 'archived' ? Colors.white : const Color(0xFFD97706),
+                      ),
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      backgroundColor: _orgStatusFilter == 'archived' ? const Color(0xFFD97706) : null,
+                      side: BorderSide(color: const Color(0xFFD97706).withValues(alpha: 0.45)),
+                    ),
+                  ),
+                ],
                 columns: [
                   CommonGridColumn(
                     label: 'Organization',
                     sortKey: 'name',
-                    width: 240,
-                    cellBuilder: (o) => Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text('${o['name']}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontWeight: FontWeight.w700)),
-                        Text(
-                            '${o['code']} • Parent: ${o['parent_org_name'] ?? 'Root HQ'}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                                fontSize: 11, color: Colors.grey)),
-                      ],
-                    ),
+                    width: 245,
+                    cellBuilder: (o) {
+                      final rpName = '${o['root_partner_name'] ?? ''}'.trim();
+                      final parentName = '${o['parent_org_name'] ?? ''}'.trim();
+                      final parentLabel = rpName.isNotEmpty && rpName != '${o['name']}'
+                          ? 'Partner: $rpName'
+                          : (parentName.isNotEmpty ? 'Parent: $parentName' : 'Parent: Root HQ');
+                      return InkWell(
+                        onTap: () {
+                          if ('${o['org_type']}' == 'PARTNER' || '${o['org_type']}' == 'INSTITUTE') {
+                            context.go('/platform/institutes/${o['id']}');
+                          }
+                        },
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text('${o['name']}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontWeight: FontWeight.w700)),
+                            Text('${o['code']} • $parentLabel',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 11, color: Colors.grey)),
+                          ],
+                        ),
+                      );
+                    },
                   ),
                   CommonGridColumn(
                     label: 'Tier & App',
@@ -931,7 +1007,7 @@ class _PlatformIdentityHubScreenState
                   CommonGridColumn(
                     label: 'Domain & Owner',
                     sortKey: 'primary_domain',
-                    width: 230,
+                    width: 215,
                     cellBuilder: (o) => Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
@@ -960,35 +1036,69 @@ class _PlatformIdentityHubScreenState
                         PlatformStatusBadge('${o['status'] ?? 'active'}'),
                   ),
                   CommonGridColumn(
-                    label: 'Connected Assets',
+                    label: 'Tagged People & Assets',
                     sortKey: 'assets',
-                    width: 195,
-                    cellBuilder: (o) => Text(
-                      '${o['domain_count'] ?? 0} dom • ${o['member_count'] ?? 0} usr • ${o['payment_terminal_count'] ?? 0} pay • ${o['sms_gateway_count'] ?? 0} sms',
-                      style: const TextStyle(fontSize: 11),
-                    ),
+                    width: 225,
+                    cellBuilder: (o) {
+                      final tagged = (o['tagged_people_count'] as num?)?.toInt() ?? (o['member_count'] as num?)?.toInt() ?? 0;
+                      final ownedInst = (o['owned_institutes_count'] as num?)?.toInt() ?? 0;
+                      return InkWell(
+                        onTap: () {
+                          setState(() {
+                            _userOrgFilter = '${o['id']}';
+                            _userPage = 0;
+                            _tabIndex = 1;
+                          });
+                          _tabController.animateTo(1);
+                          _reloadUsers();
+                        },
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              '$tagged tagged people${ownedInst > 0 ? ' • $ownedInst inst.' : ''}',
+                              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: Color(0xFF7C3AED)),
+                            ),
+                            Text(
+                              '${o['domain_count'] ?? 0} dom • ${o['payment_terminal_count'] ?? 0} pay • ${o['sms_gateway_count'] ?? 0} sms',
+                              style: const TextStyle(fontSize: 10.5, color: Colors.grey),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
                   ),
                   CommonGridColumn(
                     label: 'Actions',
-                    width: 110,
-                    cellBuilder: (o) => Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (_canUpdateIdentity)
-                          IconButton(
-                            tooltip: 'Edit Org & Webhook',
-                            icon: const Icon(Icons.edit_outlined, size: 18),
-                            onPressed: () => _openCreateOrgDialog(o),
-                          ),
-                        if (ref.read(platformAuthProvider).canReadModule('payment_bridge'))
-                          IconButton(
-                            tooltip: 'Open Payment Terminals',
-                            icon: const Icon(Icons.qr_code_2_rounded, size: 18),
-                            onPressed: () =>
-                                context.go('/platform/payment-bridge?org_id=${o['id']}'),
-                          ),
-                      ],
-                    ),
+                    width: 130,
+                    cellBuilder: (o) {
+                      final isArch = o['is_archived'] == true || '${o['status']}'.toLowerCase() == 'archived';
+                      return Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (isArch && _canUpdateIdentity)
+                            IconButton(
+                              tooltip: 'Restore Archived Organization',
+                              icon: const Icon(Icons.restore_from_trash_rounded, size: 18, color: Color(0xFF10B981)),
+                              onPressed: () => _restoreCentralOrg(o),
+                            ),
+                          if (_canUpdateIdentity)
+                            IconButton(
+                              tooltip: 'Edit Org & Webhook',
+                              icon: const Icon(Icons.edit_outlined, size: 18),
+                              onPressed: () => _openCreateOrgDialog(o),
+                            ),
+                          if (ref.read(platformAuthProvider).canReadModule('payment_bridge'))
+                            IconButton(
+                              tooltip: 'Open Payment Terminals',
+                              icon: const Icon(Icons.qr_code_2_rounded, size: 18),
+                              onPressed: () =>
+                                  context.go('/platform/payment-bridge?org_id=${o['id']}'),
+                            ),
+                        ],
+                      );
+                    },
                   ),
                 ],
               ),

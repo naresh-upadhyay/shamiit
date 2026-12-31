@@ -2166,7 +2166,10 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
                   key: const ValueKey('def_d_ident_122'),
                   chunkId: 'd_plat',
                   loader: d_plat.loadLibrary,
-                  builder: (_) => d_plat.PlatformIdentityHubScreen(initialTab: tab),
+                  builder: (_) => d_plat.PlatformIdentityHubScreen(
+                    initialTab: tab,
+                    initialOrgId: state.uri.queryParameters['org_id'],
+                  ),
                 ),
               );
             },

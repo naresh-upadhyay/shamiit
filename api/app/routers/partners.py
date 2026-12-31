@@ -211,6 +211,7 @@ async def list_partners(
     search: Optional[str] = None,
     status: Optional[str] = None,
     plan_code: Optional[str] = None,
+    include_archived: bool = Query(False),
     sort_by: str = Query("created_at"),
     sort_dir: str = Query("DESC"),
     page: int = Query(1, ge=1),
@@ -221,32 +222,52 @@ async def list_partners(
     col = sort_by if sort_by in allowed_sort else "created_at"
     direction = "ASC" if sort_dir.upper() == "ASC" else "DESC"
 
-    clauses = ["deleted_at IS NULL"]
+    req_st = (status or "").strip().lower()
+    only_archived = req_st == "archived"
+    incl_archived = bool(include_archived) or req_st in ("all_incl_archived", "all_with_archived")
+
+    clauses: List[str] = []
     params: List[Any] = []
-    if status and status.lower() != "all":
-        clauses.append("status = %s")
-        params.append(status.lower())
+    if only_archived:
+        clauses.append("(mp.deleted_at IS NOT NULL OR LOWER(COALESCE(mp.status, '')) = 'archived')")
+    elif not incl_archived:
+        clauses.append("mp.deleted_at IS NULL AND LOWER(COALESCE(mp.status, '')) <> 'archived'")
+        if req_st and req_st != "all":
+            clauses.append("LOWER(mp.status) = %s")
+            params.append(req_st)
+
     if plan_code and plan_code.lower() != "all":
-        clauses.append("plan_code = %s")
+        clauses.append("mp.plan_code = %s")
         params.append(plan_code)
     if search:
         like = f"%{search.strip()}%"
-        clauses.append("(company_name ILIKE %s OR partner_code ILIKE %s OR owner_email ILIKE %s OR primary_domain ILIKE %s)")
+        clauses.append("(mp.company_name ILIKE %s OR mp.partner_code ILIKE %s OR mp.owner_email ILIKE %s OR mp.primary_domain ILIKE %s)")
         params.extend([like, like, like, like])
 
-    where = " AND ".join(clauses)
+    where = " AND ".join(clauses) if clauses else "TRUE"
     offset = (page - 1) * page_size
-    total_row = await exec_one(f"SELECT COUNT(*) AS cnt FROM public.master_partners WHERE {where};", tuple(params))
+    total_row = await exec_one(f"SELECT COUNT(*) AS cnt FROM public.master_partners mp WHERE {where};", tuple(params))
+    archived_row = await exec_one("SELECT COUNT(*) AS cnt FROM public.master_partners mp WHERE mp.deleted_at IS NOT NULL OR LOWER(COALESCE(mp.status, '')) = 'archived';")
     rows = await exec_sql(
         f"""
-        SELECT id::text, partner_code, company_name, legal_name, owner_name, owner_email, owner_phone,
-               website, primary_domain, api_endpoint_url, status, plan_code, billing_cycle,
-               max_institutes_quota, max_students_quota, revenue_share_pct, monthly_base_fee,
-               region, country, institutes_count_reported, students_count_reported, health_score,
-               last_heartbeat_at, created_at
-        FROM public.master_partners
+        SELECT mp.id::text, mp.partner_code, mp.company_name, mp.legal_name, mp.owner_name, mp.owner_email, mp.owner_phone,
+               mp.website, mp.primary_domain, mp.api_endpoint_url,
+               CASE WHEN mp.deleted_at IS NOT NULL THEN 'archived' ELSE mp.status END AS status,
+               (mp.deleted_at IS NOT NULL OR LOWER(COALESCE(mp.status, '')) = 'archived') AS is_archived,
+               mp.deleted_at, mp.plan_code, mp.billing_cycle,
+               mp.max_institutes_quota, mp.max_students_quota, mp.revenue_share_pct, mp.monthly_base_fee,
+               mp.region, mp.country,
+               GREATEST(
+                   COALESCE(mp.institutes_count_reported, 0),
+                   (SELECT COUNT(*) FROM public.institutes ci LEFT JOIN public.central_organizations co ON co.id = ci.id
+                    WHERE ci.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM public.master_partners mp2 WHERE mp2.id = ci.id)
+                      AND COALESCE(ci.partner_id, co.root_partner_id, CASE WHEN co.parent_org_id <> '00000000-0000-0000-0000-000000000001'::uuid THEN co.parent_org_id END) = mp.id)
+               ) AS institutes_count_reported,
+               (SELECT COUNT(DISTINCT m.identity_id) FROM public.central_identity_memberships m WHERE m.org_id = mp.id AND (mp.deleted_at IS NOT NULL OR LOWER(COALESCE(m.status, 'active')) = 'active')) AS tagged_people_count,
+               mp.students_count_reported, mp.health_score, mp.last_heartbeat_at, mp.created_at
+        FROM public.master_partners mp
         WHERE {where}
-        ORDER BY {col} {direction}
+        ORDER BY mp.{col} {direction}
         LIMIT %s OFFSET %s;
         """,
         (*params, page_size, offset),
@@ -256,10 +277,24 @@ async def list_partners(
         "data": {
             "items": rows,
             "total": int((total_row or {}).get("cnt") or 0),
+            "archived_count": int((archived_row or {}).get("cnt") or 0),
             "page": page,
             "page_size": page_size,
         },
     }
+
+
+@router.post("/partners/{partner_id}/restore")
+async def restore_partner_via_master(
+    partner_id: str,
+    request: Request,
+    user: dict = Depends(require_permission("master.partners.write")),
+):
+    res = await call_sp("fn_platform_restore_institute", "%s::UUID, %s::UUID", (partner_id, user["id"])) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Failed to restore partner")
+    await record_audit_log(user, "PARTNER_RESTORED", "master_partners", partner_id, request=request, metadata=res)
+    return {"success": True, "data": res}
 
 
 @router.get("/partners/export")
