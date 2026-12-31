@@ -15,7 +15,7 @@ for i in $(seq 1 30); do
   sleep 2
 done
 
-docker exec shamiit-master-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+docker exec -e PGPASSWORD="$PG_PW" shamiit-master-db psql -h 127.0.0.1 -U supabase_admin -d postgres -v ON_ERROR_STOP=1 \
   -c "CREATE TABLE IF NOT EXISTS public.schema_migrations (version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now(), checksum text); ALTER TABLE public.schema_migrations ADD COLUMN IF NOT EXISTS checksum text;"
 
 BASE_DONE=$(docker exec shamiit-master-db psql -U postgres -d postgres -tAc "SELECT CASE WHEN to_regclass('public.master_users') IS NOT NULL AND to_regclass('public.platform_lookup_keys') IS NOT NULL THEN 1 ELSE 0 END;" || echo 0)
@@ -28,7 +28,7 @@ if [ "$BASE_DONE" = "1" ]; then
     005_functions_views_and_triggers.sql \
     006_rls_policies_and_grants.sql \
     007_system_config_lookups_and_owner_bootstrap.sql; do
-    docker exec shamiit-master-db psql -U postgres -d postgres \
+    docker exec -e PGPASSWORD="$PG_PW" shamiit-master-db psql -h 127.0.0.1 -U supabase_admin -d postgres \
       -c "INSERT INTO public.schema_migrations (version) VALUES ('$base_mf') ON CONFLICT (version) DO NOTHING;" >/dev/null
   done
 fi
@@ -49,7 +49,7 @@ if [ "$PENDING_MIGS" -gt 0 ]; then
   if [ -f /root/shamiit-master/volumes/assets/backups/pre_migration_latest.dump ]; then
     mv -f /root/shamiit-master/volumes/assets/backups/pre_migration_latest.dump /root/shamiit-master/volumes/assets/backups/pre_migration_previous.dump || true
   fi
-  if ! docker exec -e PGPASSWORD="$PG_PW" shamiit-master-db pg_dump -h 127.0.0.1 -U postgres -d postgres -Fc --no-owner --no-acl > /root/shamiit-master/volumes/assets/backups/pre_migration_latest.dump; then
+  if ! docker exec -e PGPASSWORD="$PG_PW" shamiit-master-db pg_dump -h 127.0.0.1 -U supabase_admin -d postgres -Fc --no-owner --no-acl > /root/shamiit-master/volumes/assets/backups/pre_migration_latest.dump; then
     echo "ERROR: Pre-migration pg_dump failed! Aborting deployment." >&2
     exit 1
   fi
@@ -71,7 +71,7 @@ for mf in /root/shamiit-master/database/migrations/*.sql; do
     else
       docker exec -i -e PGPASSWORD="$PG_PW" shamiit-master-db psql -h 127.0.0.1 -U supabase_admin -d postgres -v ON_ERROR_STOP=1 --single-transaction < "$mf"
     fi
-    docker exec shamiit-master-db psql -U postgres -d postgres \
+    docker exec -e PGPASSWORD="$PG_PW" shamiit-master-db psql -h 127.0.0.1 -U supabase_admin -d postgres \
       -v ON_ERROR_STOP=1 \
       -c "INSERT INTO public.schema_migrations (version, checksum) VALUES ('$bname', '$csum') ON CONFLICT (version) DO UPDATE SET checksum = EXCLUDED.checksum;"
   fi
@@ -106,9 +106,10 @@ if [ "$READY" != "1" ]; then
 fi
 if docker ps --format '{{.Names}}' | grep -q '^shamiit-master-nginx$'; then
   docker exec shamiit-master-nginx nginx -t
+  docker compose up -d --no-build --no-deps master-nginx >/dev/null 2>&1 || true
   docker exec shamiit-master-nginx nginx -s reload >/dev/null 2>&1 || true
 else
-  docker compose up -d --no-deps master-nginx >/dev/null 2>&1 || true
+  docker compose up -d --no-build --no-deps master-nginx >/dev/null 2>&1 || true
 fi
 
 echo ">>> Running live Backend E2E smoke checks (/api/public/overview, website CMS & GoTrue auth)..."
