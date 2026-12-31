@@ -73,7 +73,6 @@ class _FakePermNotifier extends PermissionNotifier {
   _FakePermNotifier(PermissionState s) {
     state = s;
   }
-  @override
   Future<void> loadMyPermissions({bool forceRefresh = false}) async {}
 }
 

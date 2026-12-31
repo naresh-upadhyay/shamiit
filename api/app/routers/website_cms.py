@@ -31,6 +31,15 @@ from app.cache.public_response_cache import (
     invalidate_public_cache_prefix,
 )
 from app.cache.redis_client import get_redis
+from app.services.seo_disk_cache import (
+    PUBLIC_CACHE_CONTROL,
+    PUBLIC_CACHE_TTL_SECONDS,
+    get_snapshot_stats,
+    mark_warmed_now,
+    purge_snapshots,
+    sanitize_host,
+    write_snapshot,
+)
 from app.core.platform_security import record_platform_audit, require_platform_permission
 from app.middleware.auth import get_public_base_url
 from app.middleware.rate_limit import check_rate_limit_key
@@ -543,28 +552,50 @@ async def get_public_website_bootstrap(
     request: Request,
     lite: bool = Query(False, description="Omit bulky blog/legal markdown bodies for instant initial home load"),
 ):
-    """Returns dynamic website snapshot powering public screens (RAM + Redis + ETag cached)."""
+    """Returns dynamic website snapshot powering public screens (RAM + Redis + Disk + ETag cached 24h)."""
+    req_host = sanitize_host((_site_origin(request).split("://", 1)[-1] or "").split("/", 1)[0])
+    snap_name = "bootstrap_lite.json" if lite else "bootstrap_full.json"
+
     async def _fetch():
         payload = await call_sp("fn_cms_public_bootstrap") or {}
         data = _strip_heavy_markdown_fields(payload) if lite else payload
-        return {"success": True, "data": data}
+        out = {"success": True, "data": data}
+        write_snapshot(
+            req_host,
+            "api",
+            json.dumps(out, default=str, separators=(",", ":")),
+            route_path=snap_name,
+        )
+        return out
 
     cache_key = "pub_cms:bootstrap:lite" if lite else "pub_cms:bootstrap:full"
-    return await get_cached_public_json_response(cache_key, request, _fetch)
+    return await get_cached_public_json_response(
+        cache_key,
+        request,
+        _fetch,
+        mem_ttl=300,
+        redis_ttl=PUBLIC_CACHE_TTL_SECONDS,
+        cache_control=PUBLIC_CACHE_CONTROL,
+    )
 
 
 @router.get("/api/public/website/page/{page_key}", tags=["Public Website CMS"])
-async def get_public_website_page(page_key: str):
-    row = await exec_one(
-        "SELECT page_key, slug, nav_label, eyebrow, hero_title, hero_highlight, hero_subtitle, "
-        "primary_cta_label, primary_cta_href, secondary_cta_label, secondary_cta_href, hero_image_url, "
-        "trust_strip, sections_json, seo_title, seo_description, og_image_url, canonical_path "
-        "FROM public.website_pages WHERE page_key = %s AND is_published = TRUE LIMIT 1;",
-        (page_key,),
-    )
-    if not row:
-        raise HTTPException(status_code=404, detail="Website page not found")
-    return {"success": True, "data": _serialize_row(row)}
+async def get_public_website_page(page_key: str, request: Request):
+    clean_pk = page_key.strip().lower()
+
+    async def _fetch():
+        row = await exec_one(
+            "SELECT page_key, slug, nav_label, eyebrow, hero_title, hero_highlight, hero_subtitle, "
+            "primary_cta_label, primary_cta_href, secondary_cta_label, secondary_cta_href, hero_image_url, "
+            "trust_strip, sections_json, seo_title, seo_description, og_image_url, canonical_path "
+            "FROM public.website_pages WHERE page_key = %s AND is_published = TRUE LIMIT 1;",
+            (clean_pk,),
+        )
+        if not row:
+            raise HTTPException(status_code=404, detail="Website page not found")
+        return {"success": True, "data": _serialize_row(row)}
+
+    return await get_cached_public_json_response(f"pub_cms:page:{clean_pk}", request, _fetch)
 
 
 @router.get("/api/public/website/products", tags=["Public Website CMS"])
@@ -624,46 +655,55 @@ async def get_public_faqs(request: Request):
 
 
 @router.get("/api/public/website/blogs", tags=["Public Website CMS"])
-async def get_public_blogs(category: Optional[str] = Query(None)):
-    sql = """
-        SELECT b.*,
-               COALESCE((
-                   SELECT COUNT(*) FROM public.website_blog_comments c
-                   WHERE c.post_id = b.id AND c.status = 'approved' AND c.deleted_at IS NULL
-               ), 0)::int AS comment_count
-        FROM public.website_blog_posts b
-        WHERE b.is_published = TRUE
-    """
-    params: List[Any] = []
-    if category and category.lower() != "all":
-        sql += " AND LOWER(b.category) = LOWER(%s)"
-        params.append(category.strip())
-    sql += " ORDER BY b.sort_order ASC, b.published_at DESC;"
-    rows = await exec_sql(sql, tuple(params) if params else None)
-    return {"success": True, "data": _serialize_rows(rows)}
+async def get_public_blogs(request: Request, category: Optional[str] = Query(None)):
+    clean_cat = (category or "all").strip().lower() or "all"
+
+    async def _fetch():
+        sql = """
+            SELECT b.*,
+                   COALESCE((
+                       SELECT COUNT(*) FROM public.website_blog_comments c
+                       WHERE c.post_id = b.id AND c.status = 'approved' AND c.deleted_at IS NULL
+                   ), 0)::int AS comment_count
+            FROM public.website_blog_posts b
+            WHERE b.is_published = TRUE
+        """
+        params: List[Any] = []
+        if clean_cat != "all":
+            sql += " AND LOWER(b.category) = LOWER(%s)"
+            params.append(clean_cat)
+        sql += " ORDER BY b.sort_order ASC, b.published_at DESC;"
+        rows = await exec_sql(sql, tuple(params) if params else None)
+        return {"success": True, "data": _serialize_rows(rows)}
+
+    return await get_cached_public_json_response(f"pub_cms:blogs:{clean_cat}", request, _fetch)
 
 
 @router.get("/api/public/website/blogs/{slug}", tags=["Public Website CMS"])
-async def get_public_blog_detail(slug: str):
-    clean = slug.strip().strip("/")
-    row = await exec_one(
-        """
-        UPDATE public.website_blog_posts b
-        SET view_count = b.view_count + 1
-        WHERE b.is_published = TRUE AND (LOWER(b.slug) = LOWER(%s) OR LOWER(b.post_key) = LOWER(%s))
-        RETURNING b.*,
-                  COALESCE((
-                      SELECT COUNT(*) FROM public.website_blog_comments c
-                      WHERE c.post_id = b.id AND c.status = 'approved' AND c.deleted_at IS NULL
-                  ), 0)::int AS comment_count;
-        """,
-        (clean, clean),
-    )
-    if not row:
-        raise HTTPException(status_code=404, detail="Blog post not found.")
-    data = _serialize_row(row)
-    data["content_md"] = _strip_legacy_reply_tail(data.get("content_md") or "")
-    return {"success": True, "data": data}
+async def get_public_blog_detail(slug: str, request: Request):
+    clean = slug.strip().strip("/").lower()
+
+    async def _fetch():
+        row = await exec_one(
+            """
+            SELECT b.*,
+                   COALESCE((
+                       SELECT COUNT(*) FROM public.website_blog_comments c
+                       WHERE c.post_id = b.id AND c.status = 'approved' AND c.deleted_at IS NULL
+                   ), 0)::int AS comment_count
+            FROM public.website_blog_posts b
+            WHERE b.is_published = TRUE AND (LOWER(b.slug) = LOWER(%s) OR LOWER(b.post_key) = LOWER(%s))
+            LIMIT 1;
+            """,
+            (clean, clean),
+        )
+        if not row:
+            raise HTTPException(status_code=404, detail="Blog post not found.")
+        data = _serialize_row(row)
+        data["content_md"] = _strip_legacy_reply_tail(data.get("content_md") or "")
+        return {"success": True, "data": data}
+
+    return await get_cached_public_json_response(f"pub_cms:blog:{clean}", request, _fetch)
 
 
 @router.get("/api/public/website/blogs/{slug}/comments", tags=["Public Website CMS"])
@@ -797,15 +837,19 @@ async def upvote_public_blog_comment(comment_id: str, request: Request):
 
 
 @router.get("/api/public/website/legal/{doc_key}", tags=["Public Website CMS"])
-async def get_public_legal_doc(doc_key: str):
-    clean = doc_key.strip().strip("/")
-    row = await exec_one(
-        "SELECT * FROM public.website_legal_docs WHERE is_published = TRUE AND (doc_key = %s OR slug = %s) LIMIT 1;",
-        (clean, clean),
-    )
-    if not row:
-        raise HTTPException(status_code=404, detail="Legal document not found.")
-    return {"success": True, "data": _serialize_row(row)}
+async def get_public_legal_doc(doc_key: str, request: Request):
+    clean = doc_key.strip().strip("/").lower()
+
+    async def _fetch():
+        row = await exec_one(
+            "SELECT * FROM public.website_legal_docs WHERE is_published = TRUE AND (doc_key = %s OR slug = %s) LIMIT 1;",
+            (clean, clean),
+        )
+        if not row:
+            raise HTTPException(status_code=404, detail="Legal document not found.")
+        return {"success": True, "data": _serialize_row(row)}
+
+    return await get_cached_public_json_response(f"pub_cms:legal:{clean}", request, _fetch)
 
 
 @router.get("/api/public/website/testimonials", tags=["Public Website CMS"])
@@ -1131,6 +1175,7 @@ async def unsubscribe_public_announcements_post(body: AnnouncementUnsubscribeReq
 
 @router.get("/api/public/website/announcements", tags=["Public Website CMS"])
 async def list_public_announcements(
+    request: Request,
     category: Optional[str] = Query(None),
     division: Optional[str] = Query(None),
     featured_only: Optional[bool] = Query(None),
@@ -1141,45 +1186,57 @@ async def list_public_announcements(
     page_size: int = Query(10, ge=1, le=50),
 ):
     """Centralized SHAMIIT corporate announcements feed with divisions, featured items, categories & CMS config."""
-    data, page_row = await asyncio.gather(
-        call_sp(
-            "fn_public_list_announcements",
-            "%s, %s, %s, %s, %s::INT, %s::INT, %s, %s::BOOLEAN",
-            (category, search, month, sort, page, page_size, division, featured_only),
-        ),
-        exec_one(
-            "SELECT page_key, slug, nav_label, eyebrow, hero_title, hero_highlight, hero_subtitle, "
-            "primary_cta_label, primary_cta_href, secondary_cta_label, secondary_cta_href, hero_image_url, "
-            "trust_strip, sections_json, seo_title, seo_description, og_image_url, canonical_path "
-            "FROM public.website_pages WHERE page_key = 'announcements' AND is_published = TRUE LIMIT 1;"
-        ),
-    )
-    payload = data if isinstance(data, dict) else {"items": [], "featured_items": [], "total": 0, "archives": [], "category_counts": {}, "division_counts": {}}
-    payload["page_config"] = _serialize_row(page_row) if page_row else None
-    return {"success": True, "data": payload}
+    import hashlib as _hl
+    raw_k = f"{category or ''}|{division or ''}|{featured_only}|{search or ''}|{month or ''}|{sort}|{page}|{page_size}"
+    q_hash = _hl.sha1(raw_k.encode("utf-8")).hexdigest()[:16]
+
+    async def _fetch():
+        data, page_row = await asyncio.gather(
+            call_sp(
+                "fn_public_list_announcements",
+                "%s, %s, %s, %s, %s::INT, %s::INT, %s, %s::BOOLEAN",
+                (category, search, month, sort, page, page_size, division, featured_only),
+            ),
+            exec_one(
+                "SELECT page_key, slug, nav_label, eyebrow, hero_title, hero_highlight, hero_subtitle, "
+                "primary_cta_label, primary_cta_href, secondary_cta_label, secondary_cta_href, hero_image_url, "
+                "trust_strip, sections_json, seo_title, seo_description, og_image_url, canonical_path "
+                "FROM public.website_pages WHERE page_key = 'announcements' AND is_published = TRUE LIMIT 1;"
+            ),
+        )
+        payload = data if isinstance(data, dict) else {"items": [], "featured_items": [], "total": 0, "archives": [], "category_counts": {}, "division_counts": {}}
+        payload["page_config"] = _serialize_row(page_row) if page_row else None
+        return {"success": True, "data": payload}
+
+    return await get_cached_public_json_response(f"pub_cms:ann_list:{q_hash}", request, _fetch)
 
 
 @router.get("/api/public/website/announcements/{slug_or_id}", tags=["Public Website CMS"])
-async def get_public_announcement_detail(slug_or_id: str):
+async def get_public_announcement_detail(slug_or_id: str, request: Request):
     """Single published public announcement detail by URL slug or UUID."""
-    res, page_row = await asyncio.gather(
-        call_sp("fn_public_get_announcement_by_slug", "%s", (slug_or_id.strip(),)),
-        exec_one(
-            "SELECT page_key, slug, nav_label, eyebrow, hero_title, hero_highlight, hero_subtitle, "
-            "sections_json, seo_title, seo_description, canonical_path "
-            "FROM public.website_pages WHERE page_key = 'announcements' AND is_published = TRUE LIMIT 1;"
-        ),
-    )
-    if not isinstance(res, dict) or not res.get("found"):
-        raise HTTPException(status_code=404, detail="Public announcement not found")
-    return {
-        "success": True,
-        "data": {
-            "item": res.get("item"),
-            "related": res.get("related") or [],
-            "page_config": _serialize_row(page_row) if page_row else None,
-        },
-    }
+    clean_slug = slug_or_id.strip().lower()
+
+    async def _fetch():
+        res, page_row = await asyncio.gather(
+            call_sp("fn_public_get_announcement_by_slug", "%s", (slug_or_id.strip(),)),
+            exec_one(
+                "SELECT page_key, slug, nav_label, eyebrow, hero_title, hero_highlight, hero_subtitle, "
+                "sections_json, seo_title, seo_description, canonical_path "
+                "FROM public.website_pages WHERE page_key = 'announcements' AND is_published = TRUE LIMIT 1;"
+            ),
+        )
+        if not isinstance(res, dict) or not res.get("found"):
+            raise HTTPException(status_code=404, detail="Public announcement not found")
+        return {
+            "success": True,
+            "data": {
+                "item": res.get("item"),
+                "related": res.get("related") or [],
+                "page_config": _serialize_row(page_row) if page_row else None,
+            },
+        }
+
+    return await get_cached_public_json_response(f"pub_cms:ann_detail:{clean_slug}", request, _fetch)
 
 
 class ShopRazorpayOrderRequest(BaseModel):
@@ -1210,31 +1267,34 @@ class ShopUnifiedVerifyRequest(BaseModel):
 
 
 @router.get("/api/public/website/payment-gateways", tags=["Public Website CMS"])
-async def get_public_website_payment_gateways():
+async def get_public_website_payment_gateways(request: Request):
     """Return enabled public store payment gateways and priority order without secrets."""
-    from app.services.payment_gateway_orchestrator import get_gateway_runtime_overview
-    ov = await get_gateway_runtime_overview(refresh_vault=True)
-    return {
-        "success": True,
-        "data": {
-            "active_primary": ov["active_primary"],
-            "priority_order": ov["priority_order"],
-            "failover_enabled": ov["failover_enabled"],
-            "allow_customer_gateway_choice": ov["allow_customer_gateway_choice"],
-            "razorpay_configured": ov["razorpay_configured"],
-            "zoho_configured": ov["zoho_configured"],
-            "ordered_gateways": [
-                {
-                    "provider": g["provider"],
-                    "label": g["label"],
-                    "enabled": g["enabled"],
-                    "priority": g["priority"],
-                    "configured": g["configured"],
-                }
-                for g in ov["ordered_gateways"]
-            ],
-        },
-    }
+    async def _fetch():
+        from app.services.payment_gateway_orchestrator import get_gateway_runtime_overview
+        ov = await get_gateway_runtime_overview(refresh_vault=True)
+        return {
+            "success": True,
+            "data": {
+                "active_primary": ov["active_primary"],
+                "priority_order": ov["priority_order"],
+                "failover_enabled": ov["failover_enabled"],
+                "allow_customer_gateway_choice": ov["allow_customer_gateway_choice"],
+                "razorpay_configured": ov["razorpay_configured"],
+                "zoho_configured": ov["zoho_configured"],
+                "ordered_gateways": [
+                    {
+                        "provider": g["provider"],
+                        "label": g["label"],
+                        "enabled": g["enabled"],
+                        "priority": g["priority"],
+                        "configured": g["configured"],
+                    }
+                    for g in ov["ordered_gateways"]
+                ],
+            },
+        }
+
+    return await get_cached_public_json_response("pub_cms:pay_gateways", request, _fetch, redis_ttl=300)
 
 
 @router.post("/api/public/website/shop-order/create-checkout", tags=["Public Website CMS"])
@@ -1545,16 +1605,185 @@ async def cleanup_orphaned_project_uploads(max_age_hours: int = 24) -> int:
     return removed
 
 
-async def _invalidate_seo_ssr_cache() -> None:
+async def _invalidate_seo_ssr_cache(
+    host: Optional[str] = None,
+    *,
+    purge_cloudflare: bool = True,
+) -> Dict[str, Any]:
     await invalidate_public_cache_prefix("pub_cms:")
+    cleared_redis = 0
     try:
-        rc = get_redis()
-        if rc is None:
-            return
-        async for key in rc.scan_iter(match="seo_ssr:v1:*"):
-            await rc.delete(key)
+        from app.cache.redis_client import get_redis, invalidate_prefix
+        for pref in ("seo_ssr:", "seo_redir:", "seo_feed:", "pub_cms:"):
+            if os.environ.get("TESTING") != "1":
+                rc = get_redis()
+                if rc is not None:
+                    async for rk in rc.scan_iter(match=f"{pref}*"):
+                        await rc.delete(rk)
+                        cleared_redis += 1
+            await invalidate_prefix(pref)
     except Exception:
         pass
+    cleared_disk = purge_snapshots(host)
+    if purge_cloudflare and os.environ.get("TESTING") != "1":
+        try:
+            from app.services.cloudflare_saas_service import purge_cloudflare_cache
+            if host:
+                clean_h = sanitize_host(host)
+                asyncio.create_task(
+                    purge_cloudflare_cache(
+                        urls=[
+                            f"https://{clean_h}/robots.txt",
+                            f"https://{clean_h}/sitemap.xml",
+                            f"https://{clean_h}/rss.xml",
+                            f"https://{clean_h}/api/public/website/bootstrap",
+                            f"https://{clean_h}/api/public/website/bootstrap?lite=true",
+                        ],
+                        purge_everything=False,
+                    )
+                )
+            else:
+                asyncio.create_task(purge_cloudflare_cache(purge_everything=True))
+        except Exception:
+            pass
+    return {"cleared_redis_keys": cleared_redis, "cleared_disk_files": cleared_disk}
+
+
+class WebsiteCachePurgeRequest(BaseModel):
+    host: Optional[str] = None
+    purge_cloudflare: bool = True
+    warm_cache: bool = True
+
+
+async def _warm_public_cache_snapshots(request: Request) -> List[str]:
+    """Pre-render core public pages, feeds, and bootstrap JSON straight into Redis + disk snapshots."""
+    warmed: List[str] = []
+    try:
+        for lite_flag in (True, False):
+            await get_public_website_bootstrap(request, lite=lite_flag)
+            warmed.append(f"/api/public/website/bootstrap?lite={str(lite_flag).lower()}")
+        await public_robots_txt(request)
+        warmed.append("/robots.txt")
+        await public_sitemap_xml(request)
+        warmed.append("/sitemap.xml")
+        await public_rss_xml(request)
+        warmed.append("/rss.xml")
+        pages = await exec_sql(
+            "SELECT canonical_path FROM public.website_pages WHERE is_published = TRUE ORDER BY sort_order ASC LIMIT 25;"
+        ) or []
+        core_paths = ["/", "/solutions/", "/products/", "/shop/", "/announcements/", "/about/", "/careers/", "/contact/"]
+        seen_p = set()
+        for candidate in core_paths + [str(p.get("canonical_path") or "") for p in pages]:
+            cp = _norm_seo_path(candidate)
+            if cp in seen_p:
+                continue
+            seen_p.add(cp)
+            await seo_crawler_render(request, path=cp)
+            warmed.append(cp)
+        mark_warmed_now()
+    except Exception:
+        pass
+    return warmed
+
+
+@router.get("/api/platform/website/cache/status", tags=["Website CMS Admin"])
+async def admin_get_website_cache_status(
+    request: Request,
+    _: dict = Depends(require_platform_permission("platform.website.crud.read")),
+):
+    stats = get_snapshot_stats()
+    redis_ssr_keys = 0
+    redis_pub_keys = 0
+    if os.environ.get("TESTING") != "1":
+        try:
+            rc = get_redis()
+            if rc is not None:
+                async for _ in rc.scan_iter(match="seo_*"):
+                    redis_ssr_keys += 1
+                async for _ in rc.scan_iter(match="pub_cms:*"):
+                    redis_pub_keys += 1
+        except Exception:
+            pass
+    cf_configured = False
+    try:
+        from app.services.cloudflare_saas_service import get_cloudflare_saas_config
+        cf_configured = bool(get_cloudflare_saas_config().get("configured"))
+    except Exception:
+        pass
+    return {
+        "success": True,
+        "data": {
+            **stats,
+            "redis_ssr_keys": redis_ssr_keys,
+            "redis_pub_keys": redis_pub_keys,
+            "cloudflare_configured": cf_configured,
+            "cache_control": PUBLIC_CACHE_CONTROL,
+        },
+    }
+
+
+@router.post("/api/platform/website/cache/purge", tags=["Website CMS Admin"])
+async def admin_purge_website_cache(
+    request: Request,
+    body: Optional[WebsiteCachePurgeRequest] = None,
+    actor: dict = Depends(require_platform_permission("platform.website.crud.update")),
+):
+    req_body = body or WebsiteCachePurgeRequest()
+    invalidation = await _invalidate_seo_ssr_cache(
+        host=req_body.host,
+        purge_cloudflare=False,
+    )
+    cf_res: Dict[str, Any] = {"configured": False, "skipped": True}
+    if req_body.purge_cloudflare:
+        try:
+            from app.services.cloudflare_saas_service import purge_cloudflare_cache
+            if req_body.host:
+                clean_h = sanitize_host(req_body.host)
+                cf_res = await purge_cloudflare_cache(
+                    urls=[
+                        f"https://{clean_h}/robots.txt",
+                        f"https://{clean_h}/sitemap.xml",
+                        f"https://{clean_h}/rss.xml",
+                        f"https://{clean_h}/api/public/website/bootstrap",
+                        f"https://{clean_h}/api/public/website/bootstrap?lite=true",
+                    ],
+                    purge_everything=False,
+                )
+            else:
+                cf_res = await purge_cloudflare_cache(purge_everything=True)
+        except Exception as exc:
+            cf_res = {"configured": True, "success": False, "error": str(exc)}
+
+    warmed_paths: List[str] = []
+    if req_body.warm_cache:
+        warmed_paths = await _warm_public_cache_snapshots(request)
+
+    await record_platform_audit(
+        actor,
+        "WEBSITE_CACHE_PURGED",
+        "website_cache",
+        req_body.host or "all",
+        request=request,
+        metadata={
+            **invalidation,
+            "warmed_count": len(warmed_paths),
+            "cloudflare_success": cf_res.get("success", False),
+        },
+    )
+    snap_stats = get_snapshot_stats()
+    return {
+        "success": True,
+        "data": {
+            **invalidation,
+            "redis_keys_cleared": invalidation.get("cleared_redis_keys", 0),
+            "disk_snapshots_cleared": invalidation.get("cleared_disk_files", 0),
+            "warmed_count": len(warmed_paths),
+            "warmed_paths": warmed_paths[:20],
+            "cloudflare": cf_res,
+            "status": snap_stats,
+            "stats": snap_stats,
+        },
+    }
 
 
 @router.post("/api/public/website/project-enquiry/upload", tags=["Public Website CMS"])
@@ -2919,78 +3148,143 @@ async def admin_update_shop_order(
 # ============================================================================
 @router.get("/api/public/website/robots.txt", response_class=PlainTextResponse, tags=["SEO"])
 async def public_robots_txt(request: Request):
+    import hashlib as _hl
     _base = _site_origin(request)
-    sitemap_line = f"Sitemap: {_base}/sitemap.xml\n" if _base else ""
-    return (
-        "User-agent: *\n"
-        "Allow: /\n"
-        "Disallow: /api/\n"
-        "Disallow: /auth/\n"
-        "Disallow: /rest/\n"
-        "Disallow: /platform/\n"
-        "Disallow: /console/\n"
-        "Disallow: /login\n"
-        "Disallow: /activate-partner\n"
-        "Disallow: /forgot-password\n"
-        "Disallow: /otp-verification\n"
-        "Disallow: /reset-password\n"
-        "Disallow: /password-reset-success\n"
-        "Disallow: /meet/\n\n"
-        + sitemap_line
-    )
+    _host = sanitize_host((_base.split("://", 1)[-1] or "").split("/", 1)[0])
+    feed_key = f"seo_feed:v1:{_host}:robots"
+    txt: Optional[str] = None
+    if os.environ.get("TESTING") != "1":
+        try:
+            rc = get_redis()
+            if rc is not None:
+                txt = await rc.get(feed_key)
+        except Exception:
+            pass
+    if not txt:
+        sitemap_line = f"Sitemap: {_base}/sitemap.xml\n" if _base else ""
+        txt = (
+            "User-agent: *\n"
+            "Allow: /\n"
+            "Disallow: /api/\n"
+            "Disallow: /auth/\n"
+            "Disallow: /rest/\n"
+            "Disallow: /platform/\n"
+            "Disallow: /console/\n"
+            "Disallow: /login\n"
+            "Disallow: /activate-partner\n"
+            "Disallow: /forgot-password\n"
+            "Disallow: /otp-verification\n"
+            "Disallow: /reset-password\n"
+            "Disallow: /password-reset-success\n"
+            "Disallow: /meet/\n\n"
+            "User-agent: AhrefsBot\n"
+            "Crawl-delay: 10\n\n"
+            "User-agent: SemrushBot\n"
+            "Crawl-delay: 10\n\n"
+            "User-agent: PetalBot\n"
+            "Crawl-delay: 10\n\n"
+            "User-agent: MJ12bot\n"
+            "Crawl-delay: 10\n\n"
+            "User-agent: DotBot\n"
+            "Crawl-delay: 10\n\n"
+            + sitemap_line
+        )
+        if os.environ.get("TESTING") != "1":
+            try:
+                rc = get_redis()
+                if rc is not None:
+                    await rc.setex(feed_key, PUBLIC_CACHE_TTL_SECONDS, txt)
+            except Exception:
+                pass
+        write_snapshot(_host, "robots", txt)
+
+    etag = f'W/"{_hl.sha1(txt.encode("utf-8")).hexdigest()[:16]}"'
+    hdrs = {"ETag": etag, "Cache-Control": PUBLIC_CACHE_CONTROL}
+    if (request.headers.get("if-none-match") or "").strip() == etag:
+        return Response(status_code=304, headers=hdrs)
+    return PlainTextResponse(txt, headers=hdrs)
 
 
 @router.get("/api/public/website/rss.xml", tags=["SEO"])
 async def public_rss_xml(request: Request):
-    """Live RSS 2.0 feed of published SHAMIIT insights for Google, Bing & feed crawlers."""
+    """Live RSS 2.0 feed of published SHAMIIT insights (cached 24h in Redis + Disk)."""
+    import hashlib as _hl
     import html as htmllib
     from email.utils import format_datetime
 
     _base = _site_origin(request)
-    blogs = await exec_sql(
-        """
-        SELECT slug, title, category, author_name, excerpt, published_at, updated_at
-        FROM public.website_blog_posts
-        WHERE is_published = TRUE
-        ORDER BY published_at DESC NULLS LAST, sort_order ASC
-        LIMIT 50;
-        """
-    ) or []
-    items_xml = []
-    for b in blogs:
-        link = f"{_base}/blog/{b['slug']}/" if _base else f"/blog/{b['slug']}/"
-        pub_dt = b.get("published_at") or b.get("updated_at")
-        pub_rfc = format_datetime(pub_dt) if pub_dt else ""
-        items_xml.append(
-            f"  <item>\n"
-            f"    <title>{htmllib.escape(b.get('title') or '')}</title>\n"
-            f"    <link>{htmllib.escape(link)}</link>\n"
-            f"    <guid isPermaLink=\"true\">{htmllib.escape(link)}</guid>\n"
-            f"    <category>{htmllib.escape(b.get('category') or 'Engineering & AI')}</category>\n"
-            f"    <author>info@shamiit.com ({htmllib.escape(b.get('author_name') or 'SHAMIIT Engineering')})</author>\n"
-            f"    <description>{htmllib.escape(b.get('excerpt') or '')}</description>\n"
-            + (f"    <pubDate>{pub_rfc}</pubDate>\n" if pub_rfc else "")
-            + "  </item>"
+    _host = sanitize_host((_base.split("://", 1)[-1] or "").split("/", 1)[0])
+    feed_key = f"seo_feed:v1:{_host}:rss"
+    rss: Optional[str] = None
+    if os.environ.get("TESTING") != "1":
+        try:
+            rc = get_redis()
+            if rc is not None:
+                rss = await rc.get(feed_key)
+        except Exception:
+            pass
+    if not rss:
+        blogs = await exec_sql(
+            """
+            SELECT slug, title, category, author_name, excerpt, published_at, updated_at
+            FROM public.website_blog_posts
+            WHERE is_published = TRUE
+            ORDER BY published_at DESC NULLS LAST, sort_order ASC
+            LIMIT 50;
+            """
+        ) or []
+        items_xml = []
+        for b in blogs:
+            link = f"{_base}/blog/{b['slug']}/" if _base else f"/blog/{b['slug']}/"
+            pub_dt = b.get("published_at") or b.get("updated_at")
+            pub_rfc = format_datetime(pub_dt) if pub_dt else ""
+            items_xml.append(
+                f"  <item>\n"
+                f"    <title>{htmllib.escape(b.get('title') or '')}</title>\n"
+                f"    <link>{htmllib.escape(link)}</link>\n"
+                f"    <guid isPermaLink=\"true\">{htmllib.escape(link)}</guid>\n"
+                f"    <category>{htmllib.escape(b.get('category') or 'Engineering & AI')}</category>\n"
+                f"    <author>info@shamiit.com ({htmllib.escape(b.get('author_name') or 'SHAMIIT Engineering')})</author>\n"
+                f"    <description>{htmllib.escape(b.get('excerpt') or '')}</description>\n"
+                + (f"    <pubDate>{pub_rfc}</pubDate>\n" if pub_rfc else "")
+                + "  </item>"
+            )
+        rss = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">\n'
+            '<channel>\n'
+            '  <title>SHAMIIT — Engineering, AI &amp; Digital Innovation Insights</title>\n'
+            f'  <link>{htmllib.escape(_base + "/blog/" if _base else "/blog/")}</link>\n'
+            f'  <atom:link href="{htmllib.escape(_base + "/rss.xml" if _base else "/rss.xml")}" rel="self" type="application/rss+xml"/>\n'
+            '  <description>Technical insights, software architecture, AI automation, and EduSHAMIIT research from Shami Innovation and Technologies LLP.</description>\n'
+            '  <language>en-in</language>\n'
+            + "\n".join(items_xml)
+            + "\n</channel>\n</rss>\n"
         )
-    rss = (
-        '<?xml version="1.0" encoding="UTF-8"?>\n'
-        '<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">\n'
-        '<channel>\n'
-        '  <title>SHAMIIT — Engineering, AI &amp; Digital Innovation Insights</title>\n'
-        f'  <link>{htmllib.escape(_base + "/blog/" if _base else "/blog/")}</link>\n'
-        f'  <atom:link href="{htmllib.escape(_base + "/rss.xml" if _base else "/rss.xml")}" rel="self" type="application/rss+xml"/>\n'
-        '  <description>Technical insights, software architecture, AI automation, and EduSHAMIIT research from Shami Innovation and Technologies LLP.</description>\n'
-        '  <language>en-in</language>\n'
-        + "\n".join(items_xml)
-        + "\n</channel>\n</rss>\n"
-    )
-    return Response(content=rss, media_type="application/rss+xml")
+        if os.environ.get("TESTING") != "1":
+            try:
+                rc = get_redis()
+                if rc is not None:
+                    await rc.setex(feed_key, PUBLIC_CACHE_TTL_SECONDS, rss)
+            except Exception:
+                pass
+        write_snapshot(_host, "rss", rss)
+
+    etag = f'W/"{_hl.sha1(rss.encode("utf-8")).hexdigest()[:16]}"'
+    hdrs = {"ETag": etag, "Cache-Control": PUBLIC_CACHE_CONTROL}
+    if (request.headers.get("if-none-match") or "").strip() == etag:
+        return Response(status_code=304, headers=hdrs)
+    return Response(content=rss, media_type="application/rss+xml", headers=hdrs)
 
 
 @router.get("/api/public/website/indexnow-key.txt", response_class=PlainTextResponse, tags=["SEO"])
-async def public_indexnow_key():
+async def public_indexnow_key(request: Request):
     cfg = await _get_setting("seo_indexing", {"indexnow_key": "shamiit2026indexnow8f4c9a1e3b7d"})
-    return str(cfg.get("indexnow_key") or "shamiit2026indexnow8f4c9a1e3b7d").strip()
+    key_val = str(cfg.get("indexnow_key") or "shamiit2026indexnow8f4c9a1e3b7d").strip()
+    _base = _site_origin(request)
+    _host = sanitize_host((_base.split("://", 1)[-1] or "").split("/", 1)[0])
+    write_snapshot(_host, "indexnow", key_val)
+    return PlainTextResponse(key_val, headers={"Cache-Control": PUBLIC_CACHE_CONTROL})
 
 
 def _md_to_semantic_html(md_text: str) -> str:
@@ -3107,100 +3401,125 @@ def _norm_seo_path(raw: str) -> str:
 
 @router.get("/api/public/website/sitemap.xml", tags=["SEO"])
 async def public_sitemap_xml(request: Request):
+    import hashlib as _hl
     _base = _site_origin(request)
-    redirects = await exec_sql(
-        "SELECT source_path FROM public.website_redirects WHERE is_active = TRUE;"
-    )
-    redirect_sources = set()
-    for r in (redirects or []):
-        sp = _norm_seo_path(r.get("source_path") or "")
-        if sp != "/":
-            redirect_sources.add(sp)
+    _host = sanitize_host((_base.split("://", 1)[-1] or "").split("/", 1)[0])
+    feed_key = f"seo_feed:v1:{_host}:sitemap"
+    xml: Optional[str] = None
+    if os.environ.get("TESTING") != "1":
+        try:
+            rc = get_redis()
+            if rc is not None:
+                xml = await rc.get(feed_key)
+        except Exception:
+            pass
+    if not xml:
+        redirects = await exec_sql(
+            "SELECT source_path FROM public.website_redirects WHERE is_active = TRUE;"
+        )
+        redirect_sources = set()
+        for r in (redirects or []):
+            sp = _norm_seo_path(r.get("source_path") or "")
+            if sp != "/":
+                redirect_sources.add(sp)
 
-    pages = await exec_sql(
-        "SELECT canonical_path, updated_at FROM public.website_pages WHERE is_published = TRUE ORDER BY sort_order ASC;"
-    )
-    products = await exec_sql(
-        "SELECT href, updated_at FROM public.website_products WHERE is_active = TRUE AND LEFT(href, 1) = '/' ORDER BY sort_order ASC;"
-    )
-    legal_docs = await exec_sql(
-        "SELECT doc_key, updated_at FROM public.website_legal_docs WHERE is_published = TRUE ORDER BY sort_order ASC;"
-    )
-    blogs = await exec_sql(
-        "SELECT slug, updated_at FROM public.website_blog_posts WHERE is_published = TRUE ORDER BY sort_order ASC;"
-    )
-    shop = await exec_sql(
-        "SELECT slug, updated_at FROM public.website_shop_items WHERE is_active = TRUE ORDER BY sort_order ASC;"
-    )
+        pages = await exec_sql(
+            "SELECT canonical_path, updated_at FROM public.website_pages WHERE is_published = TRUE ORDER BY sort_order ASC;"
+        )
+        products = await exec_sql(
+            "SELECT href, updated_at FROM public.website_products WHERE is_active = TRUE AND LEFT(href, 1) = '/' ORDER BY sort_order ASC;"
+        )
+        legal_docs = await exec_sql(
+            "SELECT doc_key, updated_at FROM public.website_legal_docs WHERE is_published = TRUE ORDER BY sort_order ASC;"
+        )
+        blogs = await exec_sql(
+            "SELECT slug, updated_at FROM public.website_blog_posts WHERE is_published = TRUE ORDER BY sort_order ASC;"
+        )
+        shop = await exec_sql(
+            "SELECT slug, updated_at FROM public.website_shop_items WHERE is_active = TRUE ORDER BY sort_order ASC;"
+        )
 
-    pub_anns = await exec_sql(
-        """
-        SELECT COALESCE(NULLIF(slug, ''), id::text) AS slug, updated_at
-        FROM public.platform_announcements
-        WHERE is_public = TRUE AND LOWER(status) = 'published'
-          AND (expires_at IS NULL OR expires_at > NOW())
-        ORDER BY COALESCE(published_at, created_at) DESC
-        LIMIT 100;
-        """
-    )
+        pub_anns = await exec_sql(
+            """
+            SELECT COALESCE(NULLIF(slug, ''), id::text) AS slug, updated_at
+            FROM public.platform_announcements
+            WHERE is_public = TRUE AND LOWER(status) = 'published'
+              AND (expires_at IS NULL OR expires_at > NOW())
+            ORDER BY COALESCE(published_at, created_at) DESC
+            LIMIT 100;
+            """
+        )
 
-    urls: List[tuple[str, str, str]] = []
-    seen = set()
+        urls: List[tuple[str, str, str]] = []
+        seen = set()
 
-    def _add_url(rel_path: str, lm: str, prio: str) -> None:
-        cp = _norm_seo_path(rel_path)
-        if cp in redirect_sources or cp in seen:
-            return
-        seen.add(cp)
-        urls.append((f"{_base}{cp}" if _base else cp, lm, prio))
+        def _add_url(rel_path: str, lm: str, prio: str) -> None:
+            cp = _norm_seo_path(rel_path)
+            if cp in redirect_sources or cp in seen:
+                return
+            seen.add(cp)
+            urls.append((f"{_base}{cp}" if _base else cp, lm, prio))
 
-    for p in (pages or []):
-        lm = p["updated_at"].date().isoformat() if p.get("updated_at") else "2026-12-20"
-        cp = _norm_seo_path(p["canonical_path"])
-        _add_url(cp, lm, "1.0" if cp == "/" else "0.9")
+        for p in (pages or []):
+            lm = p["updated_at"].date().isoformat() if p.get("updated_at") else "2026-12-20"
+            cp = _norm_seo_path(p["canonical_path"])
+            _add_url(cp, lm, "1.0" if cp == "/" else "0.9")
 
-    _add_url("/shop/", "2026-12-20", "0.9")
-    _add_url("/announcements/", "2026-12-28", "0.9")
-    for cat_slug in (
-        "product-launches",
-        "company-updates",
-        "partnerships",
-        "events",
-        "important-notices",
-    ):
-        _add_url(f"/announcements/category/{cat_slug}/", "2026-12-28", "0.8")
+        _add_url("/shop/", "2026-12-20", "0.9")
+        _add_url("/announcements/", "2026-12-28", "0.9")
+        for cat_slug in (
+            "product-launches",
+            "company-updates",
+            "partnerships",
+            "events",
+            "important-notices",
+        ):
+            _add_url(f"/announcements/category/{cat_slug}/", "2026-12-28", "0.8")
 
-    for pa in (pub_anns or []):
-        lm = pa["updated_at"].date().isoformat() if pa.get("updated_at") else "2026-12-28"
-        _add_url(f"/announcements/{pa['slug']}/", lm, "0.75")
+        for pa in (pub_anns or []):
+            lm = pa["updated_at"].date().isoformat() if pa.get("updated_at") else "2026-12-28"
+            _add_url(f"/announcements/{pa['slug']}/", lm, "0.75")
 
-    for pr in (products or []):
-        href = pr["href"].split("#")[0]
-        if href.startswith("/"):
-            lm = pr["updated_at"].date().isoformat() if pr.get("updated_at") else "2026-12-20"
-            _add_url(href, lm, "0.85")
+        for pr in (products or []):
+            href = pr["href"].split("#")[0]
+            if href.startswith("/"):
+                lm = pr["updated_at"].date().isoformat() if pr.get("updated_at") else "2026-12-20"
+                _add_url(href, lm, "0.85")
 
-    for ld in (legal_docs or []):
-        lm = ld["updated_at"].date().isoformat() if ld.get("updated_at") else "2026-12-20"
-        _add_url(f"/{ld['doc_key']}/", lm, "0.6")
+        for ld in (legal_docs or []):
+            lm = ld["updated_at"].date().isoformat() if ld.get("updated_at") else "2026-12-20"
+            _add_url(f"/{ld['doc_key']}/", lm, "0.6")
 
-    for b in (blogs or []):
-        lm = b["updated_at"].date().isoformat() if b.get("updated_at") else "2026-12-20"
-        _add_url(f"/blog/{b['slug']}/", lm, "0.75")
+        for b in (blogs or []):
+            lm = b["updated_at"].date().isoformat() if b.get("updated_at") else "2026-12-20"
+            _add_url(f"/blog/{b['slug']}/", lm, "0.75")
 
-    for s in (shop or []):
-        lm = s["updated_at"].date().isoformat() if s.get("updated_at") else "2026-12-20"
-        _add_url(f"/product/{s['slug']}/", lm, "0.85")
+        for s in (shop or []):
+            lm = s["updated_at"].date().isoformat() if s.get("updated_at") else "2026-12-20"
+            _add_url(f"/product/{s['slug']}/", lm, "0.85")
 
-    for extra in ("/software-development/", "/game-development/", "/desktop-games/", "/parth-ai/"):
-        _add_url(extra, "2026-12-20", "0.8")
+        for extra in ("/software-development/", "/game-development/", "/desktop-games/", "/parth-ai/"):
+            _add_url(extra, "2026-12-20", "0.8")
 
-    body = "\n".join(
-        f"  <url>\n    <loc>{u}</loc>\n    <lastmod>{lm}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>{pr}</priority>\n  </url>"
-        for u, lm, pr in urls
-    )
-    xml = f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n{body}\n</urlset>\n'
-    return Response(content=xml, media_type="application/xml")
+        body = "\n".join(
+            f"  <url>\n    <loc>{u}</loc>\n    <lastmod>{lm}</lastmod>\n    <changefreq>weekly</changefreq>\n    <priority>{pr}</priority>\n  </url>"
+            for u, lm, pr in urls
+        )
+        xml = f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n{body}\n</urlset>\n'
+        if os.environ.get("TESTING") != "1":
+            try:
+                rc = get_redis()
+                if rc is not None:
+                    await rc.setex(feed_key, PUBLIC_CACHE_TTL_SECONDS, xml)
+            except Exception:
+                pass
+        write_snapshot(_host, "sitemap", xml)
+
+    etag = f'W/"{_hl.sha1(xml.encode("utf-8")).hexdigest()[:16]}"'
+    hdrs = {"ETag": etag, "Cache-Control": PUBLIC_CACHE_CONTROL}
+    if (request.headers.get("if-none-match") or "").strip() == etag:
+        return Response(status_code=304, headers=hdrs)
+    return Response(content=xml, media_type="application/xml", headers=hdrs)
 
 
 @router.get("/api/public/website/seo-render", response_class=HTMLResponse, tags=["SEO"])
@@ -3217,21 +3536,7 @@ async def seo_crawler_render(request: Request, path: str = Query("/")):
     bare_decoded = unquote(bare).lower().strip("/")
     ssr_cache_key = f"seo_ssr:v2:{_cache_host}:{clean}"
 
-    redir = await exec_one(
-        """
-        SELECT target_path, http_status
-        FROM public.website_redirects
-        WHERE is_active = TRUE
-          AND (source_path = %s OR source_path = %s OR TRIM(BOTH '/' FROM source_path) = %s)
-        LIMIT 1;
-        """,
-        (clean, "/" + bare if bare else "/", bare),
-    )
-    if redir and redir.get("target_path"):
-        tgt = redir["target_path"].strip()
-        if _norm_seo_path(tgt) != clean:
-            return RedirectResponse(url=tgt, status_code=int(redir.get("http_status") or 301))
-
+    import hashlib
     _public_aliases = {
         "book-meeting": "/book-a-meeting/",
         "book": "/book-a-meeting/",
@@ -3263,13 +3568,65 @@ async def seo_crawler_render(request: Request, path: str = Query("/")):
     if bare.startswith("category/"):
         return RedirectResponse(url="/blog/", status_code=301)
 
+    redir_cache_key = f"seo_redir:v1:{bare}"
     if os.environ.get("TESTING") != "1":
         try:
             rc = get_redis()
             if rc is not None:
+                cached_redir = await rc.get(redir_cache_key)
+                if cached_redir and cached_redir != "__NONE__":
+                    try:
+                        r_obj = json.loads(cached_redir)
+                        if r_obj.get("target_path"):
+                            return RedirectResponse(
+                                url=r_obj["target_path"],
+                                status_code=int(r_obj.get("http_status") or 301),
+                            )
+                    except Exception:
+                        pass
                 cached_html = await rc.get(ssr_cache_key)
                 if cached_html:
-                    return HTMLResponse(cached_html, headers={"X-SEO-Cache": "HIT"})
+                    etag = f'W/"{hashlib.sha1(cached_html.encode("utf-8")).hexdigest()[:16]}"'
+                    inm = (request.headers.get("if-none-match") or "").strip()
+                    hdrs = {
+                        "ETag": etag,
+                        "X-SEO-Cache": "HIT",
+                        "Cache-Control": PUBLIC_CACHE_CONTROL,
+                    }
+                    if inm and inm == etag:
+                        return Response(status_code=304, headers=hdrs)
+                    write_snapshot(_cache_host, "ssr", cached_html, route_path=clean)
+                    return HTMLResponse(cached_html, headers=hdrs)
+        except Exception:
+            pass
+
+    redir = await exec_one(
+        """
+        SELECT target_path, http_status
+        FROM public.website_redirects
+        WHERE is_active = TRUE
+          AND (source_path = %s OR source_path = %s OR TRIM(BOTH '/' FROM source_path) = %s)
+        LIMIT 1;
+        """,
+        (clean, "/" + bare if bare else "/", bare),
+    )
+    if redir and redir.get("target_path"):
+        tgt = redir["target_path"].strip()
+        if _norm_seo_path(tgt) != clean:
+            st_code = int(redir.get("http_status") or 301)
+            if os.environ.get("TESTING") != "1":
+                try:
+                    rc = get_redis()
+                    if rc is not None:
+                        await rc.setex(redir_cache_key, PUBLIC_CACHE_TTL_SECONDS, json.dumps({"target_path": tgt, "http_status": st_code}))
+                except Exception:
+                    pass
+            return RedirectResponse(url=tgt, status_code=st_code)
+    elif os.environ.get("TESTING") != "1":
+        try:
+            rc = get_redis()
+            if rc is not None:
+                await rc.setex(redir_cache_key, PUBLIC_CACHE_TTL_SECONDS, "__NONE__")
         except Exception:
             pass
 
@@ -3929,18 +4286,28 @@ async def seo_crawler_render(request: Request, path: str = Query("/")):
 </main>
 <footer><p>{e(legal_name)} ({e(org_name)}) · MCA Registered LLP · LLPIN: {e(llpin)} · {e(company_addr)} · {e(company_email)} · {e(company_phone)}</p></footer>
 </body></html>"""
-    if status_code == 200 and os.environ.get("TESTING") != "1":
-        try:
-            rc = get_redis()
-            if rc is not None:
-                await rc.setex(ssr_cache_key, 300, html_doc)
-        except Exception:
-            pass
+    etag = f'W/"{hashlib.sha1(html_doc.encode("utf-8")).hexdigest()[:16]}"' if status_code == 200 else None
+    if status_code == 200:
+        write_snapshot(_cache_host, "ssr", html_doc, route_path=clean)
+        if os.environ.get("TESTING") != "1":
+            try:
+                rc = get_redis()
+                if rc is not None:
+                    await rc.setex(ssr_cache_key, PUBLIC_CACHE_TTL_SECONDS, html_doc)
+            except Exception:
+                pass
+    hdrs = {
+        "X-SEO-Cache": "MISS",
+        "X-Robots-Tag": "noindex, nofollow" if status_code == 404 else "index, follow",
+        "Cache-Control": PUBLIC_CACHE_CONTROL if status_code == 200 else "no-cache",
+    }
+    if etag:
+        hdrs["ETag"] = etag
+        inm = (request.headers.get("if-none-match") or "").strip()
+        if inm and inm == etag:
+            return Response(status_code=304, headers=hdrs)
     return HTMLResponse(
         html_doc,
         status_code=status_code,
-        headers={
-            "X-SEO-Cache": "MISS",
-            "X-Robots-Tag": "noindex, nofollow" if status_code == 404 else "index, follow",
-        },
+        headers=hdrs,
     )

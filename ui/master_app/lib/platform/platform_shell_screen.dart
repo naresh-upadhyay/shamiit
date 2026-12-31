@@ -61,6 +61,9 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
   final Set<String> _collapsedSections = {};
   StreamSubscription? _tabChangeSub;
   StreamSubscription<TabSyncEvent>? _tabSyncSub;
+  StreamSubscription<Map<String, dynamic>>? _realtimeNotifSub;
+  StreamSubscription<bool>? _visibilitySub;
+  DateTime _lastAlertsFetchAt = DateTime.fromMillisecondsSinceEpoch(0);
   Timer? _alertsTimer;
   String? _lastPlatformRoute;
   String? _lastFullUri;
@@ -510,14 +513,36 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
         ref.read(platformAuthProvider.notifier).restore();
       }
       _fetchMasterAlerts();
-      _alertsTimer?.cancel();
-      _alertsTimer = Timer.periodic(const Duration(seconds: 45), (_) {
+      unawaited(RealtimeEventService.instance.ensureConnected());
+      _realtimeNotifSub?.cancel();
+      _realtimeNotifSub =
+          RealtimeEventService.instance.onPrefix('notification.').listen((_) {
         if (mounted) _fetchMasterAlerts();
+      });
+      _visibilitySub?.cancel();
+      _visibilitySub =
+          PageVisibilityService.instance.onVisibilityChanged.listen((visible) {
+        if (mounted &&
+            visible &&
+            !RealtimeEventService.instance.isConnected &&
+            DateTime.now().difference(_lastAlertsFetchAt).inSeconds >= 60) {
+          _fetchMasterAlerts();
+        }
+      });
+      _alertsTimer?.cancel();
+      _alertsTimer = Timer.periodic(const Duration(seconds: 180), (_) {
+        if (!mounted ||
+            RealtimeEventService.instance.isConnected ||
+            !PageVisibilityService.instance.isVisible) {
+          return;
+        }
+        _fetchMasterAlerts();
       });
     });
   }
 
   Future<void> _fetchMasterAlerts() async {
+    _lastAlertsFetchAt = DateTime.now();
     try {
       final res = await ApiService().get(
         '/platform/notifications/inbox',
@@ -613,6 +638,8 @@ class _PlatformShellScreenState extends ConsumerState<PlatformShellScreen> {
   @override
   void dispose() {
     _alertsTimer?.cancel();
+    _realtimeNotifSub?.cancel();
+    _visibilitySub?.cancel();
     _tabChangeSub?.cancel();
     _tabSyncSub?.cancel();
     _searchCtrl.dispose();

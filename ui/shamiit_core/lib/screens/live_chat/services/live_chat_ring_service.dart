@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 import '../../../utils/js_helper.dart';
+import '../../../utils/page_visibility_service.dart';
 import 'live_chat_api_service.dart';
 
 class LiveChatRingAlert {
@@ -159,8 +160,12 @@ class LiveChatRingService {
     await syncActiveRings();
     _openWs(token);
     _pollTimer?.cancel();
-    _pollTimer = Timer.periodic(const Duration(seconds: 8), (_) {
-      if (_initialized) syncActiveRings();
+    _pollTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (_initialized &&
+          _wsSub == null &&
+          PageVisibilityService.instance.isVisible) {
+        syncActiveRings();
+      }
     });
   }
 
@@ -179,11 +184,18 @@ class LiveChatRingService {
             }
           } catch (_) {}
         },
-        onError: (_) => _scheduleReconnect(),
-        onDone: () => _scheduleReconnect(),
+        onError: (_) {
+          _wsSub = null;
+          _scheduleReconnect();
+        },
+        onDone: () {
+          _wsSub = null;
+          _scheduleReconnect();
+        },
         cancelOnError: false,
       );
     } catch (_) {
+      _wsSub = null;
       _scheduleReconnect();
     }
   }

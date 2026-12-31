@@ -1998,6 +1998,11 @@ async def create_platform_inbox_notification(
     ) or {}
     if not res.get("success"):
         raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Failed to create notification")
+    try:
+        from app.services.realtime_bus import publish_org_event
+        await publish_org_event(None, "notification.created", {"title": title, "category": category, "portal_scope": "platform"})
+    except Exception:
+        pass
     return {"success": True, "data": res.get("data") or {}}
 
 
@@ -2018,6 +2023,11 @@ async def mark_platform_inbox_notification_read(
     ) or {}
     if not res.get("success"):
         raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Notification update failed")
+    try:
+        from app.services.realtime_bus import publish_user_event
+        await publish_user_event([str(actor["id"])], "notification.updated", {"id": notification_id})
+    except Exception:
+        pass
     if "data" in res:
         return {"success": True, "data": res["data"]}
     return {"success": True, "updated": bool(res.get("updated", True))}
@@ -2037,6 +2047,11 @@ async def bulk_update_platform_inbox_notifications(
         "%s::UUID, %s::UUID[], %s",
         (actor["id"], ids, action),
     )
+    try:
+        from app.services.realtime_bus import publish_user_event
+        await publish_user_event([str(actor["id"])], "notification.updated", {"ids": ids, "action": action})
+    except Exception:
+        pass
     return {"success": True}
 
 
@@ -2050,6 +2065,11 @@ async def dismiss_platform_inbox_notification(
         "%s::UUID, %s::UUID",
         (actor["id"], notification_id),
     )
+    try:
+        from app.services.realtime_bus import publish_user_event
+        await publish_user_event([str(actor["id"])], "notification.updated", {"id": notification_id, "action": "dismiss"})
+    except Exception:
+        pass
     return {"success": True}
 
 
@@ -2058,6 +2078,11 @@ async def mark_all_platform_notifications_read(
     actor: dict = Depends(get_platform_user),
 ):
     res = await call_sp("fn_platform_inbox_mark_all_read", "%s::UUID", (actor.get("id"),)) or {}
+    try:
+        from app.services.realtime_bus import publish_user_event
+        await publish_user_event([str(actor["id"])], "notification.updated", {"action": "mark_all_read"})
+    except Exception:
+        pass
     return {"success": True, "marked_read": int(res.get("marked") or 0)}
 
 

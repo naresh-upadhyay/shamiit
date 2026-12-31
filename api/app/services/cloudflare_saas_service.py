@@ -318,3 +318,65 @@ async def get_custom_hostname_status(hostname: str) -> Dict[str, Any]:
 
 async def delete_custom_hostname(hostname: str) -> Dict[str, Any]:
     return await asyncio.to_thread(delete_custom_hostname_sync, hostname)
+
+
+def purge_cloudflare_cache_sync(
+    *,
+    urls: Optional[list[str]] = None,
+    purge_everything: bool = False,
+    timeout_sec: float = 10.0,
+) -> Dict[str, Any]:
+    """Purge cached public assets/routes on Cloudflare Edge immediately after CMS updates."""
+    if os.environ.get("TESTING") == "1" and os.environ.get("ALLOW_CF_SAAS_IN_TEST") != "1":
+        return {"configured": False, "success": False, "skipped": True}
+
+    cfg = get_cloudflare_saas_config()
+    if not cfg["configured"]:
+        return {"configured": False, "success": False, "skipped": True}
+
+    headers = _headers(cfg["token"])
+    zone_id = cfg["zone_id"]
+    clean_urls = [str(u).strip() for u in (urls or []) if str(u).strip().startswith(("http://", "https://"))]
+
+    try:
+        with httpx.Client(timeout=timeout_sec) as client:
+            if purge_everything or not clean_urls:
+                resp = client.post(
+                    f"{_CF_API_BASE}/zones/{zone_id}/purge_cache",
+                    json={"purge_everything": True},
+                    headers=headers,
+                )
+                if resp.status_code >= 400:
+                    err = _extract_cf_error(resp)
+                    logger.warning("[cf_cache] purge_everything failed: %s", err)
+                    return {"configured": True, "success": False, "error": err}
+                return {"configured": True, "success": True, "mode": "purge_everything"}
+
+            # Cloudflare allows up to 30 URLs per purge_cache call
+            for i in range(0, len(clean_urls), 30):
+                chunk = clean_urls[i : i + 30]
+                resp = client.post(
+                    f"{_CF_API_BASE}/zones/{zone_id}/purge_cache",
+                    json={"files": chunk},
+                    headers=headers,
+                )
+                if resp.status_code >= 400:
+                    err = _extract_cf_error(resp)
+                    logger.warning("[cf_cache] purge URLs failed: %s", err)
+                    return {"configured": True, "success": False, "error": err}
+            return {"configured": True, "success": True, "mode": "files", "purged_count": len(clean_urls)}
+    except Exception as exc:
+        logger.warning("[cf_cache] Error purging Cloudflare cache: %s", exc)
+        return {"configured": True, "success": False, "error": str(exc)}
+
+
+async def purge_cloudflare_cache(
+    *,
+    urls: Optional[list[str]] = None,
+    purge_everything: bool = False,
+) -> Dict[str, Any]:
+    return await asyncio.to_thread(
+        purge_cloudflare_cache_sync,
+        urls=urls,
+        purge_everything=purge_everything,
+    )

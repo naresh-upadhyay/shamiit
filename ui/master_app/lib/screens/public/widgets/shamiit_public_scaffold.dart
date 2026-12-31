@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shamiit_core/config/app_config.dart';
 import 'package:shamiit_core/services/master_api_service.dart';
+import 'package:shamiit_core/utils/page_visibility_service.dart';
 import 'package:shamiit_core/widgets/master_ui_kit.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -99,8 +100,11 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
   void _startChatPolling() {
     _chatPollTimer?.cancel();
     if (_convId == null || !_chatOpen) return;
-    _chatPollTimer =
-        Timer.periodic(const Duration(seconds: 3), (_) => _pollChatMessages());
+    _chatPollTimer = Timer.periodic(const Duration(seconds: 8), (_) {
+      if (PageVisibilityService.instance.isVisible) {
+        _pollChatMessages();
+      }
+    });
   }
 
   void _syncChatStateFromBundle(Map<String, dynamic> data) {

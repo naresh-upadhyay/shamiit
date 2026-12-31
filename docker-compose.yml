@@ -538,6 +538,7 @@ services:
       - ./volumes/uploads:/app/volumes/uploads
       - ./volumes/assets:/app/assets
       - ./volumes/antigravity_home:/app/volumes/antigravity_home
+      - ./volumes/seo_cache:/var/cache/seo_html
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
       interval: 10s
@@ -591,6 +592,7 @@ services:
       - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
       - ./volumes/web:/usr/share/nginx/html:ro
       - ./volumes/uploads:/usr/share/nginx/uploads:ro
+      - ./volumes/seo_cache:/usr/share/nginx/seo_cache:ro
     depends_on:
       master-api:
         condition: service_healthy

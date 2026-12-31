@@ -71,7 +71,7 @@ jobs:
       - name: Build immutable master-api image & run offline unit pytest inside container
         run: |
           docker build -t shamiit-master-api:latest ./api
-          docker run --rm -e TESTING=1 -e PYTHONPATH=/app shamiit-master-api:latest sh -c "python -c 'import app.main; print(\"APP_IMPORT_OK\")' && python -m pytest tests/test_master_security_unit.py tests/test_critic_hardening_suite.py tests/test_module_rbac_enforcement_unit.py tests/test_collab_editor_unit.py tests/test_cloudflare_saas_unit.py tests/test_vault_google_oauth.py -v"
+          docker run --rm -e TESTING=1 -e PYTHONPATH=/app shamiit-master-api:latest sh -c "python -c 'import app.main; print(\"APP_IMPORT_OK\")' && python -m pytest tests/test_master_security_unit.py tests/test_critic_hardening_suite.py tests/test_module_rbac_enforcement_unit.py tests/test_collab_editor_unit.py tests/test_cloudflare_saas_unit.py tests/test_vault_google_oauth.py -v && python -m pytest tests/test_public_website_cache.py -k test_seo_disk_cache -v"
           docker save shamiit-master-api:latest | gzip > master-api-image.tar.gz
           ls -lh master-api-image.tar.gz
 

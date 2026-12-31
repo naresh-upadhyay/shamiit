@@ -8,46 +8,48 @@ import json
 import os
 import hashlib
 
+import time as _time
+
 _redis_client = None
-_redis_enabled = True
+_redis_retry_after = 0.0
 
 
 def get_redis():
-    """Get the singleton async Redis client."""
-    global _redis_client, _redis_enabled
-    if not _redis_enabled:
+    """Get the singleton async Redis client (retries with 30s backoff on transient errors)."""
+    global _redis_client, _redis_retry_after
+    if _redis_client is not None:
+        return _redis_client
+    if _time.monotonic() < _redis_retry_after:
         return None
 
-    if _redis_client is None:
-        try:
-            redis_url = os.getenv("REDIS_URL", "redis://127.0.0.1:6379")
-            if "localhost" in redis_url:
-                redis_url = redis_url.replace("localhost", "127.0.0.1")
-            
-            # Handle Upstash / cloud Redis with TLS (rediss://)
-            # redis.asyncio handles ssl=True automatically for rediss:// scheme
-            # For redis:// with ssl=True, pass ssl_cert_reqs=None for self-signed certs
-            ssl_params = {}
-            if redis_url.startswith("rediss://"):
-                ssl_params["ssl_cert_reqs"] = None
-            
-            redis_pass = os.getenv("REDIS_PASSWORD", "")
-            if redis_pass and "@" not in redis_url:
-                if redis_url.startswith("redis://"):
-                    redis_url = redis_url.replace("redis://", f"redis://:{redis_pass}@")
-                elif redis_url.startswith("rediss://"):
-                    redis_url = redis_url.replace("rediss://", f"rediss://:{redis_pass}@")
+    try:
+        redis_url = os.getenv("REDIS_URL", "redis://127.0.0.1:6379")
+        if "localhost" in redis_url:
+            redis_url = redis_url.replace("localhost", "127.0.0.1")
 
-            _redis_client = redis.from_url(
-                redis_url,
-                decode_responses=True,
-                socket_timeout=2.0,
-                socket_connect_timeout=2.0,
-                **ssl_params
-            )
-        except Exception:
-            _redis_enabled = False
-            return None
+        # Handle Upstash / cloud Redis with TLS (rediss://)
+        ssl_params = {}
+        if redis_url.startswith("rediss://"):
+            ssl_params["ssl_cert_reqs"] = None
+
+        redis_pass = os.getenv("REDIS_PASSWORD", "")
+        if redis_pass and "@" not in redis_url:
+            if redis_url.startswith("redis://"):
+                redis_url = redis_url.replace("redis://", f"redis://:{redis_pass}@")
+            elif redis_url.startswith("rediss://"):
+                redis_url = redis_url.replace("rediss://", f"rediss://:{redis_pass}@")
+
+        _redis_client = redis.from_url(
+            redis_url,
+            decode_responses=True,
+            socket_timeout=2.0,
+            socket_connect_timeout=2.0,
+            health_check_interval=30,
+            **ssl_params
+        )
+    except Exception:
+        _redis_retry_after = _time.monotonic() + 30.0
+        return None
     return _redis_client
 
 
@@ -90,6 +92,48 @@ async def invalidate_cache(institute_id: str, resource: str = "*"):
         pattern = f"{institute_id}:{resource}:*"
         async for key in rc.scan_iter(match=pattern):
             await rc.delete(key)
+    except Exception:
+        pass
+
+
+async def get_json_key(key: str):
+    """Fetch and decode JSON from an explicit Redis key cleanly."""
+    if os.environ.get("TESTING") == "1":
+        return None
+    try:
+        rc = get_redis()
+        if not rc:
+            return None
+        raw = await rc.get(key)
+        return json.loads(raw) if raw else None
+    except Exception:
+        return None
+
+
+async def set_json_key(key: str, data, ttl: int = 60) -> None:
+    """Serialize JSON to an explicit Redis key with TTL."""
+    if os.environ.get("TESTING") == "1" or ttl <= 0:
+        return
+    try:
+        rc = get_redis()
+        if not rc:
+            return
+        await rc.setex(key, ttl, json.dumps(data, default=str))
+    except Exception:
+        pass
+
+
+async def invalidate_prefix(prefix: str) -> None:
+    """Delete all Redis keys matching `prefix*` safely."""
+    if os.environ.get("TESTING") == "1":
+        return
+    try:
+        rc = get_redis()
+        if not rc:
+            return
+        keys = [k async for k in rc.scan_iter(match=f"{prefix}*", count=200)]
+        if keys:
+            await rc.delete(*keys)
     except Exception:
         pass
 
@@ -221,5 +265,47 @@ async def invalidate_student_achievements(institute_id: str, student_id: str):
         pattern = f"{institute_id}:student_achievements:{student_id}:*"
         async for key in rc.scan_iter(match=pattern):
             await rc.delete(key)
+    except Exception:
+        pass
+
+
+async def get_json_key(key: str):
+    """Fetch and decode JSON from an explicit Redis key cleanly."""
+    if os.environ.get("TESTING") == "1":
+        return None
+    try:
+        rc = get_redis()
+        if not rc:
+            return None
+        raw = await rc.get(key)
+        return json.loads(raw) if raw else None
+    except Exception:
+        return None
+
+
+async def set_json_key(key: str, data, ttl: int = 60) -> None:
+    """Serialize JSON to an explicit Redis key with TTL."""
+    if os.environ.get("TESTING") == "1" or ttl <= 0:
+        return
+    try:
+        rc = get_redis()
+        if not rc:
+            return
+        await rc.setex(key, ttl, json.dumps(data, default=str))
+    except Exception:
+        pass
+
+
+async def invalidate_prefix(prefix: str) -> None:
+    """Delete all Redis keys matching `prefix*` safely."""
+    if os.environ.get("TESTING") == "1":
+        return
+    try:
+        rc = get_redis()
+        if not rc:
+            return
+        keys = [k async for k in rc.scan_iter(match=f"{prefix}*", count=200)]
+        if keys:
+            await rc.delete(*keys)
     except Exception:
         pass

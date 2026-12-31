@@ -1179,6 +1179,7 @@ class PublicAnnouncementsCmsTab extends StatefulWidget {
 class _PublicAnnouncementsCmsTabState extends State<PublicAnnouncementsCmsTab> {
   bool _loading = true;
   bool _saving = false;
+  bool _purgingCache = false;
   bool _isPublished = true;
 
   final _eyebrowCtrl = TextEditingController();
@@ -1610,6 +1611,37 @@ class _PublicAnnouncementsCmsTabState extends State<PublicAnnouncementsCmsTab> {
     launchUrl(target, mode: LaunchMode.externalApplication);
   }
 
+  Future<void> _purgePublicCache() async {
+    if (_purgingCache) return;
+    setState(() => _purgingCache = true);
+    try {
+      final res = await ApiService().post('/platform/website/cache/purge', {
+        'purge_cloudflare': true,
+        'warm_cache': true,
+      });
+      final d = Map<String, dynamic>.from(res['data'] as Map? ?? {});
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Public announcements & website cache cleared (${d['disk_snapshots_cleared'] ?? 0} snapshots, ${d['redis_keys_cleared'] ?? 0} Redis keys).',
+          ),
+          backgroundColor: const Color(0xFF10B981),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Failed to clear cache: $e'),
+          backgroundColor: Colors.redAccent,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _purgingCache = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading) {
@@ -1697,6 +1729,19 @@ class _PublicAnnouncementsCmsTabState extends State<PublicAnnouncementsCmsTab> {
                     icon: const Icon(Icons.open_in_new_rounded, size: 15),
                     label: const Text('Preview Live Page',
                         style: TextStyle(fontSize: 12)),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: (_saving || _purgingCache) ? null : _purgePublicCache,
+                    icon: _purgingCache
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.cleaning_services_rounded, size: 15),
+                    label: Text(
+                      _purgingCache ? 'Clearing...' : 'Clear Cache',
+                      style: const TextStyle(fontSize: 12),
+                    ),
                   ),
                   OutlinedButton.icon(
                     onPressed: _saving ? null : _loadConfig,

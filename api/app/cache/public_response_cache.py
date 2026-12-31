@@ -20,7 +20,7 @@ from app.cache.redis_client import get_redis
 _MEM_CACHE: Dict[str, Tuple[float, bytes, str]] = {}
 _INFLIGHT: Dict[str, asyncio.Task] = {}
 
-_CACHE_CONTROL_HEADER = "public, max-age=60, stale-while-revalidate=300"
+_CACHE_CONTROL_HEADER = "public, max-age=3600, s-maxage=86400, stale-while-revalidate=86400"
 
 
 def _compute_etag(raw_bytes: bytes) -> str:
@@ -71,8 +71,8 @@ async def get_cached_public_json_response(
     request: Request,
     fetcher: Callable[[], Awaitable[Any]],
     *,
-    mem_ttl: int = 60,
-    redis_ttl: int = 300,
+    mem_ttl: int = 300,
+    redis_ttl: int = 86400,
     cache_control: str = _CACHE_CONTROL_HEADER,
 ) -> Response:
     """Return a pre-serialized gzip-ready JSON Response (or 304) from RAM/Redis."""

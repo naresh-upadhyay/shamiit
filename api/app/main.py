@@ -171,12 +171,30 @@ async def lifespan(app: FastAPI):
         asyncio.create_task(_maintenance_housekeeping_loop())
 
     _log_flusher_task = None
+    _infra_push_task = None
     if os.environ.get("TESTING") != "1":
         _log_flusher_task = asyncio.create_task(_api_log_flusher_loop())
+        try:
+            from app.services.realtime_bus import realtime_bus
+            realtime_bus.ensure_listener()
+        except Exception as e:
+            print(f"[RealtimeBus] Startup skipped: {e}", flush=True)
+        try:
+            from app.platform.infra_telemetry import start_infra_realtime_publisher
+            _infra_push_task = start_infra_realtime_publisher()
+        except Exception as e:
+            print(f"[InfraRealtime] Publisher skipped: {e}", flush=True)
 
     yield
+    if _infra_push_task is not None:
+        _infra_push_task.cancel()
     if _log_flusher_task is not None:
         _log_flusher_task.cancel()
+    try:
+        from app.services.realtime_bus import realtime_bus
+        await realtime_bus.stop_listener()
+    except Exception:
+        pass
     await _flush_api_log_batch(drain=True)
     reset_pool()
     print("SHAMIIT Master Control Plane API shutting down.", flush=True)
@@ -272,6 +290,8 @@ async def _maintenance_housekeeping_loop() -> None:
         try:
             from app.routers.website_cms import cleanup_orphaned_project_uploads
             await cleanup_orphaned_project_uploads(max_age_hours=24)
+            from app.services.seo_disk_cache import cleanup_expired_snapshots
+            await asyncio.to_thread(cleanup_expired_snapshots, 86400)
         except asyncio.CancelledError:
             break
         except Exception:
@@ -394,6 +414,10 @@ async def api_gateway_logging_middleware(request: Request, call_next):
         not path.startswith("/api/")
         or path.startswith("/api/platform/api-gateway")
         or path.startswith("/api/platform/apis/logs")
+        or (
+            request.method in ("GET", "HEAD")
+            and path.startswith("/api/public/website/")
+        )
     ):
         return await call_next(request)
 
@@ -712,6 +736,14 @@ app.include_router(gis.router, prefix="/api/v1/gis", tags=["GIS Routing v1"])
 app.include_router(partner_onboarding.router, tags=["Partner Onboarding & Admin Lifecycle"])
 app.include_router(platform_router, prefix="/api/platform", tags=["Platform Owner Administration"])
 app.include_router(platform_router, prefix="/api/v1/platform", tags=["Platform Owner Administration v1"])
+
+
+@app.websocket("/api/ws/events")
+@app.websocket("/api/v1/ws/events")
+async def ws_realtime_events(websocket: WebSocket):
+    """Unified multi-worker Redis Pub/Sub event bus for notifications, messages, recruitment & infra."""
+    from app.services.realtime_bus import realtime_bus
+    await realtime_bus.handle_ws(websocket)
 
 
 @app.websocket("/api/ws/documents/{doc_id}")

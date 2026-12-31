@@ -9,6 +9,7 @@ import 'package:shamiit_core/utils/js_helper.dart'
     show openRazorpayCheckout, openZohoPaymentsCheckout;
 import 'package:shamiit_core/widgets/dropdowns/dropdowns.dart'
     show AppSearchableDropdownFormField;
+import 'package:shamiit_core/utils/page_visibility_service.dart';
 import 'package:shamiit_core/widgets/master_ui_kit.dart';
 
 import '../widgets/shamiit_design_tokens.dart';
@@ -4396,8 +4397,13 @@ class _PartnerPaymentActivationScreenState
     _statusPollTimer?.cancel();
     final payId = '${_paymentOrder?['id'] ?? ''}'.trim();
     if (payId.isEmpty) return;
-    _statusPollTimer = Timer.periodic(const Duration(seconds: 6), (_) async {
-      if (!mounted || _verifying || _checkingStatus) return;
+    _statusPollTimer = Timer.periodic(const Duration(seconds: 8), (_) async {
+      if (!mounted ||
+          _verifying ||
+          _checkingStatus ||
+          !PageVisibilityService.instance.isVisible) {
+        return;
+      }
       await _pollPaymentStatus(silent: true);
     });
   }

@@ -29,6 +29,8 @@ class _PlatformWebsiteStudioScreenState
   StreamSubscription<TabSyncEvent>? _tabSyncSub;
   bool _loading = true;
   bool _saving = false;
+  bool _purgingCache = false;
+  Map<String, dynamic> _cacheStatus = {};
   String? _error;
 
   String _productFilter = 'all';
@@ -175,8 +177,14 @@ class _PlatformWebsiteStudioScreenState
       await SystemLookupService.instance
           .ensureLoaded(platformMode: true)
           .catchError((_) {});
-      final res =
-          await ApiService().get('/platform/website/overview', useCache: false);
+      final results = await Future.wait<dynamic>([
+        ApiService().get('/platform/website/overview', useCache: false),
+        ApiService()
+            .get('/platform/website/cache/status', useCache: false)
+            .catchError((_) => <String, dynamic>{}),
+      ]);
+      final res = Map<String, dynamic>.from(results[0] as Map? ?? {});
+      final cacheRes = Map<String, dynamic>.from(results[1] as Map? ?? {});
       final data = Map<String, dynamic>.from(res['data'] as Map? ?? {});
       if (!mounted) return;
       List<Map<String, dynamic>> toList(String k) =>
@@ -204,6 +212,8 @@ class _PlatformWebsiteStudioScreenState
         _shopOrders = toList('shop_orders');
         _careersSummary =
             Map<String, dynamic>.from(data['careers_summary'] as Map? ?? {});
+        _cacheStatus =
+            Map<String, dynamic>.from(cacheRes['data'] as Map? ?? {});
         _loading = false;
       });
     } catch (e) {
@@ -221,6 +231,38 @@ class _PlatformWebsiteStudioScreenState
       _load(),
       ref.read(publicWebsiteProvider.notifier).refresh(),
     ]);
+  }
+
+  Future<void> _purgePublicCache() async {
+    if (_purgingCache) return;
+    setState(() => _purgingCache = true);
+    try {
+      final res = await ApiService().post('/platform/website/cache/purge', {
+        'purge_cloudflare': true,
+        'warm_cache': true,
+      });
+      final d = Map<String, dynamic>.from(res['data'] as Map? ?? {});
+      final diskCleared = d['disk_snapshots_cleared'] ?? 0;
+      final redisCleared = d['redis_keys_cleared'] ?? 0;
+      final warmed = (d['warmed_paths'] as List? ?? []).length;
+      final stats = d['stats'];
+      if (mounted) {
+        if (stats is Map) {
+          setState(() => _cacheStatus = Map<String, dynamic>.from(stats));
+        }
+        showPlatformToast(
+          context,
+          'Public cache cleared ($diskCleared disk snapshots, $redisCleared Redis keys) & re-warmed $warmed route(s).',
+        );
+      }
+      await ref.read(publicWebsiteProvider.notifier).refresh();
+    } catch (e) {
+      if (mounted) {
+        showPlatformToast(context, 'Cache clear failed: $e', isError: true);
+      }
+    } finally {
+      if (mounted) setState(() => _purgingCache = false);
+    }
   }
 
   Future<void> _saveSetting(
@@ -1712,6 +1754,13 @@ class _PlatformWebsiteStudioScreenState
           isLoading: _loading || _saving,
           onRefresh: _load,
           actions: [
+            if (_canUpdateWebsite)
+              PlatformPageHeader.secondaryButton(
+                context: context,
+                onPressed: _purgingCache ? () {} : _purgePublicCache,
+                icon: Icons.cleaning_services_rounded,
+                label: _purgingCache ? 'Clearing Cache...' : 'Clear Cache',
+              ),
             PlatformPageHeader.secondaryButton(
               context: context,
               onPressed: () => context.go('/'),
@@ -4234,6 +4283,60 @@ class _PlatformWebsiteStudioScreenState
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        PlatformSectionCard(
+          title: '24-Hour Public Cache, Disk Snapshots & Cloudflare CDN',
+          subtitle:
+              'Bots, sitemaps, feeds, and public website pages are cached for 24h (86,400s) and auto-purged on CMS edits. Trigger a manual purge & re-warm here anytime.',
+          trailing: [
+            if (_canUpdateWebsite)
+              FilledButton.tonalIcon(
+                onPressed: _purgingCache ? null : _purgePublicCache,
+                icon: _purgingCache
+                    ? const SizedBox(
+                        width: 15,
+                        height: 15,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.cleaning_services_rounded, size: 17),
+                label: Text(_purgingCache
+                    ? 'Clearing & Warming...'
+                    : 'Clear Public Cache'),
+              ),
+          ],
+          child: Wrap(
+            spacing: 10,
+            runSpacing: 6,
+            children: [
+              const Chip(
+                avatar: Icon(Icons.timer_outlined, size: 16),
+                label: Text('TTL: 24 Hours (86,400s)'),
+                visualDensity: VisualDensity.compact,
+              ),
+              Chip(
+                avatar: const Icon(Icons.bolt_rounded, size: 16),
+                label: Text(
+                  'Snapshots: ${_cacheStatus['disk_snapshots_count'] ?? 0} files (${(((_cacheStatus['disk_bytes'] ?? 0) as num) / 1024).toStringAsFixed(1)} KB)',
+                ),
+                visualDensity: VisualDensity.compact,
+              ),
+              Chip(
+                avatar: Icon(
+                  _cacheStatus['cloudflare_configured'] == true
+                      ? Icons.cloud_done_rounded
+                      : Icons.cloud_off_rounded,
+                  size: 16,
+                ),
+                label: Text(
+                  _cacheStatus['cloudflare_configured'] == true
+                      ? 'Cloudflare Auto-Purge: Active'
+                      : 'Cloudflare Purge: Vault Optional',
+                ),
+                visualDensity: VisualDensity.compact,
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
         PlatformSectionCard(
           title:
               'Company Knowledge Graph & JSON-LD (${sc['organization_name'] ?? 'SHAMIIT'})',

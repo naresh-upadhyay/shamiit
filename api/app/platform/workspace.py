@@ -1068,6 +1068,12 @@ async def create_platform_announcement(
         raise HTTPException(status_code=400, detail=(res or {}).get("error", "Failed to publish announcement"))
     ann_id = str(res.get("id") or "")
     await record_platform_audit(actor, "ANNOUNCEMENT_CREATED", "platform_announcements", ann_id, request=request)
+    if eff_public:
+        try:
+            from app.routers.website_cms import _invalidate_seo_ssr_cache
+            await _invalidate_seo_ssr_cache()
+        except Exception:
+            pass
     try:
         if str(body.status or "").lower() in ("published", "active", "live"):
             from app.services.notification_hub import emit_notification
@@ -1147,6 +1153,11 @@ async def update_platform_announcement(
     if not isinstance(res, dict) or not res.get("success"):
         raise HTTPException(status_code=400, detail=(res or {}).get("error", "Failed to update announcement"))
     await record_platform_audit(actor, "ANNOUNCEMENT_UPDATED", "platform_announcements", ann_id, request=request)
+    try:
+        from app.routers.website_cms import _invalidate_seo_ssr_cache
+        await _invalidate_seo_ssr_cache()
+    except Exception:
+        pass
     await _schedule_announcement_broadcast(
         ann_id,
         is_public=eff_public,
@@ -1167,6 +1178,11 @@ async def delete_platform_announcement(
     if not isinstance(res, dict) or not res.get("success"):
         raise HTTPException(status_code=404, detail=(res or {}).get("error", "Announcement not found"))
     await record_platform_audit(actor, "ANNOUNCEMENT_DELETED", "platform_announcements", ann_id, request=request)
+    try:
+        from app.routers.website_cms import _invalidate_seo_ssr_cache
+        await _invalidate_seo_ssr_cache()
+    except Exception:
+        pass
     return {"success": True, "data": res}
 
 

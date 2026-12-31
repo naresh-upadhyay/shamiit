@@ -33,6 +33,7 @@ export 'services/api_service.dart';
 export 'services/supabase_service.dart';
 export 'services/cache_service.dart';
 export 'services/websocket_service.dart';
+export 'services/realtime_event_service.dart';
 export 'services/biometric_service.dart';
 export 'services/tts_service.dart';
 export 'services/notification_service.dart';
@@ -63,6 +64,7 @@ export 'utils/l10n.dart';
 export 'utils/download_helper.dart';
 export 'utils/osm_routing_helper.dart';
 export 'utils/js_helper.dart';
+export 'utils/page_visibility_service.dart';
 
 // Widgets
 export 'widgets/permission_gate.dart';
