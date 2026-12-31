@@ -15,8 +15,8 @@ for i in $(seq 1 30); do
   sleep 2
 done
 
-docker exec -e PGPASSWORD="$PG_PW" shamiit-master-db psql -h 127.0.0.1 -U supabase_admin -d postgres -v ON_ERROR_STOP=1 \
-  -c "CREATE TABLE IF NOT EXISTS public.schema_migrations (version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now(), checksum text); ALTER TABLE public.schema_migrations ADD COLUMN IF NOT EXISTS checksum text;"
+docker exec -e PGPASSWORD="$PG_PW" shamiit-master-db psql -h 127.0.0.1 -U postgres -d postgres -v ON_ERROR_STOP=1 \
+  -c "CREATE TABLE IF NOT EXISTS public.schema_migrations (version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now(), checksum text); ALTER TABLE public.schema_migrations OWNER TO supabase_admin; ALTER TABLE public.schema_migrations ADD COLUMN IF NOT EXISTS checksum text;"
 
 BASE_DONE=$(docker exec shamiit-master-db psql -U postgres -d postgres -tAc "SELECT CASE WHEN to_regclass('public.master_users') IS NOT NULL AND to_regclass('public.platform_lookup_keys') IS NOT NULL THEN 1 ELSE 0 END;" || echo 0)
 if [ "$BASE_DONE" = "1" ]; then
