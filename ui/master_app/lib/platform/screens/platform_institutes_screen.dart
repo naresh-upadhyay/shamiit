@@ -708,125 +708,19 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
       );
     }
 
-    return Padding(
-      padding: const EdgeInsets.all(20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          PlatformPageHeader(
-            eyebrow: 'Partner Ecosystem',
-            title: 'Partner Directory',
-            subtitle: 'Manage EduSHAMIIT B2B Partners, track owned Institutes per Partner, inspect Centralized Login tagged people, and restore archived records.',
-            icon: Icons.apartment_rounded,
-            isLoading: _loading,
-            onRefresh: _load,
-            actions: [
-              if (ref.watch(platformAuthProvider).canReadModule('domains'))
-                PlatformPageHeader.secondaryButton(
-                  context: context,
-                  onPressed: () => context.go('/platform/domains'),
-                  icon: Icons.language_outlined,
-                  label: 'Custom Domains',
-                ),
-              PlatformPageHeader.secondaryButton(
-                context: context,
-                onPressed: _exportCsv,
-                icon: Icons.download_rounded,
-                label: 'Export CSV',
-              ),
-              if (ref.watch(platformAuthProvider).hasPermission('platform.institutes.create'))
-                PlatformPageHeader.primaryButton(
-                  onPressed: () => context.go('/platform/institutes/register'),
-                  icon: Icons.add_business_rounded,
-                  label: 'Onboard Partner',
-                ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              buildViewChip(
-                label: 'All Active ($activeTotal)',
-                icon: Icons.apps_rounded,
-                selected: _entityTypeFilter == 'all' && _statusFilter.toLowerCase() != 'archived' && _partnerOwnerFilter == 'All',
-                onTap: () {
-                  setState(() {
-                    _entityTypeFilter = 'all';
-                    _statusFilter = 'All';
-                    _partnerOwnerFilter = 'All';
-                    _includeArchived = false;
-                    _page = 1;
-                  });
-                  _load();
-                },
-              ),
-              buildViewChip(
-                label: 'B2B Partners ($partnersCount)',
-                icon: Icons.business_center_rounded,
-                selected: _entityTypeFilter == 'partner' && _statusFilter.toLowerCase() != 'archived',
-                onTap: () {
-                  setState(() {
-                    _entityTypeFilter = 'partner';
-                    if (_statusFilter.toLowerCase() == 'archived') _statusFilter = 'All';
-                    _partnerOwnerFilter = 'All';
-                    _includeArchived = false;
-                    _page = 1;
-                  });
-                  _load();
-                },
-              ),
-              buildViewChip(
-                label: 'Owned Institutes ($institutesCount)',
-                icon: Icons.school_rounded,
-                selected: _entityTypeFilter == 'institute' && _statusFilter.toLowerCase() != 'archived',
-                onTap: () {
-                  setState(() {
-                    _entityTypeFilter = 'institute';
-                    if (_statusFilter.toLowerCase() == 'archived') _statusFilter = 'All';
-                    _includeArchived = false;
-                    _page = 1;
-                  });
-                  _load();
-                },
-              ),
-              buildViewChip(
-                label: 'Archived ($archivedCount)',
-                icon: Icons.inventory_2_outlined,
-                selected: _statusFilter.toLowerCase() == 'archived',
-                accent: const Color(0xFFD97706),
-                onTap: () {
-                  setState(() {
-                    _entityTypeFilter = 'all';
-                    _statusFilter = 'archived';
-                    _includeArchived = false;
-                    _page = 1;
-                  });
-                  _load();
-                },
-              ),
-              if (totalTaggedPeople > 0)
-                buildViewChip(
-                  label: '$totalTaggedPeople Central Login Users',
-                  icon: Icons.fingerprint_rounded,
-                  selected: false,
-                  accent: const Color(0xFF7C3AED),
-                  onTap: () => context.go('/platform/identity?tab=1'),
-                ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Expanded(
-            child: CommonGrid<Map<String, dynamic>>(
-              title: _statusFilter.toLowerCase() == 'archived'
-                  ? 'Archived Partners & Institutes'
-                  : (_entityTypeFilter == 'partner'
-                      ? 'Registered B2B Partners'
-                      : (_entityTypeFilter == 'institute'
-                          ? 'Partner-Owned Institutes'
-                          : 'Partners & Institutes Directory')),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final useOuterScroll =
+            Responsive.isMobile(context) || constraints.maxHeight < 680;
+        final gridWidget = CommonGrid<Map<String, dynamic>>(
+          disableVerticalScroll: useOuterScroll,
+          title: _statusFilter.toLowerCase() == 'archived'
+              ? 'Archived Partners & Institutes'
+              : (_entityTypeFilter == 'partner'
+                  ? 'Registered B2B Partners'
+                  : (_entityTypeFilter == 'institute'
+                      ? 'Partner-Owned Institutes'
+                      : 'Partners & Institutes Directory')),
               items: visibleInstitutes,
               itemKey: (s) => '${s['id'] ?? s['partner_code'] ?? s['institute_code']}',
               selectionResetVersion: _gridSelectionReset,
@@ -1362,10 +1256,158 @@ class _PlatformInstitutesScreenState extends ConsumerState<PlatformInstitutesScr
                   onTap: () => context.go('/platform/institutes/${s['id']}'),
                 ),
               ),
+            );
+
+        final header = PlatformPageHeader(
+          eyebrow: 'Partner Ecosystem',
+          title: 'Partner Directory',
+          subtitle:
+              'Manage EduSHAMIIT B2B Partners, track owned Institutes per Partner, inspect Centralized Login tagged people, and restore archived records.',
+          icon: Icons.apartment_rounded,
+          isLoading: _loading,
+          onRefresh: _load,
+          actions: [
+            if (ref.watch(platformAuthProvider).canReadModule('domains'))
+              PlatformPageHeader.secondaryButton(
+                context: context,
+                onPressed: () => context.go('/platform/domains'),
+                icon: Icons.language_outlined,
+                label: 'Custom Domains',
+              ),
+            PlatformPageHeader.secondaryButton(
+              context: context,
+              onPressed: _exportCsv,
+              icon: Icons.download_rounded,
+              label: 'Export CSV',
             ),
+            if (ref.watch(platformAuthProvider).hasPermission('platform.institutes.create'))
+              PlatformPageHeader.primaryButton(
+                onPressed: () => context.go('/platform/institutes/register'),
+                icon: Icons.add_business_rounded,
+                label: 'Onboard Partner',
+              ),
+          ],
+        );
+
+        final chipBar = SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              buildViewChip(
+                label: 'All Active ($activeTotal)',
+                icon: Icons.apps_rounded,
+                selected: _entityTypeFilter == 'all' &&
+                    _statusFilter.toLowerCase() != 'archived' &&
+                    _partnerOwnerFilter == 'All',
+                onTap: () {
+                  setState(() {
+                    _entityTypeFilter = 'all';
+                    _statusFilter = 'All';
+                    _partnerOwnerFilter = 'All';
+                    _includeArchived = false;
+                    _page = 1;
+                  });
+                  _load();
+                },
+              ),
+              const SizedBox(width: 8),
+              buildViewChip(
+                label: 'B2B Partners ($partnersCount)',
+                icon: Icons.business_center_rounded,
+                selected: _entityTypeFilter == 'partner' &&
+                    _statusFilter.toLowerCase() != 'archived',
+                onTap: () {
+                  setState(() {
+                    _entityTypeFilter = 'partner';
+                    if (_statusFilter.toLowerCase() == 'archived') {
+                      _statusFilter = 'All';
+                    }
+                    _partnerOwnerFilter = 'All';
+                    _includeArchived = false;
+                    _page = 1;
+                  });
+                  _load();
+                },
+              ),
+              const SizedBox(width: 8),
+              buildViewChip(
+                label: 'Owned Institutes ($institutesCount)',
+                icon: Icons.school_rounded,
+                selected: _entityTypeFilter == 'institute' &&
+                    _statusFilter.toLowerCase() != 'archived',
+                onTap: () {
+                  setState(() {
+                    _entityTypeFilter = 'institute';
+                    if (_statusFilter.toLowerCase() == 'archived') {
+                      _statusFilter = 'All';
+                    }
+                    _includeArchived = false;
+                    _page = 1;
+                  });
+                  _load();
+                },
+              ),
+              const SizedBox(width: 8),
+              buildViewChip(
+                label: 'Archived ($archivedCount)',
+                icon: Icons.inventory_2_outlined,
+                selected: _statusFilter.toLowerCase() == 'archived',
+                accent: const Color(0xFFD97706),
+                onTap: () {
+                  setState(() {
+                    _entityTypeFilter = 'all';
+                    _statusFilter = 'archived';
+                    _includeArchived = false;
+                    _page = 1;
+                  });
+                  _load();
+                },
+              ),
+              if (totalTaggedPeople > 0) ...[
+                const SizedBox(width: 8),
+                buildViewChip(
+                  label: '$totalTaggedPeople Central Login Users',
+                  icon: Icons.fingerprint_rounded,
+                  selected: false,
+                  accent: const Color(0xFF7C3AED),
+                  onTap: () => context.go('/platform/identity?tab=1'),
+                ),
+              ],
+            ],
           ),
-        ],
-      ),
+        );
+
+        if (useOuterScroll) {
+          return SingleChildScrollView(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                header,
+                const SizedBox(height: 10),
+                chipBar,
+                const SizedBox(height: 10),
+                gridWidget,
+              ],
+            ),
+          );
+        }
+
+        return Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              header,
+              const SizedBox(height: 12),
+              chipBar,
+              const SizedBox(height: 12),
+              Expanded(child: gridWidget),
+            ],
+          ),
+        );
+      },
     );
   }
 }
