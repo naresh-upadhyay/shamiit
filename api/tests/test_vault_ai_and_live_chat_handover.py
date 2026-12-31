@@ -280,3 +280,82 @@ def test_master_public_live_chat_handover_rings_and_keeps_ai_active(monkeypatch)
     assert r3.status_code == 200
     d3 = r3.json()["data"]
     assert len([m for m in d3["messages"] if m["sender_type"] == "AI"]) >= 2
+
+
+def test_master_kb_seed_bulk_and_test_retrieval_with_simulate_ai(monkeypatch):
+    from app.api import live_chat as lc
+    from app.middleware.auth import get_current_user
+
+    calls = []
+    exec_calls = []
+
+    async def fake_call_sp(name, casts="", params=()):
+        calls.append((name, params))
+        if name == "fn_lc_admin_seed_recommended_kb":
+            return {"success": True, "portal_scope": "master", "added_count": 7, "total_count": 7}
+        if name == "fn_lc_public_search_knowledge":
+            return [
+                {
+                    "id": "kb-m1",
+                    "title": "B2B Partner Program — 10x Resale Margin & Cost Economics",
+                    "category": "Partner Program",
+                    "content_type": "FAQ",
+                    "is_public": True,
+                    "portal_scope": "master",
+                    "summary": "Low-cost B2B partner licensing with up to 10x resale margins.",
+                    "content": "Partners procure SHAMIIT plans at wholesale and resell at up to 10x margin.",
+                    "score": 0.92,
+                }
+            ]
+        if name == "fn_lc_admin_get_config":
+            return {"draft_config": {"ai": {"assistant_name": "Shami AI Concierge"}}}
+        return {"success": True}
+
+    async def fake_exec_sql(sql, params=(), fetch=True):
+        exec_calls.append((sql, params))
+        return []
+
+    async def fake_ai_reply(**_k):
+        yield {"type": "text", "content": "Partners unlock wholesale slabs and resell at up to 10x margin."}
+        yield {"type": "done", "model_used": "Gemini/gemini-2.5-flash"}
+
+    monkeypatch.setattr(lc, "call_sp", fake_call_sp)
+    monkeypatch.setattr(lc, "exec_sql", fake_exec_sql)
+    monkeypatch.setattr(lc, "_resolve_effective_institute_or_default", lambda _u: asyncio.sleep(0, result="00000000-0000-0000-0000-000000000001"))
+    monkeypatch.setattr(lc, "_write_lc_audit_log", lambda *a, **k: asyncio.sleep(0))
+    monkeypatch.setattr("app.routers.operations._build_master_public_catalog_facts", lambda: asyncio.sleep(0, result="Master Plans"))
+    monkeypatch.setattr(lc, "process_public_support_message", fake_ai_reply)
+
+    app.dependency_overrides[get_current_user] = lambda: {
+        "id": "u-master-1",
+        "is_system_root": True,
+        "role": "platform_owner",
+        "institute_id": "00000000-0000-0000-0000-000000000001",
+    }
+    try:
+        client = TestClient(app)
+        rs = client.post("/api/live-chat/admin/knowledge-base/seed-recommended")
+        assert rs.status_code == 200
+        assert rs.json()["added_count"] == 7
+        assert any(c[0] == "fn_lc_admin_seed_recommended_kb" for c in calls)
+
+        rb = client.post(
+            "/api/live-chat/admin/knowledge-base/bulk-action",
+            json={"ids": ["kb-1", "kb-2"], "action": "publish"},
+        )
+        assert rb.status_code == 200
+        assert rb.json()["updated"] == 2
+        assert any("STATUS = 'PUBLISHED'" in s.upper() for s, _ in exec_calls)
+
+        rt = client.post(
+            "/api/live-chat/admin/knowledge-base/test-retrieval",
+            json={"query": "10x partner margin pricing", "simulate_ai": True},
+        )
+        assert rt.status_code == 200
+        body = rt.json()
+        assert body["portal_scope"] == "master"
+        assert len(body["matches"]) == 1
+        assert "10x margin" in (body["ai_preview"] or "")
+    finally:
+        app.dependency_overrides.pop(get_current_user, None)
+

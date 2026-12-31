@@ -323,9 +323,16 @@ class KnowledgeArticlePayload(BaseModel):
     content_type: str = "FAQ"
     status: str = "PUBLISHED"
     is_public: bool = True
+    portal_scope: Optional[str] = None
     summary: Optional[str] = None
     content: str
     tags: List[str] = Field(default_factory=list)
+    metadata: Dict[str, Any] = Field(default_factory=dict)
+
+
+class KnowledgeBulkActionPayload(BaseModel):
+    ids: List[str] = Field(default_factory=list)
+    action: str  # publish | draft | make_public | make_private | delete
 
 
 class AutomationRulePayload(BaseModel):
@@ -1651,7 +1658,7 @@ async def list_knowledge_base_articles(user=Depends(get_current_user)):
     _check_lc_permission(user, "live_chat.view")
     eff_institute = _resolve_institute_id(user)
     data = await call_sp("fn_lc_admin_list_knowledge_base", "%s::UUID", (eff_institute,)) or []
-    return {"success": True, "data": data}
+    return {"success": True, "data": data, "portal_scope": "master"}
 
 
 @router.post("/admin/knowledge-base")
@@ -1662,6 +1669,7 @@ async def save_knowledge_base_article(payload: KnowledgeArticlePayload, kb_id: O
     body = payload.model_dump()
     if kb_id:
         body["id"] = kb_id
+    body.setdefault("portal_scope", "master")
     data = await call_sp(
         "fn_lc_admin_save_knowledge_article",
         "%s::UUID, %s::UUID, %s::JSONB",
@@ -1674,6 +1682,67 @@ async def save_knowledge_base_article(payload: KnowledgeArticlePayload, kb_id: O
         {"content_type": payload.content_type, "status": payload.status, "is_public": payload.is_public},
     )
     return {"success": True, "data": data}
+
+
+@router.post("/admin/knowledge-base/seed-recommended")
+async def seed_recommended_knowledge_base(user=Depends(get_current_user)):
+    _check_lc_permission(user, "live_chat.manage_kb")
+    eff_institute = await _resolve_effective_institute_or_default(user)
+    res = await call_sp(
+        "fn_lc_admin_seed_recommended_kb",
+        "%s::UUID, %s::UUID",
+        (eff_institute, str(user["id"])),
+    ) or {"success": True, "portal_scope": "master", "added_count": 0}
+    await _write_lc_audit_log(
+        eff_institute, user, "KNOWLEDGE_BASE_SEED_PACK",
+        f"Loaded Master recommended KB starter pack (+{res.get('added_count', 0)} articles)",
+        "knowledge_base", "master_pack",
+    )
+    return res
+
+
+@router.post("/admin/knowledge-base/bulk-action")
+async def bulk_action_knowledge_base(payload: KnowledgeBulkActionPayload, user=Depends(get_current_user)):
+    _check_lc_permission(user, "live_chat.manage_kb")
+    eff_institute = await _resolve_effective_institute_or_default(user)
+    ids = [str(x).strip() for x in (payload.ids or []) if str(x).strip()]
+    action = (payload.action or "").strip().lower()
+    if not ids:
+        return {"success": True, "updated": 0}
+    if action == "delete":
+        await exec_sql(
+            "DELETE FROM public.knowledge_base WHERE id = ANY(%s::uuid[]) AND (%s::uuid IS NULL OR institute_id = %s::uuid OR institute_id IS NULL);",
+            (ids, eff_institute, eff_institute),
+            fetch=False,
+        )
+    elif action == "publish":
+        await exec_sql(
+            "UPDATE public.knowledge_base SET status = 'PUBLISHED', updated_by = %s::uuid, updated_at = NOW() WHERE id = ANY(%s::uuid[]);",
+            (str(user["id"]), ids),
+            fetch=False,
+        )
+    elif action == "draft":
+        await exec_sql(
+            "UPDATE public.knowledge_base SET status = 'DRAFT', updated_by = %s::uuid, updated_at = NOW() WHERE id = ANY(%s::uuid[]);",
+            (str(user["id"]), ids),
+            fetch=False,
+        )
+    elif action == "make_public":
+        await exec_sql(
+            "UPDATE public.knowledge_base SET is_public = TRUE, updated_by = %s::uuid, updated_at = NOW() WHERE id = ANY(%s::uuid[]);",
+            (str(user["id"]), ids),
+            fetch=False,
+        )
+    elif action == "make_private":
+        await exec_sql(
+            "UPDATE public.knowledge_base SET is_public = FALSE, updated_by = %s::uuid, updated_at = NOW() WHERE id = ANY(%s::uuid[]);",
+            (str(user["id"]), ids),
+            fetch=False,
+        )
+    else:
+        raise HTTPException(status_code=400, detail="Unsupported bulk action")
+    await _write_lc_audit_log(eff_institute, user, f"KNOWLEDGE_BASE_BULK_{action.upper()}", f"Bulk KB {action} on {len(ids)} article(s)", "knowledge_base", str(len(ids)))
+    return {"success": True, "updated": len(ids)}
 
 
 @router.delete("/admin/knowledge-base/{kb_id}")
@@ -1691,7 +1760,36 @@ async def test_public_kb_retrieval(payload: Dict[str, Any], user=Depends(get_cur
     eff_institute = _resolve_institute_id(user)
     q = str(payload.get("query") or "")
     matches = await call_sp("fn_lc_public_search_knowledge", "%s::UUID, %s, 5", (eff_institute, q)) or []
-    return {"success": True, "matches": matches}
+    ai_preview = None
+    used_model = None
+    if payload.get("simulate_ai") and q.strip():
+        try:
+            from app.routers.operations import _build_master_public_catalog_facts
+            public_facts = await _build_master_public_catalog_facts()
+            cfg_res = await call_sp("fn_lc_admin_get_config", "%s::UUID", (eff_institute,)) or {}
+            ai_cfg = dict((cfg_res.get("draft_config") or {}).get("ai") or {})
+            chunks: List[str] = []
+            meta_done: Dict[str, Any] = {}
+            async for ev in process_public_support_message(
+                question=q,
+                institute_id=eff_institute or "",
+                history=[],
+                knowledge_chunks=matches,
+                ai_config=ai_cfg,
+                institution_info={"name": "SHAMIIT"},
+                portal_scope="master",
+                public_facts=public_facts,
+                stream=False,
+            ):
+                if ev.get("type") == "text":
+                    chunks.append(ev.get("content") or "")
+                elif ev.get("type") == "done":
+                    meta_done = ev
+            ai_preview = "".join(chunks).strip()
+            used_model = meta_done.get("model_used")
+        except Exception:
+            ai_preview = None
+    return {"success": True, "matches": matches, "ai_preview": ai_preview, "model_used": used_model, "portal_scope": "master"}
 
 
 @router.get("/admin/automation-rules")
