@@ -1,14 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:shamiit_core/shamiit_core.dart';
 
 import '../platform_providers.dart';
 
 /// Unified "My Approvals" Operational Inbox pooling pending decisions across
 /// Support Sessions, Module Requests, DPDP Erasure Requests, HR Leave,
-/// Finance Vouchers, HR Policies, Work Item Reviews, and Notices.
+/// Finance Vouchers, HR Policies, Work Item Reviews, Partner KYC/Loans & Notices.
 class PlatformApprovalsScreen extends ConsumerStatefulWidget {
   const PlatformApprovalsScreen({super.key});
 
@@ -21,6 +20,7 @@ class _PlatformApprovalsScreenState
     extends ConsumerState<PlatformApprovalsScreen> {
   bool _loading = true;
   bool _busy = false;
+  bool _isGridView = false;
   String? _error;
   String _selectedDomain = 'All';
   String _searchQuery = '';
@@ -68,7 +68,10 @@ class _PlatformApprovalsScreenState
   List<Map<String, dynamic>> _listFor(String key) {
     final raw = _data[key];
     if (raw is! List) return const [];
-    return raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+    return raw
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
   }
 
   String _domainLabelOf(Map<String, dynamic> item) {
@@ -156,60 +159,10 @@ class _PlatformApprovalsScreenState
     return combined;
   }
 
-  void _openItemPreview(Map<String, dynamic> item) {
-    final dom = _domainLabelOf(item);
-    final title = '${item['title'] ?? item['id'] ?? 'Approval Item'}';
-    final sub = '${item['subtitle'] ?? item['reason'] ?? ''}'.trim();
-    final req = '${item['requester_name'] ?? ''}'.trim();
-    final status = '${item['status'] ?? 'Pending'}';
-    final inst = '${item['institute_id'] ?? ''}'.trim();
-    final created = '${item['created_at'] ?? ''}'.split('T').first;
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('$dom Details'),
-        content: SizedBox(
-          width: 440,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(title, style: GoogleFonts.outfit(fontWeight: FontWeight.w700, fontSize: 15)),
-              const SizedBox(height: 8),
-              if (sub.isNotEmpty) Text(sub, style: const TextStyle(fontSize: 13)),
-              const SizedBox(height: 12),
-              if (req.isNotEmpty) Text('Requester: $req', style: const TextStyle(fontSize: 12.5)),
-              Text('Status: $status', style: const TextStyle(fontSize: 12.5)),
-              if (created.isNotEmpty) Text('Raised: $created', style: const TextStyle(fontSize: 12.5)),
-              if (inst.isNotEmpty) Text('Organization ID: $inst', style: const TextStyle(fontSize: 12)),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
-          OutlinedButton(
-            style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFFEF4444)),
-            onPressed: _busy
-                ? null
-                : () {
-                    Navigator.pop(ctx);
-                    _decideItem(item, false);
-                  },
-            child: const Text('Reject'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: const Color(0xFF10B981)),
-            onPressed: _busy
-                ? null
-                : () {
-                    Navigator.pop(ctx);
-                    _decideItem(item, true);
-                  },
-            child: const Text('Approve'),
-          ),
-        ],
-      ),
-    );
+  bool _canDecide(PlatformAuthState auth) {
+    return auth.canUpdateModule('approvals') ||
+        auth.hasPermission('platform.approvals.screen.main.update') ||
+        auth.canUseFeature('platform.approvals.feature.decide');
   }
 
   void _inspectItem(Map<String, dynamic> item) {
@@ -218,46 +171,15 @@ class _PlatformApprovalsScreenState
       context.go(route);
       return;
     }
-    _openItemPreview(item);
-  }
-
-  Future<String?> _promptRejectReason(String label) async {
-    final ctrl = TextEditingController();
-    return showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('Reject $label'),
-        content: SizedBox(
-          width: 400,
-          child: TextField(
-            controller: ctrl,
-            maxLines: 3,
-            autofocus: true,
-            decoration: const InputDecoration(
-              labelText: 'Mandatory Rejection Reason *',
-              hintText: 'Enter concise reason for audit trail & requester notification...',
-              border: OutlineInputBorder(),
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: const Color(0xFFEF4444)),
-            onPressed: () {
-              if (ctrl.text.trim().isEmpty) {
-                showPlatformToast(ctx, 'Rejection reason is mandatory.', isError: true);
-                return;
-              }
-              Navigator.pop(ctx, ctrl.text.trim());
-            },
-            child: const Text('Reject'),
-          ),
-        ],
-      ),
+    final canDecide = _canDecide(ref.read(platformAuthProvider));
+    showApprovalPreviewDialog(
+      context,
+      item: item,
+      domainLabel: _domainLabelOf(item),
+      canDecide: canDecide,
+      busy: _busy,
+      onApprove: () => _decideItem(item, true),
+      onReject: () => _decideItem(item, false),
     );
   }
 
@@ -267,12 +189,17 @@ class _PlatformApprovalsScreenState
     final id = '${item['id'] ?? ''}'.trim();
     final instId = '${item['institute_id'] ?? ''}'.trim();
     final extraHeaders = instId.isNotEmpty ? {'X-Institute-Id': instId} : null;
-    final meta = item['metadata'] is Map ? Map<String, dynamic>.from(item['metadata'] as Map) : const <String, dynamic>{};
+    final meta = item['metadata'] is Map
+        ? Map<String, dynamic>.from(item['metadata'] as Map)
+        : const <String, dynamic>{};
     if (id.isEmpty) return;
 
     String? reason;
     if (!approve) {
-      reason = await _promptRejectReason(label);
+      reason = await showApprovalRejectReasonDialog(
+        context,
+        domainLabel: label,
+      );
       if (reason == null || reason.isEmpty) return;
     }
 
@@ -308,11 +235,15 @@ class _PlatformApprovalsScreenState
         case 'finance_voucher':
         case 'Finance Vouchers':
         case 'Voucher Approval':
-          await api.post('/finance/vouchers/$id/decide', {
-            if (instId.isNotEmpty) 'institute_id': instId,
-            'decision': approve ? 'approve' : 'reject',
-            if (reason != null) 'reason': reason,
-          }, extraHeaders: extraHeaders);
+          await api.post(
+            '/finance/vouchers/$id/decide',
+            {
+              if (instId.isNotEmpty) 'institute_id': instId,
+              'decision': approve ? 'approve' : 'reject',
+              if (reason != null) 'reason': reason,
+            },
+            extraHeaders: extraHeaders,
+          );
           break;
         case 'hr_policy':
         case 'HR Policies':
@@ -369,7 +300,9 @@ class _PlatformApprovalsScreenState
         case 'document_approval':
           await api.post(
             '/documents/$id/${approve ? 'approve' : 'reject'}',
-            approve ? {'comments': 'Approved via My Approvals inbox'} : {'reason': reason},
+            approve
+                ? {'comments': 'Approved via My Approvals inbox'}
+                : {'reason': reason},
             extraHeaders: extraHeaders,
           );
           break;
@@ -402,28 +335,35 @@ class _PlatformApprovalsScreenState
           break;
         case 'xp_goal_milestone':
           final goalId = '${meta['goal_id'] ?? ''}'.trim();
-          if (!approve || goalId.isEmpty) {
+          if (goalId.isEmpty) {
             _inspectItem(item);
             return;
           }
-          await api.post('/v1/xp/goals/$goalId/milestones/$id/approve', {}, extraHeaders: extraHeaders);
+          await api.post(
+            '/v1/xp/goals/$goalId/milestones/$id/${approve ? 'approve' : 'reject'}',
+            approve ? {} : {'reason': reason, 'comments': reason},
+            extraHeaders: extraHeaders,
+          );
           break;
         case 'partner_application':
           await api.post('/v1/admin/partners/applications/$id/review', {
             'action': approve ? 'approve' : 'reject',
-            'public_comment': reason ?? (approve ? 'Approved via My Approvals inbox' : ''),
+            'public_comment':
+                reason ?? (approve ? 'Approved via My Approvals inbox' : ''),
           });
           break;
         case 'partner_kyc':
           await api.post('/v1/admin/partners/kyc/$id/decision', {
             'action': approve ? 'approve' : 'reject',
-            'public_notes': reason ?? (approve ? 'Verified via My Approvals inbox' : ''),
+            'public_notes':
+                reason ?? (approve ? 'Verified via My Approvals inbox' : ''),
           });
           break;
         case 'partner_loan':
           await api.post('/v1/admin/partners/loans/$id/decision', {
             'action': approve ? 'approve' : 'reject',
-            'public_comment': reason ?? (approve ? 'Approved via My Approvals inbox' : ''),
+            'public_comment':
+                reason ?? (approve ? 'Approved via My Approvals inbox' : ''),
           });
           break;
         default:
@@ -446,7 +386,6 @@ class _PlatformApprovalsScreenState
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     final items = _allItems();
     final counts = <String, int>{'All': items.length};
     for (final it in items) {
@@ -459,213 +398,50 @@ class _PlatformApprovalsScreenState
       if (_selectedDomain != 'All' && dom != _selectedDomain) return false;
       final q = _searchQuery.trim().toLowerCase();
       if (q.isEmpty) return true;
-      final title = '${it['title'] ?? it['module_id'] ?? it['session_code'] ?? it['request_code'] ?? ''}'.toLowerCase();
-      final sub = '${it['subtitle'] ?? it['reason'] ?? it['requester_name'] ?? it['requester_email'] ?? it['institute_name'] ?? ''}'.toLowerCase();
+      final title =
+          '${it['title'] ?? it['module_id'] ?? it['session_code'] ?? it['request_code'] ?? ''}'
+              .toLowerCase();
+      final sub =
+          '${it['subtitle'] ?? it['reason'] ?? it['requester_name'] ?? it['requester_email'] ?? it['institute_name'] ?? ''}'
+              .toLowerCase();
       return title.contains(q) || sub.contains(q) || dom.toLowerCase().contains(q);
     }).toList();
 
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      body: RefreshIndicator(
-        onRefresh: _load,
-        child: ListView(
-          padding: const EdgeInsets.all(20),
-          children: [
-            PlatformPageHeader(
-              eyebrow: 'GOVERNANCE & DECISIONS',
-              title: 'My Pending Approvals',
-              subtitle:
-                  'Action every pending decision across Support Sessions, Modules, DPDP Erasure, Leave, Vouchers, Policies & Work Reviews.',
-              icon: Icons.approval_rounded,
-              isLoading: _loading,
-              onRefresh: _load,
-            ),
-            const SizedBox(height: 14),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: counts.entries.map((entry) {
-                final active = _selectedDomain == entry.key;
-                return ChoiceChip(
-                  selected: active,
-                  label: Text('${entry.key} (${entry.value})'),
-                  onSelected: (_) => setState(() => _selectedDomain = entry.key),
-                );
-              }).toList(),
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _searchCtrl,
-                    onChanged: (v) => setState(() => _searchQuery = v),
-                    decoration: InputDecoration(
-                      prefixIcon: const Icon(Icons.search_rounded, size: 18),
-                      hintText: 'Filter by title, code, requester or partner...',
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                      isDense: true,
-                    ),
-                  ),
-                ),
-                if (_searchQuery.isNotEmpty || _selectedDomain != 'All') ...[
-                  const SizedBox(width: 10),
-                  OutlinedButton.icon(
-                    onPressed: () {
-                      _searchCtrl.clear();
-                      setState(() {
-                        _searchQuery = '';
-                        _selectedDomain = 'All';
-                      });
-                    },
-                    icon: const Icon(Icons.filter_alt_off_rounded, size: 16),
-                    label: const Text('Reset Filters'),
-                  ),
-                ],
-              ],
-            ),
-            const SizedBox(height: 16),
-            if (_loading)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 48),
-                child: Center(child: CircularProgressIndicator()),
-              )
-            else if (_error != null)
-              PlatformSectionCard(
-                title: 'Unable to load pending approvals',
-                child: Text(_error!, style: const TextStyle(color: Color(0xFFEF4444))),
-              )
-            else if (filtered.isEmpty)
-              PlatformSectionCard(
-                title: 'All caught up',
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 28),
-                  child: Center(
-                    child: Column(
-                      children: [
-                        Icon(
-                          Icons.verified_rounded,
-                          size: 40,
-                          color: const Color(0xFF10B981).withValues(alpha: 0.8),
-                        ),
-                        const SizedBox(height: 10),
-                        Text(
-                          'Zero pending approvals in this queue.',
-                          style: GoogleFonts.outfit(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              )
-            else
-              ...filtered.map((item) {
-                final dom = _domainLabelOf(item);
-                final title = '${item['title'] ?? item['module_name'] ?? item['session_code'] ?? item['request_code'] ?? item['id']}';
-                final subtitle = '${item['subtitle'] ?? item['reason'] ?? item['requester_email'] ?? item['institute_name'] ?? ''}';
-                final requester = '${item['requester_name'] ?? ''}'.trim();
-                final created = '${item['created_at'] ?? ''}'.split('T').first;
-                return Card(
-                  margin: const EdgeInsets.only(bottom: 10),
-                  elevation: 0,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    side: BorderSide(
-                      color: isDark ? Colors.white12 : const Color(0xFFE2E8F0),
-                    ),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF6366F1).withValues(alpha: 0.12),
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Text(
-                            dom,
-                            style: const TextStyle(
-                              color: Color(0xFF6366F1),
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 14),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                title,
-                                style: GoogleFonts.outfit(
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 14.5,
-                                ),
-                              ),
-                              if (subtitle.isNotEmpty || requester.isNotEmpty || created.isNotEmpty)
-                                Padding(
-                                  padding: const EdgeInsets.only(top: 3),
-                                  child: Text(
-                                    [
-                                      if (subtitle.isNotEmpty) subtitle,
-                                      if (requester.isNotEmpty) 'By $requester',
-                                      if (created.isNotEmpty) 'Raised $created',
-                                    ].join(' • '),
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: isDark
-                                          ? const Color(0xFF94A3B8)
-                                          : const Color(0xFF64748B),
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 6,
-                          children: [
-                            OutlinedButton(
-                              onPressed: () => _inspectItem(item),
-                              child: const Text('Inspect'),
-                            ),
-                            if (ref.watch(platformAuthProvider).canUpdateModule('approvals')) ...[
-                              OutlinedButton(
-                                style: OutlinedButton.styleFrom(
-                                  foregroundColor: const Color(0xFFEF4444),
-                                  side: const BorderSide(color: Color(0xFFEF4444)),
-                                ),
-                                onPressed: _busy ? null : () => _decideItem(item, false),
-                                child: const Text('Reject'),
-                              ),
-                              FilledButton(
-                                style: FilledButton.styleFrom(
-                                  backgroundColor: const Color(0xFF10B981),
-                                ),
-                                onPressed: _busy ? null : () => _decideItem(item, true),
-                                child: const Text('Approve'),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              }),
-          ],
-        ),
-      ),
+    final canDecide = _canDecide(ref.watch(platformAuthProvider));
+
+    return ResponsiveApprovalInboxView(
+      eyebrow: 'GOVERNANCE & DECISIONS',
+      title: 'My Pending Approvals',
+      subtitle:
+          'Action every pending decision across Support Sessions, Modules, DPDP Erasure, Leave, Vouchers, Policies & Work Reviews.',
+      emptySubtitle: 'Zero pending approvals in this queue.',
+      searchHint: 'Filter by title, code, requester or partner...',
+      loading: _loading,
+      busy: _busy,
+      error: _error,
+      isGridView: _isGridView,
+      onViewModeChanged: (v) => setState(() => _isGridView = v),
+      allItems: items,
+      filteredItems: filtered,
+      domainCounts: counts,
+      selectedDomain: _selectedDomain,
+      onSelectDomain: (d) => setState(() => _selectedDomain = d),
+      searchQuery: _searchQuery,
+      searchCtrl: _searchCtrl,
+      onSearchChanged: (v) => setState(() => _searchQuery = v),
+      onResetFilters: () {
+        _searchCtrl.clear();
+        setState(() {
+          _searchQuery = '';
+          _selectedDomain = 'All';
+        });
+      },
+      onRefresh: _load,
+      domainLabelOf: _domainLabelOf,
+      canDecide: canDecide,
+      onInspect: _inspectItem,
+      onApprove: (it) => _decideItem(it, true),
+      onReject: (it) => _decideItem(it, false),
     );
   }
 }

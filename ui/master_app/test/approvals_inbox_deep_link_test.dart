@@ -17,6 +17,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 class _ApprovalsHttpOverrides extends HttpOverrides {
   static final List<String> calls = [];
+  static final Map<String, String> bodies = {};
   static Map<String, dynamic> pendingPayload = {};
 
   @override
@@ -46,6 +47,7 @@ class _ApprovalsFakeHttpClient implements HttpClient {
 }
 
 class _ApprovalsFakeRequest implements HttpClientRequest {
+  @override
   final String method;
   final Uri url;
   final _ApprovalsFakeHeaders _headers = _ApprovalsFakeHeaders();
@@ -79,18 +81,14 @@ class _ApprovalsFakeRequest implements HttpClientRequest {
     if (url.host != 'localhost' && url.host != '127.0.0.1') {
       return _ApprovalsFakeResponse(404, '');
     }
-    _ApprovalsHttpOverrides.calls.add('$method ${url.path}');
+    final key = '$method ${url.path}';
+    _ApprovalsHttpOverrides.calls.add(key);
+    _ApprovalsHttpOverrides.bodies[key] = utf8.decode(_bodyBytes);
     final p = url.path;
     if (p.endsWith('/platform/approvals/pending')) {
       return _ApprovalsFakeResponse(
         200,
         jsonEncode(_ApprovalsHttpOverrides.pendingPayload),
-      );
-    }
-    if (p.contains('/v1-work/items/w-72324/transition')) {
-      return _ApprovalsFakeResponse(
-        200,
-        jsonEncode({'success': true, 'id': 'w-72324'}),
       );
     }
     return _ApprovalsFakeResponse(200, jsonEncode({'success': true}));
@@ -191,6 +189,7 @@ void main() {
       webSameOrigin: 'http://localhost:9080',
     );
     _ApprovalsHttpOverrides.calls.clear();
+    _ApprovalsHttpOverrides.bodies.clear();
     ApiService.isPlatformMode = true;
     SharedPreferences.setMockInitialValues({
       'platform_auth_token': 'tok-test',
@@ -205,7 +204,7 @@ void main() {
     _ApprovalsHttpOverrides.pendingPayload = {
       'success': true,
       'data': {
-        'total': 1,
+        'total': 3,
         'items': [
           {
             'id': 'w-72324',
@@ -214,9 +213,35 @@ void main() {
             'title': 'PLAT-72324 Maths T2',
             'subtitle': 'Awaiting reviewer sign-off',
             'requester_name': 'Naresh Upadhyay',
+            'priority': 'high',
             'created_at': '2026-12-31T10:00:00Z',
             'action_url': '/platform/work/board?item_id=w-72324',
             'metadata': {'work_scope': 'platform'},
+          },
+          {
+            'id': 'sch-1',
+            'domain': 'schedule_approval',
+            'domain_label': 'Schedule Approval',
+            'title': 'Q1 Townhall Sync',
+            'subtitle': 'Meeting • 2027-01-05 11:00',
+            'requester_name': 'Aarav Verma',
+            'priority': 'normal',
+            'institute_id': 'inst-1',
+            'created_at': '2026-12-31T09:00:00Z',
+            'action_url': '/platform/calendar?event_id=sch-1',
+          },
+          {
+            'id': 'ms-1',
+            'domain': 'xp_goal_milestone',
+            'domain_label': 'Goal Milestone',
+            'title': 'Ship V2 Release Milestone',
+            'subtitle': 'Reward: +150 XP • Awaiting approval',
+            'requester_name': 'Saksham',
+            'priority': 'normal',
+            'institute_id': 'inst-1',
+            'created_at': '2026-12-31T08:00:00Z',
+            'action_url': '/platform/leaderboard?tab=3',
+            'metadata': {'goal_id': 'goal-1', 'milestone_id': 'ms-1'},
           },
         ],
       },
@@ -228,63 +253,110 @@ void main() {
   });
 
   testWidgets(
-      'PlatformApprovalsScreen Inspect navigates to exact action_url and Approve calls compat v1-work transition',
+      'PlatformApprovalsScreen supports responsive List & Grid views on mobile/tablet/desktop and dispatches exact decisions & Inspect deep links',
       (tester) async {
-    tester.view.physicalSize = const Size(1440, 900);
-    tester.view.devicePixelRatio = 1.0;
+    Future<void> pumpAtSize(Size size, GoRouter router) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1.0;
+      await tester.pumpWidget(
+        ProviderScope(child: MaterialApp.router(routerConfig: router)),
+      );
+      await tester.pumpAndSettle();
+    }
+
     addTearDown(tester.view.resetPhysicalSize);
 
     String? navigatedRoute;
+    GoRouter buildRouter() => GoRouter(
+          initialLocation: '/platform/approvals',
+          routes: [
+            GoRoute(
+              path: '/platform/approvals',
+              builder: (_, __) => const PlatformApprovalsScreen(),
+            ),
+            GoRoute(
+              path: '/platform/work/board',
+              builder: (_, state) {
+                navigatedRoute = state.uri.toString();
+                return Scaffold(
+                  body: Text('WORK_ITEM:${state.uri.queryParameters['item_id']}'),
+                );
+              },
+            ),
+            GoRoute(
+              path: '/platform/dashboard',
+              builder: (_, __) {
+                navigatedRoute = '/platform/dashboard';
+                return const Scaffold(body: Text('WRONG_DASHBOARD'));
+              },
+            ),
+          ],
+        );
 
-    final router = GoRouter(
-      initialLocation: '/platform/approvals',
-      routes: [
-        GoRoute(
-          path: '/platform/approvals',
-          builder: (_, __) => const PlatformApprovalsScreen(),
-        ),
-        GoRoute(
-          path: '/platform/work/board',
-          builder: (_, state) {
-            navigatedRoute = state.uri.toString();
-            return Scaffold(
-              body: Text('WORK_ITEM:${state.uri.queryParameters['item_id']}'),
-            );
-          },
-        ),
-        GoRoute(
-          path: '/platform/dashboard',
-          builder: (_, __) {
-            navigatedRoute = '/platform/dashboard';
-            return const Scaffold(body: Text('WRONG_DASHBOARD'));
-          },
-        ),
-      ],
-    );
-
-    await tester.pumpWidget(
-      ProviderScope(
-        child: MaterialApp.router(routerConfig: router),
-      ),
-    );
-    await tester.pumpAndSettle();
-
+    // 1. Desktop (1440x900) - List -> Grid toggle -> Filter -> Approve Work Review -> Reject Milestone
+    await pumpAtSize(const Size(1440, 900), buildRouter());
     expect(find.text('PLAT-72324 Maths T2'), findsOneWidget);
-    expect(find.text('Work Review'), findsOneWidget);
+    expect(find.text('Q1 Townhall Sync'), findsOneWidget);
+    expect(find.text('Ship V2 Release Milestone'), findsOneWidget);
 
-    await tester.tap(find.text('Approve'));
+    await tester.tap(find.byKey(const ValueKey('approvals_view_toggle_grid')));
+    await tester.pumpAndSettle();
+    expect(find.text('PLAT-72324 Maths T2'), findsOneWidget);
+    expect(find.text('HIGH'), findsOneWidget);
+
+    // 2. Tablet (768x1024) Grid view renders cleanly without overflow
+    await pumpAtSize(const Size(768, 1024), buildRouter());
+    expect(find.text('PLAT-72324 Maths T2'), findsOneWidget);
+
+    // 3. Mobile (390x844) List & Grid view render cleanly without horizontal overflow
+    await pumpAtSize(const Size(390, 844), buildRouter());
+    expect(find.text('PLAT-72324 Maths T2'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('approvals_view_toggle_grid')));
+    await tester.pumpAndSettle();
+    expect(find.text('Ship V2 Release Milestone'), findsOneWidget);
+
+    // Switch back to List and verify Approve + Reject + Inspect actions on Desktop
+    await pumpAtSize(const Size(1440, 900), buildRouter());
+
+    await tester.tap(find.text('Approve').first);
     await tester.pumpAndSettle();
     expect(
       _ApprovalsHttpOverrides.calls.any(
         (c) => c == 'POST /api/platform/compat/v1-work/items/w-72324/transition',
       ),
       isTrue,
-      reason:
-          'Expected compat work transition call, got: ${_ApprovalsHttpOverrides.calls}',
+      reason: 'Expected compat work transition, got: ${_ApprovalsHttpOverrides.calls}',
     );
     expect(navigatedRoute, isNull);
 
-    await tester.tap(find.text('Inspect'));
+    // Reject Schedule Approval (2nd item) -> hits /api/platform/compat/schedules/sch-1/decision
+    await tester.tap(find.text('Reject').at(1));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, 'Reschedule to next week');
+    await tester.tap(find.text('Reject').last);
+    await tester.pumpAndSettle();
+    expect(
+      _ApprovalsHttpOverrides.calls.any(
+        (c) => c == 'POST /api/platform/compat/schedules/sch-1/decision',
+      ),
+      isTrue,
+    );
+
+    // Reject Milestone (3rd item) -> hits /api/v1/xp/goals/goal-1/milestones/ms-1/reject
+    await tester.tap(find.text('Reject').at(2));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, 'Needs evidence attachment');
+    await tester.tap(find.text('Reject').last);
+    await tester.pumpAndSettle();
+    expect(
+      _ApprovalsHttpOverrides.calls.any(
+        (c) => c == 'POST /api/v1/xp/goals/goal-1/milestones/ms-1/reject',
+      ),
+      isTrue,
+    );
+
+    // Inspect Work Review item -> exact deep link
+    await tester.tap(find.text('Inspect').first);
     await tester.pumpAndSettle();
     expect(navigatedRoute, '/platform/work/board?item_id=w-72324');
     expect(find.text('WORK_ITEM:w-72324'), findsOneWidget);

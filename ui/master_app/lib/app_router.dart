@@ -2109,9 +2109,9 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
               final tabParam = state.uri.queryParameters['tab'];
               final pUser = ref.read(platformAuthProvider).user ?? ref.read(masterAuthProvider).user;
               return NoTransitionPage(
-                key: const ValueKey('plat_xp'),
+                key: ValueKey('plat_xp_${tabParam ?? 'default'}'),
                 child: DeferredScreen(
-                  key: const ValueKey('def_d_xp'),
+                  key: ValueKey('def_d_xp_${tabParam ?? 'default'}'),
                   chunkId: 'd_core',
                   loader: d_core.loadLibrary,
                   builder: (_) => d_core.LeaderboardXpScreen(
@@ -2211,15 +2211,19 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
           ),
           GoRoute(
             path: '/platform/calendar',
-            pageBuilder: (_, __) => NoTransitionPage(
-              key: const ValueKey('plat_calendar'),
-              child: DeferredScreen(
-                key: const ValueKey('def_d_core_125'),
-                chunkId: 'd_core',
-                loader: d_core.loadLibrary,
-                builder: (_) => d_core.UniversalCalendarScreen(),
-              ),
-            ),
+            pageBuilder: (_, state) {
+              final eventId = state.uri.queryParameters['event_id'] ??
+                  state.uri.queryParameters['schedule_id'];
+              return NoTransitionPage(
+                key: ValueKey('plat_calendar_${eventId ?? 'all'}'),
+                child: DeferredScreen(
+                  key: ValueKey('def_d_core_125_${eventId ?? 'all'}'),
+                  chunkId: 'd_core',
+                  loader: d_core.loadLibrary,
+                  builder: (_) => d_core.UniversalCalendarScreen(),
+                ),
+              );
+            },
           ),
           GoRoute(
             path: '/platform/announcements',
