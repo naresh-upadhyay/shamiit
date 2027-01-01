@@ -206,3 +206,17 @@ Future<Map<String, dynamic>> openZohoPaymentsCheckout({
     'error': 'Zoho Payments web checkout is only available on web in this build.',
   };
 }
+
+Future<Map<String, dynamic>> launchOAuthPopupWeb(
+  String url, {
+  String messageType = 'shamiit_yt_oauth',
+  Duration timeout = const Duration(minutes: 4),
+}) async {
+  return {'success': false, 'blocked': true};
+}
+
+String getCurrentOriginWeb() => '';
+
+void navigateSameTabWeb(String url) {
+  debugPrint('[JS Helper Stub] navigateSameTabWeb: $url');
+}

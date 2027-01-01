@@ -661,6 +661,8 @@ app.include_router(system_config.router, prefix="/api/admin/system-config", tags
 app.include_router(system_config_enterprise.router, prefix="/api/admin/system-config", tags=["System Config Enterprise"])
 app.include_router(insights.router, prefix="/api/admin/insights", tags=["AI Smart Insights"])
 app.include_router(calls.router, prefix="/api", tags=["Calls"])
+app.include_router(broadcasts.public_router, prefix="/api/broadcasts", tags=["Streaming & Broadcast OAuth"])
+app.include_router(broadcasts.public_router, prefix="/api/v1/broadcasts", tags=["Streaming & Broadcast OAuth v1"])
 app.include_router(broadcasts.router, prefix="/api/broadcasts", tags=["Streaming & Broadcast"])
 app.include_router(broadcasts.router, prefix="/api/v1/broadcasts", tags=["Streaming & Broadcast v1"])
 app.include_router(contact.router, prefix="/api/contact", tags=["Contact Us"])
