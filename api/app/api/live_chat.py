@@ -580,6 +580,69 @@ async def get_public_conversation_messages(conversation_id: str, session_token: 
     }
 
 
+@router.post("/public/send-otp")
+async def send_lc_public_otp(payload: Dict[str, Any], request: Request):
+    from app.services.db_pool import get_dynamic_hq_institute_id
+    import hashlib
+    import secrets as _secrets
+    channel = str(payload.get("channel") or "email").strip().lower()
+    target = str(payload.get("target_value") or "").strip()
+    conv_id = str(payload.get("conversation_id") or "").strip() or None
+    inst_id = str(payload.get("institute_id") or "").strip() or await get_dynamic_hq_institute_id()
+    if channel not in ("email", "mobile", "phone"):
+        raise HTTPException(status_code=400, detail="Invalid OTP channel")
+    if channel == "email" and ("@" not in target or "." not in target):
+        raise HTTPException(status_code=400, detail="Enter a valid email address")
+    if channel in ("mobile", "phone") and len(re.sub(r"\D+", "", target)) < 7:
+        raise HTTPException(status_code=400, detail="Enter a valid phone number")
+
+    otp_code = f"{_secrets.randbelow(900000) + 100000}"
+    otp_hash = hashlib.sha256(f"{settings.JWT_SECRET}:{otp_code}".encode()).hexdigest()
+    sp = await call_sp(
+        "fn_lc_visitor_create_otp",
+        "%s::UUID, %s::UUID, %s, %s, %s, 600",
+        (inst_id, conv_id, channel, target, otp_hash),
+    ) or {}
+    if not sp.get("success"):
+        raise HTTPException(status_code=int(sp.get("status_code") or 429), detail=sp.get("error") or "Please wait before requesting another code")
+
+    delivered = False
+    if channel == "email":
+        try:
+            from app.services.email_service import get_email_service
+            delivered = bool(get_email_service().send_email(
+                to_email=target.lower(),
+                subject="Your SHAMIIT Live Concierge Verification OTP",
+                html_content=f"<p>Hello,</p><p>Your verification code is <b>{otp_code}</b>. It expires in 10 minutes.</p>",
+            ))
+        except Exception:
+            delivered = False
+    else:
+        try:
+            from app.services.whatsapp_service import send_whatsapp_message
+            r = await send_whatsapp_message(target, f"Your SHAMIIT verification OTP is {otp_code}. Valid for 10 minutes.")
+            delivered = bool((r or {}).get("success"))
+        except Exception:
+            delivered = False
+    return {"success": True, "message": "Verification OTP dispatched.", "data": {"channel": channel, "delivered": delivered, "expires_in_seconds": 600}}
+
+
+@router.post("/public/verify-otp")
+async def verify_lc_public_otp(payload: Dict[str, Any]):
+    import hashlib
+    channel = str(payload.get("channel") or "email").strip().lower()
+    target = str(payload.get("target_value") or "").strip()
+    otp_code = str(payload.get("otp_code") or "").strip()
+    conv_id = str(payload.get("conversation_id") or "").strip() or None
+    if len(otp_code) < 4:
+        raise HTTPException(status_code=400, detail="Enter valid OTP code")
+    otp_hash = hashlib.sha256(f"{settings.JWT_SECRET}:{otp_code}".encode()).hexdigest()
+    sp = await call_sp("fn_lc_visitor_verify_otp", "%s, %s, %s, %s::UUID", (channel, target, otp_hash, conv_id)) or {}
+    if not sp.get("success"):
+        raise HTTPException(status_code=int(sp.get("status_code") or 400), detail=sp.get("error") or "Invalid OTP code")
+    return {"success": True, "data": sp}
+
+
 @router.post("/public/attachments")
 async def upload_public_chat_attachment(
     request: Request,
@@ -785,7 +848,11 @@ async def send_public_chat_message(conversation_id: str, payload: PublicMessageP
 
     waiting_for_agent = str(conv.get("handover_status") or "") in ("WAITING_FOR_AGENT", "AGENT_ASSIGNED", "CONNECTING")
     avail = await _evaluate_support_availability(institute_id, cfg)
-    avail_note = "" if avail["support_available"] else avail["availability_reason"]
+    avail_note = (
+        f"{int(avail.get('available_agents_count') or 1)} live support agents are ONLINE right now. NEVER claim agents are offline or unavailable; invite visitor to click Request Real Agent."
+        if avail["support_available"]
+        else avail["availability_reason"]
+    )
     visitor_name = (conv.get("visitor_full_name") or "").strip()
     from app.routers.operations import _build_master_public_catalog_facts
     public_facts = await _build_master_public_catalog_facts()
@@ -1142,7 +1209,21 @@ async def download_live_chat_attachment(
 async def get_admin_lc_lookups(user=Depends(get_current_user)):
     _check_lc_permission(user, "live_chat.view")
     eff_institute = await _resolve_effective_institute_or_default(user)
-    return await call_sp("fn_lc_admin_get_lookups", "%s::UUID", (eff_institute,)) or {"success": True}
+    res = await call_sp("fn_lc_admin_get_lookups", "%s::UUID", (eff_institute,)) or {"success": True}
+    try:
+        from app.agents.router import list_available_ai_models
+        dyn_models = list_available_ai_models()
+        db_models = list(res.get("ai_models") or [])
+        seen = {str(m.get("model_name") or "") for m in db_models if isinstance(m, dict)}
+        merged = list(db_models)
+        for dm in dyn_models:
+            if dm["model_name"] not in seen:
+                merged.append(dm)
+                seen.add(dm["model_name"])
+        res["ai_models"] = merged
+    except Exception:
+        pass
+    return res
 
 
 @router.get("/admin/active-rings")
@@ -1795,16 +1876,36 @@ async def test_public_kb_retrieval(payload: Dict[str, Any], user=Depends(get_cur
 @router.get("/admin/automation-rules")
 async def list_lc_automation_rules(user=Depends(get_current_user)):
     _check_lc_permission(user, "live_chat.view")
-    eff_institute = _resolve_institute_id(user)
+    eff_institute = await _resolve_effective_institute_or_default(user)
     data = await call_sp("fn_lc_admin_list_automation_rules", "%s::UUID", (eff_institute,)) or []
     return {"success": True, "data": data}
+
+
+@router.get("/admin/automation-logs")
+async def list_lc_automation_logs(limit: int = Query(50, ge=1, le=200), user=Depends(get_current_user)):
+    _check_lc_permission(user, "live_chat.view")
+    eff_institute = await _resolve_effective_institute_or_default(user)
+    data = await call_sp("fn_lc_admin_list_automation_logs", "%s::UUID, %s::INT", (eff_institute, limit)) or []
+    return {"success": True, "data": data}
+
+
+@router.post("/admin/automation-rules/seed-recommended")
+async def seed_lc_automation_rules(user=Depends(get_current_user)):
+    _check_lc_permission(user, "live_chat.manage_settings")
+    eff_institute = await _resolve_effective_institute_or_default(user)
+    res = await call_sp(
+        "fn_lc_seed_recommended_automation_rules",
+        "%s::UUID, %s::UUID",
+        (eff_institute, str(user["id"])),
+    ) or {"success": True, "inserted": 0, "data": []}
+    return res
 
 
 @router.post("/admin/automation-rules")
 @router.put("/admin/automation-rules/{rule_id}")
 async def save_lc_automation_rule(payload: AutomationRulePayload, rule_id: Optional[str] = None, user=Depends(get_current_user)):
     _check_lc_permission(user, "live_chat.manage_settings")
-    eff_institute = _resolve_institute_id(user)
+    eff_institute = await _resolve_effective_institute_or_default(user)
     body = payload.model_dump()
     if rule_id:
         body["id"] = rule_id
@@ -1826,7 +1927,7 @@ async def delete_lc_automation_rule(rule_id: str, user=Depends(get_current_user)
 @router.get("/admin/config")
 async def get_lc_admin_config(user=Depends(get_current_user)):
     _check_lc_permission(user, "live_chat.view")
-    eff_institute = _resolve_institute_id(user)
+    eff_institute = await _resolve_effective_institute_or_default(user)
     return await call_sp("fn_lc_admin_get_config", "%s::UUID", (eff_institute,)) or {
         "success": True, "draft_config": {}, "published_config": {}, "prompt_history": []
     }
@@ -1835,7 +1936,7 @@ async def get_lc_admin_config(user=Depends(get_current_user)):
 @router.put("/admin/config/draft")
 async def save_lc_config_draft(payload: Dict[str, Any], user=Depends(get_current_user)):
     _check_lc_permission(user, "live_chat.manage_widget")
-    eff_institute = _resolve_institute_id(user)
+    eff_institute = await _resolve_effective_institute_or_default(user)
     return await call_sp(
         "fn_lc_admin_save_config_draft",
         "%s::UUID, %s::UUID, %s::JSONB",
@@ -1846,7 +1947,7 @@ async def save_lc_config_draft(payload: Dict[str, Any], user=Depends(get_current
 @router.post("/admin/config/publish")
 async def publish_lc_config(user=Depends(get_current_user)):
     _check_lc_permission(user, "live_chat.manage_widget")
-    eff_institute = _resolve_institute_id(user)
+    eff_institute = await _resolve_effective_institute_or_default(user)
     actor_name = await _resolve_agent_name(user)
     res = await call_sp(
         "fn_lc_admin_publish_config",
@@ -1867,7 +1968,7 @@ async def publish_lc_config(user=Depends(get_current_user)):
 @router.post("/admin/config/revert")
 async def revert_lc_config_draft(user=Depends(get_current_user)):
     _check_lc_permission(user, "live_chat.manage_widget")
-    eff_institute = _resolve_institute_id(user)
+    eff_institute = await _resolve_effective_institute_or_default(user)
     return await call_sp(
         "fn_lc_admin_revert_config_draft",
         "%s::UUID, %s::UUID",
@@ -1878,7 +1979,7 @@ async def revert_lc_config_draft(user=Depends(get_current_user)):
 @router.post("/admin/ai/playground")
 async def test_public_ai_playground(payload: AiPlaygroundPayload, user=Depends(get_current_user)):
     _check_lc_permission(user, "live_chat.manage_ai")
-    eff_institute = _resolve_institute_id(user)
+    eff_institute = await _resolve_effective_institute_or_default(user)
     if not eff_institute:
         raise HTTPException(status_code=403, detail="Institute context required")
     cfg_res = await call_sp("fn_lc_admin_get_config", "%s::UUID", (eff_institute,)) or {}

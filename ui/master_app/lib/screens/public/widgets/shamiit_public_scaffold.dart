@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:shamiit_core/shamiit_core.dart' show ChatRichText;
 import 'package:shamiit_core/config/app_config.dart';
 import 'package:shamiit_core/services/master_api_service.dart';
 import 'package:shamiit_core/utils/page_visibility_service.dart';
@@ -58,20 +60,53 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
   String _handoverStatus = 'AI_ACTIVE';
   String _ringStatus = 'NONE';
   String? _assignedAgentName;
+  String _assistantName = 'Shami AI Concierge';
+  int _onlineAgentsCount = 0;
+  bool _supportAvailable = true;
+  bool _emailOtpSent = false;
+  bool _emailOtpVerified = false;
+  bool _sendingOtp = false;
+  bool _verifyingOtp = false;
+  String? _pendingQueryAfterVerify;
   Timer? _chatPollTimer;
   final List<Map<String, String>> _chatMsgs = [
     {
       'role': 'ai',
       'sender_name': 'Shami AI Concierge',
       'text':
-          'Welcome to Shami Innovation & Technologies LLP (SHAMIIT, LLPIN: ABZ-3395)! Ask about software engineering, AI automation, EduSHAMIIT B2B Partner licensing, or our products.'
+          'Hi! Welcome to **SHAMIIT**. How can I help you today with **custom software**, **AI automation**, or **EduSHAMIIT Partner plans**?'
     }
   ];
   final _chatCtrl = TextEditingController();
   final _chatNameCtrl = TextEditingController();
   final _chatEmailCtrl = TextEditingController();
   final _chatPhoneCtrl = TextEditingController();
+  final _chatOtpCtrl = TextEditingController();
   final _chatScrollCtrl = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    _loadChatBootstrap();
+  }
+
+  Future<void> _loadChatBootstrap() async {
+    try {
+      final res =
+          await MasterApiService().get('/api/public/live-chat/bootstrap');
+      final d = res['data'] as Map<String, dynamic>?;
+      if (d == null || !mounted) return;
+      final aName = (d['assistant_name'] ?? 'Shami AI Concierge').toString();
+      setState(() {
+        _assistantName = aName.isNotEmpty ? aName : 'Shami AI Concierge';
+        _onlineAgentsCount = (d['online_agents_count'] as num?)?.toInt() ?? 0;
+        _supportAvailable = d['support_available'] == true;
+        if (_chatMsgs.length == 1 && _convId == null) {
+          _chatMsgs[0]['sender_name'] = _assistantName;
+        }
+      });
+    } catch (_) {}
+  }
 
   @override
   void dispose() {
@@ -81,6 +116,7 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
     _chatNameCtrl.dispose();
     _chatEmailCtrl.dispose();
     _chatPhoneCtrl.dispose();
+    _chatOtpCtrl.dispose();
     _chatScrollCtrl.dispose();
     super.dispose();
   }
@@ -139,6 +175,15 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
       } else if (_handoverStatus == 'AI_ACTIVE' || _handoverStatus == 'AGENT_JOINED') {
         _ringStatus = 'NONE';
       }
+      if (data['assistant_name'] != null) {
+        _assistantName = data['assistant_name'].toString();
+      }
+      if (data['online_agents_count'] != null) {
+        _onlineAgentsCount = (data['online_agents_count'] as num?)?.toInt() ?? _onlineAgentsCount;
+      }
+      if (data['support_available'] != null) {
+        _supportAvailable = data['support_available'] == true;
+      }
       _assignedAgentName = data['assigned_agent_name']?.toString();
       if (serverMsgs.isNotEmpty) {
         _chatMsgs
@@ -146,11 +191,100 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
           ..addAll(serverMsgs);
       }
     });
+    _smoothScrollChat();
+  }
+
+  void _smoothScrollChat() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_chatScrollCtrl.hasClients) {
-        _chatScrollCtrl.jumpTo(_chatScrollCtrl.position.maxScrollExtent);
+        _chatScrollCtrl.animateTo(
+          _chatScrollCtrl.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+        );
       }
     });
+  }
+
+  bool get _hasVerifiedVisitorContact {
+    final nameOk = _chatNameCtrl.text.trim().length >= 2;
+    final phoneOk = _chatPhoneCtrl.text.replaceAll(RegExp(r'\D'), '').length >= 7;
+    final emailOk = _chatEmailCtrl.text.trim().contains('@') &&
+        _chatEmailCtrl.text.trim().contains('.');
+    return nameOk && phoneOk && emailOk && _emailOtpVerified;
+  }
+
+  bool _isSimpleGreeting(String msg) {
+    final clean = msg.toLowerCase().trim().replaceAll(RegExp(r'[^a-z\s]'), '');
+    return const {
+      'hi',
+      'hello',
+      'hey',
+      'hii',
+      'helo',
+      'good morning',
+      'good afternoon',
+      'good evening',
+      'namaste',
+      'jii',
+      'ji',
+    }.contains(clean);
+  }
+
+  Future<void> _sendVisitorOtp() async {
+    final email = _chatEmailCtrl.text.trim();
+    if (!email.contains('@') || !email.contains('.')) {
+      showMasterToast(context, 'Enter a valid email address first.', isError: true);
+      return;
+    }
+    setState(() => _sendingOtp = true);
+    try {
+      await MasterApiService().post('/api/public/live-chat/send-otp', {
+        'channel': 'email',
+        'target_value': email,
+        if (_convId != null) 'conversation_id': _convId,
+      });
+      if (!mounted) return;
+      setState(() => _emailOtpSent = true);
+      showMasterToast(context, 'Verification OTP sent to $email.');
+    } catch (e) {
+      if (mounted) showMasterToast(context, e.toString(), isError: true);
+    } finally {
+      if (mounted) setState(() => _sendingOtp = false);
+    }
+  }
+
+  Future<void> _verifyVisitorOtp() async {
+    final email = _chatEmailCtrl.text.trim();
+    final code = _chatOtpCtrl.text.trim();
+    if (code.length < 4) {
+      showMasterToast(context, 'Enter the verification OTP.', isError: true);
+      return;
+    }
+    setState(() => _verifyingOtp = true);
+    try {
+      await MasterApiService().post('/api/public/live-chat/verify-otp', {
+        'channel': 'email',
+        'target_value': email,
+        'otp_code': code,
+        if (_convId != null) 'conversation_id': _convId,
+      });
+      if (!mounted) return;
+      setState(() {
+        _emailOtpVerified = true;
+        _showContactForm = false;
+      });
+      showMasterToast(context, 'Verified! Answering your question now.');
+      final queued = _pendingQueryAfterVerify;
+      _pendingQueryAfterVerify = null;
+      if (queued != null && queued.isNotEmpty) {
+        await _sendChat(overrideMessage: queued, skipGateCheck: true);
+      }
+    } catch (e) {
+      if (mounted) showMasterToast(context, e.toString(), isError: true);
+    } finally {
+      if (mounted) setState(() => _verifyingOtp = false);
+    }
   }
 
   Future<void> _pollChatMessages() async {
@@ -193,16 +327,40 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
   }
 
   Future<void> _sendChat(
-      {bool requestHandover = false, String? overrideMessage}) async {
+      {bool requestHandover = false,
+      String? overrideMessage,
+      bool skipGateCheck = false}) async {
     final text = (overrideMessage ?? _chatCtrl.text).trim();
     if (text.isEmpty || _chatSending) return;
     if (overrideMessage == null) _chatCtrl.clear();
+
+    if (!skipGateCheck &&
+        !requestHandover &&
+        !_isSimpleGreeting(text) &&
+        !_hasVerifiedVisitorContact &&
+        _convId == null) {
+      setState(() {
+        _chatMsgs.add({'role': 'visitor', 'sender_name': 'You', 'text': text});
+        _chatMsgs.add({
+          'role': 'ai',
+          'sender_name': _assistantName,
+          'text':
+              'I would be happy to give you a crisp answer! First, please fill in your **Name**, **Mobile**, and verify your **Email OTP** below so our specialists can assist and follow up seamlessly.'
+        });
+        _pendingQueryAfterVerify = text;
+        _showContactForm = true;
+      });
+      _smoothScrollChat();
+      return;
+    }
+
     final vName =
         _chatNameCtrl.text.trim().isNotEmpty ? _chatNameCtrl.text.trim() : 'Website Visitor';
     setState(() {
       _chatSending = true;
       _chatMsgs.add({'role': 'visitor', 'sender_name': vName, 'text': text});
     });
+    _smoothScrollChat();
     try {
       final res = await MasterApiService().post('/api/public/live-chat', {
         if (_convId != null) 'conversation_id': _convId,
@@ -808,44 +966,54 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
           ),
         ),
       ),
-      body: Stack(
-        children: [
-          SelectionArea(
-            child: SingleChildScrollView(
-              controller: _scrollCtrl,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  widget.child,
-                  if (showBanner) _buildCtaBanner(isWide, bannerCfg),
-                  ShamiitPublicFooter(
-                    activeNav: widget.activeNav,
-                    floatingChatSpacer: true,
+      body: LayoutBuilder(
+        builder: (context, bodyConstraints) {
+          return Stack(
+            children: [
+              SelectionArea(
+                child: SingleChildScrollView(
+                  controller: _scrollCtrl,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      widget.child,
+                      if (showBanner) _buildCtaBanner(isWide, bannerCfg),
+                      ShamiitPublicFooter(
+                        activeNav: widget.activeNav,
+                        floatingChatSpacer: true,
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ),
-            ),
-          ),
-          // Floating AI Concierge
-          Positioned(
-            right: 20,
-            bottom: 20,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                if (_chatOpen) _buildChatPanel(width),
-                MouseRegion(
-                  cursor: SystemMouseCursors.click,
-                  child: GestureDetector(
-                    onTap: () {
-                      setState(() => _chatOpen = !_chatOpen);
-                      if (_chatOpen && _convId != null) {
-                        _pollChatMessages();
-                        _startChatPolling();
-                      } else {
-                        _chatPollTimer?.cancel();
-                      }
-                    },
+              // Floating AI Concierge (clamped safely so top is never clipped behind navbar)
+              Positioned(
+                right: 20,
+                bottom: 20,
+                top: 8,
+                child: Align(
+                  alignment: Alignment.bottomRight,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      if (_chatOpen)
+                        _buildChatPanel(width, bodyConstraints.maxHeight),
+                      MouseRegion(
+                        cursor: SystemMouseCursors.click,
+                        child: GestureDetector(
+                          onTap: () {
+                            setState(() => _chatOpen = !_chatOpen);
+                            if (_chatOpen) {
+                              _loadChatBootstrap();
+                              if (_convId != null) {
+                                _pollChatMessages();
+                                _startChatPolling();
+                              }
+                            } else {
+                              _chatPollTimer?.cancel();
+                            }
+                          },
                     child: Container(
                       padding: EdgeInsets.symmetric(
                           horizontal: isTablet ? 18 : 14,
@@ -887,7 +1055,10 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
               ],
             ),
           ),
+        ),
         ],
+      );
+        },
       ),
     );
   }
@@ -1139,11 +1310,13 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
     );
   }
 
-  Widget _buildChatPanel(double width) {
+  Widget _buildChatPanel(double width, double maxViewportHeight) {
+    final safeHeight = math.min(540.0, math.max(300.0, maxViewportHeight - 86.0));
     return Container(
-      width: width < 420 ? width - 32 : 390,
-      height: 460,
+      width: width < 420 ? width - 32 : 400,
+      height: safeHeight,
       margin: const EdgeInsets.only(bottom: 12),
+      clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(18),
@@ -1181,8 +1354,10 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
                             : (_handoverStatus == 'WAITING_FOR_AGENT' ||
                                     _handoverStatus == 'QUEUED' ||
                                     _ringStatus == 'RINGING'
-                                ? 'Ringing Engineers • AI Active'
-                                : 'Shami AI & Live Concierge'),
+                                ? 'Ringing Advisors • $_assistantName'
+                                : _assistantName),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: ShamiitPalette.sans(
                             color: Colors.white,
                             fontWeight: FontWeight.w700,
@@ -1194,8 +1369,12 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
                             : (_handoverStatus == 'WAITING_FOR_AGENT' ||
                                     _handoverStatus == 'QUEUED' ||
                                     _ringStatus == 'RINGING'
-                                ? 'Alerting team • Keep asking AI anytime'
-                                : 'Ask AI or request human help'),
+                                ? 'Alerting team • Ask $_assistantName anytime'
+                                : (_onlineAgentsCount > 0 || _supportAvailable
+                                    ? '${_onlineAgentsCount > 0 ? _onlineAgentsCount : 1}+ Advisor(s) Online Now'
+                                    : 'Fast AI answers or Live Agent')),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: ShamiitPalette.sans(
                             color: ShamiitPalette.cyan, fontSize: 10.5),
                       ),
@@ -1203,14 +1382,16 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
                   ),
                 ),
                 IconButton(
-                  tooltip: 'Your Contact Details',
+                  tooltip: 'Contact & OTP Verification',
                   padding: EdgeInsets.zero,
                   constraints: const BoxConstraints(),
                   icon: Icon(
-                      _showContactForm
-                          ? Icons.expand_less_rounded
-                          : Icons.person_outline_rounded,
-                      color: Colors.white,
+                      _emailOtpVerified
+                          ? Icons.verified_user_rounded
+                          : (_showContactForm
+                              ? Icons.expand_less_rounded
+                              : Icons.person_outline_rounded),
+                      color: _emailOtpVerified ? const Color(0xFF34D399) : Colors.white,
                       size: 18),
                   onPressed: () =>
                       setState(() => _showContactForm = !_showContactForm),
@@ -1225,12 +1406,16 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
                     borderRadius: BorderRadius.circular(8),
                     child: Container(
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 7, vertical: 3),
+                          horizontal: 8, vertical: 4),
                       decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.16),
+                          color: const Color(0xFF10B981).withValues(alpha: 0.25),
+                          border: Border.all(color: const Color(0xFF34D399).withValues(alpha: 0.6)),
                           borderRadius: BorderRadius.circular(8)),
-                      child: const Text('Live Agent',
-                          style: TextStyle(
+                      child: Text(
+                          _onlineAgentsCount > 0
+                              ? 'Talk to Agent ($_onlineAgentsCount)'
+                              : 'Talk to Agent',
+                          style: const TextStyle(
                               color: Colors.white,
                               fontSize: 10.5,
                               fontWeight: FontWeight.w700)),
@@ -1266,7 +1451,7 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
               ],
             ),
           ),
-          if (_showContactForm || _convId == null)
+          if (_showContactForm)
             Container(
               padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
               decoration: const BoxDecoration(
@@ -1275,6 +1460,7 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
                     Border(bottom: BorderSide(color: ShamiitPalette.borderLight)),
               ),
               child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Row(
                     children: [
@@ -1282,7 +1468,7 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
                           child: TextField(
                               controller: _chatNameCtrl,
                               decoration: const InputDecoration(
-                                  hintText: 'Your Name',
+                                  hintText: 'Full Name *',
                                   isDense: true,
                                   contentPadding: EdgeInsets.symmetric(
                                       horizontal: 8, vertical: 7)),
@@ -1291,8 +1477,9 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
                       Expanded(
                           child: TextField(
                               controller: _chatPhoneCtrl,
+                              keyboardType: TextInputType.phone,
                               decoration: const InputDecoration(
-                                  hintText: 'Phone / WhatsApp',
+                                  hintText: 'Mobile / WhatsApp *',
                                   isDense: true,
                                   contentPadding: EdgeInsets.symmetric(
                                       horizontal: 8, vertical: 7)),
@@ -1305,29 +1492,106 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
                       Expanded(
                           child: TextField(
                               controller: _chatEmailCtrl,
-                              decoration: const InputDecoration(
-                                  hintText: 'Work Email',
+                              keyboardType: TextInputType.emailAddress,
+                              enabled: !_emailOtpVerified,
+                              decoration: InputDecoration(
+                                  hintText: 'Work Email *',
                                   isDense: true,
-                                  contentPadding: EdgeInsets.symmetric(
+                                  suffixIcon: _emailOtpVerified
+                                      ? const Icon(Icons.verified, size: 15, color: Color(0xFF10B981))
+                                      : null,
+                                  contentPadding: const EdgeInsets.symmetric(
                                       horizontal: 8, vertical: 7)),
                               style: const TextStyle(fontSize: 12))),
-                      if (_showContactForm)
+                      const SizedBox(width: 6),
+                      if (!_emailOtpVerified)
                         TextButton(
-                            onPressed: () =>
-                                setState(() => _showContactForm = false),
-                            child: const Text('Done',
-                                style: TextStyle(fontSize: 11.5))),
+                          onPressed: _sendingOtp ? null : _sendVisitorOtp,
+                          child: Text(
+                            _sendingOtp
+                                ? 'Sending...'
+                                : (_emailOtpSent ? 'Resend' : 'Send OTP'),
+                            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                          ),
+                        ),
                     ],
                   ),
+                  if (_emailOtpSent && !_emailOtpVerified) ...[
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _chatOtpCtrl,
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(
+                              hintText: 'Enter 6-digit Email OTP',
+                              isDense: true,
+                              contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+                            ),
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        ElevatedButton(
+                          onPressed: _verifyingOtp ? null : _verifyVisitorOtp,
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: ShamiitPalette.violet,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            minimumSize: Size.zero,
+                          ),
+                          child: Text(_verifyingOtp ? '...' : 'Verify & Ask', style: const TextStyle(fontSize: 11.5)),
+                        ),
+                      ],
+                    ),
+                  ],
                 ],
               ),
             ),
           Expanded(
             child: ListView.builder(
               controller: _chatScrollCtrl,
+              physics: const ClampingScrollPhysics(),
               padding: const EdgeInsets.all(12),
-              itemCount: _chatMsgs.length,
+              itemCount: _chatMsgs.length + (_chatSending ? 1 : 0),
               itemBuilder: (_, i) {
+                if (i == _chatMsgs.length) {
+                  return Align(
+                    alignment: Alignment.centerRight,
+                    child: Container(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF5F3FF),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: ShamiitPalette.violet.withValues(alpha: 0.25)),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const SizedBox(
+                            width: 13,
+                            height: 13,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: ShamiitPalette.violet,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            '$_assistantName is thinking...',
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: ShamiitPalette.violet,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                }
                 final m = _chatMsgs[i];
                 final role = (m['role'] ?? 'ai').toLowerCase();
                 final isUser = role == 'visitor';
@@ -1378,7 +1642,7 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
                             child: Text(
                               isAgent
                                   ? '${m['sender_name']} • Live Agent'
-                                  : (m['sender_name'] ?? 'Shami AI Concierge'),
+                                  : (m['sender_name'] ?? _assistantName),
                               style: TextStyle(
                                   fontSize: 10,
                                   fontWeight: FontWeight.w800,
@@ -1387,12 +1651,16 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
                                       : ShamiitPalette.violet),
                             ),
                           ),
-                        Text(m['text'] ?? '',
-                            style: TextStyle(
-                                fontSize: 12.5,
-                                color: isUser
-                                    ? Colors.white
-                                    : ShamiitPalette.ink)),
+                        ChatRichText(
+                          text: m['text'] ?? '',
+                          baseStyle: TextStyle(
+                            fontSize: 12.5,
+                            height: 1.42,
+                            color: isUser ? Colors.white : ShamiitPalette.ink,
+                          ),
+                          accentColor:
+                              isUser ? Colors.white : ShamiitPalette.violet,
+                        ),
                       ],
                     ),
                   ),
@@ -1408,8 +1676,8 @@ class _ShamiitPublicScaffoldState extends ConsumerState<ShamiitPublicScaffold> {
                   child: TextField(
                     controller: _chatCtrl,
                     onSubmitted: (_) => _sendChat(),
-                    decoration: const InputDecoration(
-                        hintText: 'Ask Shami AI or type message...',
+                    decoration: InputDecoration(
+                        hintText: 'Ask $_assistantName or request a live agent...',
                         isDense: true),
                   ),
                 ),

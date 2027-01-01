@@ -830,6 +830,9 @@ class _PartnerPersonalDetailsScreenState
   final _authRep = TextEditingController();
   final _bizReg = TextEditingController();
   final _gstin = TextEditingController();
+  final _msme = TextEditingController();
+  final _ownerPan = TextEditingController();
+  final _ownerAadhaar = TextEditingController();
   final _email = TextEditingController();
   final _phone = TextEditingController();
   final _emailOtpCtrl = TextEditingController();
@@ -884,6 +887,9 @@ class _PartnerPersonalDetailsScreenState
       _authRep,
       _bizReg,
       _gstin,
+      _msme,
+      _ownerPan,
+      _ownerAadhaar,
       _email,
       _phone,
       _address,
@@ -938,6 +944,7 @@ class _PartnerPersonalDetailsScreenState
     _authRep.text = '${a['authorized_representative'] ?? ''}';
     _bizReg.text = '${a['business_registration_number'] ?? ''}';
     _gstin.text = '${a['gstin'] ?? ''}';
+    _msme.text = '${a['msme_number'] ?? ''}';
     _email.text = '${a['email'] ?? ''}';
     _phone.text = '${a['phone'] ?? ''}';
     _address.text = '${a['address'] ?? ''}';
@@ -988,6 +995,9 @@ class _PartnerPersonalDetailsScreenState
           _authRep,
           _bizReg,
           _gstin,
+          _msme,
+          _ownerPan,
+          _ownerAadhaar,
           _email,
           _phone,
           _emailOtpCtrl,
@@ -1050,6 +1060,7 @@ class _PartnerPersonalDetailsScreenState
       'authorized_representative': _authRep.text.trim(),
       'business_registration_number': _bizReg.text.trim(),
       if (includeGstin) 'gstin': gstinClean,
+      'msme_number': _msme.text.trim().toUpperCase(),
       'email': _email.text.trim(),
       if (includePhone) 'phone': phoneRaw,
       'address': _address.text.trim(),
@@ -1067,6 +1078,12 @@ class _PartnerPersonalDetailsScreenState
         if (includePan) 'tax_id_number': panClean,
         if (includeAadhaar) 'national_id_number': aadhaarClean,
       },
+      if (_ownerPan.text.trim().isNotEmpty)
+        'owner_pan_number': _ownerPan.text.trim().toUpperCase(),
+      if (_ownerAadhaar.text.trim().isNotEmpty)
+        'owner_aadhaar_number': _ownerAadhaar.text.trim().toUpperCase(),
+      if (!lenientForAutoSave && _regType == 'business')
+        'require_business_docs': true,
       'declarations_accepted': _termsAccepted,
       'terms_accepted': _termsAccepted,
     };
@@ -1337,26 +1354,94 @@ class _PartnerPersonalDetailsScreenState
               .isNotEmpty;
       final panClean = _pan.text.trim().toUpperCase();
       final aadhaarClean = _aadhaar.text.trim().toUpperCase();
+      final ownerPanClean = _ownerPan.text.trim().toUpperCase();
+      final ownerAdhClean = _ownerAadhaar.text.trim().toUpperCase();
+      final hasPrevOwnerPan =
+          '${_sess.kyc['owner_pan_masked'] ?? _sess.application['owner_pan_masked'] ?? ''}'
+              .trim()
+              .isNotEmpty;
+      final hasPrevOwnerAdh =
+          '${_sess.kyc['owner_aadhaar_last4'] ?? _sess.application['owner_aadhaar_last4'] ?? ''}'
+              .trim()
+              .isNotEmpty;
+      final uploadedTypes = _sess.documents
+          .map((d) => '${d['document_type'] ?? ''}'.trim().toLowerCase())
+          .where((t) => t.isNotEmpty)
+          .toSet();
       if (advance) {
         if (_isIndia) {
           if (!hasPrevPan && panClean.isEmpty) {
-            throw Exception('Valid 10-character PAN number is required.');
+            throw Exception(
+              _regType == 'business'
+                  ? 'Valid Company PAN Card number is required.'
+                  : 'Valid 10-character PAN number is required.',
+            );
           }
           if (_regType == 'individual' &&
               !hasPrevAadhaar &&
               aadhaarClean.replaceAll(RegExp(r'\D'), '').length != 12) {
             throw Exception('Valid 12-digit Aadhaar number is required for KYC.');
           }
-        } else {
-          if (_regType == 'individual' && !hasPrevAadhaar && aadhaarClean.length < 4) {
-            throw Exception('Valid $_intlIdType number (min 4 characters) is required for international KYC.');
+          if (_regType == 'business') {
+            if (!hasPrevOwnerAdh &&
+                ownerAdhClean.replaceAll(RegExp(r'\D'), '').length != 12) {
+              throw Exception(
+                'Valid 12-digit Business Owner / Partner Aadhaar number is required.',
+              );
+            }
+            if (!hasPrevOwnerPan && !hasPrevPan && ownerPanClean.isEmpty) {
+              throw Exception(
+                'Business Owner / Partner PAN number is required.',
+              );
+            }
+            const reqBizDocs = {
+              'coi': 'Certificate of Incorporation (COI PDF)',
+              'gstin': 'GSTIN Certificate',
+              'msme': 'MSME / Udyam Certificate',
+              'company_pan': 'Company PAN Card',
+              'owner_aadhaar': 'Owner / Partner Aadhaar Card',
+              'owner_pan': 'Owner / Partner PAN Card',
+            };
+            final missing = reqBizDocs.entries
+                .where((e) => !uploadedTypes.contains(e.key))
+                .map((e) => e.value)
+                .toList();
+            if (missing.isNotEmpty) {
+              throw Exception(
+                'Please upload required Business & Owner KYC documents: ${missing.join(', ')}',
+              );
+            }
           }
-          if (_regType == 'business' &&
-              !hasPrevPan &&
-              panClean.isEmpty &&
-              _bizReg.text.trim().isEmpty &&
-              _gstin.text.trim().isEmpty) {
-            throw Exception('Enter Company Registration No., VAT ID, or National Tax ID for business KYC.');
+        } else {
+          if (_regType == 'individual' &&
+              !hasPrevAadhaar &&
+              aadhaarClean.length < 4) {
+            throw Exception(
+                'Valid $_intlIdType number (min 4 characters) is required for international KYC.');
+          }
+          if (_regType == 'business') {
+            if (!hasPrevPan &&
+                panClean.isEmpty &&
+                _bizReg.text.trim().isEmpty &&
+                _gstin.text.trim().isEmpty) {
+              throw Exception(
+                  'Enter Company Registration No., VAT ID, or National Tax ID for business KYC.');
+            }
+            const reqIntlBizDocs = {
+              'coi': 'Certificate of Incorporation (COI PDF)',
+              'company_pan': 'Company Tax ID / Registration Proof',
+              'owner_aadhaar': 'Owner / Partner Passport or National ID',
+              'owner_pan': 'Owner / Partner Tax ID',
+            };
+            final missing = reqIntlBizDocs.entries
+                .where((e) => !uploadedTypes.contains(e.key))
+                .map((e) => e.value)
+                .toList();
+            if (missing.isNotEmpty) {
+              throw Exception(
+                'Please upload required Business & Owner documents: ${missing.join(', ')}',
+              );
+            }
           }
         }
       }
@@ -1393,6 +1478,9 @@ class _PartnerPersonalDetailsScreenState
       _authRep,
       _bizReg,
       _gstin,
+      _msme,
+      _ownerPan,
+      _ownerAadhaar,
       _email,
       _phone,
       _emailOtpCtrl,
@@ -1731,17 +1819,35 @@ class _PartnerPersonalDetailsScreenState
                       else
                         _labeledField(
                           label: _isIndia
-                              ? 'GSTIN / CIN Number'
+                              ? 'GSTIN & MSME / CIN Details'
                               : 'VAT / Company Reg. / EIN',
-                          requiredMark: false,
-                          field: TextFormField(
-                            controller: _gstin,
-                            decoration: _refInputDeco(
-                              _isIndia
-                                  ? '15-char GSTIN or CIN (where applicable)'
-                                  : 'VAT, EIN or Incorporation ID (if applicable)',
-                              prefixIcon: Icons.receipt_long_outlined,
-                            ),
+                          requiredMark: _isIndia,
+                          field: Row(
+                            children: [
+                              Expanded(
+                                child: TextFormField(
+                                  controller: _gstin,
+                                  decoration: _refInputDeco(
+                                    _isIndia
+                                        ? '15-char GSTIN'
+                                        : 'VAT, EIN or Incorporation ID',
+                                    prefixIcon: Icons.receipt_long_outlined,
+                                  ),
+                                ),
+                              ),
+                              if (_isIndia) ...[
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: TextFormField(
+                                    controller: _msme,
+                                    decoration: _refInputDeco(
+                                      'MSME / Udyam No.',
+                                      prefixIcon: Icons.verified_outlined,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
                           ),
                         ),
                       _labeledField(
@@ -1964,78 +2070,180 @@ class _PartnerPersonalDetailsScreenState
                       const SizedBox(height: 9),
                     ],
                     _responsiveRow([
-                      _labeledField(
-                        label: _isIndia
-                            ? (_regType == 'individual'
-                                ? 'Aadhaar Card Number'
-                                : 'Authorized Rep Aadhaar (Optional)')
-                            : (_regType == 'individual'
-                                ? '$_intlIdType Number'
-                                : 'Authorized Rep ID (Optional)'),
-                        requiredMark: _regType == 'individual',
-                        field: TextFormField(
-                          controller: _aadhaar,
-                          obscureText: _isIndia,
-                          maxLength: _isIndia ? 12 : 32,
-                          decoration: _refInputDeco(
-                            last4Aadhaar.isNotEmpty
-                                ? 'Verified (XXXX-$last4Aadhaar)'
-                                : (_isIndia
-                                    ? 'Enter 12-digit Aadhaar number'
-                                    : 'Enter $_intlIdType number'),
-                            prefixIcon: _isIndia
-                                ? Icons.fingerprint_rounded
-                                : Icons.badge_outlined,
-                          ).copyWith(counterText: ''),
-                        ),
-                      ),
-                      _labeledField(
-                        label: _isIndia
-                            ? 'PAN Card Number'
-                            : 'National Tax ID / TIN / EIN (Optional)',
-                        requiredMark: _isIndia,
-                        field: TextFormField(
-                          controller: _pan,
-                          decoration: _refInputDeco(
-                            maskedPan.isNotEmpty
-                                ? 'Verified ($maskedPan)'
-                                : (_isIndia
-                                    ? 'Enter PAN (e.g. ABCDE1234F)'
-                                    : 'Enter TIN, SSN, UTR or Business Tax ID'),
-                            prefixIcon: Icons.credit_card_outlined,
+                      if (_regType == 'individual') ...[
+                        _labeledField(
+                          label: _isIndia
+                              ? 'Aadhaar Card Number'
+                              : '$_intlIdType Number',
+                          requiredMark: true,
+                          field: TextFormField(
+                            controller: _aadhaar,
+                            obscureText: _isIndia,
+                            maxLength: _isIndia ? 12 : 32,
+                            decoration: _refInputDeco(
+                              last4Aadhaar.isNotEmpty
+                                  ? 'Verified (XXXX-$last4Aadhaar)'
+                                  : (_isIndia
+                                      ? 'Enter 12-digit Aadhaar number'
+                                      : 'Enter $_intlIdType number'),
+                              prefixIcon: _isIndia
+                                  ? Icons.fingerprint_rounded
+                                  : Icons.badge_outlined,
+                            ).copyWith(counterText: ''),
                           ),
                         ),
-                      ),
-                      Container(
-                        margin: const EdgeInsets.only(top: 16),
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFEDE9FE),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: _kRefViolet.withValues(alpha: 0.25),
+                        _labeledField(
+                          label: _isIndia
+                              ? 'PAN Card Number'
+                              : 'National Tax ID / TIN / EIN (Optional)',
+                          requiredMark: _isIndia,
+                          field: TextFormField(
+                            controller: _pan,
+                            decoration: _refInputDeco(
+                              maskedPan.isNotEmpty
+                                  ? 'Verified ($maskedPan)'
+                                  : (_isIndia
+                                      ? 'Enter PAN (e.g. ABCDE1234F)'
+                                      : 'Enter TIN, SSN, UTR or Business Tax ID'),
+                              prefixIcon: Icons.credit_card_outlined,
+                            ),
                           ),
                         ),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Icon(Icons.lock_outline_rounded,
-                                size: 17, color: _kRefViolet),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                'Your documents are safe with us. We use industry-standard security and encryption to protect your data.',
-                                style: ShamiitPalette.sans(
-                                  fontSize: 11,
-                                  color: _kRefVioletDeep,
-                                  height: 1.32,
+                      ] else ...[
+                        _labeledField(
+                          label: _isIndia
+                              ? 'Company PAN Number'
+                              : 'Company Tax ID / EIN',
+                          requiredMark: true,
+                          field: TextFormField(
+                            controller: _pan,
+                            decoration: _refInputDeco(
+                              maskedPan.isNotEmpty
+                                  ? 'Verified ($maskedPan)'
+                                  : (_isIndia
+                                      ? 'Company PAN (e.g. AABCS1234F)'
+                                      : 'Company Tax ID / EIN'),
+                              prefixIcon: Icons.business_outlined,
+                            ),
+                          ),
+                        ),
+                        _labeledField(
+                          label: _isIndia
+                              ? 'Owner / Partner Aadhaar Number'
+                              : 'Owner / Partner National ID / Passport',
+                          requiredMark: true,
+                          field: TextFormField(
+                            controller: _ownerAadhaar,
+                            obscureText: _isIndia,
+                            maxLength: _isIndia ? 12 : 32,
+                            decoration: _refInputDeco(
+                              _isIndia
+                                  ? '12-digit Owner Aadhaar'
+                                  : 'Owner Passport / National ID',
+                              prefixIcon: Icons.fingerprint_rounded,
+                            ).copyWith(counterText: ''),
+                          ),
+                        ),
+                        _labeledField(
+                          label: _isIndia
+                              ? 'Owner / Partner PAN Number'
+                              : 'Owner / Partner Tax ID',
+                          requiredMark: true,
+                          field: TextFormField(
+                            controller: _ownerPan,
+                            decoration: _refInputDeco(
+                              _isIndia
+                                  ? 'Owner PAN (e.g. ABCDE1234F)'
+                                  : 'Owner Personal Tax ID',
+                              prefixIcon: Icons.credit_card_outlined,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ], gap: 12, breakpoint: 720),
+                    if (_regType == 'business') ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        'Mandatory Business & Owner Compliance Documents (PDF / Image)',
+                        style: ShamiitPalette.sans(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                          color: _kRefVioletDeep,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 10,
+                        children: [
+                          for (final item in [
+                            ('coi', 'COI (Cert. of Incorporation PDF)', true),
+                            if (_isIndia) ('gstin', 'GSTIN Certificate', true),
+                            if (_isIndia) ('msme', 'MSME / Udyam Certificate', true),
+                            ('company_pan', _isIndia ? 'Company PAN Card' : 'Company Tax ID Proof', true),
+                            ('owner_aadhaar', _isIndia ? 'Owner Aadhaar Card' : 'Owner Passport / ID', true),
+                            ('owner_pan', _isIndia ? 'Owner PAN Card' : 'Owner Tax ID', true),
+                          ])
+                            Builder(builder: (_) {
+                              final docMatch = _sess.documents.cast<Map<String, dynamic>?>().firstWhere(
+                                    (d) => '${d?['document_type'] ?? ''}'.trim().toLowerCase() == item.$1,
+                                    orElse: () => null,
+                                  );
+                              final uploaded = docMatch != null;
+                              return OutlinedButton.icon(
+                                onPressed: _uploadingDoc ? null : () => _uploadKycDoc(item.$1),
+                                style: OutlinedButton.styleFrom(
+                                  backgroundColor: uploaded ? const Color(0xFFECFDF5) : Colors.white,
+                                  foregroundColor: uploaded ? const Color(0xFF065F46) : _kRefVioletDeep,
+                                  side: BorderSide(
+                                    color: uploaded ? const Color(0xFF10B981) : _kRefViolet.withValues(alpha: 0.35),
+                                  ),
+                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                                 ),
+                                icon: Icon(
+                                  uploaded ? Icons.check_circle_rounded : Icons.upload_file_rounded,
+                                  size: 16,
+                                  color: uploaded ? const Color(0xFF059669) : _kRefViolet,
+                                ),
+                                label: Text(
+                                  uploaded ? '${item.$2} ✓' : '${item.$2} *',
+                                  style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                                ),
+                              );
+                            }),
+                        ],
+                      ),
+                    ],
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEDE9FE),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: _kRefViolet.withValues(alpha: 0.25),
+                        ),
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Icon(Icons.lock_outline_rounded,
+                              size: 17, color: _kRefViolet),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Your documents are safe with us. We use industry-standard security and encryption to protect your data.',
+                              style: ShamiitPalette.sans(
+                                fontSize: 11,
+                                color: _kRefVioletDeep,
+                                height: 1.32,
                               ),
                             ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
-                    ], gap: 12, breakpoint: 720),
+                    ),
                     if (_sess.documents.isNotEmpty) ...[
                       const SizedBox(height: 6),
                       Text(

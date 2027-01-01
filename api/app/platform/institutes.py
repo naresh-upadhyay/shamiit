@@ -70,6 +70,12 @@ class InstituteProfileUpdateRequest(BaseModel):
     owner_name: Optional[str] = None
     owner_email: Optional[str] = None
     owner_password: Optional[str] = None
+    pan_number: Optional[str] = None
+    aadhaar_number: Optional[str] = None
+    gst_number: Optional[str] = None
+    clear_pan: Optional[bool] = False
+    clear_aadhaar: Optional[bool] = False
+    clear_gst: Optional[bool] = False
     branding: Optional[Dict[str, Any]] = None
     academic_config: Optional[Dict[str, Any]] = None
     module_toggles: Optional[Dict[str, Any]] = None
@@ -281,38 +287,9 @@ async def _sync_partner_owner_and_federated_edge(
         parsed = urllib.parse.urlparse(edge_sync_url)
         edge_base = f"{parsed.scheme}://{parsed.netloc}"
         sync_secret = (os.environ.get("MASTER_SYNC_SECRET") or os.environ.get("JWT_SECRET") or "").strip()
-        mp_row = await exec_one(
-            """
-            SELECT mp.partner_code, mp.status, mp.company_name, mp.owner_email, mp.owner_name,
-                   COALESCE(NULLIF(mp.contact_phone, ''), NULLIF(mp.owner_phone, ''), i.phone, '') AS owner_phone,
-                   COALESCE(NULLIF(mp.contact_email, ''), NULLIF(mp.owner_email, ''), i.institute_email, '') AS contact_email,
-                   COALESCE(NULLIF(mp.address, ''), i.address, '') AS address,
-                   COALESCE(mp.city, '') AS city,
-                   COALESCE(mp.state, '') AS state,
-                   COALESCE(NULLIF(mp.country, ''), 'India') AS country,
-                   COALESCE(mp.pincode, '') AS pincode,
-                   mp.primary_domain,
-                   COALESCE(mp.branding_json, i.branding, '{}'::jsonb) AS branding_json
-            FROM public.master_partners mp
-            LEFT JOIN public.institutes i ON i.id = mp.id
-            WHERE mp.id = %s::uuid
-            LIMIT 1;
-            """,
-            (institute_id,),
-        )
-        manifest_rows = await call_sp("fn_platform_domains_list", "NULL, NULL, NULL", ()) or {}
-        active_manifest = [
-            {
-                "domain": d.get("domain"),
-                "portal_type": d.get("portal_type") or "partner",
-                "partner_id": d.get("partner_id") or d.get("institute_id"),
-                "partner_name": d.get("company_name") or d.get("institute_name"),
-                "enforce_https": bool(d.get("enforce_https", True)),
-            }
-            for d in (manifest_rows.get("domains") or [])
-            if d.get("is_active", True) and d.get("domain")
-        ]
-        merged_branding = dict((mp_row or {}).get("branding_json") or {}) if isinstance((mp_row or {}).get("branding_json"), dict) else {}
+        bundle = await call_sp("fn_master_get_partner_sync_bundle", "%s::UUID", (institute_id,)) or {}
+        active_manifest = bundle.get("domains") or []
+        merged_branding = dict(bundle.get("branding_json") or {}) if isinstance(bundle.get("branding_json"), dict) else {}
         if isinstance(branding, dict):
             merged_branding.update({k: v for k, v in branding.items() if v is not None})
         try:
@@ -321,21 +298,24 @@ async def _sync_partner_owner_and_federated_edge(
                     f"{edge_base}/api/public/sync-partner-tenant",
                     json={
                         "partner_id": institute_id,
-                        "company_name": (mp_row or {}).get("company_name") or company_name,
-                        "partner_code": (mp_row or {}).get("partner_code") or "",
-                        "status": (mp_row or {}).get("status") or "active",
-                        "custom_domain": clean_dom or ((mp_row or {}).get("primary_domain") or ""),
+                        "company_name": bundle.get("company_name") or company_name,
+                        "partner_code": bundle.get("partner_code") or "",
+                        "status": bundle.get("status") or "active",
+                        "custom_domain": clean_dom or (bundle.get("custom_domain") or ""),
                         "old_owner_email": clean_old,
-                        "owner_email": clean_new or ((mp_row or {}).get("owner_email") or ""),
-                        "owner_name": clean_name or ((mp_row or {}).get("owner_name") or ""),
-                        "owner_phone": (mp_row or {}).get("owner_phone") or merged_branding.get("contact_phone") or "",
-                        "contact_email": (mp_row or {}).get("contact_email") or clean_new or merged_branding.get("contact_email") or "",
-                        "contact_phone": (mp_row or {}).get("owner_phone") or merged_branding.get("contact_phone") or "",
-                        "address": (mp_row or {}).get("address") or merged_branding.get("address") or "",
-                        "city": (mp_row or {}).get("city") or merged_branding.get("city") or "",
-                        "state": (mp_row or {}).get("state") or merged_branding.get("state") or "",
-                        "country": (mp_row or {}).get("country") or merged_branding.get("country") or "India",
-                        "pincode": (mp_row or {}).get("pincode") or merged_branding.get("pincode") or "",
+                        "owner_email": clean_new or (bundle.get("owner_email") or ""),
+                        "owner_name": clean_name or (bundle.get("owner_name") or ""),
+                        "owner_phone": bundle.get("owner_phone") or merged_branding.get("contact_phone") or "",
+                        "contact_email": bundle.get("contact_email") or clean_new or merged_branding.get("contact_email") or "",
+                        "contact_phone": bundle.get("owner_phone") or merged_branding.get("contact_phone") or "",
+                        "address": bundle.get("address") or merged_branding.get("address") or "",
+                        "city": bundle.get("city") or merged_branding.get("city") or "",
+                        "state": bundle.get("state") or merged_branding.get("state") or "",
+                        "country": bundle.get("country") or merged_branding.get("country") or "India",
+                        "pincode": bundle.get("pincode") or merged_branding.get("pincode") or "",
+                        "plan_code": bundle.get("plan_code") or "edushamiit_premium",
+                        "max_institutes_quota": int(bundle.get("max_institutes_quota") or 25),
+                        "max_students_quota": int(bundle.get("max_students_quota") or 5000),
                         "owner_password": pw_val or None,
                         "branding": merged_branding,
                         "domains": active_manifest,
@@ -348,6 +328,28 @@ async def _sync_partner_owner_and_federated_edge(
                 federated_res = {"synced": False, "status_code": r.status_code, "detail": r.text[:200]}
         except Exception as exc:
             federated_res = {"synced": False, "error": str(exc)}
+        if not federated_res.get("synced"):
+            try:
+                await call_sp(
+                    "fn_partner_provisioning_enqueue",
+                    "%s::UUID, %s::UUID, %s, %s::JSONB",
+                    (
+                        institute_id,
+                        None,
+                        "federated_edge_sync",
+                        json.dumps({
+                            "email": clean_new or (bundle.get("owner_email") or ""),
+                            "owner_name": clean_name or (bundle.get("owner_name") or ""),
+                            "company_name": bundle.get("company_name") or company_name,
+                            "primary_domain": clean_dom or (bundle.get("custom_domain") or ""),
+                            "contact_email": bundle.get("contact_email") or "",
+                            "contact_phone": bundle.get("owner_phone") or "",
+                        }),
+                    ),
+                )
+                federated_res["retry_queued"] = True
+            except Exception:
+                pass
 
     return {"local_action": local_action, "federated": federated_res}
 
@@ -363,71 +365,39 @@ async def _push_partner_lifecycle_to_edge(
     edge_sync_url = (os.environ.get("EDUSHAMIIT_EDGE_SYNC_URL") or "").strip()
     if not edge_sync_url or os.environ.get("TESTING") == "1":
         return {"synced": False, "reason": "edge_sync_disabled"}
-    from app.services.db_pool import exec_one
 
     parsed = urllib.parse.urlparse(edge_sync_url)
     edge_base = f"{parsed.scheme}://{parsed.netloc}"
     sync_secret = (os.environ.get("MASTER_SYNC_SECRET") or os.environ.get("JWT_SECRET") or "").strip()
-    mp_row = await exec_one(
-        """
-        SELECT COALESCE(mp.company_name, s.name) AS company_name,
-               COALESCE(mp.partner_code, s.institute_code, '') AS partner_code,
-               COALESCE(mp.status, s.subscription_status, 'active') AS status,
-               COALESCE(NULLIF(mp.primary_domain, ''), NULLIF(s.custom_domain, ''), '') AS custom_domain,
-               COALESCE(NULLIF(mp.contact_email, ''), mp.owner_email, s.institute_email, s.owner_email, '') AS owner_email,
-               COALESCE(mp.owner_name, s.owner_name, '') AS owner_name,
-               COALESCE(NULLIF(mp.contact_phone, ''), NULLIF(mp.owner_phone, ''), s.phone, '') AS owner_phone,
-               COALESCE(NULLIF(mp.address, ''), s.address, '') AS address,
-               COALESCE(mp.city, '') AS city,
-               COALESCE(mp.state, '') AS state,
-               COALESCE(NULLIF(mp.country, ''), 'India') AS country,
-               COALESCE(mp.pincode, '') AS pincode,
-               COALESCE(mp.branding_json, s.branding, '{}'::jsonb) AS branding
-        FROM public.institutes s
-        LEFT JOIN public.master_partners mp ON mp.id = s.id
-        WHERE s.id = %s::uuid
-        LIMIT 1;
-        """,
-        (partner_id,),
-    )
-    manifest_rows = await call_sp("fn_platform_domains_list", "NULL, NULL, NULL", ()) or {}
-    active_manifest = [
-        {
-            "domain": d.get("domain"),
-            "portal_type": d.get("portal_type") or "partner",
-            "partner_id": d.get("partner_id") or d.get("institute_id"),
-            "partner_name": d.get("company_name") or d.get("institute_name"),
-            "enforce_https": bool(d.get("enforce_https", True)),
-        }
-        for d in (manifest_rows.get("domains") or [])
-        if d.get("is_active", True)
-        and str(d.get("subscription_status") or "active").lower() not in ("terminated", "cancelled", "archived", "suspended")
-        and d.get("domain")
-    ]
-    eff_status = (status or ("archived" if deleted else (mp_row or {}).get("status") or "active")).strip().lower()
-    eff_domain = custom_domain if custom_domain is not None else ((mp_row or {}).get("custom_domain") or "")
+    bundle = await call_sp("fn_master_get_partner_sync_bundle", "%s::UUID", (partner_id,)) or {}
+    active_manifest = bundle.get("domains") or []
+    eff_status = (status or ("archived" if deleted else bundle.get("status") or "active")).strip().lower()
+    eff_domain = custom_domain if custom_domain is not None else (bundle.get("custom_domain") or "")
     try:
         async with httpx.AsyncClient(timeout=8.0) as client:
             r = await client.post(
                 f"{edge_base}/api/public/sync-partner-tenant",
                 json={
                     "partner_id": str(partner_id),
-                    "company_name": (mp_row or {}).get("company_name") or "Partner Portal",
-                    "partner_code": (mp_row or {}).get("partner_code") or "",
+                    "company_name": bundle.get("company_name") or "Partner Portal",
+                    "partner_code": bundle.get("partner_code") or "",
                     "status": eff_status,
                     "deleted": bool(deleted),
                     "custom_domain": "" if deleted else eff_domain,
-                    "owner_email": (mp_row or {}).get("owner_email") or "",
-                    "owner_name": (mp_row or {}).get("owner_name") or "",
-                    "owner_phone": (mp_row or {}).get("owner_phone") or "",
-                    "contact_email": (mp_row or {}).get("owner_email") or "",
-                    "contact_phone": (mp_row or {}).get("owner_phone") or "",
-                    "address": (mp_row or {}).get("address") or "",
-                    "city": (mp_row or {}).get("city") or "",
-                    "state": (mp_row or {}).get("state") or "",
-                    "country": (mp_row or {}).get("country") or "India",
-                    "pincode": (mp_row or {}).get("pincode") or "",
-                    "branding": (mp_row or {}).get("branding") or {},
+                    "owner_email": bundle.get("owner_email") or "",
+                    "owner_name": bundle.get("owner_name") or "",
+                    "owner_phone": bundle.get("owner_phone") or "",
+                    "contact_email": bundle.get("contact_email") or "",
+                    "contact_phone": bundle.get("owner_phone") or "",
+                    "address": bundle.get("address") or "",
+                    "city": bundle.get("city") or "",
+                    "state": bundle.get("state") or "",
+                    "country": bundle.get("country") or "India",
+                    "pincode": bundle.get("pincode") or "",
+                    "plan_code": bundle.get("plan_code") or "edushamiit_premium",
+                    "max_institutes_quota": int(bundle.get("max_institutes_quota") or 25),
+                    "max_students_quota": int(bundle.get("max_students_quota") or 5000),
+                    "branding": bundle.get("branding_json") or {},
                     "domains": active_manifest,
                 },
                 headers={"X-Master-Sync-Secret": sync_secret},
@@ -866,6 +836,43 @@ async def register_institute_and_invite(
     }
 
 
+@router.get("/partners/{institute_id}/documents/{doc_id}/download")
+@router.get("/institutes/{institute_id}/documents/{doc_id}/download")
+async def download_partner_360_document(
+    institute_id: str,
+    doc_id: str,
+    download: int = Query(0, ge=0, le=1),
+    actor: dict = Depends(require_platform_permission("platform.institutes.read", "partner.application.view")),
+):
+    enforce_platform_institute_scope(actor, institute_id)
+    from fastapi.responses import Response
+    from app.services.supabase_service import storage_download_object
+
+    doc = await call_sp("fn_partner_admin_get_document_by_partner", "%s::UUID, %s::UUID", (institute_id, doc_id))
+    if not isinstance(doc, dict) or not doc.get("storage_path"):
+        raise HTTPException(status_code=404, detail="Partner document not found")
+
+    bucket = str(doc.get("storage_bucket") or "master-assets")
+    obj_path = str(doc.get("storage_path") or "")
+    file_name = str(doc.get("file_name") or "document.pdf").replace('"', "")
+    mime_type = str(doc.get("mime_type") or "application/pdf")
+    try:
+        raw_bytes = await storage_download_object(bucket, obj_path)
+    except Exception as exc:
+        logger.error("[partner360_doc_download] Storage fetch failed partner=%s doc=%s: %s", institute_id, doc_id, exc)
+        raise HTTPException(status_code=502, detail="Could not retrieve document from storage")
+
+    disp = "attachment" if download == 1 else "inline"
+    return Response(
+        content=raw_bytes,
+        media_type=mime_type,
+        headers={
+            "Content-Disposition": f'{disp}; filename="{file_name}"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
 @router.get("/partners/{institute_id}")
 @router.get("/institutes/{institute_id}")
 async def get_institute_detail(
@@ -910,6 +917,40 @@ async def update_institute_profile(
         from app.services.domain_service import validate_domain_available_globally
         await validate_domain_available_globally(body.custom_domain, exclude_org_id=institute_id, raise_http=True)
 
+    import re as _re
+    from app.config import settings as _cfg
+    acad_cfg: Optional[Dict[str, Any]] = dict(body.academic_config) if body.academic_config is not None else None
+    raw_gst = _re.sub(r"\s+", "", (body.gst_number or ((acad_cfg or {}).get("gst_number")) or ((acad_cfg or {}).get("udise_affiliation")) or "").upper())
+    raw_pan = _re.sub(r"\s+", "", (body.pan_number or "").upper())
+    raw_adh = _re.sub(r"\s+", "", (body.aadhaar_number or "").upper())
+    clear_pan = bool(getattr(body, "clear_pan", False) or (acad_cfg or {}).get("clear_pan"))
+    clear_adh = bool(getattr(body, "clear_aadhaar", False) or (acad_cfg or {}).get("clear_aadhaar"))
+    clear_gst = bool(getattr(body, "clear_gst", False) or (acad_cfg or {}).get("clear_gst"))
+
+    if raw_gst or raw_pan or raw_adh or clear_pan or clear_adh or clear_gst:
+        acad_cfg = acad_cfg or {}
+        salt = _cfg.JWT_SECRET or "shamiit_partner_salt"
+        if clear_gst:
+            acad_cfg["clear_gst"] = True
+        elif raw_gst:
+            acad_cfg["gst_number"] = raw_gst
+            acad_cfg["udise_affiliation"] = raw_gst
+        if clear_pan:
+            acad_cfg["clear_pan"] = True
+        elif raw_pan and "*" not in raw_pan:
+            if not _re.match(r"^[A-Z]{5}\d{4}[A-Z]$", raw_pan):
+                raise HTTPException(status_code=400, detail="Invalid PAN format (expected e.g. ABCDE1234F)")
+            acad_cfg["pan_masked"] = f"{raw_pan[:5]}****{raw_pan[-1]}"
+            acad_cfg["pan_hash"] = hashlib.sha256(f"{salt}:{raw_pan}".encode()).hexdigest()
+        if clear_adh:
+            acad_cfg["clear_aadhaar"] = True
+        elif raw_adh and "X" not in raw_adh and "*" not in raw_adh:
+            adh_digits = _re.sub(r"\D+", "", raw_adh)
+            if not _re.match(r"^\d{12}$", adh_digits):
+                raise HTTPException(status_code=400, detail="Valid 12-digit Aadhaar number is required")
+            acad_cfg["aadhaar_last4"] = adh_digits[-4:]
+            acad_cfg["aadhaar_hash"] = hashlib.sha256(f"{salt}:{adh_digits}".encode()).hexdigest()
+
     res = await call_sp(
         "fn_platform_update_institute_profile",
         "%s::UUID, %s, %s, %s, %s, %s, %s, %s, %s, %s::JSONB, %s::JSONB, %s::JSONB, %s::UUID",
@@ -924,7 +965,7 @@ async def update_institute_profile(
             body.owner_name,
             body.owner_email,
             json.dumps(body.branding) if body.branding is not None else None,
-            json.dumps(body.academic_config) if body.academic_config is not None else None,
+            json.dumps(acad_cfg) if acad_cfg is not None else None,
             json.dumps(body.module_toggles) if body.module_toggles is not None else None,
             actor["id"],
         ),

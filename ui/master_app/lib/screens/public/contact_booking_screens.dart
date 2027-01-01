@@ -698,6 +698,7 @@ class _BookMeetingScreenState extends ConsumerState<BookMeetingScreen> {
   bool _prefillApplied = false;
   String? _errorMsg;
   String? _bookedRef;
+  String? _bookedSummary;
 
   String _timezone = 'Asia/Kolkata';
   String _timezoneLabel = 'IST';
@@ -904,11 +905,30 @@ class _BookMeetingScreenState extends ConsumerState<BookMeetingScreen> {
       });
       final d = res['data'] as Map<String, dynamic>? ?? {};
       if (!mounted) return;
+      final ref = '${d['reference_number'] ?? 'SHM-MTG'}';
+      final bookedDate = _selectedDate;
+      final bookedSlot = _selectedSlot;
+      final bookedEmail = _emailCtrl.text.trim();
+      _formKey.currentState?.reset();
+      _nameCtrl.clear();
+      _emailCtrl.clear();
+      _phoneCtrl.clear();
+      _companyCtrl.clear();
+      _notesCtrl.clear();
       setState(() {
-        _bookedRef = '${d['reference_number'] ?? 'SHM-MTG'}';
+        _bookedRef = ref;
+        _bookedSummary =
+            'Confirmed for $bookedDate at $bookedSlot ($_timezoneLabel). '
+            'Our team will connect with you soon'
+            '${bookedEmail.isNotEmpty ? ' and a confirmation email has been sent to $bookedEmail.' : '.'}';
+        _selectedSlot = null;
         _submitting = false;
       });
-      await _loadAvailability(dateStr: _selectedDate);
+      showPlatformToast(
+        context,
+        'Meeting confirmed ($ref)! Our team will connect with you soon.',
+      );
+      await _loadAvailability(dateStr: bookedDate);
     } on MasterApiException catch (e) {
       if (!mounted) return;
       setState(() {
@@ -1125,7 +1145,8 @@ class _BookMeetingScreenState extends ConsumerState<BookMeetingScreen> {
                             color: const Color(0xFF15803D))),
                     const SizedBox(height: 4),
                     Text(
-                      'Confirmed for $_selectedDate at $_selectedSlot ($_timezoneLabel). Join link will be sent via email.',
+                      _bookedSummary ??
+                          'Our team will connect with you soon. Confirmation details have been sent via email.',
                       style: ShamiitPalette.sans(
                           fontSize: 12.5, color: const Color(0xFF166534)),
                     ),

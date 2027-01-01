@@ -155,6 +155,13 @@ def _resolve_institute_id(user: Optional[dict], requested: Optional[str] = None)
         return requested
     if user and user.get("institute_id"):
         return str(user["institute_id"])
+    try:
+        from app.services.db_pool import exec_sql_sync
+        rows = exec_sql_sync("SELECT id::text AS id FROM public.institutes ORDER BY created_at ASC LIMIT 1;")
+        if rows and rows[0].get("id"):
+            return str(rows[0]["id"])
+    except Exception:
+        pass
     return None
 
 

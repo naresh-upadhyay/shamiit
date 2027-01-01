@@ -66,6 +66,11 @@ class MobileDownloadHelper implements DownloadHelper {
       // ignore
     }
   }
+
+  @override
+  Future<void> openBytesInNewTab(List<int> bytes, String filename, {String mimeType = 'application/pdf'}) async {
+    await downloadBytes(bytes, filename);
+  }
 }
 
 DownloadHelper getDownloadHelper() => MobileDownloadHelper();

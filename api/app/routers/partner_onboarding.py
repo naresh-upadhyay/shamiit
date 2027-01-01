@@ -25,19 +25,19 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, Request, UploadFile
-from fastapi.responses import HTMLResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
 from app.config import settings
 from app.core.platform_security import record_platform_audit, require_platform_permission
-from app.services.db_pool import call_sp
+from app.services.db_pool import call_sp, exec_sql
 from app.services.email_service import get_email_service
 from app.services.notification_hub import emit_company_usecase_notifications
 from app.services.partner_provisioning_worker import (
     enqueue_and_run_partner_provisioning,
     process_partner_provisioning_outbox_batch,
 )
-from app.services.supabase_service import storage_upload_object
+from app.services.supabase_service import storage_download_object, storage_upload_object
 from app.services.upi_service import generate_upi_qr_data
 from app.utils.csv_safety import SafeCsvWriter
 
@@ -559,6 +559,7 @@ class PersonalDetailsRequest(BaseModel):
     authorized_representative: Optional[str] = ""
     business_registration_number: Optional[str] = ""
     gstin: Optional[str] = ""
+    msme_number: Optional[str] = ""
     email: str = ""
     phone: str = ""
     address: Optional[str] = ""
@@ -571,8 +572,11 @@ class PersonalDetailsRequest(BaseModel):
     pincode: Optional[str] = ""
     pan_number: Optional[str] = ""
     aadhaar_number: Optional[str] = ""
+    owner_pan_number: Optional[str] = ""
+    owner_aadhaar_number: Optional[str] = ""
     tax_id_number: Optional[str] = ""
     national_id_number: Optional[str] = ""
+    require_business_docs: bool = False
     declarations_accepted: bool = False
     terms_accepted: bool = False
 
@@ -1110,11 +1114,81 @@ async def save_partner_personal_and_kyc_details(
         )
 
     gstin = re.sub(r"\s+", "", (body.gstin or "").upper())
+    msme_number = re.sub(r"\s+", "", (body.msme_number or "").upper())
     if gstin:
         if is_india and not _GSTIN_RE.match(gstin):
             raise HTTPException(status_code=400, detail="Invalid 15-character GSTIN format")
         if not is_india and len(gstin) < 4:
             raise HTTPException(status_code=400, detail="Invalid VAT / Tax Registration number")
+
+    raw_owner_pan = re.sub(r"\s+", "", (body.owner_pan_number or "").upper())
+    owner_pan_masked = (curr.get("owner_pan_masked") or "").strip()
+    owner_pan_hash = ""
+    if raw_owner_pan:
+        if is_india and not _PAN_RE.match(raw_owner_pan):
+            raise HTTPException(status_code=400, detail="Invalid Owner/Partner PAN format (expected e.g. ABCDE1234F)")
+        owner_pan_masked = _mask_pan(raw_owner_pan)
+        owner_pan_hash = _hash_secret(raw_owner_pan)
+    elif pan_masked and not owner_pan_masked:
+        owner_pan_masked = pan_masked
+        owner_pan_hash = pan_hash
+
+    raw_owner_adh = re.sub(r"\s+", "", (body.owner_aadhaar_number or "").upper())
+    owner_aadhaar_last4 = (curr.get("owner_aadhaar_last4") or "").strip()
+    owner_aadhaar_hash = ""
+    if raw_owner_adh:
+        if is_india:
+            own_adh_clean = re.sub(r"\D+", "", raw_owner_adh)
+            if not _AADHAAR_RE.match(own_adh_clean):
+                raise HTTPException(status_code=400, detail="Valid 12-digit Owner/Partner Aadhaar number is required")
+            owner_aadhaar_last4 = own_adh_clean[-4:]
+            owner_aadhaar_hash = _hash_secret(own_adh_clean)
+            if not aadhaar_last4:
+                aadhaar_last4 = owner_aadhaar_last4
+                id_hash = owner_aadhaar_hash
+        else:
+            clean_own_id = re.sub(r"[^A-Z0-9\-]", "", raw_owner_adh)
+            if not _INTL_ID_RE.match(clean_own_id):
+                raise HTTPException(status_code=400, detail="Valid Owner/Partner ID number (min 4 chars) is required")
+            owner_aadhaar_last4 = clean_own_id[-4:]
+            owner_aadhaar_hash = _hash_secret(clean_own_id)
+            if not aadhaar_last4:
+                aadhaar_last4 = owner_aadhaar_last4
+                id_hash = owner_aadhaar_hash
+    elif aadhaar_last4 and not owner_aadhaar_last4:
+        owner_aadhaar_last4 = aadhaar_last4
+        owner_aadhaar_hash = id_hash
+
+    if not body.draft_save and reg_type == "business" and body.require_business_docs:
+        doc_rows = await exec_sql(
+            "SELECT DISTINCT LOWER(document_type) AS doc_type FROM public.partner_documents WHERE application_id = %s::uuid;",
+            (app_id,),
+        ) or []
+        uploaded_types = {str(r.get("doc_type") or "") for r in doc_rows}
+        req_docs = (
+            {"coi", "gstin", "msme", "company_pan", "owner_aadhaar", "owner_pan"}
+            if is_india
+            else {"coi", "company_pan", "owner_aadhaar", "owner_pan"}
+        )
+        missing_docs = sorted(req_docs - uploaded_types)
+        if missing_docs:
+            label_map = {
+                "coi": "Certificate of Incorporation (COI)",
+                "gstin": "GSTIN Certificate",
+                "msme": "MSME / Udyam Certificate",
+                "company_pan": "Company PAN Card" if is_india else "Company Tax ID Document",
+                "owner_aadhaar": "Owner/Partner Aadhaar Card" if is_india else "Owner/Partner National ID",
+                "owner_pan": "Owner/Partner PAN Card" if is_india else "Owner/Partner Tax ID",
+            }
+            raise HTTPException(
+                status_code=400,
+                detail="Please upload required Business & Owner documents: " + ", ".join(label_map.get(m, m) for m in missing_docs),
+            )
+        if is_india and (not owner_aadhaar_last4 or not owner_pan_masked):
+            raise HTTPException(
+                status_code=400,
+                detail="Business Owner/Partner Aadhaar Card number and PAN Card number are required.",
+            )
 
     if not body.draft_save and not (body.declarations_accepted and body.terms_accepted):
         raise HTTPException(status_code=400, detail="You must accept the declarations and Partner Terms & Conditions")
@@ -1159,6 +1233,7 @@ async def save_partner_personal_and_kyc_details(
         "authorized_representative": (body.authorized_representative or "").strip(),
         "business_registration_number": (body.business_registration_number or "").strip(),
         "gstin": gstin,
+        "msme_number": msme_number,
         "email": email,
         "phone": phone_raw,
         "email_verified": email_verified,
@@ -1175,6 +1250,10 @@ async def save_partner_personal_and_kyc_details(
         "tax_id_masked": tax_id_masked,
         "pan_hash": pan_hash,
         "aadhaar_last4": aadhaar_last4,
+        "owner_pan_masked": owner_pan_masked,
+        "owner_pan_hash": owner_pan_hash,
+        "owner_aadhaar_last4": owner_aadhaar_last4,
+        "owner_aadhaar_hash": owner_aadhaar_hash,
         "aadhaar_hash": id_hash,
         "aadhaar_token_ref": aadhaar_token_ref,
         "declarations_accepted": bool(body.declarations_accepted),
@@ -2647,6 +2726,43 @@ async def admin_get_partner_application_detail(
     if not res.get("success"):
         raise HTTPException(status_code=404, detail="Partner application not found")
     return {"success": True, "data": res.get("data")}
+
+
+@router.get("/api/v1/admin/partners/applications/{app_id}/documents/{doc_id}/download")
+async def admin_download_partner_application_document(
+    app_id: str,
+    doc_id: str,
+    download: int = Query(0, ge=0, le=1),
+    actor: dict = Depends(require_platform_permission("partner.application.view", "partner.kyc.verify", "partner.loan.review", "master.partners.read")),
+):
+    _require_hq_admin(actor)
+    uid_app = _safe_uuid(app_id)
+    uid_doc = _safe_uuid(doc_id)
+    if not uid_app or not uid_doc:
+        raise HTTPException(status_code=400, detail="Valid application_id and doc_id required")
+    doc = await call_sp("fn_partner_admin_get_document", "%s::UUID, %s::UUID", (uid_app, uid_doc))
+    if not isinstance(doc, dict) or not doc.get("storage_path"):
+        raise HTTPException(status_code=404, detail="Partner document not found")
+
+    bucket = str(doc.get("storage_bucket") or "master-assets")
+    obj_path = str(doc.get("storage_path") or "")
+    file_name = str(doc.get("file_name") or "document.pdf").replace('"', "")
+    mime_type = str(doc.get("mime_type") or "application/pdf")
+    try:
+        raw_bytes = await storage_download_object(bucket, obj_path)
+    except Exception as exc:
+        logger.error("[admin_doc_download] Storage fetch failed app=%s doc=%s: %s", uid_app, uid_doc, exc)
+        raise HTTPException(status_code=502, detail="Could not retrieve document from storage")
+
+    disp = "attachment" if download == 1 else "inline"
+    return Response(
+        content=raw_bytes,
+        media_type=mime_type,
+        headers={
+            "Content-Disposition": f'{disp}; filename="{file_name}"',
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
 
 
 @router.post("/api/v1/admin/partners/applications")

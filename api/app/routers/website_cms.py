@@ -11,10 +11,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
 import secrets
 import time
+import uuid
 from datetime import date, datetime, time as dt_time, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -43,6 +45,8 @@ from app.services.seo_disk_cache import (
 from app.core.platform_security import record_platform_audit, require_platform_permission
 from app.middleware.auth import get_public_base_url
 from app.middleware.rate_limit import check_rate_limit_key
+
+logger = logging.getLogger(__name__)
 from app.services.db_pool import call_sp, exec_one, exec_sql
 
 router = APIRouter()
@@ -1930,6 +1934,43 @@ async def submit_project_enquiry(body: ProjectEnquiryCreate, request: Request):
     if work_item:
         out["work_item_id"] = work_item.get("id")
         out["work_item_code"] = work_item.get("item_code")
+        # Persist uploaded project files as real platform_work_attachments so they open directly inside Work Management
+        wid = str(work_item.get("id") or "").strip()
+        if wid and body.attachments:
+            try:
+                import mimetypes
+                import shutil
+                from app.platform.compat_extensions import _work_attachment_write_dir, _safe_work_filename
+                dest_dir = _work_attachment_write_dir("platform", wid)
+                attached_records = []
+                for att in body.attachments:
+                    if not isinstance(att, dict):
+                        continue
+                    fid = Path(str(att.get("file_id") or "")).name
+                    if not fid:
+                        continue
+                    src_file = PROJECT_UPLOAD_DIR / fid
+                    if not src_file.exists() or not src_file.is_file():
+                        continue
+                    orig_name = _safe_work_filename(str(att.get("original_name") or fid))
+                    ext = Path(orig_name).suffix.lower().lstrip(".") or Path(fid).suffix.lower().lstrip(".") or "bin"
+                    att_id = str(uuid.uuid4())
+                    dst_file = Path(dest_dir) / f"{att_id}.{ext}"
+                    shutil.copy2(src_file, dst_file)
+                    fsize = dst_file.stat().st_size
+                    mime = str(att.get("content_type") or mimetypes.guess_type(orig_name)[0] or "application/octet-stream")
+                    furl = f"/api/platform/compat/v1-work/attachments/{att_id}/download"
+                    sp_att = await call_sp(
+                        "fn_platform_compat_work_add_attachment",
+                        "%s::UUID, %s::UUID, %s::TEXT, %s::TEXT, %s::BIGINT, %s::TEXT, %s::UUID",
+                        (att_id, wid, orig_name, furl, fsize, mime, None),
+                    )
+                    if isinstance(sp_att, dict) and sp_att.get("success"):
+                        attached_records.append(sp_att.get("data"))
+                if attached_records:
+                    out["work_attachments"] = attached_records
+            except Exception as att_err:
+                logger.warning(f"Failed linking project attachment to work item {wid}: {att_err}")
     try:
         from app.services.notification_hub import emit_notification
         wid = str((work_item or {}).get("id") or "") or None
@@ -2154,6 +2195,63 @@ async def book_meeting(body: MeetingBookingCreate):
     if work_item:
         out["work_item_id"] = work_item.get("id")
         out["work_item_code"] = work_item.get("item_code")
+    # Dispatch branded booking confirmation email (+ .ics invite) to the visitor
+    email_sent = False
+    visitor_email = str(body.email).strip().lower()
+    if visitor_email and "@" in visitor_email:
+        try:
+            import html as _html
+            from app.services.email_service import get_email_service, generate_ics_invite
+            email_svc = get_email_service()
+            safe_name = _html.escape(body.full_name.strip())
+            safe_ref = _html.escape(ref_no)
+            safe_purpose = _html.escape(body.meeting_purpose.strip())
+            safe_date = _html.escape(bd.strftime("%A, %d %B %Y"))
+            safe_slot = _html.escape(body.time_slot.strip())
+            safe_tz = _html.escape(tz_str)
+            safe_plat = _html.escape(platform_str)
+            safe_link = _html.escape(meeting_link or "Our team will share the joining link shortly.")
+            ics_body = generate_ics_invite(
+                summary=f"SHAMIIT Consultation: {body.meeting_purpose.strip()} [{ref_no}]",
+                description=f"Booking Reference: {ref_no}\nPurpose: {body.meeting_purpose.strip()}\nNotes: {body.discussion_notes.strip()}",
+                location=meeting_link or platform_str,
+                start_dt=slot_dt.replace(tzinfo=None),
+                end_dt=(slot_dt + timedelta(minutes=30)).replace(tzinfo=None),
+                organizer_email=email_svc.email_from,
+                organizer_name="SHAMIIT Advisory Team",
+                attendee_email=visitor_email,
+                attendee_name=body.full_name.strip(),
+            )
+            html_body = (
+                "<div style='font-family:Segoe UI,Arial,sans-serif;max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:14px;overflow:hidden'>"
+                "<div style='background:linear-gradient(135deg,#0f172a,#4f46e5);padding:26px 28px;color:#ffffff'>"
+                f"<h2 style='margin:0;font-size:20px'>Meeting Confirmed! ({safe_ref})</h2>"
+                "<p style='margin:6px 0 0;font-size:13px;color:#cbd5e1'>Our team will connect with you soon.</p>"
+                "</div>"
+                "<div style='padding:24px 28px;color:#1e293b;font-size:14px;line-height:1.6'>"
+                f"<p>Hello <b>{safe_name}</b>,</p>"
+                "<p>Thank you for scheduling a consultation with <b>Shami Innovation &amp; Technologies LLP (SHAMIIT)</b>. Your slot is reserved:</p>"
+                "<div style='background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:14px 18px;margin:16px 0'>"
+                f"<p style='margin:4px 0'><b>Reference:</b> {safe_ref}</p>"
+                f"<p style='margin:4px 0'><b>Date:</b> {safe_date}</p>"
+                f"<p style='margin:4px 0'><b>Time Slot:</b> {safe_slot} ({safe_tz})</p>"
+                f"<p style='margin:4px 0'><b>Topic:</b> {safe_purpose}</p>"
+                f"<p style='margin:4px 0'><b>Platform / Link:</b> {safe_plat} — {safe_link}</p>"
+                "</div>"
+                "<p>Our team will connect with you soon ahead of your session. Simply reply to this email if you need to reschedule.</p>"
+                "<p style='margin-top:20px;color:#64748b;font-size:12px'>Warm regards,<br/><b>SHAMIIT Advisory &amp; Engineering Team</b></p>"
+                "</div></div>"
+            )
+            email_sent = bool(email_svc.send_email(
+                to_email=visitor_email,
+                subject=f"[{ref_no}] Meeting Confirmed: {bd.strftime('%d %b %Y')} at {body.time_slot.strip()} — SHAMIIT",
+                html_content=html_body,
+                ics_content=ics_body,
+                ics_filename=f"shamiit_meeting_{ref_no}.ics",
+            ))
+        except Exception as mail_err:
+            logger.warning(f"Failed sending booking confirmation email to {visitor_email}: {mail_err}")
+    out["email_sent"] = email_sent
     try:
         from app.services.notification_hub import emit_notification
         wid = str((work_item or {}).get("id") or "") or None

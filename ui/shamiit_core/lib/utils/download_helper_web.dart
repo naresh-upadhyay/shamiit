@@ -81,6 +81,18 @@ class WebDownloadHelper implements DownloadHelper {
       anchor.remove();
     }
   }
+
+  @override
+  Future<void> openBytesInNewTab(List<int> bytes, String filename, {String mimeType = 'application/pdf'}) async {
+    try {
+      final blob = html.Blob([bytes], mimeType);
+      final blobUrl = html.Url.createObjectUrlFromBlob(blob);
+      html.window.open(blobUrl, '_blank');
+      Future.delayed(const Duration(seconds: 60), () => html.Url.revokeObjectUrl(blobUrl));
+    } catch (_) {
+      await downloadBytes(bytes, filename);
+    }
+  }
 }
 
 DownloadHelper getDownloadHelper() => WebDownloadHelper();

@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:http/http.dart' as http;
 import 'package:shamiit_core/shamiit_core.dart';
 
 import '../platform_providers.dart';
@@ -3139,6 +3140,95 @@ class _ApplicationDetailDialogState extends State<_ApplicationDetailDialog> {
   bool _loading = true;
   String? _error;
   Map<String, dynamic> _bundle = {};
+  String? _busyDocId;
+
+  Future<void> _handleDocumentAction(Map<String, dynamic> doc, {required bool download}) async {
+    final docId = '${doc['id'] ?? ''}'.trim();
+    if (docId.isEmpty) {
+      if (mounted) showPlatformToast(context, 'Document identifier missing.', isError: true);
+      return;
+    }
+    final fileName = ('${doc['file_name'] ?? ''}'.trim().isNotEmpty)
+        ? '${doc['file_name']}'.trim()
+        : '${doc['document_type'] ?? 'document'}.bin';
+    setState(() => _busyDocId = docId);
+    try {
+      final uri = Uri.parse(
+        '${AppConfig.apiBaseUrl}/v1/admin/partners/applications/${widget.appId}/documents/$docId/download?download=${download ? 1 : 0}',
+      );
+      final headers = await ApiService().getAuthHeaders();
+      final resp = await http.get(uri, headers: headers);
+      if (resp.statusCode != 200) {
+        String errMsg = 'Unable to open document (${resp.statusCode}).';
+        try {
+          final parsed = jsonDecode(resp.body);
+          if (parsed is Map && parsed['detail'] != null) {
+            errMsg = parsed['detail'].toString();
+          }
+        } catch (_) {}
+        if (mounted) showPlatformToast(context, errMsg, isError: true);
+        return;
+      }
+
+      final lowerName = fileName.toLowerCase();
+      final contentType = (resp.headers['content-type'] ?? '').toLowerCase();
+      final isImage = contentType.startsWith('image/') ||
+          lowerName.endsWith('.png') ||
+          lowerName.endsWith('.jpg') ||
+          lowerName.endsWith('.jpeg') ||
+          lowerName.endsWith('.webp');
+
+      if (!download && isImage && mounted) {
+        await showDialog<void>(
+          context: context,
+          builder: (dCtx) => AlertDialog(
+            title: Text(fileName, overflow: TextOverflow.ellipsis),
+            content: SizedBox(
+              width: 640,
+              height: 440,
+              child: InteractiveViewer(
+                child: Image.memory(resp.bodyBytes, fit: BoxFit.contain),
+              ),
+            ),
+            actions: [
+              TextButton.icon(
+                onPressed: () async {
+                  await getDownloadHelper().downloadBytes(resp.bodyBytes, fileName);
+                },
+                icon: const Icon(Icons.download_rounded, size: 17),
+                label: const Text('Download'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(dCtx),
+                child: const Text('Close'),
+              ),
+            ],
+          ),
+        );
+        return;
+      }
+
+      if (!download) {
+        final resolvedMime = contentType.isNotEmpty
+            ? contentType
+            : (lowerName.endsWith('.pdf') ? 'application/pdf' : 'application/octet-stream');
+        await getDownloadHelper().openBytesInNewTab(resp.bodyBytes, fileName, mimeType: resolvedMime);
+        if (mounted) {
+          showPlatformToast(context, 'Opened $fileName in new tab');
+        }
+        return;
+      }
+
+      await getDownloadHelper().downloadBytes(resp.bodyBytes, fileName);
+      if (mounted) {
+        showPlatformToast(context, 'Downloaded $fileName');
+      }
+    } catch (e) {
+      if (mounted) showPlatformToast(context, 'Failed to open document: $e', isError: true);
+    } finally {
+      if (mounted) setState(() => _busyDocId = null);
+    }
+  }
 
   @override
   void initState() {
@@ -3233,9 +3323,39 @@ class _ApplicationDetailDialogState extends State<_ApplicationDetailDialog> {
                             ListTile(
                               dense: true,
                               contentPadding: EdgeInsets.zero,
+                              onTap: _busyDocId == '${d['id']}'
+                                  ? null
+                                  : () => _handleDocumentAction(d, download: false),
                               leading: const Icon(Icons.description_outlined, size: 18),
-                              title: Text('${d['document_type'] ?? d['file_name'] ?? 'Document'}'),
+                              title: Text(
+                                '${d['document_type'] ?? d['file_name'] ?? 'Document'}',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                  decoration: TextDecoration.underline,
+                                ),
+                              ),
                               subtitle: Text('${d['file_name'] ?? ''} • ${d['verification_status'] ?? ''}'),
+                              trailing: _busyDocId == '${d['id']}'
+                                  ? const SizedBox(
+                                      width: 18,
+                                      height: 18,
+                                      child: CircularProgressIndicator(strokeWidth: 2),
+                                    )
+                                  : Wrap(
+                                      spacing: 4,
+                                      children: [
+                                        IconButton(
+                                          tooltip: 'View / Open Document',
+                                          icon: const Icon(Icons.visibility_outlined, size: 18),
+                                          onPressed: () => _handleDocumentAction(d, download: false),
+                                        ),
+                                        IconButton(
+                                          tooltip: 'Download Document',
+                                          icon: const Icon(Icons.download_rounded, size: 18),
+                                          onPressed: () => _handleDocumentAction(d, download: true),
+                                        ),
+                                      ],
+                                    ),
                             ),
                         const Divider(height: 20),
                         Text('Audit Timeline (${history.length})',

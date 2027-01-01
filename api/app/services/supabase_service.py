@@ -174,6 +174,22 @@ async def storage_delete_object(bucket: str, object_path: str) -> bool:
         return False
 
 
+async def storage_download_object(bucket: str, object_path: str) -> bytes:
+    """Download raw bytes from private Supabase Storage API via Kong gateway."""
+    clean_path = object_path.lstrip("/")
+    url = f"{settings.SUPABASE_URL.rstrip('/')}/storage/v1/object/{bucket}/{clean_path}"
+    key = settings.SUPABASE_SERVICE_ROLE_KEY or settings.SUPABASE_ANON_KEY
+    headers = {
+        "apikey": key,
+        "Authorization": f"Bearer {key}",
+    }
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        resp = await client.get(url, headers=headers)
+        if resp.status_code != 200:
+            raise RuntimeError(f"Supabase Storage download failed ({resp.status_code}): {resp.text[:300]}")
+        return resp.content
+
+
 async def probe_supabase_health() -> Dict[str, Any]:
     """Check live health of Supabase GoTrue Auth, PostgREST DB API & Storage API."""
     base = settings.SUPABASE_URL.rstrip("/")

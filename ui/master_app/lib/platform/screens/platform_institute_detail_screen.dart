@@ -1,8 +1,10 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:http/http.dart' as http;
 import 'package:shamiit_core/shamiit_core.dart';
 
 
@@ -47,6 +49,14 @@ class _PlatformInstituteDetailScreenState
   final _ownerPasswordCtrl = TextEditingController();
   bool _obscureOwnerPwd = true;
   final _udiseCtrl = TextEditingController();
+  final _panCtrl = TextEditingController();
+  final _aadhaarCtrl = TextEditingController();
+  String _panMaskedHint = '';
+  String _aadhaarLast4Hint = '';
+  bool _clearPan = false;
+  bool _clearAadhaar = false;
+  bool _clearGst = false;
+  String? _busyDocId;
   final _billingEmailCtrl = TextEditingController();
   final _primaryColorCtrl = TextEditingController(text: '#10B981');
   String _board = 'CBSE';
@@ -112,6 +122,8 @@ class _PlatformInstituteDetailScreenState
     _ownerEmailCtrl.dispose();
     _ownerPasswordCtrl.dispose();
     _udiseCtrl.dispose();
+    _panCtrl.dispose();
+    _aadhaarCtrl.dispose();
     _billingEmailCtrl.dispose();
     _primaryColorCtrl.dispose();
     _sysNameCtrl.dispose();
@@ -153,7 +165,14 @@ class _PlatformInstituteDetailScreenState
         _ownerEmailCtrl.text = '${s['owner_email'] ?? ''}';
         _board = '${s['board'] ?? 'CBSE'}';
         _academicYear = '${acad['academic_year'] ?? '2026-27'}';
-        _udiseCtrl.text = '${acad['udise_affiliation'] ?? ''}';
+        _udiseCtrl.text = '${acad['udise_affiliation'] ?? s['gst_number'] ?? ''}';
+        _panMaskedHint = '${s['pan_masked'] ?? ''}';
+        _aadhaarLast4Hint = '${s['aadhaar_last4'] ?? ''}';
+        _clearPan = false;
+        _clearAadhaar = false;
+        _clearGst = false;
+        _panCtrl.clear();
+        _aadhaarCtrl.clear();
         _billingEmailCtrl.text = '${acad['billing_email'] ?? ''}';
         _primaryColorCtrl.text = '${branding['primary_color'] ?? '#10B981'}';
 
@@ -225,6 +244,16 @@ class _PlatformInstituteDetailScreenState
       showPlatformToast(context, 'Owner password must be at least 8 characters.', isError: true);
       return;
     }
+    final pan = _panCtrl.text.trim().toUpperCase();
+    if (pan.isNotEmpty && !RegExp(r'^[A-Z]{5}[0-9]{4}[A-Z]$').hasMatch(pan)) {
+      showPlatformToast(context, 'PAN must be 10 characters (e.g. ABCDE1234F).', isError: true);
+      return;
+    }
+    final aadhaar = _aadhaarCtrl.text.replaceAll(RegExp(r'\D'), '');
+    if (_aadhaarCtrl.text.trim().isNotEmpty && aadhaar.length != 12) {
+      showPlatformToast(context, 'Aadhaar must be a valid 12-digit number.', isError: true);
+      return;
+    }
     try {
       final res = await ApiService().put('/platform/institutes/${widget.instituteId}/profile', {
         'name': _nameCtrl.text.trim(),
@@ -235,12 +264,18 @@ class _PlatformInstituteDetailScreenState
         'custom_domain': _domainCtrl.text.trim(),
         'owner_name': _ownerNameCtrl.text.trim(),
         'owner_email': _ownerEmailCtrl.text.trim(),
+        'gst_number': _clearGst ? '' : _udiseCtrl.text.trim().toUpperCase(),
+        'clear_pan': _clearPan,
+        'clear_aadhaar': _clearAadhaar,
+        'clear_gst': _clearGst,
+        if (!_clearPan && pan.isNotEmpty) 'pan_number': pan,
+        if (!_clearAadhaar && aadhaar.isNotEmpty) 'aadhaar_number': aadhaar,
         if (pwd.isNotEmpty) 'owner_password': pwd,
         'branding': {'primary_color': _primaryColorCtrl.text.trim().isEmpty ? '#10B981' : _primaryColorCtrl.text.trim()},
         'academic_config': {
           'academic_year': _academicYear,
           'board': _board,
-          'udise_affiliation': _udiseCtrl.text.trim(),
+          'udise_affiliation': _udiseCtrl.text.trim().toUpperCase(),
           'billing_email': _billingEmailCtrl.text.trim(),
         },
       });
@@ -1268,6 +1303,28 @@ class _PlatformInstituteDetailScreenState
                 onChanged: (v) => setState(() => _academicYear = v ?? _academicYear),
               )),
               _box(220, TextField(controller: _udiseCtrl, decoration: complianceInputDecoration(context, 'GSTIN / Corporate ID'))),
+              _box(
+                220,
+                TextField(
+                  controller: _panCtrl,
+                  textCapitalization: TextCapitalization.characters,
+                  decoration: complianceInputDecoration(context, 'PAN Number (Unique)').copyWith(
+                    hintText: _panMaskedHint.isNotEmpty ? 'Saved: $_panMaskedHint' : 'ABCDE1234F',
+                  ),
+                ),
+              ),
+              _box(
+                220,
+                TextField(
+                  controller: _aadhaarCtrl,
+                  keyboardType: TextInputType.number,
+                  decoration: complianceInputDecoration(context, 'Aadhaar Number (Unique 12-digit)').copyWith(
+                    hintText: _aadhaarLast4Hint.isNotEmpty
+                        ? 'Saved: XXXX-XXXX-$_aadhaarLast4Hint'
+                        : '12-digit Aadhaar',
+                  ),
+                ),
+              ),
               _box(260, TextField(controller: _emailCtrl, decoration: complianceInputDecoration(context, 'Official Partner Email'))),
               _box(210, TextField(controller: _phoneCtrl, decoration: complianceInputDecoration(context, 'Corporate Phone'))),
               _box(260, TextField(controller: _domainCtrl, decoration: complianceInputDecoration(context, 'Custom Partner Portal Domain'))),
@@ -1291,10 +1348,200 @@ class _PlatformInstituteDetailScreenState
               _box(190, TextField(controller: _primaryColorCtrl, decoration: complianceInputDecoration(context, 'Brand Color Hex'))),
               _box(400, TextField(controller: _addressCtrl, decoration: complianceInputDecoration(context, 'Corporate Office Address'))),
             ]),
+            if (_panMaskedHint.isNotEmpty || _aadhaarLast4Hint.isNotEmpty || _udiseCtrl.text.trim().isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  if (_panMaskedHint.isNotEmpty)
+                    FilterChip(
+                      selected: _clearPan,
+                      label: Text(_clearPan ? 'Will Clear PAN ($_panMaskedHint)' : 'PAN on File: $_panMaskedHint • Clear?'),
+                      avatar: Icon(_clearPan ? Icons.delete_forever_rounded : Icons.verified_rounded, size: 16),
+                      onSelected: (v) => setState(() => _clearPan = v),
+                    ),
+                  if (_aadhaarLast4Hint.isNotEmpty)
+                    FilterChip(
+                      selected: _clearAadhaar,
+                      label: Text(_clearAadhaar ? 'Will Clear Aadhaar (XXXX-$_aadhaarLast4Hint)' : 'Aadhaar on File: XXXX-XXXX-$_aadhaarLast4Hint • Clear?'),
+                      avatar: Icon(_clearAadhaar ? Icons.delete_forever_rounded : Icons.verified_rounded, size: 16),
+                      onSelected: (v) => setState(() => _clearAadhaar = v),
+                    ),
+                  if (_udiseCtrl.text.trim().isNotEmpty)
+                    FilterChip(
+                      selected: _clearGst,
+                      label: Text(_clearGst ? 'Will Clear GSTIN' : 'GSTIN on File: ${_udiseCtrl.text.trim()} • Clear?'),
+                      avatar: Icon(_clearGst ? Icons.delete_forever_rounded : Icons.business_rounded, size: 16),
+                      onSelected: (v) => setState(() => _clearGst = v),
+                    ),
+                ],
+              ),
+            ],
+            const SizedBox(height: 14),
+            _buildPartnerDocumentsAndKycAudit(isDark, primary),
             _buildDomainSslBar(Theme.of(context).brightness == Brightness.dark),
           ],
         ),
       ),
+    );
+  }
+
+  Future<void> _handlePartnerDocumentAction(Map<String, dynamic> doc, {required bool download}) async {
+    final docId = '${doc['id'] ?? ''}'.trim();
+    if (docId.isEmpty) {
+      showPlatformToast(context, 'Document identifier missing.', isError: true);
+      return;
+    }
+    final fileName = ('${doc['file_name'] ?? ''}'.trim().isNotEmpty)
+        ? '${doc['file_name']}'.trim()
+        : '${doc['document_type'] ?? 'document'}.pdf';
+    setState(() => _busyDocId = docId);
+    try {
+      final uri = Uri.parse(
+        '${AppConfig.apiBaseUrl}/platform/institutes/${widget.instituteId}/documents/$docId/download?download=${download ? 1 : 0}',
+      );
+      final headers = await ApiService().getAuthHeaders();
+      final resp = await http.get(uri, headers: headers);
+      if (resp.statusCode != 200) {
+        String errMsg = 'Unable to open document (${resp.statusCode}).';
+        try {
+          final parsed = jsonDecode(resp.body);
+          if (parsed is Map && parsed['detail'] != null) errMsg = parsed['detail'].toString();
+        } catch (_) {}
+        if (mounted) showPlatformToast(context, errMsg, isError: true);
+        return;
+      }
+      final lowerName = fileName.toLowerCase();
+      final contentType = (resp.headers['content-type'] ?? '').toLowerCase();
+      final isImage = contentType.startsWith('image/') ||
+          lowerName.endsWith('.png') ||
+          lowerName.endsWith('.jpg') ||
+          lowerName.endsWith('.jpeg') ||
+          lowerName.endsWith('.webp');
+
+      if (!download && isImage && mounted) {
+        await showDialog<void>(
+          context: context,
+          builder: (dCtx) => AlertDialog(
+            title: Text(fileName, overflow: TextOverflow.ellipsis),
+            content: SizedBox(
+              width: 640,
+              height: 440,
+              child: InteractiveViewer(child: Image.memory(resp.bodyBytes, fit: BoxFit.contain)),
+            ),
+            actions: [
+              TextButton.icon(
+                onPressed: () => getDownloadHelper().downloadBytes(resp.bodyBytes, fileName),
+                icon: const Icon(Icons.download_rounded, size: 17),
+                label: const Text('Download'),
+              ),
+              TextButton(onPressed: () => Navigator.pop(dCtx), child: const Text('Close')),
+            ],
+          ),
+        );
+        return;
+      }
+
+      if (!download) {
+        final resolvedMime = contentType.isNotEmpty
+            ? contentType
+            : (lowerName.endsWith('.pdf') ? 'application/pdf' : 'application/octet-stream');
+        await getDownloadHelper().openBytesInNewTab(resp.bodyBytes, fileName, mimeType: resolvedMime);
+        if (mounted) showPlatformToast(context, 'Opened $fileName in new tab');
+      } else {
+        await getDownloadHelper().downloadBytes(resp.bodyBytes, fileName);
+        if (mounted) showPlatformToast(context, 'Downloaded $fileName');
+      }
+    } catch (e) {
+      if (mounted) showPlatformToast(context, 'Failed to open document: $e', isError: true);
+    } finally {
+      if (mounted) setState(() => _busyDocId = null);
+    }
+  }
+
+  Widget _buildPartnerDocumentsAndKycAudit(bool isDark, Color primary) {
+    final docs = _mapList(_detail['documents']);
+    final kycAudit = _mapList(_detail['kyc_audit']);
+    if (docs.isEmpty && kycAudit.isEmpty) {
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: isDark ? const Color(0xFF1E293B) : const Color(0xFFE2E8F0)),
+        ),
+        child: const Text(
+          'Uploaded KYC & Partner Verification Documents (COI, GSTIN, MSME, PAN, Aadhaar) appear here once submitted.',
+          style: TextStyle(fontSize: 12, color: Colors.grey),
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (docs.isNotEmpty) ...[
+          Text('Partner Uploaded Verification Documents (${docs.length})', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: docs.map((d) {
+              final did = '${d['id'] ?? ''}';
+              final isBusy = _busyDocId == did;
+              return Container(
+                width: 310,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: isDark ? const Color(0xFF1E293B) : const Color(0xFFE2E8F0)),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.description_rounded, color: primary, size: 22),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('${d['document_type'] ?? 'Document'}'.toUpperCase(), style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
+                          Text('${d['file_name'] ?? '-'}', overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11, color: Colors.grey)),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'View in New Tab',
+                      onPressed: isBusy ? null : () => _handlePartnerDocumentAction(d, download: false),
+                      icon: isBusy ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.visibility_outlined, size: 18),
+                    ),
+                    IconButton(
+                      tooltip: 'Download',
+                      onPressed: isBusy ? null : () => _handlePartnerDocumentAction(d, download: true),
+                      icon: const Icon(Icons.download_rounded, size: 18),
+                    ),
+                  ],
+                ),
+              );
+            }).toList(),
+          ),
+        ],
+        if (kycAudit.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Text('Recent KYC Audit Trail (${kycAudit.length})', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12)),
+          const SizedBox(height: 6),
+          ...kycAudit.take(5).map((a) => Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Text(
+                  '• ${a['action'] ?? '-'} (${a['created_at'] ?? ''}) by ${a['actor_email'] ?? 'admin'}',
+                  style: const TextStyle(fontSize: 11.5, color: Colors.grey),
+                ),
+              )),
+        ],
+      ],
     );
   }
 
@@ -1424,48 +1671,129 @@ class _PlatformInstituteDetailScreenState
         ),
         const SizedBox(height: 12),
         Expanded(
-          child: CommonGrid<Map<String, dynamic>>(
-            title: 'Institute Invoices (${invoices.length}) & Payments (${payments.length})',
-            items: invoices,
-            onRefresh: _load,
-            searchMatcher: (i) => '${i['invoice_number']} ${i['status']}',
-            columns: [
-              CommonGridColumn(
-                label: 'Invoice #',
-                width: 160,
-                compare: (a, b) => '${a['invoice_number'] ?? ''}'.compareTo('${b['invoice_number'] ?? ''}'),
-                cellBuilder: (i) => Text('${i['invoice_number']}', style: GoogleFonts.jetBrainsMono(fontWeight: FontWeight.w700, fontSize: 12)),
-              ),
-              CommonGridColumn(
-                label: 'Amount',
-                width: 130,
-                compare: (a, b) => ((a['total_amount'] as num?) ?? 0).compareTo((b['total_amount'] as num?) ?? 0),
-                cellBuilder: (i) => Text(formatInr(i['total_amount'] as num?), style: const TextStyle(fontWeight: FontWeight.w700)),
-              ),
-              CommonGridColumn(
-                label: 'Cycle',
-                width: 100,
-                compare: (a, b) => '${a['billing_cycle'] ?? ''}'.toLowerCase().compareTo('${b['billing_cycle'] ?? ''}'.toLowerCase()),
-                cellBuilder: (i) => Text('${i['billing_cycle'] ?? '-'}'.toUpperCase()),
-              ),
-              CommonGridColumn(
-                label: 'Due Date',
-                width: 130,
-                compare: (a, b) => '${a['due_date'] ?? ''}'.compareTo('${b['due_date'] ?? ''}'),
-                cellBuilder: (i) => Text('${i['due_date'] ?? ''}'.split('T').first),
-              ),
-              CommonGridColumn(
-                label: 'Status',
-                width: 120,
-                compare: (a, b) => '${a['status'] ?? ''}'.toLowerCase().compareTo('${b['status'] ?? ''}'.toLowerCase()),
-                cellBuilder: (i) => PlatformStatusBadge('${i['status']}'),
-              ),
-            ],
-            mobileCardBuilder: (ctx, i) => PlatformSectionCard(
-              title: '${i['invoice_number']}',
-              subtitle: '${formatInr(i['total_amount'] as num?)} • Due: ${'${i['due_date'] ?? ''}'.split('T').first}',
-              trailing: [PlatformStatusBadge('${i['status']}')],
-              child: const SizedBox.shrink(),
+          child: DefaultTabController(
+            length: 2,
+            child: Column(
+              children: [
+                TabBar(
+                  labelColor: primary,
+                  unselectedLabelColor: Colors.grey,
+                  indicatorColor: primary,
+                  labelStyle: GoogleFonts.dmSans(fontWeight: FontWeight.w700, fontSize: 13),
+                  tabs: [
+                    Tab(text: 'Invoices (${invoices.length})'),
+                    Tab(text: 'Payment History (${payments.length})'),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Expanded(
+                  child: TabBarView(
+                    children: [
+                      CommonGrid<Map<String, dynamic>>(
+                        title: 'Partner Invoices (${invoices.length})',
+                        items: invoices,
+                        onRefresh: _load,
+                        searchMatcher: (i) => '${i['invoice_number']} ${i['status']} ${i['billing_cycle']}',
+                        columns: [
+                          CommonGridColumn(
+                            label: 'Invoice #',
+                            width: 170,
+                            compare: (a, b) => '${a['invoice_number'] ?? ''}'.compareTo('${b['invoice_number'] ?? ''}'),
+                            cellBuilder: (i) => Text('${i['invoice_number']}', style: GoogleFonts.jetBrainsMono(fontWeight: FontWeight.w700, fontSize: 12)),
+                          ),
+                          CommonGridColumn(
+                            label: 'Amount',
+                            width: 130,
+                            compare: (a, b) => ((a['total_amount'] as num?) ?? 0).compareTo((b['total_amount'] as num?) ?? 0),
+                            cellBuilder: (i) => Text(formatInr(i['total_amount'] as num?), style: const TextStyle(fontWeight: FontWeight.w700)),
+                          ),
+                          CommonGridColumn(
+                            label: 'Cycle',
+                            width: 110,
+                            compare: (a, b) => '${a['billing_cycle'] ?? ''}'.toLowerCase().compareTo('${b['billing_cycle'] ?? ''}'.toLowerCase()),
+                            cellBuilder: (i) => Text('${i['billing_cycle'] ?? '-'}'.toUpperCase()),
+                          ),
+                          CommonGridColumn(
+                            label: 'Due / Paid Date',
+                            width: 140,
+                            compare: (a, b) => '${a['paid_at'] ?? a['due_date'] ?? ''}'.compareTo('${b['paid_at'] ?? b['due_date'] ?? ''}'),
+                            cellBuilder: (i) => Text('${i['paid_at'] ?? i['due_date'] ?? ''}'.split('T').first),
+                          ),
+                          CommonGridColumn(
+                            label: 'Status',
+                            width: 120,
+                            compare: (a, b) => '${a['status'] ?? ''}'.toLowerCase().compareTo('${b['status'] ?? ''}'.toLowerCase()),
+                            cellBuilder: (i) => PlatformStatusBadge('${i['status']}'),
+                          ),
+                        ],
+                        mobileCardBuilder: (ctx, i) => PlatformSectionCard(
+                          title: '${i['invoice_number']}',
+                          subtitle: '${formatInr(i['total_amount'] as num?)} • Due: ${'${i['due_date'] ?? ''}'.split('T').first}',
+                          trailing: [PlatformStatusBadge('${i['status']}')],
+                          child: const SizedBox.shrink(),
+                        ),
+                      ),
+                      CommonGrid<Map<String, dynamic>>(
+                        title: 'Payment History (${payments.length})',
+                        items: payments,
+                        onRefresh: _load,
+                        searchMatcher: (p) =>
+                            '${p['transaction_ref'] ?? ''} ${p['provider_payment_id'] ?? ''} ${p['payment_method'] ?? p['provider'] ?? ''} ${p['status'] ?? ''}',
+                        columns: [
+                          CommonGridColumn(
+                            label: 'Transaction Ref',
+                            width: 190,
+                            compare: (a, b) => '${a['transaction_ref'] ?? ''}'.compareTo('${b['transaction_ref'] ?? ''}'),
+                            cellBuilder: (p) => Text(
+                              '${p['transaction_ref'] ?? p['provider_payment_id'] ?? p['id'] ?? '-'}',
+                              style: GoogleFonts.jetBrainsMono(fontWeight: FontWeight.w700, fontSize: 12),
+                            ),
+                          ),
+                          CommonGridColumn(
+                            label: 'Gateway / Mode',
+                            width: 140,
+                            compare: (a, b) => '${a['provider'] ?? a['payment_method'] ?? ''}'.compareTo('${b['provider'] ?? b['payment_method'] ?? ''}'),
+                            cellBuilder: (p) => Text(
+                              '${p['provider'] ?? p['payment_method'] ?? '-'}'.toUpperCase(),
+                              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 12),
+                            ),
+                          ),
+                          CommonGridColumn(
+                            label: 'Amount',
+                            width: 125,
+                            compare: (a, b) => ((a['amount'] as num?) ?? 0).compareTo((b['amount'] as num?) ?? 0),
+                            cellBuilder: (p) => Text(formatInr(p['amount'] as num?), style: const TextStyle(fontWeight: FontWeight.w700)),
+                          ),
+                          CommonGridColumn(
+                            label: 'Verified',
+                            width: 100,
+                            compare: (a, b) => '${a['webhook_verified'] ?? ''}'.compareTo('${b['webhook_verified'] ?? ''}'),
+                            cellBuilder: (p) => PlatformStatusBadge(p['webhook_verified'] == true ? 'verified' : 'recorded'),
+                          ),
+                          CommonGridColumn(
+                            label: 'Paid Date',
+                            width: 130,
+                            compare: (a, b) => '${a['created_at'] ?? ''}'.compareTo('${b['created_at'] ?? ''}'),
+                            cellBuilder: (p) => Text('${p['created_at'] ?? ''}'.split('T').first),
+                          ),
+                          CommonGridColumn(
+                            label: 'Status',
+                            width: 115,
+                            compare: (a, b) => '${a['status'] ?? ''}'.toLowerCase().compareTo('${b['status'] ?? ''}'.toLowerCase()),
+                            cellBuilder: (p) => PlatformStatusBadge('${p['status'] ?? 'paid'}'),
+                          ),
+                        ],
+                        mobileCardBuilder: (ctx, p) => PlatformSectionCard(
+                          title: '${p['transaction_ref'] ?? p['provider_payment_id'] ?? 'Payment'}',
+                          subtitle: '${formatInr(p['amount'] as num?)} • ${'${p['provider'] ?? p['payment_method'] ?? '-'}'.toUpperCase()} • ${'${p['created_at'] ?? ''}'.split('T').first}',
+                          trailing: [PlatformStatusBadge('${p['status'] ?? 'paid'}')],
+                          child: const SizedBox.shrink(),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
           ),
         ),
