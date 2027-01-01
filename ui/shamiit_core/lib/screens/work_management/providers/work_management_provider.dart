@@ -140,7 +140,14 @@ class WorkBoardNotifier extends StateNotifier<WorkBoardState> {
   }
 
   bool _statusMatchesNormalized(String a, String b) {
-    return a.replaceAll('_', ' ').trim().toUpperCase() == b.replaceAll('_', ' ').trim().toUpperCase();
+    final na = a.replaceAll('_', ' ').trim().toUpperCase();
+    final nb = b.replaceAll('_', ' ').trim().toUpperCase();
+    if (na == nb) return true;
+    if ((na == 'URGENT' || na == 'CRITICAL') &&
+        (nb == 'URGENT' || nb == 'CRITICAL')) {
+      return true;
+    }
+    return false;
   }
 
   Future<bool> transitionStatus(String itemId, String newStatus, {String? notes}) async {
@@ -546,7 +553,7 @@ class WorkListNotifier extends StateNotifier<WorkListState> {
         'active': remaining.where((i) => i.status.toUpperCase() == 'ACTIVE' || i.status.toUpperCase() == 'IN_PROGRESS').length,
         'resolved': remaining.where((i) => i.status.toUpperCase() == 'RESOLVED' || i.status.toUpperCase() == 'IN_REVIEW').length,
         'completed': remaining.where((i) => i.status.toUpperCase() == 'COMPLETED' || i.status.toUpperCase() == 'DONE').length,
-        'overdue': remaining.where((i) => i.isOverdue).length,
+        'overdue': remaining.where(WorkFilterHelper.isItemOverdue).length,
       },
     );
     await loadPagedItems(forceRefresh: true);
