@@ -266,8 +266,29 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
       if (path == '/console/compliance') return '/platform/compliance/documents';
       if (path == '/console/backups') return '/platform/backups';
       if (path == '/console/config') return '/platform/config';
-      if (path.startsWith('/console/')) return path.replaceFirst('/console/', '/platform/');
-      if (path.startsWith('/admin/hr/')) return path.replaceFirst('/admin/hr/', '/platform/hr/');
+      final qs = state.uri.hasQuery ? '?${state.uri.query}' : '';
+      if (path.startsWith('/console/')) {
+        return '${path.replaceFirst('/console/', '/platform/')}$qs';
+      }
+      if (path == '/admin/approvals') return '/platform/approvals$qs';
+      if (path == '/admin/attendance') return '/platform/hr/attendance$qs';
+      if (path == '/admin/calendar') return '/platform/calendar$qs';
+      if (path == '/admin/documents') return '/platform/documents$qs';
+      if (path == '/admin/finance') return '/platform/finance$qs';
+      if (path == '/admin/leaderboard' || path == '/admin/leaderboard-xp') {
+        return '/platform/leaderboard$qs';
+      }
+      if (path == '/admin/notices') return '/platform/announcements$qs';
+      if (path == '/admin/space-booking') {
+        final merged = Map<String, String>.from(state.uri.queryParameters);
+        merged.putIfAbsent('tab', () => '2');
+        return Uri(path: '/platform/offices', queryParameters: merged)
+            .toString();
+      }
+      if (path == '/admin/work') return '/platform/work/board$qs';
+      if (path.startsWith('/admin/hr/')) {
+        return '${path.replaceFirst('/admin/hr/', '/platform/hr/')}$qs';
+      }
 
       if (!isAuth && (path.startsWith('/platform') || path.startsWith('/meet'))) {
         return '/login';
@@ -1783,6 +1804,24 @@ final masterRouterProvider = Provider<GoRouter>((ref) {
                   loader: d_core.loadLibrary,
                   builder: (_) => d_core.CampusManagementScreen(
                     initialTab: tab,
+                    initialBookingId: bookingId,
+                  ),
+                ),
+              );
+            },
+          ),
+          GoRoute(
+            path: '/platform/space-booking',
+            pageBuilder: (_, state) {
+              final bookingId = state.uri.queryParameters['booking_id'];
+              return NoTransitionPage(
+                key: ValueKey('plat_space_booking_${bookingId ?? 'all'}'),
+                child: DeferredScreen(
+                  key: ValueKey('def_d_core_99_sb_${bookingId ?? 'all'}'),
+                  chunkId: 'd_core',
+                  loader: d_core.loadLibrary,
+                  builder: (_) => d_core.CampusManagementScreen(
+                    initialTab: 2,
                     initialBookingId: bookingId,
                   ),
                 ),

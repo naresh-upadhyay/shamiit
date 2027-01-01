@@ -4566,6 +4566,19 @@ async def revoke_session(
     return {"success": True, "message": "Session revoked successfully"}
 
 
+@router.get("/approvals/pending", summary="Unified pending approvals inbox for Master admins")
+async def list_master_admin_pending_approvals(
+    user=Depends(require_institute_admin),
+):
+    from app.services.db_pool import call_sp
+    data = await call_sp(
+        "fn_get_pending_approvals_inbox",
+        "%s::UUID, %s",
+        (user["id"], "platform"),
+    ) or {}
+    return {"success": True, "data": data}
+
+
 
 
 

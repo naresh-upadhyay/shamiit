@@ -91,19 +91,11 @@ async def create_support_session(
         raise HTTPException(status_code=400, detail=(res or {}).get("error", "Failed to create support session"))
     try:
         from app.services.notification_hub import emit_batch_notifications
-        from app.services.db_pool import exec_sql
         sess = res.get("session") or {}
         sid = str(sess.get("id") or "")
-        approvers = await exec_sql(
-            """
-            SELECT DISTINCT id::TEXT AS id FROM public.platform_users
-            WHERE is_active = TRUE
-              AND (LOWER(COALESCE(role, '')) IN ('company_owner', 'platform_owner', 'super_admin') OR is_system_root = TRUE)
-            LIMIT 25;
-            """
-        ) or []
+        approvers = await call_sp("fn_platform_get_support_approvers") or []
         await emit_batch_notifications(
-            user_ids=[a["id"] for a in approvers if a.get("id")],
+            user_ids=[str(a) for a in approvers if a],
             title="Support Session Approval Requested",
             message=f"{actor.get('full_name') or 'Support Engineer'} requested access: {body.reason}",
             notif_type="support_access_approval",
@@ -117,8 +109,8 @@ async def create_support_session(
             actor_name=actor.get("full_name"),
             exclude_user_id=str(actor["id"]),
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("[SupportSession] create notification failed: %s", exc)
     return {"success": True, "data": res["session"]}
 
 
@@ -147,13 +139,10 @@ async def decide_support_session(
     if dec in ("reject", "rejected") and not (body.note or "").strip():
         raise HTTPException(status_code=400, detail="Rejection reason/note is required when rejecting support access")
 
-    from app.services.db_pool import exec_sql
-    srows = await exec_sql(
-        "SELECT platform_user_id::TEXT AS requested_by, institute_id::TEXT AS institute_id FROM public.support_sessions WHERE id = %s::UUID LIMIT 1;",
-        (session_id,),
-    ) or []
-    if not srows:
+    srows_meta = await call_sp("fn_platform_get_support_session_meta", "%s::UUID", (session_id,)) or {}
+    if not srows_meta.get("found"):
         raise HTTPException(status_code=404, detail="Support session not found")
+    srows = [srows_meta]
     if srows[0].get("institute_id"):
         enforce_platform_institute_scope(actor, str(srows[0]["institute_id"]))
 

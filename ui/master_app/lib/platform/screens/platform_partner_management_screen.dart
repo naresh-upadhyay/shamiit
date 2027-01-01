@@ -190,6 +190,45 @@ class _PlatformPartnerManagementScreenState
   String _resolveKycSearchHint(Map<String, dynamic> k) =>
       '${k['application_code'] ?? k['applicant_name'] ?? k['pan_masked'] ?? ''}';
 
+  String _resolveAppSearchHint(Map<String, dynamic> a) =>
+      '${a['application_code'] ?? a['organization_name'] ?? a['applicant_name'] ?? ''}';
+
+  String _resolveLoanSearchHint(Map<String, dynamic> l) =>
+      '${l['loan_code'] ?? l['application_code'] ?? l['applicant_name'] ?? ''}';
+
+  void _applyInitialFocusFilters({
+    String? appId,
+    String? kycId,
+    String? loanId,
+  }) {
+    final targetApp = (appId ?? widget.initialAppId ?? '').trim();
+    if (targetApp.isNotEmpty) {
+      final m = _apps.where((a) => '${a['id'] ?? ''}' == targetApp).firstOrNull;
+      if (m != null) {
+        final hint = _resolveAppSearchHint(m).trim();
+        if (hint.isNotEmpty) _appSearch.text = hint;
+      }
+    }
+    final targetKyc = (kycId ?? widget.initialKycId ?? '').trim();
+    if (targetKyc.isNotEmpty) {
+      final m =
+          _kycRows.where((k) => '${k['id'] ?? ''}' == targetKyc).firstOrNull;
+      if (m != null) {
+        final hint = _resolveKycSearchHint(m).trim();
+        if (hint.isNotEmpty) _kycSearch.text = hint;
+      }
+    }
+    final targetLoan = (loanId ?? widget.initialLoanId ?? '').trim();
+    if (targetLoan.isNotEmpty) {
+      final m =
+          _loans.where((l) => '${l['id'] ?? ''}' == targetLoan).firstOrNull;
+      if (m != null) {
+        final hint = _resolveLoanSearchHint(m).trim();
+        if (hint.isNotEmpty) _loanSearch.text = hint;
+      }
+    }
+  }
+
   @override
   void didUpdateWidget(covariant PlatformPartnerManagementScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -199,9 +238,15 @@ class _PlatformPartnerManagementScreenState
         _tabCtrl.animateTo(idx);
       }
     }
-    if (widget.initialKycId != oldWidget.initialKycId && (widget.initialKycId ?? '').trim().isNotEmpty) {
-      final m = _kycRows.where((k) => '${k['id'] ?? ''}' == widget.initialKycId!.trim()).firstOrNull;
-      if (m != null) _kycSearch.text = _resolveKycSearchHint(m);
+    if (widget.initialAppId != oldWidget.initialAppId ||
+        widget.initialKycId != oldWidget.initialKycId ||
+        widget.initialLoanId != oldWidget.initialLoanId) {
+      _applyInitialFocusFilters(
+        appId: widget.initialAppId,
+        kycId: widget.initialKycId,
+        loanId: widget.initialLoanId,
+      );
+      setState(() {});
     }
   }
 
@@ -367,6 +412,7 @@ class _PlatformPartnerManagementScreenState
     }
 
     if (mounted) {
+      _applyInitialFocusFilters();
       setState(() {
         _loading = false;
         _hasLoadedOnce = true;

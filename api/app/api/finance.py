@@ -363,10 +363,11 @@ async def decide_voucher(voucher_id: str, payload: dict, request: Request, user=
     actor_id = _safe_uuid(user.get("id") if isinstance(user, dict) else getattr(user, "id", None))
     action = str(payload.get("decision") or payload.get("action") or payload.get("status") or "").strip()
     reason = str(payload.get("reason") or payload.get("rejection_reason") or payload.get("comments") or "").strip() or None
+    allow_self = bool(user.get("is_system_root") or user.get("is_platform_owner") or user.get("is_company_owner") or str(user.get("role") or "").lower() in ("owner", "platform_owner", "company_owner", "super_admin"))
     res = await call_sp(
         "fn_finance_decide_voucher",
-        "%s::UUID, %s::UUID, %s, %s::UUID, %s",
-        (target_institute, v_uuid, action, actor_id, reason),
+        "%s::UUID, %s::UUID, %s, %s::UUID, %s, %s::BOOLEAN",
+        (target_institute, v_uuid, action, actor_id, reason, allow_self),
     ) or {}
     if not res.get("success"):
         raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Failed to decide voucher")

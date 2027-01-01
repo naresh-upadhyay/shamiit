@@ -123,6 +123,14 @@ class MaintenanceStatusUpdateSchema(BaseModel):
     remarks: Optional[str] = None
     resolution_notes: Optional[str] = None
     actual_cost: Optional[float] = None
+    require_cost_approval: Optional[bool] = False
+
+
+class MaintenanceCostApprovalSchema(BaseModel):
+    action: Optional[str] = None  # approve | reject
+    decision: Optional[str] = None  # alias for action
+    notes: Optional[str] = None
+    comments: Optional[str] = None
 
 
 class MaintenanceAssignSchema(BaseModel):
@@ -530,6 +538,15 @@ async def update_maintenance_request_status(
     if not res.get("success"):
         raise HTTPException(status_code=400, detail=res.get("error", "Status update failed."))
 
+    cost_val = float(payload.actual_cost or 0.0)
+    if payload.require_cost_approval or (cost_val >= 25000.0 and payload.new_status in ("Resolved", "Closed")):
+        await exec_sql(
+            "UPDATE public.maintenance_requests SET approval_status = 'PENDING_APPROVAL', status = 'Pending Cost Approval', updated_at = NOW() WHERE id = %s::UUID AND institute_id = %s::UUID;",
+            (request_id, institute_id),
+            fetch=False,
+        )
+        res["cost_approval_status"] = "PENDING_APPROVAL"
+
     try:
         from app.services.notification_hub import emit_notification
         req_info = await exec_sql(
@@ -550,8 +567,8 @@ async def update_maintenance_request_status(
                         user_id=tid,
                         reference_id=request_id,
                         reference_type="maintenance_request",
-                        action_url=f"/admin/maintenance?request_id={request_id}",
-                        portal_scope="admin",
+                        action_url=f"/platform/offices?tab=2&request_id={request_id}",
+                        portal_scope="platform",
                         actor_id=str(user_id or "") or None,
                         actor_name=user_name,
                     )
@@ -564,6 +581,27 @@ async def update_maintenance_request_status(
 # ============================================================================
 # 6. ASSIGN TECHNICIAN / VENDOR ENDPOINT
 # ============================================================================
+
+@router.post("/requests/{request_id}/cost-approval", summary="Approve or reject maintenance closure cost")
+async def decide_maintenance_cost_approval(
+    request_id: str,
+    payload: MaintenanceCostApprovalSchema,
+    current_user: Optional[Dict[str, Any]] = Depends(require_non_student_admin)
+):
+    institute_id = get_institute_id(current_user)
+    user_id = get_user_id(current_user)
+    allow_self = bool(current_user and (current_user.get("is_system_root") or current_user.get("is_platform_owner") or current_user.get("is_company_owner") or str(current_user.get("role") or "").lower() in ("owner", "platform_owner", "company_owner", "super_admin")))
+    act = str(payload.action or payload.decision or "").strip()
+    note = payload.notes if payload.notes is not None else payload.comments
+    rows = await exec_sql(
+        "SELECT public.fn_maintenance_decide_cost_approval(%s::UUID, %s::UUID, %s::UUID, %s, %s, %s::BOOLEAN) AS res;",
+        (institute_id, request_id, user_id, act, note, allow_self),
+    )
+    res = rows[0]["res"] if rows else {}
+    if not res.get("success"):
+        raise HTTPException(status_code=int(res.get("status_code") or 400), detail=res.get("error") or "Cost approval failed")
+    return _serialize_val(res)
+
 
 @router.post("/requests/{request_id}/assign", summary="Assign Technician or Vendor to Work Order")
 async def assign_maintenance_request(

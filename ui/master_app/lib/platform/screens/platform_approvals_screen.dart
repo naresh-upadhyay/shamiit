@@ -110,6 +110,28 @@ class _PlatformApprovalsScreenState
         return 'Partner KYC';
       case 'partner_loan':
         return 'Partner Loan';
+      case 'salary_advance':
+        return 'Salary Advance';
+      case 'permission_request':
+        return 'Late/Early Permission';
+      case 'attendance_correction':
+        return 'Attendance Correction';
+      case 'onboarding_document':
+        return 'Onboarding Document';
+      case 'recruitment_offer':
+        return 'Recruitment Offer';
+      case 'message_queue_approval':
+        return 'Message Queue';
+      case 'blog_comment':
+        return 'Blog Comment';
+      case 'lms_course':
+        return 'LMS Course';
+      case 'maintenance_cost':
+        return 'Maintenance Cost';
+      case 'xp_reward_redemption':
+        return 'XP Reward Redemption';
+      case 'xp_appeal':
+        return 'XP Appeal';
       default:
         return 'Approval';
     }
@@ -354,6 +376,111 @@ class _PlatformApprovalsScreenState
           'public_comment':
               reason ?? (approve ? 'Approved via My Approvals inbox' : ''),
         });
+        return true;
+      case 'salary_advance':
+        await api.post(
+          '/payment-management/staff-salary/advances/$id/status',
+          {
+            'status': approve ? 'Approved' : 'Rejected',
+            if (!approve && reason != null) 'rejection_reason': reason,
+          },
+          extraHeaders: extraHeaders,
+        );
+        return true;
+      case 'permission_request':
+        await api.post(
+          '/attendance/permissions/requests/$id/action',
+          {
+            'action': approve ? 'APPROVE' : 'REJECT',
+            'remarks': approve ? 'Approved via My Approvals inbox' : reason,
+          },
+          extraHeaders: extraHeaders,
+        );
+        return true;
+      case 'attendance_correction':
+        await api.post(
+          '/attendance/correction-requests/$id/action',
+          {
+            'action': approve ? 'APPROVE' : 'REJECT',
+            'remarks': approve ? 'Approved via My Approvals inbox' : reason,
+          },
+          extraHeaders: extraHeaders,
+        );
+        return true;
+      case 'onboarding_document':
+        await api.post(
+          '/onboarding/documents/$id/${approve ? 'verify' : 'reject'}',
+          approve
+              ? {'notes': 'Verified via My Approvals inbox'}
+              : {'reason': reason},
+          extraHeaders: extraHeaders,
+        );
+        return true;
+      case 'recruitment_offer':
+        await api.post(
+          '/recruitment/offers/$id/approval',
+          {
+            'decision': approve ? 'approve' : 'reject',
+            'notes': approve ? 'Approved via My Approvals inbox' : reason,
+          },
+          extraHeaders: extraHeaders,
+        );
+        return true;
+      case 'message_queue_approval':
+        await api.post(
+          '/announcements/message-queue/$id/${approve ? 'approve' : 'reject'}',
+          approve
+              ? {'comments': 'Approved via My Approvals inbox'}
+              : {'reason': reason},
+          extraHeaders: extraHeaders,
+        );
+        return true;
+      case 'blog_comment':
+        await api.patch(
+          '/platform/website/blog-comments/$id',
+          {
+            'status': approve ? 'approved' : 'rejected',
+            if (reason != null) 'moderation_notes': reason,
+          },
+        );
+        return true;
+      case 'lms_course':
+        await api.post(
+          '/lms/studio/courses/$id/lifecycle/${approve ? 'approve_course' : 'reject_course'}',
+          {
+            if (reason != null) 'reason': reason,
+            'notes': approve ? 'Approved via My Approvals inbox' : reason,
+          },
+          extraHeaders: extraHeaders,
+        );
+        return true;
+      case 'maintenance_cost':
+        await api.post(
+          '/maintenance/requests/$id/cost-approval',
+          {
+            'decision': approve ? 'approve' : 'reject',
+            'comments': approve ? 'Approved via My Approvals inbox' : reason,
+          },
+          extraHeaders: extraHeaders,
+        );
+        return true;
+      case 'xp_reward_redemption':
+        await api.post(
+          '/v1/xp/rewards/redemptions/$id/${approve ? 'approve' : 'reject'}',
+          {'comments': approve ? 'Approved via My Approvals inbox' : reason},
+          extraHeaders: extraHeaders,
+        );
+        return true;
+      case 'xp_appeal':
+        await api.post(
+          '/v1/xp/appeals/$id/resolve',
+          {
+            'decision': approve ? 'APPROVED' : 'REJECTED',
+            'resolution_notes':
+                approve ? 'Approved via My Approvals inbox' : reason,
+          },
+          extraHeaders: extraHeaders,
+        );
         return true;
       default:
         return false;

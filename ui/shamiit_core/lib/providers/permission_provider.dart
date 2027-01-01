@@ -189,6 +189,11 @@ class PlatformRbacHelper {
     '/platform/hr/policies': ['platform.hr.policies.read', 'platform.hr.read'],
     '/platform/hr': ['platform.hr.read', 'platform.hr.crud.read'],
     '/platform/finance': ['platform.finance.read', 'platform.finance.crud.read'],
+    '/platform/space-booking': [
+      'platform.offices.tab.booking.view',
+      'platform.offices.read',
+      'platform.offices.crud.read',
+    ],
     '/platform/offices': [
       'platform.offices.read',
       'platform.offices.crud.read',
