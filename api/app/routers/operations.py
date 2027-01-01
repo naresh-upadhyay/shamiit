@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import secrets
 from typing import Any, Dict, List, Optional
 
@@ -20,7 +21,7 @@ from app.cache.public_response_cache import (
 )
 from app.config import settings
 from app.core.security import get_current_user, record_audit_log, require_permission
-from app.services.db_pool import call_sp, exec_one, exec_sql
+from app.services.db_pool import call_sp, exec_one, exec_sql, get_dynamic_hq_institute_id
 from app.services.supabase_service import ensure_gotrue_user, probe_supabase_health
 
 router = APIRouter(prefix="/api", tags=["Operations & Governance"])
