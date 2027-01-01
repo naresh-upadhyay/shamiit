@@ -496,10 +496,14 @@ void main() {
         tester.view.devicePixelRatio = 1.0;
         addTearDown(() => tester.view.resetPhysicalSize());
 
-        final yesterday =
-            DateTime.now().subtract(const Duration(days: 1)).toIso8601String();
-        final inTwoDays =
-            DateTime.now().add(const Duration(days: 2)).toIso8601String();
+        final yesterday = DateTime.now()
+            .subtract(const Duration(days: 1))
+            .toUtc()
+            .toIso8601String();
+        final inTwoDays = DateTime.now()
+            .add(const Duration(days: 2))
+            .toUtc()
+            .toIso8601String();
 
         final overdueLow = WorkItemModel(
           id: 'item-overdue',

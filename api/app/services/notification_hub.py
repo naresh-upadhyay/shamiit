@@ -6,15 +6,116 @@ Inquiries, Partner Lifecycle, Announcements, and Platform Operations.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
+import select
+import threading
 import uuid
+from collections import deque
+from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Optional
 
 from app.services.db_pool import exec_sql
 
 logger = logging.getLogger(__name__)
+_RECENT_PUB_IDS: deque = deque(maxlen=512)
+_PG_NOTIFY_STARTED = False
+
+
+async def _mark_notif_published(nid: str) -> bool:
+    """Return True if this notification ID has NOT been broadcast yet (single-flight Redis + local dedupe)."""
+    if not nid:
+        return True
+    if nid in _RECENT_PUB_IDS:
+        return False
+    _RECENT_PUB_IDS.append(nid)
+    try:
+        from app.cache.redis_client import get_redis
+        rc = get_redis()
+        if rc is not None:
+            ok = await rc.set(f"rt:notif_pub:{nid}", "1", ex=120, nx=True)
+            return bool(ok)
+    except Exception:
+        pass
+    return True
+
+
+async def _dispatch_notification_push(payload: Dict[str, Any]) -> None:
+    nid = str(payload.get("id") or "").strip()
+    if nid and not await _mark_notif_published(nid):
+        return
+    try:
+        from app.services.realtime_bus import publish_user_event, publish_org_event
+        uid = _safe_uuid(payload.get("user_id"))
+        inst_id = _safe_uuid(payload.get("institute_id"))
+        portal_scope = str(payload.get("portal_scope") or "all").strip().lower()
+        if uid:
+            await publish_user_event([uid], "notification.created", payload)
+        elif portal_scope == "platform":
+            await publish_org_event(None, "notification.created", payload)
+        elif inst_id:
+            await publish_org_event(inst_id, "notification.created", payload)
+    except Exception:
+        pass
+
+
+def start_notification_pg_notify_listener() -> None:
+    """
+    Zero-poll PostgreSQL LISTEN notification_created bridge.
+    Wakes purely on kernel socket readability when any INSERT hits public.notifications
+    (including notifications inserted directly inside PL/pgSQL SPs) and broadcasts
+    the full notification payload onto the Redis/WS RealtimeBus.
+    """
+    global _PG_NOTIFY_STARTED
+    if _PG_NOTIFY_STARTED or os.environ.get("TESTING") == "1":
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    _PG_NOTIFY_STARTED = True
+
+    def _run_listener() -> None:
+        import time as _t
+        import psycopg2
+        from app.config import settings
+        while True:
+            conn = None
+            try:
+                conn = psycopg2.connect(settings.DATABASE_URL, connect_timeout=5)
+                conn.set_isolation_level(psycopg2.extensions.ISOLATION_LEVEL_AUTOCOMMIT)
+                with conn.cursor() as cur:
+                    cur.execute("LISTEN notification_created;")
+                while True:
+                    if select.select([conn], [], [], 30.0) == ([], [], []):
+                        continue
+                    conn.poll()
+                    while conn.notifies:
+                        note = conn.notifies.pop(0)
+                        try:
+                            data = json.loads(note.payload or "{}")
+                        except Exception:
+                            continue
+                        if isinstance(data, dict) and data.get("id"):
+                            data.setdefault("severity", data.get("priority") or "normal")
+                            try:
+                                asyncio.run_coroutine_threadsafe(_dispatch_notification_push(data), loop)
+                            except Exception:
+                                pass
+            except Exception as exc:
+                logger.debug("[NotificationHub] pg_notify listener reconnecting: %s", exc)
+                _t.sleep(3.0)
+            finally:
+                if conn is not None:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+
+    t = threading.Thread(target=_run_listener, name="pg-notify-notifications", daemon=True)
+    t.start()
 
 
 def _with_testing_meta(metadata: Optional[Dict[str, Any]]) -> Dict[str, Any]:
@@ -167,10 +268,11 @@ async def emit_notification(
     try:
         rows = await exec_sql(
             """
-            SELECT public.fn_emit_notification(
+            SELECT notification_id, was_created
+            FROM public.fn_emit_notification_tracked(
                 %s::UUID, %s::UUID, %s, %s, %s, %s, %s,
                 %s::UUID, %s, %s, %s, %s::UUID, %s, %s::UUID, %s::JSONB, %s
-            ) AS id;
+            );
             """,
             (
                 _safe_uuid(institute_id),
@@ -191,28 +293,33 @@ async def emit_notification(
                 dedupe_key,
             ),
         )
-        if rows and rows[0].get("id"):
-            nid = str(rows[0]["id"])
-            try:
-                from app.services.realtime_bus import publish_user_event, publish_org_event
+        if rows and rows[0].get("notification_id"):
+            nid = str(rows[0]["notification_id"])
+            was_created = bool(rows[0].get("was_created", True))
+            if was_created:
+                prio_clean = (priority or "normal").lower()
+                msg_clean = (message or title).strip()
                 evt_payload = {
                     "id": nid,
+                    "institute_id": _safe_uuid(institute_id),
+                    "user_id": _safe_uuid(user_id),
                     "title": title.strip(),
+                    "body": msg_clean,
+                    "message": msg_clean,
                     "notif_type": notif_type or "general",
                     "category": category or "General",
-                    "priority": (priority or "normal").lower(),
+                    "priority": prio_clean,
+                    "severity": prio_clean,
+                    "reference_id": _safe_uuid(reference_id),
+                    "reference_type": reference_type,
                     "action_url": resolved_url,
                     "portal_scope": portal_scope or "all",
+                    "is_read": False,
+                    "status": "Unread",
+                    "created_at": datetime.now(timezone.utc).isoformat(),
+                    "metadata": metadata or {},
                 }
-                uid_clean = _safe_uuid(user_id)
-                if uid_clean:
-                    await publish_user_event([uid_clean], "notification.created", evt_payload)
-                elif portal_scope == "platform":
-                    await publish_org_event(None, "notification.created", evt_payload)
-                elif _safe_uuid(institute_id):
-                    await publish_org_event(_safe_uuid(institute_id), "notification.created", evt_payload)
-            except Exception:
-                pass
+                await _dispatch_notification_push(evt_payload)
             return nid
     except Exception as exc:
         logger.warning("[NotificationHub] emit_notification failed (%s): %s", notif_type, exc)
@@ -324,7 +431,7 @@ async def emit_company_usecase_notifications(
     try:
         rows = await exec_sql(
             """
-            SELECT public.fn_emit_platform_role_notifications(
+            SELECT public.fn_emit_platform_role_notifications_tracked(
                 %s, %s::TEXT[], %s::TEXT[], %s, %s, %s, %s, %s,
                 %s::UUID, %s, %s, %s::UUID, %s::UUID, %s::JSONB, %s
             ) AS cnt;
@@ -351,10 +458,28 @@ async def emit_company_usecase_notifications(
         if cnt > 0:
             try:
                 from app.services.realtime_bus import publish_org_event
+                prio_clean = (priority or "normal").lower()
+                msg_clean = (message or title).strip()
                 await publish_org_event(
                     None,
                     "notification.created",
-                    {"title": title.strip(), "notif_type": notif_type, "topic": topic, "action_url": resolved_url, "portal_scope": "platform"},
+                    {
+                        "title": title.strip(),
+                        "body": msg_clean,
+                        "message": msg_clean,
+                        "notif_type": notif_type or "general",
+                        "category": category or "Platform",
+                        "priority": prio_clean,
+                        "severity": prio_clean,
+                        "topic": topic,
+                        "reference_id": _safe_uuid(reference_id),
+                        "reference_type": reference_type,
+                        "action_url": resolved_url,
+                        "portal_scope": "platform",
+                        "is_read": False,
+                        "status": "Unread",
+                        "created_at": datetime.now(timezone.utc).isoformat(),
+                    },
                 )
             except Exception:
                 pass

@@ -609,7 +609,7 @@ async def build_infra_payload(
     rkey = _infra_redis_key(cache_key)
     if not force_refresh:
         cached = _OVERVIEW_CACHE.get(cache_key)
-        if cached and (now - cached[0]) < 10.0:
+        if cached and (now - cached[0]) < 15.0:
             return cached[1]
         try:
             from app.cache.redis_client import get_json_key
@@ -624,7 +624,7 @@ async def build_infra_payload(
         now = time.monotonic()
         if not force_refresh:
             cached = _OVERVIEW_CACHE.get(cache_key)
-            if cached and (now - cached[0]) < 10.0:
+            if cached and (now - cached[0]) < 15.0:
                 return cached[1]
         return await _compute_infra_payload_uncached(
             cache_key=cache_key,
@@ -1120,7 +1120,7 @@ async def _compute_infra_payload_uncached(
     _OVERVIEW_CACHE[cache_key] = (time.monotonic(), payload)
     try:
         from app.cache.redis_client import set_json_key
-        await set_json_key(rkey, payload, ttl=15)
+        await set_json_key(rkey, payload, ttl=20)
     except Exception:
         pass
     return payload

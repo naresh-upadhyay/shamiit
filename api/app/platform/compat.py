@@ -226,12 +226,19 @@ async def compat_gateway_stats(
     status: Optional[str] = Query(None),
     _: dict = Depends(require_platform_permission("platform.apis.read", "platform.apis.crud.read")),
 ):
+    from app.cache.redis_client import get_json_key, set_json_key
+    is_default = not (search or category or status)
+    ckey = "plat:compat:gw_stats:default"
+    if is_default:
+        cached = await get_json_key(ckey)
+        if isinstance(cached, dict) and cached.get("success"):
+            return cached
     data = await call_sp(
         "fn_platform_get_api_gateway_overview",
         "%s, %s, %s, %s::INT, %s::INT",
         (search, category, status, 1, 200),
     ) or {}
-    return {
+    resp = {
         "success": True,
         "data": {
             "metrics": data.get("metrics") or {"total_apis": 0, "total_requests": 0, "success_rate": 100.0, "avg_response_ms": 45, "rate_limit_hits": 0},
@@ -242,6 +249,9 @@ async def compat_gateway_stats(
             "registered_apis": data.get("items") or [],
         },
     }
+    if is_default:
+        await set_json_key(ckey, resp, ttl=15)
+    return resp
 
 
 @router.post("/admin-institutes/gateway/configs")
@@ -1124,7 +1134,12 @@ async def compat_v1_lookup_code(
     include_inactive: bool = Query(False),
     actor: dict = Depends(get_platform_user),
 ):
+    from app.cache.redis_client import get_json_key, set_json_key
     upper_key = key_code.strip().upper()
+    ckey = f"plat:compat:lookup_code:{upper_key}:{1 if include_inactive else 0}"
+    cached = await get_json_key(ckey)
+    if isinstance(cached, dict) and cached.get("success"):
+        return cached
     res = await call_sp("fn_platform_get_lookups", "%s, %s::BOOLEAN", (upper_key, include_inactive)) or {}
     vals = []
     for v in res.get("values") or []:
@@ -1142,7 +1157,9 @@ async def compat_v1_lookup_code(
             "color": meta.get("color"),
         })
     if vals:
-        return {"success": True, "data": vals, "values": vals}
+        out = {"success": True, "data": vals, "values": vals}
+        await set_json_key(ckey, out, ttl=60)
+        return out
 
     ctx = await _resolve_profile_ctx(actor)
     rows = await call_sp(
@@ -1150,7 +1167,9 @@ async def compat_v1_lookup_code(
         "%s, %s::UUID, %s::BOOLEAN",
         (upper_key, ctx["institute_id"], include_inactive),
     ) or []
-    return {"success": True, "data": rows, "values": rows}
+    out = {"success": True, "data": rows, "values": rows}
+    await set_json_key(ckey, out, ttl=60)
+    return out
 
 
 @router.get("/lookups")
@@ -1337,8 +1356,30 @@ async def compat_work_overview(
 
 @router.get("/v1-work/boards")
 async def compat_work_boards(_: dict = Depends(require_platform_permission("platform.work.tab.board.view", "platform.work.read", "platform.work.crud.read"))):
+    from app.cache.redis_client import get_json_key, set_json_key
+    ckey = "plat:compat:work:boards"
+    cached = await get_json_key(ckey)
+    if isinstance(cached, dict) and cached.get("success"):
+        return cached
     items = await call_sp("fn_platform_compat_work_boards") or []
-    return {"success": True, "boards": items, "data": items}
+    out = {"success": True, "boards": items, "data": items}
+    await set_json_key(ckey, out, ttl=45)
+    return out
+
+
+@router.get("/v1-work/bootstrap")
+async def compat_work_bootstrap(actor: dict = Depends(require_platform_permission("platform.work.read", "platform.work.crud.read"))):
+    from app.cache.redis_client import get_json_key, set_json_key
+    ctx = await _resolve_profile_ctx(actor)
+    inst_id = ctx["institute_id"]
+    ckey = f"plat:compat:work:bootstrap:{inst_id}"
+    cached = await get_json_key(ckey)
+    if isinstance(cached, dict) and cached.get("success"):
+        return cached
+    res = await call_sp("fn_platform_compat_work_bootstrap", "%s::UUID", (inst_id,)) or {}
+    out = {"success": True, **res, "data": res}
+    await set_json_key(ckey, out, ttl=30)
+    return out
 
 
 def _build_compat_kanban_columns(
@@ -1550,49 +1591,9 @@ async def compat_work_backlog(
 
 @router.get("/v1-work/items/{item_id}")
 async def compat_work_item_detail(item_id: str, _: dict = Depends(require_platform_permission("platform.work.read", "platform.work.crud.read"))):
-    from app.services.db_pool import exec_sql
-
-    res = await call_sp("fn_platform_compat_work_items", "%s::UUID, %s::UUID, %s, %s, %s, %s, %s::INT, %s::INT", (None, None, None, None, None, None, 500, 0)) or {}
-    target = None
-    for it in res.get("items") or []:
-        if str(it.get("id")) == str(item_id):
-            target = dict(it)
-            break
-    if not target:
+    target = await call_sp("fn_platform_compat_work_item_detail", "%s::UUID", (_safe_uuid(item_id),))
+    if not isinstance(target, dict) or not target.get("id"):
         raise HTTPException(status_code=404, detail="Work item not found")
-
-    # Enrich with comments, checklists, activity logs, and children so WorkItemDetailDrawer has full 1:1 parity
-    comments = await exec_sql(
-        """
-        SELECT c.id, c.work_item_id, c.author_id,
-               c.comment AS comment_text, c.comment AS content, c.comment, c.created_at,
-               COALESCE(NULLIF(TRIM(u.full_name), ''), NULLIF(TRIM(u.email), ''), 'Team Member') AS author_name,
-               u.avatar_url AS author_avatar
-        FROM public.platform_work_comments c
-        LEFT JOIN public.platform_users u ON u.id = c.author_id
-        WHERE c.work_item_id = %s::UUID
-        ORDER BY c.created_at ASC
-        """,
-        (item_id,),
-    ) or []
-    checklists = await exec_sql(
-        """
-        SELECT id, work_item_id, title, is_completed, sort_order, created_at
-        FROM public.platform_work_checklists
-        WHERE work_item_id = %s::UUID
-        ORDER BY sort_order ASC, created_at ASC
-        """,
-        (item_id,),
-    ) or []
-    attachments = await call_sp("fn_platform_compat_work_attachments_list", "%s::UUID", (item_id,)) or []
-    target["comments"] = comments
-    target["checklists"] = checklists
-    target["attachments"] = attachments or target.get("attachments") or []
-    target["attachments_count"] = len(target["attachments"])
-    target["activity"] = target.get("activity") or []
-    target["activity_logs"] = target["activity"]
-    target["children"] = target.get("children") or []
-    target["dependencies"] = target.get("dependencies") or []
     return {"success": True, "item": target, "data": target, **target}
 
 
@@ -1747,8 +1748,16 @@ async def compat_work_delete_checklist(entry_id: str, _: dict = Depends(require_
 
 @router.get("/v1-work/sprints")
 async def compat_work_sprints(board_id: Optional[str] = Query(None), _: dict = Depends(require_platform_permission("platform.work.tab.sprints.view", "platform.work.read", "platform.work.crud.read"))):
-    sprints = await call_sp("fn_platform_compat_work_sprints", "%s::UUID", (_safe_uuid(board_id),)) or []
-    return {"success": True, "sprints": sprints, "data": sprints}
+    from app.cache.redis_client import get_json_key, set_json_key
+    clean_bid = _safe_uuid(board_id)
+    ckey = f"plat:compat:work:sprints:{clean_bid or 'all'}"
+    cached = await get_json_key(ckey)
+    if isinstance(cached, dict) and cached.get("success"):
+        return cached
+    sprints = await call_sp("fn_platform_compat_work_sprints", "%s::UUID", (clean_bid,)) or []
+    out = {"success": True, "sprints": sprints, "data": sprints}
+    await set_json_key(ckey, out, ttl=30)
+    return out
 
 
 @router.get("/v1-work/sprints/active")
@@ -1825,32 +1834,46 @@ async def compat_work_get_sprint(
 @router.post("/v1-work/sprints")
 @router.patch("/v1-work/sprints/{sprint_id}")
 async def compat_work_sprint_upsert(payload: dict, sprint_id: Optional[str] = None, actor: dict = Depends(require_platform_permission("platform.work.crud.create", "platform.work.crud.update"))):
-    return await call_sp(
+    from app.cache.redis_client import invalidate_prefix
+    res = await call_sp(
         "fn_platform_compat_work_upsert_sprint",
         "%s::UUID, %s, %s, %s, %s::DATE, %s::DATE, %s::UUID, %s::UUID",
         (_safe_uuid(sprint_id), payload.get("name"), payload.get("goal"), payload.get("status"), payload.get("start_date"), payload.get("end_date"), _safe_uuid(payload.get("board_id")), actor["id"]),
     )
+    await invalidate_prefix("plat:compat:work:")
+    return res
 
 
 @router.delete("/v1-work/sprints/{sprint_id}")
 async def compat_work_sprint_delete(sprint_id: str, actor: dict = Depends(require_platform_permission("platform.work.crud.delete"))):
-    return await call_sp("fn_platform_compat_work_sprint_action", "%s::UUID, %s, %s::UUID", (sprint_id, "delete", actor["id"]))
+    from app.cache.redis_client import invalidate_prefix
+    res = await call_sp("fn_platform_compat_work_sprint_action", "%s::UUID, %s, %s::UUID", (sprint_id, "delete", actor["id"]))
+    await invalidate_prefix("plat:compat:work:")
+    return res
 
 
 @router.post("/v1-work/sprints/{sprint_id}/{action}")
 async def compat_work_sprint_action(sprint_id: str, action: str, actor: dict = Depends(require_platform_permission("platform.work.crud.update"))):
     if action not in {"start", "complete", "cancel", "duplicate"}:
         raise HTTPException(status_code=404, detail="Unsupported sprint action")
-    return await call_sp("fn_platform_compat_work_sprint_action", "%s::UUID, %s, %s::UUID", (sprint_id, action, actor["id"]))
+    from app.cache.redis_client import invalidate_prefix
+    res = await call_sp("fn_platform_compat_work_sprint_action", "%s::UUID, %s, %s::UUID", (sprint_id, action, actor["id"]))
+    await invalidate_prefix("plat:compat:work:")
+    return res
 
 
 @router.get("/v1-work/teams")
 @router.get("/v1-work/capacity/teams")
 async def compat_work_teams(_: dict = Depends(require_platform_permission("platform.work.tab.team.view", "platform.work.read", "platform.work.crud.read"))):
+    from app.cache.redis_client import get_json_key, set_json_key
+    ckey = "plat:compat:work:teams"
+    cached = await get_json_key(ckey)
+    if isinstance(cached, dict) and cached.get("success"):
+        return cached
     teams = await call_sp("fn_platform_compat_work_teams") or []
     total_members = sum(int(t.get("member_count") or 0) for t in teams)
     active_teams = sum(1 for t in teams if t.get("is_active", True))
-    return {
+    out = {
         "success": True,
         "teams": teams,
         "data": teams,
@@ -1862,6 +1885,8 @@ async def compat_work_teams(_: dict = Depends(require_platform_permission("platf
             "overloaded_teams": 0,
         },
     }
+    await set_json_key(ckey, out, ttl=30)
+    return out
 
 
 @router.get("/v1-work/teams/{team_id}")
@@ -1888,37 +1913,68 @@ async def compat_work_users(
     limit: int = Query(100, ge=1, le=500),
     _: dict = Depends(require_platform_permission("platform.work.read", "platform.work.crud.read")),
 ):
+    from app.cache.redis_client import get_json_key, set_json_key
+    is_default = not (q or (role and role.lower() != "all") or (department and department.lower() != "all"))
+    ckey = f"plat:compat:work:users:{limit}"
+    if is_default:
+        cached = await get_json_key(ckey)
+        if isinstance(cached, dict) and cached.get("success"):
+            return cached
     users = await call_sp("fn_platform_compat_msg_users_search", "%s, %s::UUID", (q or "", None)) or []
     if role and role.lower() != "all":
         users = [u for u in users if str(u.get("role") or "").lower() == role.lower()]
     if department and department.lower() != "all":
         users = [u for u in users if str(u.get("department") or "").lower() == department.lower()]
     users = users[:limit]
-    return {"success": True, "users": users, "data": users}
+    out = {"success": True, "users": users, "data": users}
+    if is_default:
+        await set_json_key(ckey, out, ttl=30)
+    return out
 
 
 @router.get("/v1-work/roles")
 async def compat_work_roles(_: dict = Depends(require_platform_permission("platform.work.read", "platform.work.crud.read"))):
+    from app.cache.redis_client import get_json_key, set_json_key
+    ckey = "plat:compat:work:roles"
+    cached = await get_json_key(ckey)
+    if isinstance(cached, dict) and cached.get("success"):
+        return cached
     roles = await call_sp("fn_platform_list_roles") or []
-    return {"success": True, "roles": roles, "data": roles}
+    out = {"success": True, "roles": roles, "data": roles}
+    await set_json_key(ckey, out, ttl=45)
+    return out
 
 
 @router.get("/v1-work/lookups")
 async def compat_work_lookups(_: dict = Depends(require_platform_permission("platform.work.read", "platform.work.crud.read"))):
+    from app.cache.redis_client import get_json_key, set_json_key
+    ckey = "plat:compat:work:lookups"
+    cached = await get_json_key(ckey)
+    if isinstance(cached, dict) and cached.get("success"):
+        return cached
     res = await call_sp("fn_platform_get_lookups", "%s, %s::BOOLEAN", (None, False)) or {}
-    return {"success": True, "lookups": res.get("keys") or []}
+    out = {"success": True, "lookups": res.get("keys") or []}
+    await set_json_key(ckey, out, ttl=45)
+    return out
 
 
 @router.get("/v1-work/academic-options")
 async def compat_work_academic_options(actor: dict = Depends(require_platform_permission("platform.work.read", "platform.work.crud.read"))):
+    from app.cache.redis_client import get_json_key, set_json_key
     ctx = await _resolve_profile_ctx(actor)
+    ckey = f"plat:compat:work:acad:{ctx['institute_id']}"
+    cached = await get_json_key(ckey)
+    if isinstance(cached, dict) and cached.get("success"):
+        return cached
     res = await call_sp("fn_get_work_academic_options", "%s::UUID", (ctx["institute_id"],)) or {}
-    return {
+    out = {
         "success": True,
         "classes": res.get("classes") or [],
         "sections": res.get("sections") or [],
         "subjects": res.get("subjects") or [],
     }
+    await set_json_key(ckey, out, ttl=60)
+    return out
 
 
 @router.get("/v1-work/xp-defaults")
@@ -2967,13 +3023,23 @@ async def compat_user_unblock(blocked_id: str, actor: dict = Depends(require_pla
     tid = _safe_uuid(blocked_id)
     if not tid:
         raise HTTPException(status_code=400, detail="Invalid user id")
-    return await call_sp("fn_platform_compat_msg_block_toggle", "%s::UUID, %s::UUID, %s::BOOLEAN", (actor["id"], tid, False)) or {"success": True}
+    from app.cache.redis_client import invalidate_prefix
+    res = await call_sp("fn_platform_compat_msg_block_toggle", "%s::UUID, %s::UUID, %s::BOOLEAN", (actor["id"], tid, False)) or {"success": True}
+    await invalidate_prefix(f"plat:compat:msg:blocked:{actor['id']}")
+    return res
 
 
 @router.get("/users/blocked")
 async def compat_users_blocked(actor: dict = Depends(require_platform_permission("platform.messages.read", "platform.messages.crud.read"))):
+    from app.cache.redis_client import get_json_key, set_json_key
+    ckey = f"plat:compat:msg:blocked:{actor['id']}"
+    cached = await get_json_key(ckey)
+    if isinstance(cached, dict) and cached.get("success"):
+        return cached
     res = await call_sp("fn_platform_compat_msg_blocked_list", "%s::UUID", (actor["id"],)) or {}
-    return {"success": True, "data": {"blocked_ids": res.get("blocked_ids") or []}}
+    out = {"success": True, "data": {"blocked_ids": res.get("blocked_ids") or []}}
+    await set_json_key(ckey, out, ttl=30)
+    return out
 
 
 @router.get("/groups")
