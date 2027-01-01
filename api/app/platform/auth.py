@@ -451,6 +451,8 @@ async def platform_logout(request: Request):
                 (str(jti),),
                 fetch=False,
             )
+            from app.middleware.auth import invalidate_auth_session_cache
+            await invalidate_auth_session_cache(str(jti))
         except Exception:
             pass
     if platform_user:

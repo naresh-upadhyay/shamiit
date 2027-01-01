@@ -1096,6 +1096,27 @@ async def compat_announcements_bulk_action(
 # ============================================================================
 # 6. LOOKUP MANAGEMENT COMPAT (LookupManagementScreen + /v1/lookups)
 # ============================================================================
+@router.get("/lookups/batch")
+@router.get("/v1-lookups/batch")
+async def compat_v1_lookup_batch(
+    codes: str = Query(..., description="Comma-separated lookup key codes"),
+    include_inactive: bool = Query(False),
+    actor: dict = Depends(get_platform_user),
+):
+    code_list = [c.strip().upper() for c in (codes or "").split(",") if c.strip()]
+    if not code_list:
+        return {"success": True, "data": {}}
+    plat_map = await call_sp("fn_platform_lookups_batch", "%s::TEXT[], %s::BOOLEAN", (code_list, include_inactive)) or {}
+    missing_codes = [c for c in code_list if not (plat_map.get(c, {}) or {}).get("values")]
+    if missing_codes:
+        ctx = await _resolve_profile_ctx(actor)
+        inst_map = await call_sp("fn_lookups_batch", "%s::UUID, %s::TEXT[], %s::BOOLEAN", (ctx["institute_id"], missing_codes, include_inactive)) or {}
+        for mc in missing_codes:
+            if inst_map.get(mc) and (inst_map[mc].get("values") or []):
+                plat_map[mc] = inst_map[mc]
+    return {"success": True, "data": plat_map}
+
+
 @router.get("/lookups/code/{key_code}")
 @router.get("/v1-lookups/code/{key_code}")
 async def compat_v1_lookup_code(

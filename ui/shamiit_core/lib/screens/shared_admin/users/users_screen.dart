@@ -2911,6 +2911,19 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
       context: context,
       barrierDismissible: !isSaving,
       builder: (dialogContext) {
+        final queryParams = <String>[];
+        if (targetInstituteId != null && targetInstituteId.isNotEmpty) {
+          queryParams.add('institute_id=$targetInstituteId');
+        }
+        if (targetUserIds.isNotEmpty) {
+          queryParams.add('target_user_ids=${targetUserIds.join(',')}');
+        }
+        final managerApiUrl =
+            '/auth/users/managers${queryParams.isNotEmpty ? '?${queryParams.join('&')}' : ''}';
+        final managersFuture = ApiService().get(
+          managerApiUrl,
+          useCache: false,
+        );
         return StatefulBuilder(
           builder: (context, setModalState) {
             final theme = Theme.of(context);
@@ -2925,21 +2938,9 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
                 isDark ? Colors.white70 : const Color(0xFF475569);
             final textMuted = isDark ? Colors.white38 : const Color(0xFF94A3B8);
             const accentColor = Color(0xFF0EA5E9);
-            final queryParams = <String>[];
-            if (targetInstituteId != null && targetInstituteId.isNotEmpty) {
-              queryParams.add('institute_id=$targetInstituteId');
-            }
-            if (targetUserIds.isNotEmpty) {
-              queryParams.add('target_user_ids=${targetUserIds.join(',')}');
-            }
-            final managerApiUrl =
-                '/auth/users/managers${queryParams.isNotEmpty ? '?${queryParams.join('&')}' : ''}';
 
             return FutureBuilder<Map<String, dynamic>>(
-              future: ApiService().get(
-                managerApiUrl,
-                useCache: false,
-              ),
+              future: managersFuture,
               builder: (context, snapshot) {
                 final resData = snapshot.data;
                 List<Map<String, dynamic>> allManagers = [];
@@ -4085,8 +4086,20 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
       context: context,
       barrierDismissible: false,
       builder: (context) {
+        String? cachedMgrInstId = selectedInstituteId;
+        Future<Map<String, dynamic>> managersFuture = ApiService().get(
+          '/auth/users/managers${selectedInstituteId != null ? '?institute_id=$selectedInstituteId' : ''}',
+          useCache: false,
+        );
         return StatefulBuilder(
           builder: (context, setStateBuilder) {
+            if (cachedMgrInstId != selectedInstituteId) {
+              cachedMgrInstId = selectedInstituteId;
+              managersFuture = ApiService().get(
+                '/auth/users/managers${selectedInstituteId != null ? '?institute_id=$selectedInstituteId' : ''}',
+                useCache: false,
+              );
+            }
             final isDark = Theme.of(context).brightness == Brightness.dark;
             final selectedInstituteObj = _institutes.firstWhere(
               (s) => s['id']?.toString() == selectedInstituteId,
@@ -4674,8 +4687,20 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
       context: context,
       barrierDismissible: false,
       builder: (context) {
+        String? cachedMgrInstId = selectedInstituteId;
+        Future<Map<String, dynamic>> managersFuture = ApiService().get(
+          '/auth/users/managers${selectedInstituteId != null ? '?institute_id=$selectedInstituteId' : ''}',
+          useCache: false,
+        );
         return StatefulBuilder(
           builder: (context, setStateBuilder) {
+            if (cachedMgrInstId != selectedInstituteId) {
+              cachedMgrInstId = selectedInstituteId;
+              managersFuture = ApiService().get(
+                '/auth/users/managers${selectedInstituteId != null ? '?institute_id=$selectedInstituteId' : ''}',
+                useCache: false,
+              );
+            }
             final showInstituteSelect = hasCrossInst &&
                 !ApiService.isPlatformMode &&
                 selectedRole != 'super_admin' &&
@@ -5065,8 +5090,20 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
       context: context,
       barrierDismissible: false,
       builder: (context) {
+        String? cachedMgrInstId = selectedInstituteId;
+        Future<Map<String, dynamic>> managersFuture = ApiService().get(
+          '/auth/users/managers${selectedInstituteId != null ? '?institute_id=$selectedInstituteId' : ''}',
+          useCache: false,
+        );
         return StatefulBuilder(
           builder: (context, setStateBuilder) {
+            if (cachedMgrInstId != selectedInstituteId) {
+              cachedMgrInstId = selectedInstituteId;
+              managersFuture = ApiService().get(
+                '/auth/users/managers${selectedInstituteId != null ? '?institute_id=$selectedInstituteId' : ''}',
+                useCache: false,
+              );
+            }
             final showInstituteSelect = hasCrossInst &&
                 !ApiService.isPlatformMode &&
                 selectedRole != 'super_admin' &&
@@ -5302,10 +5339,7 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
                         ),
                         const SizedBox(height: 12),
                         FutureBuilder<Map<String, dynamic>>(
-                          future: ApiService().get(
-                            '/auth/users/managers${selectedInstituteId != null ? '?institute_id=$selectedInstituteId' : ''}',
-                            useCache: false,
-                          ),
+                          future: managersFuture,
                           builder: (context, mgrSnapshot) {
                             List<Map<String, dynamic>> eligibleMgrs = [];
                             if (mgrSnapshot.hasData &&

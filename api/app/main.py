@@ -76,6 +76,7 @@ from app.api import (
     shared,
     sms_gateway,
     space_booking,
+    storage_profiles,
     superadmin,
     system_config,
     system_config_enterprise,
@@ -648,6 +649,9 @@ app.include_router(image.router, prefix="/api/chat", tags=["Image"])
 app.include_router(rag.router, prefix="/api/rag", tags=["RAG"])
 app.include_router(documents.router, prefix="/api/documents", tags=["Documents"])
 app.include_router(documents.router, prefix="/api/v1/documents", tags=["Documents v1"])
+app.include_router(storage_profiles.router, prefix="/api/storage-profiles", tags=["Storage Profiles"])
+app.include_router(storage_profiles.router, prefix="/api/v1/storage-profiles", tags=["Storage Profiles v1"])
+app.include_router(storage_profiles.router, prefix="/api/platform/storage-profiles", tags=["Platform Storage Profiles"])
 app.include_router(superadmin.router, prefix="/api/admin/institutes", tags=["Institutes Admin"])
 app.include_router(superadmin.vault_router, prefix="/api/admin", tags=["Vault Admin"])
 app.include_router(audit_logs.router, prefix="/api/admin", tags=["Audit Logs"])

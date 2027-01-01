@@ -463,6 +463,87 @@ def _is_query_token_allowed_path(request: Request) -> bool:
     return False
 
 
+async def invalidate_auth_session_cache(session_id: Optional[str]) -> None:
+    """Clear short-lived Redis active-session cache entry immediately on logout/revocation."""
+    if not session_id:
+        return
+    try:
+        from app.cache.redis_client import get_redis
+        rc = get_redis()
+        if rc is not None:
+            await rc.delete(f"auth_sess:{session_id}")
+    except Exception:
+        pass
+
+
+async def _assert_session_active(claims: dict) -> None:
+    """Verify master_sessions/central_sessions validity with a 15s Redis micro-cache (invalidated on logout/revoke)."""
+    sid = str(claims.get("sid") or "").strip()
+    jti = str(claims.get("jti") or "").strip()
+    if not sid and not jti:
+        return
+
+    cache_id = sid or jti
+    use_cache = os.environ.get("TESTING") != "1"
+    if use_cache:
+        try:
+            from app.cache.redis_client import get_redis
+            rc = get_redis()
+            if rc is not None:
+                hit = await rc.get(f"auth_sess:{cache_id}")
+                if hit == "ok":
+                    return
+                if hit == "revoked":
+                    raise HTTPException(status_code=401, detail="Session expired or revoked")
+        except HTTPException:
+            raise
+        except Exception:
+            pass
+
+    from datetime import datetime, timezone
+    from app.services.db_pool import call_sp, exec_one
+
+    if sid:
+        msess = await exec_one(
+            "SELECT is_revoked, expires_at FROM public.master_sessions WHERE id = %s::uuid AND user_id = %s::uuid;",
+            (sid, str(claims.get("sub"))),
+        )
+        if msess:
+            if msess["is_revoked"] or msess["expires_at"] < datetime.now(timezone.utc):
+                raise HTTPException(status_code=401, detail="Session expired or revoked")
+        elif jti:
+            csess = await exec_one(
+                "SELECT is_revoked, expires_at FROM public.central_sessions WHERE id = %s::uuid LIMIT 1;",
+                (jti,),
+            )
+            if not csess or csess["is_revoked"] or csess["expires_at"] < datetime.now(timezone.utc):
+                raise HTTPException(status_code=401, detail="Session expired or revoked")
+        else:
+            raise HTTPException(status_code=401, detail="Session expired or revoked")
+    elif jti:
+        csess = await exec_one(
+            "SELECT is_revoked, expires_at FROM public.central_sessions WHERE id = %s::uuid LIMIT 1;",
+            (jti,),
+        )
+        if csess:
+            if csess["is_revoked"] or csess["expires_at"] < datetime.now(timezone.utc):
+                raise HTTPException(status_code=401, detail="Central session expired or revoked")
+        else:
+            uid_chk = str(claims.get("auth_user_id") or claims.get("sub") or "")
+            sc = await call_sp("fn_platform_verify_session_active", "%s::UUID, %s", (uid_chk, jti)) if uid_chk else None
+            if not isinstance(sc, dict) or not sc.get("active"):
+                raise HTTPException(status_code=401, detail="Session expired or revoked")
+
+    if use_cache:
+        try:
+            from app.cache.redis_client import get_redis
+            rc = get_redis()
+            if rc is not None:
+                await rc.setex(f"auth_sess:{cache_id}", 15, "ok")
+        except Exception:
+            pass
+
+
 async def get_current_user(request: Request) -> dict:
     """Extract user context from JWT token with Redis caching and dynamic RBAC permissions."""
     cached_req_user = getattr(request.state, "_hydrated_auth_user", None)
@@ -480,45 +561,12 @@ async def get_current_user(request: Request) -> dict:
     if not token:
         raise HTTPException(status_code=401, detail="Not authenticated")
 
-    # 1. Try Redis cache first (still verify revocation/MFA flags)
+    # 1. Try Redis cache first (verify revocation/MFA flags via 15s session cache)
     cached = await get_cached_payload(token)
     if cached:
         if cached.get("mfa_pending"):
             raise HTTPException(status_code=401, detail="MFA verification required")
-        if cached.get("sid"):
-            from app.services.db_pool import exec_one
-            from datetime import datetime, timezone
-            msess = await exec_one(
-                "SELECT is_revoked, expires_at FROM public.master_sessions WHERE id = %s::uuid AND user_id = %s::uuid;",
-                (str(cached["sid"]), str(cached.get("sub"))),
-            )
-            if msess:
-                if msess["is_revoked"] or msess["expires_at"] < datetime.now(timezone.utc):
-                    raise HTTPException(status_code=401, detail="Session expired or revoked")
-            elif cached.get("jti"):
-                csess = await exec_one(
-                    "SELECT is_revoked, expires_at FROM public.central_sessions WHERE id = %s::uuid LIMIT 1;",
-                    (str(cached["jti"]),),
-                )
-                if not csess or csess["is_revoked"] or csess["expires_at"] < datetime.now(timezone.utc):
-                    raise HTTPException(status_code=401, detail="Session expired or revoked")
-            else:
-                raise HTTPException(status_code=401, detail="Session expired or revoked")
-        elif cached.get("jti"):
-            from app.services.db_pool import call_sp, exec_one
-            from datetime import datetime, timezone
-            csess = await exec_one(
-                "SELECT is_revoked, expires_at FROM public.central_sessions WHERE id = %s::uuid LIMIT 1;",
-                (str(cached["jti"]),),
-            )
-            if csess:
-                if csess["is_revoked"] or csess["expires_at"] < datetime.now(timezone.utc):
-                    raise HTTPException(status_code=401, detail="Central session expired or revoked")
-            else:
-                uid_chk = str(cached.get("auth_user_id") or cached.get("sub") or "")
-                sc = await call_sp("fn_platform_verify_session_active", "%s::UUID, %s", (uid_chk, str(cached["jti"]))) if uid_chk else None
-                if not isinstance(sc, dict) or not sc.get("active"):
-                    raise HTTPException(status_code=401, detail="Session expired or revoked")
+        await _assert_session_active(cached)
         user = {
             "id": cached.get("sub"),
             "auth_user_id": cached.get("auth_user_id"),
@@ -541,40 +589,7 @@ async def get_current_user(request: Request) -> dict:
 
         if payload.get("mfa_pending"):
             raise HTTPException(status_code=401, detail="MFA verification required")
-        if payload.get("sid"):
-            from app.services.db_pool import exec_one
-            from datetime import datetime, timezone
-            msess = await exec_one(
-                "SELECT is_revoked, expires_at FROM public.master_sessions WHERE id = %s::uuid AND user_id = %s::uuid;",
-                (str(payload["sid"]), str(payload.get("sub"))),
-            )
-            if msess:
-                if msess["is_revoked"] or msess["expires_at"] < datetime.now(timezone.utc):
-                    raise HTTPException(status_code=401, detail="Session expired or revoked")
-            elif payload.get("jti"):
-                csess = await exec_one(
-                    "SELECT is_revoked, expires_at FROM public.central_sessions WHERE id = %s::uuid LIMIT 1;",
-                    (str(payload["jti"]),),
-                )
-                if not csess or csess["is_revoked"] or csess["expires_at"] < datetime.now(timezone.utc):
-                    raise HTTPException(status_code=401, detail="Session expired or revoked")
-            else:
-                raise HTTPException(status_code=401, detail="Session expired or revoked")
-        elif payload.get("jti"):
-            from app.services.db_pool import call_sp, exec_one
-            from datetime import datetime, timezone
-            csess = await exec_one(
-                "SELECT is_revoked, expires_at FROM public.central_sessions WHERE id = %s::uuid LIMIT 1;",
-                (str(payload["jti"]),),
-            )
-            if csess:
-                if csess["is_revoked"] or csess["expires_at"] < datetime.now(timezone.utc):
-                    raise HTTPException(status_code=401, detail="Central session expired or revoked")
-            else:
-                uid_chk = str(payload.get("auth_user_id") or payload.get("sub") or "")
-                sc = await call_sp("fn_platform_verify_session_active", "%s::UUID, %s", (uid_chk, str(payload["jti"]))) if uid_chk else None
-                if not isinstance(sc, dict) or not sc.get("active"):
-                    raise HTTPException(status_code=401, detail="Session expired or revoked")
+        await _assert_session_active(payload)
 
         user = {
             "id": payload.get("sub"),

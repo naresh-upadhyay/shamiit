@@ -36,6 +36,50 @@ async def list_module_institutes(
     return {"success": True, "data": {"institutes": institutes}}
 
 
+@router.post("/institutes/bulk-toggles")
+async def bulk_update_institute_module_toggles(
+    payload: Dict[str, Any],
+    request: Request,
+    actor: dict = Depends(require_platform_permission("platform.modules.crud.update")),
+):
+    """Bulk-update module_toggles across multiple institutes in a single SP transaction."""
+    updates = payload.get("updates") or []
+    if not isinstance(updates, list) or not updates:
+        raise HTTPException(status_code=400, detail="updates list is required")
+    sanitized = []
+    for item in updates:
+        if not isinstance(item, dict):
+            continue
+        inst_id = str(item.get("institute_id") or "").strip()
+        if not inst_id:
+            continue
+        enforce_platform_institute_scope(actor, inst_id)
+        sanitized.append({
+            "institute_id": inst_id,
+            "module_toggles": item.get("module_toggles") or {},
+        })
+    if not sanitized:
+        raise HTTPException(status_code=400, detail="No valid institute updates provided")
+
+    res = await call_sp(
+        "fn_platform_bulk_update_institute_modules",
+        "%s::JSONB, %s::UUID",
+        (json.dumps(sanitized), actor["id"]),
+    ) or {}
+    if not res.get("success"):
+        raise HTTPException(status_code=400, detail=res.get("error") or "Failed to bulk update institute modules")
+
+    await record_platform_audit(
+        actor,
+        "PLATFORM_INSTITUTES_MODULES_BULK_UPDATED",
+        "institutes",
+        ",".join(str(x) for x in (res.get("institute_ids") or [])),
+        request=request,
+        metadata={"updated_count": res.get("updated_count", 0)},
+    )
+    return {"success": True, **res}
+
+
 @router.put("/institutes/{institute_id}/toggles")
 async def update_institute_module_toggles(
     institute_id: str,
@@ -386,9 +430,20 @@ async def bulk_action_modules(
         institute_ids = [str(s) for s in (payload.get("institute_ids") or []) if s]
         mod_rows = await exec_sql("SELECT module_key FROM public.modules WHERE id = ANY(%s::UUID[])", (ids,)) or []
         keys = [r["module_key"] for r in mod_rows if r.get("module_key")]
-        for sid in institute_ids:
-            enforce_platform_institute_scope(actor, sid)
-            toggles = {k: True for k in keys}
-            await call_sp("fn_platform_institute_update_modules", "%s::UUID, %s::JSONB, %s::UUID", (sid, json.dumps(toggles), actor["id"]))
+        if institute_ids and keys:
+            for sid in institute_ids:
+                enforce_platform_institute_scope(actor, sid)
+            cur_rows = await exec_sql(
+                "SELECT id::text AS id, COALESCE(module_toggles, '{}'::jsonb) AS mt FROM public.institutes WHERE id = ANY(%s::UUID[]) AND deleted_at IS NULL",
+                (institute_ids,),
+            ) or []
+            updates = []
+            for cr in cur_rows:
+                merged = dict(cr.get("mt") or {})
+                for k in keys:
+                    merged[k] = True
+                updates.append({"institute_id": cr["id"], "module_toggles": merged})
+            if updates:
+                await call_sp("fn_platform_bulk_update_institute_modules", "%s::JSONB, %s::UUID", (json.dumps(updates), actor["id"]))
     await record_platform_audit(actor, f"MODULES_BULK_{action.upper()}", "modules", None, request=request, metadata={"module_ids": ids})
     return {"success": True, "processed": len(ids)}
