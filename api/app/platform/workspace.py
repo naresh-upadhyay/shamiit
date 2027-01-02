@@ -1015,7 +1015,12 @@ async def list_announcement_email_deliveries(
     _: dict = Depends(require_platform_permission("platform.notifications.read")),
 ):
     rows = await call_sp("fn_platform_list_announcement_deliveries", "%s::UUID", (ann_id,))
-    return {"success": True, "data": rows if isinstance(rows, list) else []}
+    safe_rows = rows if isinstance(rows, list) else []
+    return {
+        "success": True,
+        "items": safe_rows,
+        "data": {"items": safe_rows, "deliveries": safe_rows, "total": len(safe_rows)},
+    }
 
 
 @router.post("/announcements")

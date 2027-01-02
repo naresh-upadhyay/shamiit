@@ -734,6 +734,13 @@ async def compat_vault_bulk_action(
 # ============================================================================
 @router.get("/admin-announcements/stats")
 async def compat_announcements_stats(_: dict = Depends(require_platform_permission("platform.announcements.read", "platform.announcements.crud.read"))):
+    sync_res = await call_sp("fn_platform_sync_announcement_lifecycle", "", ()) or {}
+    if isinstance(sync_res, dict) and sync_res.get("changed_public"):
+        try:
+            from app.routers.website_cms import _invalidate_seo_ssr_cache
+            await _invalidate_seo_ssr_cache()
+        except Exception:
+            pass
     stats = await call_sp("fn_platform_compat_announcements_stats") or {}
     return {"success": True, "data": stats}
 
@@ -963,6 +970,13 @@ async def compat_announcements_list(
     if eff_public is None and audience and audience.strip().lower() in ("public", "public_website", "public website"):
         eff_public = True
     sd = "ASC" if (sort_order or "desc").upper() == "ASC" else "DESC"
+    sync_res = await call_sp("fn_platform_sync_announcement_lifecycle", "", ()) or {}
+    if isinstance(sync_res, dict) and sync_res.get("changed_public"):
+        try:
+            from app.routers.website_cms import _invalidate_seo_ssr_cache
+            await _invalidate_seo_ssr_cache()
+        except Exception:
+            pass
     data = await call_sp(
         "fn_platform_list_announcements",
         "%s, %s, %s, %s, %s::INT, %s::INT, %s, %s, %s::BOOLEAN, %s",
@@ -1011,9 +1025,9 @@ async def compat_announcements_upsert(
         "public_website": "public",
     }
     scope = scope_map.get(raw_scope, "public" if eff_public else "all_institutes")
-    raw_prio = str(payload.get("priority") or "normal").strip().lower()
-    prio_map = {"low": "low", "normal": "normal", "medium": "normal", "high": "high", "urgent": "urgent", "critical": "urgent"}
-    prio = prio_map.get(raw_prio, "normal")
+    raw_prio = str(payload.get("priority") or "medium").strip().lower()
+    prio_map = {"low": "low", "normal": "medium", "medium": "medium", "high": "high", "urgent": "urgent", "critical": "urgent"}
+    prio = prio_map.get(raw_prio, "medium")
     raw_status = str(payload.get("status") or "published").strip().lower()
     status = raw_status if raw_status in {"draft", "scheduled", "published", "archived", "expired"} else "published"
     notify_subs = payload.get("notify_subscribers")
@@ -1058,11 +1072,18 @@ async def compat_announcements_upsert(
         ),
     )
     saved_id = str((res or {}).get("id") or "")
+    eff_saved_status = str((res or {}).get("status") or status).lower()
     await record_platform_audit(actor, "ANNOUNCEMENT_SAVED", "platform_announcements", saved_id, request=request)
+    if eff_public or (res or {}).get("is_public"):
+        try:
+            from app.routers.website_cms import _invalidate_seo_ssr_cache
+            await _invalidate_seo_ssr_cache()
+        except Exception:
+            pass
     await _schedule_announcement_broadcast(
         saved_id,
         is_public=eff_public,
-        status=status,
+        status=eff_saved_status,
         notify_subscribers=bool(notify_subs),
         request=request,
     )
@@ -1078,6 +1099,11 @@ async def compat_announcements_delete(
     res = await call_sp("fn_platform_delete_announcement", "%s::UUID", (ann_id,)) or {}
     if not res.get("success"):
         raise HTTPException(status_code=404, detail="Announcement not found")
+    try:
+        from app.routers.website_cms import _invalidate_seo_ssr_cache
+        await _invalidate_seo_ssr_cache()
+    except Exception:
+        pass
     await record_platform_audit(actor, "ANNOUNCEMENT_DELETED", "platform_announcements", ann_id, request=request)
     return {"success": True}
 
@@ -2561,6 +2587,22 @@ async def compat_cal_upsert_schedule(
             res["live_class_id"] = lc_sync.get("live_class_id")
             res["room_code"] = lc_sync.get("room_code")
         res["data"] = ev_row
+        try:
+            from app.services.calendar_email_service import dispatch_schedule_invitation_emails
+            is_update = clean_sid is not None
+            should_email = (not is_update) or bool(payload.get("notify_attendees", True))
+            if should_email:
+                asyncio.create_task(
+                    dispatch_schedule_invitation_emails(
+                        ev_row,
+                        payload,
+                        institute_id=str(ctx.get("institute_id") or "") or None,
+                        actor_email=actor.get("email"),
+                        is_update=is_update,
+                    )
+                )
+        except Exception:
+            pass
     return res
 
 

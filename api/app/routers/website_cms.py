@@ -1191,6 +1191,12 @@ async def list_public_announcements(
 ):
     """Centralized SHAMIIT corporate announcements feed with divisions, featured items, categories & CMS config."""
     import hashlib as _hl
+    try:
+        sync_res = await call_sp("fn_platform_sync_announcement_lifecycle", "", ()) or {}
+        if isinstance(sync_res, dict) and sync_res.get("changed_public"):
+            await _invalidate_seo_ssr_cache()
+    except Exception:
+        pass
     raw_k = f"{category or ''}|{division or ''}|{featured_only}|{search or ''}|{month or ''}|{sort}|{page}|{page_size}"
     q_hash = _hl.sha1(raw_k.encode("utf-8")).hexdigest()[:16]
 
@@ -1212,7 +1218,14 @@ async def list_public_announcements(
         payload["page_config"] = _serialize_row(page_row) if page_row else None
         return {"success": True, "data": payload}
 
-    return await get_cached_public_json_response(f"pub_cms:ann_list:{q_hash}", request, _fetch)
+    return await get_cached_public_json_response(
+        f"pub_cms:ann_list:{q_hash}",
+        request,
+        _fetch,
+        mem_ttl=30,
+        redis_ttl=300,
+        cache_control="public, max-age=0, must-revalidate",
+    )
 
 
 @router.get("/api/public/website/announcements/{slug_or_id}", tags=["Public Website CMS"])
@@ -1240,7 +1253,14 @@ async def get_public_announcement_detail(slug_or_id: str, request: Request):
             },
         }
 
-    return await get_cached_public_json_response(f"pub_cms:ann_detail:{clean_slug}", request, _fetch)
+    return await get_cached_public_json_response(
+        f"pub_cms:ann_detail:{clean_slug}",
+        request,
+        _fetch,
+        mem_ttl=30,
+        redis_ttl=300,
+        cache_control="public, max-age=0, must-revalidate",
+    )
 
 
 class ShopRazorpayOrderRequest(BaseModel):

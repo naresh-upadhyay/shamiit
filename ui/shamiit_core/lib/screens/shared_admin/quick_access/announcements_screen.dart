@@ -128,7 +128,7 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
     "Archived",
     "Expired"
   ];
-  List<String> _priorityOptions = ["Low", "Medium", "High"];
+  List<String> _priorityOptions = ["Low", "Medium", "High", "Urgent"];
   List<String> _audienceLookupOptions = [];
   List<String> _categoryOptions = [
     'company_news',
@@ -232,8 +232,12 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
           _statusOptions = st;
         }
         final pr = (prRes['data'] as List? ?? [])
-            .map((e) => (e['value_name'] ?? '').toString().trim())
+            .map((e) {
+              final val = (e['value_name'] ?? '').toString().trim();
+              return val.toLowerCase() == 'normal' ? 'Medium' : val;
+            })
             .where((s) => s.isNotEmpty)
+            .toSet()
             .toList();
         if (pr.isNotEmpty) _priorityOptions = pr;
         final au = (auRes['data'] as List? ?? [])
@@ -1904,13 +1908,13 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
   Widget _buildPriorityBadge(String? priority) {
     final low = (priority ?? 'Medium').trim().toLowerCase();
     Color color = Colors.blue;
-    String label = 'Normal';
+    String label = 'Medium';
     if (low == 'high' || low == 'urgent' || low == 'critical') {
       color = Colors.red;
       label = low == 'urgent' ? 'Urgent' : (low == 'critical' ? 'Critical' : 'High');
     } else if (low == 'medium' || low == 'normal') {
       color = Colors.orange;
-      label = low == 'normal' ? 'Normal' : 'Medium';
+      label = 'Medium';
     } else if (low == 'low') {
       color = Colors.blue;
       label = 'Low';
@@ -3365,11 +3369,20 @@ class _AnnouncementsScreenState extends ConsumerState<AnnouncementsScreen> {
                 return Center(
                     child: Text('Failed to load delivery log: ${snap.error}'));
               }
-              final res = snap.data as Map? ?? {};
-              final items =
-                  ((res['data'] as Map?)?['items'] as List? ?? [])
-                      .whereType<Map>()
-                      .toList();
+              final raw = snap.data;
+              final rawData = raw is Map ? raw['data'] : raw;
+              final List<Map<dynamic, dynamic>> items;
+              if (rawData is List) {
+                items = rawData.whereType<Map>().toList();
+              } else if (rawData is Map) {
+                items = ((rawData['items'] ?? rawData['deliveries']) as List? ?? [])
+                    .whereType<Map>()
+                    .toList();
+              } else if (raw is Map && raw['items'] is List) {
+                items = (raw['items'] as List).whereType<Map>().toList();
+              } else {
+                items = const [];
+              }
               if (items.isEmpty) {
                 return const Center(
                   child: Text(

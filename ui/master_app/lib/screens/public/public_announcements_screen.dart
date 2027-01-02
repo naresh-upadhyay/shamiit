@@ -186,6 +186,25 @@ String _formatShortDate(dynamic raw) {
   return '${months[dt.month - 1]} $d, ${dt.year}';
 }
 
+String stripMarkdownPlain(String raw) {
+  var out = raw.trim();
+  if (out.isEmpty) return '';
+  out = out.replaceAllMapped(RegExp(r'!\[([^\]]*)\]\([^)]+\)'), (m) => m.group(1) ?? '');
+  out = out.replaceAllMapped(RegExp(r'\[([^\]]+)\]\([^)]+\)'), (m) => m.group(1) ?? '');
+  out = out.replaceAll(RegExp(r'```[a-zA-Z0-9_-]*\s*'), '');
+  out = out.replaceAllMapped(
+      RegExp(r'(^|\n)\s{0,3}(#{1,6}\s+|>\s+|[-*+]\s+|\d+\.\s+)'), (m) => m.group(1) ?? '');
+  out = out.replaceAllMapped(RegExp(r'\*\*([^*]+)\*\*'), (m) => m.group(1) ?? '');
+  out = out.replaceAllMapped(RegExp(r'__([^_]+)__'), (m) => m.group(1) ?? '');
+  out = out.replaceAllMapped(RegExp(r'~~([^~]+)~~'), (m) => m.group(1) ?? '');
+  out = out.replaceAllMapped(RegExp(r'`([^`]+)`'), (m) => m.group(1) ?? '');
+  out = out.replaceAllMapped(RegExp(r'(^|[\s(])\*([^*\n]+)\*([\s.,;:!?)]|$)'), (m) => '${m.group(1)}${m.group(2)}${m.group(3)}');
+  out = out.replaceAllMapped(RegExp(r'(^|[\s(])_([^_\n]+)_([\s.,;:!?)]|$)'), (m) => '${m.group(1)}${m.group(2)}${m.group(3)}');
+  out = out.replaceAll('**', '').replaceAll('~~', '');
+  out = out.replaceAll(RegExp(r'\s+'), ' ').trim();
+  return out;
+}
+
 class PublicAnnouncementsScreen extends ConsumerStatefulWidget {
   final String? initialCategory;
   final String? initialDivision;
@@ -1410,6 +1429,7 @@ class _PublicAnnouncementsScreenState
                     ),
                   ),
                   if (_activeCategory != 'all' ||
+                      _activeDivision != 'all' ||
                       _activeMonth != null ||
                       _searchCtrl.text.trim().isNotEmpty) ...[
                     const SizedBox(height: 16),
@@ -1418,7 +1438,9 @@ class _PublicAnnouncementsScreenState
                         _searchCtrl.clear();
                         setState(() {
                           _activeCategory = 'all';
+                          _activeDivision = 'all';
                           _activeMonth = null;
+                          _sortBy = 'most_recent';
                           _page = 1;
                         });
                         _fetchFeed();
@@ -2155,7 +2177,7 @@ class _AnnouncementListCardState extends State<_AnnouncementListCard> {
         ),
         const SizedBox(height: 5),
         Text(
-          '${item['summary'] ?? item['body'] ?? ''}',
+          stripMarkdownPlain('${item['summary'] ?? item['body'] ?? ''}'),
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
           style: ShamiitPalette.sans(
@@ -2839,7 +2861,7 @@ class _PublicAnnouncementDetailScreenState
                                 if ('${item['summary'] ?? ''}'.isNotEmpty) ...[
                                   const SizedBox(height: 12),
                                   Text(
-                                    '${item['summary']}',
+                                    stripMarkdownPlain('${item['summary']}'),
                                     style: ShamiitPalette.sans(
                                       fontSize: 16,
                                       fontWeight: FontWeight.w600,

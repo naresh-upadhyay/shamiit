@@ -194,8 +194,35 @@ async def lifespan(app: FastAPI):
                 next_run = (now_ist + timedelta(days=1)).replace(hour=0, minute=5, second=0, microsecond=0)
                 await asyncio.sleep(max(60.0, (next_run - now_ist).total_seconds()))
 
+        async def _announcements_lifecycle_scheduler():
+            await asyncio.sleep(10)
+            while True:
+                try:
+                    from app.services.db_pool import call_sp
+                    res = await call_sp("fn_platform_sync_announcement_lifecycle", "", ()) or {}
+                    if isinstance(res, dict) and (res.get("published_count", 0) > 0 or res.get("expired_count", 0) > 0):
+                        print(f"[AnnouncementsLifecycle] Synced: {res}", flush=True)
+                    if isinstance(res, dict) and res.get("changed_public"):
+                        try:
+                            from app.routers.website_cms import _invalidate_seo_ssr_cache
+                            await _invalidate_seo_ssr_cache()
+                        except Exception:
+                            pass
+                        pub_ids = res.get("published_public_ids") or []
+                        if pub_ids:
+                            from app.platform.workspace import _schedule_announcement_broadcast
+                            for aid in pub_ids:
+                                try:
+                                    await _schedule_announcement_broadcast(str(aid), is_public=True, status="published", notify_subscribers=True)
+                                except Exception:
+                                    pass
+                except Exception as e:
+                    print(f"[AnnouncementsLifecycle] Scheduler error: {e}", flush=True)
+                await asyncio.sleep(30)
+
         if os.environ.get("TESTING") != "1":
             asyncio.create_task(_documents_expiry_nightly_scheduler())
+            asyncio.create_task(_announcements_lifecycle_scheduler())
 
     _log_flusher_task = None
     _infra_push_task = None
