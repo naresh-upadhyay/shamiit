@@ -13,6 +13,7 @@ exclusively PostgreSQL `fn_platform_*` stored procedures.
 from __future__ import annotations
 
 from app.utils.csv_safety import SafeCsvDictWriter, SafeCsvWriter
+import asyncio
 import json
 import os
 import re
