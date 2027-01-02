@@ -261,32 +261,6 @@ services:
     networks:
       - master-net
 
-  master-meta:
-    container_name: shamiit-master-meta
-    image: supabase/postgres-meta:v0.96.3
-    profiles: ["ops-studio"]
-    restart: unless-stopped
-    logging: *default-logging
-    depends_on:
-      master-db:
-        condition: service_healthy
-      master-pgbouncer:
-        condition: service_healthy
-    environment:
-      PG_META_PORT: 8080
-      PG_META_DB_HOST: master-db
-      PG_META_DB_PORT: 5432
-      PG_META_DB_NAME: ${POSTGRES_DB}
-      PG_META_DB_USER: supabase_admin
-      PG_META_DB_PASSWORD: ${POSTGRES_PASSWORD}
-      CRYPTO_KEY: ${PG_META_CRYPTO_KEY}
-    deploy:
-      resources:
-        limits:
-          memory: 256M
-    networks:
-      - master-net
-
   master-kong:
     container_name: shamiit-master-kong
     image: kong/kong:3.9.1
@@ -326,52 +300,6 @@ services:
       resources:
         limits:
           memory: 768M
-    networks:
-      - master-net
-
-  master-studio:
-    container_name: shamiit-master-studio
-    image: supabase/studio:2026.04.08-sha-205cbe7
-    profiles: ["ops-studio"]
-    restart: unless-stopped
-    logging: *default-logging
-    depends_on:
-      master-db:
-        condition: service_healthy
-      master-pgbouncer:
-        condition: service_healthy
-    ports:
-      - "127.0.0.1:${STUDIO_PORT:-56323}:3000"
-    healthcheck:
-      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3000/api/platform/profile').then((r) => {if (r.status !== 200) throw new Error(r.status)})\""]
-      interval: 5s
-      timeout: 10s
-      retries: 5
-    environment:
-      HOSTNAME: "0.0.0.0"
-      STUDIO_PG_META_URL: http://master-meta:8080
-      POSTGRES_PORT: 5432
-      POSTGRES_HOST: master-db
-      POSTGRES_DB: ${POSTGRES_DB}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      PG_META_CRYPTO_KEY: ${PG_META_CRYPTO_KEY}
-      PGRST_DB_SCHEMAS: ${PGRST_DB_SCHEMAS:-public,storage}
-      DEFAULT_ORGANIZATION_NAME: ${STUDIO_DEFAULT_ORGANIZATION}
-      DEFAULT_PROJECT_NAME: ${STUDIO_DEFAULT_PROJECT}
-      SUPABASE_URL: http://master-kong:8000
-      SUPABASE_PUBLIC_URL: ${SUPABASE_PUBLIC_URL}
-      SUPABASE_ANON_KEY: ${ANON_KEY}
-      SUPABASE_SERVICE_KEY: ${SERVICE_ROLE_KEY}
-      AUTH_JWT_SECRET: ${SUPABASE_JWT_SECRET}
-      NEXT_PUBLIC_ENABLE_LOGS: "false"
-      SNIPPETS_MANAGEMENT_FOLDER: /app/snippets
-    volumes:
-      - ./volumes/snippets:/app/snippets:Z
-      - ./volumes/functions:/app/edge-functions:Z
-    deploy:
-      resources:
-        limits:
-          memory: 512M
     networks:
       - master-net
 
