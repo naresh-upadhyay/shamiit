@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     POSTGRES_USER: str = os.getenv("POSTGRES_USER", "postgres")
     POSTGRES_PASSWORD: str = os.getenv("POSTGRES_PASSWORD", "")
     DATABASE_URL: str = os.getenv("DATABASE_URL", "")
+    DIRECT_DATABASE_URL: str = os.getenv("DIRECT_DATABASE_URL", "")
 
     REDIS_HOST: str = os.getenv("REDIS_HOST", "master-redis")
     REDIS_PORT: int = int(os.getenv("REDIS_PORT", "6379"))
@@ -96,10 +97,16 @@ class Settings(BaseSettings):
             self.SUPABASE_SERVICE_ROLE_KEY = self.SERVICE_ROLE_KEY
         if not self.DATABASE_URL:
             pw = f":{self.POSTGRES_PASSWORD}" if self.POSTGRES_PASSWORD else ""
-            host_port = 5432 if self.POSTGRES_HOST in ("master-db", "db", "supabase-db") and os.path.exists("/.dockerenv") else self.POSTGRES_PORT
+            host_port = self.POSTGRES_PORT if self.POSTGRES_HOST in ("master-db", "master-pgbouncer", "db", "supabase-db", "edu-pgbouncer") and os.path.exists("/.dockerenv") else self.POSTGRES_PORT
             self.DATABASE_URL = f"postgresql://{self.POSTGRES_USER}{pw}@{self.POSTGRES_HOST}:{host_port}/{self.POSTGRES_DB}"
         elif not os.path.exists("/.dockerenv") and "@master-db:5432/" in self.DATABASE_URL:
             self.DATABASE_URL = self.DATABASE_URL.replace("@master-db:5432/", "@127.0.0.1:56322/")
+        if not self.DIRECT_DATABASE_URL:
+            self.DIRECT_DATABASE_URL = (
+                self.DATABASE_URL
+                .replace("@master-pgbouncer:6432/", "@master-db:5432/")
+                .replace(":6432/", ":5432/")
+            )
         if not self.REDIS_URL:
             auth = f":{self.REDIS_PASSWORD}@" if self.REDIS_PASSWORD else ""
             self.REDIS_URL = f"redis://{auth}{self.REDIS_HOST}:{self.REDIS_PORT}/0"

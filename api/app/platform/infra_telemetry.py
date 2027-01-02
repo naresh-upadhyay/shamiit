@@ -666,7 +666,7 @@ async def _compute_infra_payload_uncached(
     # Run SQL SP + Docker snapshot + Redis + Supabase probes concurrently
     async def _safe_supabase_probe() -> Dict[str, Any]:
         try:
-            return await asyncio.wait_for(probe_supabase_health(), timeout=2.0)
+            return await asyncio.wait_for(probe_supabase_health(), timeout=2.5)
         except Exception as exc:
             return {
                 "auth_healthy": False,

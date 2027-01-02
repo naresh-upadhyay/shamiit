@@ -3,8 +3,10 @@ set -e
 cd /root/shamiit-master
 
 docker compose up -d --no-build --remove-orphans \
-  master-db master-auth master-rest master-imgproxy master-storage \
-  master-meta master-kong master-redis master-docker-proxy master-minio
+  master-db master-pgbouncer master-auth master-rest master-imgproxy master-storage \
+  master-kong master-redis master-docker-proxy master-minio
+
+docker stop shamiit-master-studio shamiit-master-meta >/dev/null 2>&1 || true
 
 echo ">>> Applying pending database migrations idempotently..."
 PG_PW=$(grep "^POSTGRES_PASSWORD=" .env | head -n1 | cut -d= -f2- | tr -d "\r\n")
@@ -110,7 +112,7 @@ if [ -f /root/shamiit-master/deploy/shamiit_ssl_agent.py ]; then
   fi
 fi
 
-docker compose up -d --no-build --remove-orphans master-api master-studio master-livekit master-egress
+docker compose up -d --no-build --remove-orphans master-api master-livekit master-egress
 
 echo ">>> Waiting for shamiit-master-api /health (up to 120s)..."
 READY=0

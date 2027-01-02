@@ -395,10 +395,50 @@ async def compat_work_copy_item(item_id: str, payload: dict, actor: dict = Depen
     return {"success": True, "id": new_id, "data": {"id": new_id, "title": new_title}}
 
 
+async def _resolve_work_item_ref_id(ref_or_id: Any, field_name: str = "target_item_id") -> str:
+    raw = str(ref_or_id or "").strip()
+    uid = _safe_uuid(raw)
+    if uid:
+        return uid
+    if not raw:
+        raise HTTPException(status_code=400, detail=f"Invalid or missing {field_name}")
+    row = await exec_one(
+        """
+        SELECT id::text AS id
+        FROM public.platform_work_items
+        WHERE deleted_at IS NULL
+          AND (UPPER(COALESCE(item_code, '')) = UPPER(%s) OR LOWER(COALESCE(title, '')) = LOWER(%s))
+        LIMIT 1;
+        """,
+        (raw, raw),
+    )
+    if row and row.get("id"):
+        return str(row["id"])
+    raise HTTPException(status_code=404, detail=f"Referenced work item '{raw}' not found")
+
+
+async def _sync_work_link_parent(sid: str, tid: str, ltype: str) -> None:
+    norm = (ltype or "").strip().lower()
+    if norm in ("child", "subtask", "sub_task"):
+        await exec_sql(
+            "UPDATE public.platform_work_items SET parent_id = %s::uuid, updated_at = NOW() WHERE id = %s::uuid;",
+            (sid, tid),
+            fetch=False,
+        )
+    elif norm == "parent":
+        await exec_sql(
+            "UPDATE public.platform_work_items SET parent_id = %s::uuid, updated_at = NOW() WHERE id = %s::uuid;",
+            (tid, sid),
+            fetch=False,
+        )
+
+
 @router.post("/v1-work/items/{source_id}/links")
 async def compat_work_add_link(source_id: str, payload: dict, actor: dict = Depends(require_platform_permission("platform.work.crud.update", "platform.work.crud.create"))):
     sid = _require_uuid(source_id, "source_id")
-    tid = _require_uuid(payload.get("target_item_id") or payload.get("target_id"), "target_item_id")
+    tid = await _resolve_work_item_ref_id(payload.get("target_item_id") or payload.get("target_id"), "target_item_id")
+    if sid == tid:
+        raise HTTPException(status_code=400, detail="Cannot link a work item to itself")
     ltype = str(payload.get("link_type") or "relates_to").strip().lower()
     row = await exec_one(
         """
@@ -409,13 +449,15 @@ async def compat_work_add_link(source_id: str, payload: dict, actor: dict = Depe
         """,
         (sid, tid, ltype, payload.get("notes"), actor["id"]),
     )
+    await _sync_work_link_parent(sid, tid, ltype)
     return {"success": True, "data": row}
 
 
 @router.put("/v1-work/items/{source_id}/links/{target_id}")
 async def compat_work_update_link(source_id: str, target_id: str, payload: dict, _: dict = Depends(require_platform_permission("platform.work.crud.update"))):
     sid = _require_uuid(source_id, "source_id")
-    tid = _require_uuid(target_id, "target_id")
+    tid = await _resolve_work_item_ref_id(target_id, "target_id")
+    norm_type = str(payload.get("link_type") or "").strip().lower() or None
     row = await exec_one(
         """
         UPDATE public.platform_work_item_links
@@ -425,18 +467,25 @@ async def compat_work_update_link(source_id: str, target_id: str, payload: dict,
         WHERE source_item_id = %s::uuid AND target_item_id = %s::uuid
         RETURNING id::text AS id, link_type, notes;
         """,
-        (payload.get("link_type"), payload.get("notes"), sid, tid),
+        (norm_type, payload.get("notes"), sid, tid),
     )
+    if norm_type:
+        await _sync_work_link_parent(sid, tid, norm_type)
     return {"success": True, "data": row or {}}
 
 
 @router.delete("/v1-work/items/{source_id}/links/{target_id}")
 async def compat_work_delete_link(source_id: str, target_id: str, _: dict = Depends(require_platform_permission("platform.work.crud.delete", "platform.work.crud.update"))):
     sid = _require_uuid(source_id, "source_id")
-    tid = _require_uuid(target_id, "target_id")
+    tid = await _resolve_work_item_ref_id(target_id, "target_id")
     await exec_sql(
         "DELETE FROM public.platform_work_item_links WHERE source_item_id = %s::uuid AND target_item_id = %s::uuid;",
         (sid, tid),
+        fetch=False,
+    )
+    await exec_sql(
+        "UPDATE public.platform_work_items SET parent_id = NULL, updated_at = NOW() WHERE id = %s::uuid AND parent_id = %s::uuid;",
+        (tid, sid),
         fetch=False,
     )
     return {"success": True}

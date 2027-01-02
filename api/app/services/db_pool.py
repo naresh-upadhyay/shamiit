@@ -4,6 +4,7 @@ PostgreSQL Threaded Connection Pool & Stored Procedure Wrapper for SHAMIIT Maste
 from __future__ import annotations
 
 import asyncio
+from contextlib import contextmanager
 import os
 import threading
 import zlib
@@ -20,6 +21,19 @@ _pool_lock = threading.Lock()
 _leader_conns: Dict[str, Any] = {}
 _hq_org_cache: Optional[str] = None
 _hq_org_cache_lock = threading.Lock()
+
+
+def get_direct_dsn() -> str:
+    """Return direct session-capable Postgres DSN (bypasses PgBouncer for LISTEN, advisory locks & pg_dump)."""
+    direct = str(getattr(settings, "DIRECT_DATABASE_URL", "") or "").strip()
+    if direct:
+        return direct
+    dsn = str(getattr(settings, "DATABASE_URL", "") or "")
+    return (
+        dsn.replace("@master-pgbouncer:6432/", "@master-db:5432/")
+        .replace("@edu-pgbouncer:6432/", "@db:5432/")
+        .replace(":6432/", ":5432/")
+    )
 
 
 def get_dynamic_hq_institute_id_sync() -> str:
@@ -72,20 +86,47 @@ def _get_pool() -> pg_pool.ThreadedConnectionPool:
         return _pool
     with _pool_lock:
         if _pool is None:
-            maxconn = max(10, int(os.getenv("DB_POOL_MAXCONN", "40")))
+            maxconn = max(5, int(os.getenv("DB_POOL_MAXCONN", "15")))
             stmt_ms = max(5000, int(os.getenv("DB_STATEMENT_TIMEOUT_MS", "30000")))
             lock_ms = max(1000, int(os.getenv("DB_LOCK_TIMEOUT_MS", "5000")))
             opts = f"-c statement_timeout={stmt_ms} -c lock_timeout={lock_ms}"
             if os.environ.get("TESTING") == "1":
                 opts += " -c app.is_testing=1"
             _pool = pg_pool.ThreadedConnectionPool(
-                minconn=2,
+                minconn=1,
                 maxconn=maxconn,
                 dsn=settings.DATABASE_URL,
                 connect_timeout=8,
                 options=opts,
             )
     return _pool
+
+
+@contextmanager
+def pooled_connection():
+    """Borrow a pooled connection for multi-statement transactions and return it safely."""
+    p, conn = _borrow_conn()
+    broken = False
+    try:
+        yield conn
+    except (psycopg2.OperationalError, psycopg2.InterfaceError):
+        broken = True
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        raise
+    except Exception:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        raise
+    finally:
+        try:
+            p.putconn(conn, close=broken or bool(conn.closed))
+        except Exception:
+            pass
 
 
 def _borrow_conn():
@@ -255,7 +296,7 @@ async def call_sp_tx(
 def try_acquire_worker_leader(lock_name: str = "shamiit_master_bg_worker") -> bool:
     try:
         key = zlib.crc32(lock_name.encode("utf-8")) & 0x7FFFFFFF
-        conn = psycopg2.connect(dsn=settings.DATABASE_URL, connect_timeout=5)
+        conn = psycopg2.connect(dsn=get_direct_dsn(), connect_timeout=5)
         conn.autocommit = True
         with conn.cursor() as cur:
             cur.execute("SELECT pg_try_advisory_lock(%s);", (key,))

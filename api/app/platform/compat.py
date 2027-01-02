@@ -1690,12 +1690,37 @@ async def compat_work_bulk_delete(payload: dict, _: dict = Depends(require_platf
 async def compat_work_backlog_reorder(payload: dict, actor: dict = Depends(require_platform_permission("platform.work.crud.update"))):
     item_id = _safe_uuid(payload.get("item_id"))
     if item_id:
+        patch: Dict[str, Any] = {"rank": payload.get("new_rank")}
+        if payload.get("new_parent_id") is not None:
+            patch["parent_id"] = payload.get("new_parent_id")
         await call_sp(
             "fn_platform_compat_work_upsert_item",
             "%s::UUID, %s::JSONB, %s::UUID",
-            (item_id, json.dumps({"rank": payload.get("new_rank"), "parent_id": payload.get("new_parent_id")}), actor["id"]),
+            (item_id, json.dumps(patch), actor["id"]),
         )
     return {"success": True}
+
+
+@router.post("/v1-work/backlog/reorder-batch")
+async def compat_work_backlog_reorder_batch(payload: dict, actor: dict = Depends(require_platform_permission("platform.work.crud.update"))):
+    items = payload.get("items") or []
+    updated = 0
+    for idx, entry in enumerate(items):
+        if not isinstance(entry, dict):
+            continue
+        item_id = _safe_uuid(entry.get("item_id") or entry.get("id"))
+        if not item_id:
+            continue
+        patch: Dict[str, Any] = {"rank": entry.get("new_rank") if entry.get("new_rank") is not None else entry.get("rank", idx * 100)}
+        if entry.get("new_parent_id") is not None:
+            patch["parent_id"] = entry.get("new_parent_id")
+        await call_sp(
+            "fn_platform_compat_work_upsert_item",
+            "%s::UUID, %s::JSONB, %s::UUID",
+            (item_id, json.dumps(patch), actor["id"]),
+        )
+        updated += 1
+    return {"success": True, "updated": updated}
 
 
 @router.post("/v1-work/items/{item_id}/comments")
@@ -2177,7 +2202,12 @@ async def compat_cal_list(actor: dict = Depends(require_platform_permission("pla
 @router.post("/calendars")
 async def compat_cal_create(payload: dict, actor: dict = Depends(require_platform_permission("platform.calendar.crud.create"))):
     ctx = await _resolve_profile_ctx(actor)
-    return await call_sp("fn_platform_compat_cal_create_calendar", "%s::JSONB, %s::UUID, %s::UUID", (json.dumps(payload), actor["id"], ctx["institute_id"]))
+    res = await call_sp("fn_platform_compat_cal_create_calendar", "%s::JSONB, %s::UUID, %s::UUID", (json.dumps(payload), actor["id"], ctx["institute_id"])) or {}
+    if res.get("success") is False:
+        code = str(res.get("code") or "")
+        status_code = 409 if code == "DUPLICATE_CALENDAR_NAME" else 400
+        raise HTTPException(status_code=status_code, detail=res.get("error") or "Failed to create calendar")
+    return res
 
 
 @router.get("/calendars/{calendar_id}")

@@ -4697,11 +4697,7 @@ class _FinanceTabState extends ConsumerState<FinanceSuiteScreen>
   String _formatTableDate(dynamic raw) {
     final s = (raw ?? '').toString().trim();
     if (s.isEmpty) return '—';
-    final dt = DateTime.tryParse(s);
-    if (dt != null) {
-      return DateFormat('dd MMM yyyy').format(dt.toLocal());
-    }
-    return s;
+    return DateFormatter.formatDate(s, fallback: s);
   }
 
   Widget _td(

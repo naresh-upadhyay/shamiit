@@ -13,6 +13,7 @@ import time
 import traceback
 import uuid as _uuid_mod
 from contextlib import asynccontextmanager
+from typing import Any, Dict
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket
 from fastapi.exceptions import RequestValidationError
@@ -177,6 +178,25 @@ async def lifespan(app: FastAPI):
 
         asyncio.create_task(_maintenance_housekeeping_loop())
 
+        async def _documents_expiry_nightly_scheduler():
+            from datetime import datetime, timedelta, timezone
+            await asyncio.sleep(25)
+            while True:
+                try:
+                    from app.api.documents import sweep_expired_documents_internal
+                    res = await sweep_expired_documents_internal(None)
+                    if res.get("trashed_count", 0) > 0:
+                        print(f"[DocumentsExpiryScheduler] Auto-trashed {res['trashed_count']} expired document(s).", flush=True)
+                except Exception as e:
+                    print(f"[DocumentsExpiryScheduler] Sweep error: {e}", flush=True)
+                ist = timezone(timedelta(hours=5, minutes=30))
+                now_ist = datetime.now(ist)
+                next_run = (now_ist + timedelta(days=1)).replace(hour=0, minute=5, second=0, microsecond=0)
+                await asyncio.sleep(max(60.0, (next_run - now_ist).total_seconds()))
+
+        if os.environ.get("TESTING") != "1":
+            asyncio.create_task(_documents_expiry_nightly_scheduler())
+
     _log_flusher_task = None
     _infra_push_task = None
     if os.environ.get("TESTING") != "1":
@@ -227,6 +247,41 @@ def invalidate_maintenance_cache():
     _MAINT_CACHE["ts"] = 0.0
 
 
+_API_LOG_REDIS_KEY = "api:log:buffer"
+_API_LOG_POP_LUA = """
+local items = redis.call('LRANGE', KEYS[1], 0, tonumber(ARGV[1]) - 1)
+if #items > 0 then
+    redis.call('LTRIM', KEYS[1], tonumber(ARGV[1]), -1)
+end
+return items
+"""
+
+
+def _row_to_log_dict(item: Any) -> Dict[str, Any]:
+    if isinstance(item, dict):
+        return item
+    if isinstance(item, str):
+        try:
+            parsed = json.loads(item)
+            if isinstance(parsed, dict):
+                return parsed
+        except Exception:
+            pass
+    if isinstance(item, (tuple, list)) and len(item) >= 5:
+        return {
+            "path": item[0],
+            "method": item[1],
+            "status_code": item[2],
+            "response_time_ms": item[3],
+            "ip_address": item[4],
+            "user_id": item[5] if len(item) > 5 else None,
+            "partner_id": item[6] if len(item) > 6 else None,
+            "institute_id": item[7] if len(item) > 7 else None,
+            "request_host": item[8] if len(item) > 8 else None,
+        }
+    return {}
+
+
 async def _flush_api_log_batch(drain: bool = False) -> None:
     global _SUPABASE_LOGGING_DISABLED_UNTIL
     if os.environ.get("TESTING") == "1" or time.time() < _SUPABASE_LOGGING_DISABLED_UNTIL:
@@ -237,35 +292,59 @@ async def _flush_api_log_batch(drain: bool = False) -> None:
                 break
         return
 
-    batch = []
-    limit = 2000 if drain else 100
+    batch: list[Dict[str, Any]] = []
+    limit = 2000 if drain else 500
     while len(batch) < limit:
         try:
-            batch.append(_API_LOG_QUEUE.get_nowait())
+            d = _row_to_log_dict(_API_LOG_QUEUE.get_nowait())
+            if d:
+                batch.append(d)
         except asyncio.QueueEmpty:
             break
+
+    try:
+        from app.cache.redis_client import get_redis
+        rc = get_redis()
+        if rc is not None and len(batch) < limit:
+            raw_items = await rc.eval(_API_LOG_POP_LUA, 1, _API_LOG_REDIS_KEY, limit - len(batch))
+            for raw in (raw_items or []):
+                d = _row_to_log_dict(raw)
+                if d:
+                    batch.append(d)
+    except Exception:
+        pass
+
     if not batch:
         return
     try:
-        from app.services.db_pool import exec_many
-        await exec_many(
-            """
-            INSERT INTO public.api_request_logs (
-                path, method, status_code, response_time_ms, ip_address, user_id,
-                partner_id, institute_id, request_host
-            )
-            VALUES (%s, %s, %s, %s, %s, %s::uuid, %s::uuid, %s::uuid, %s);
-            """,
-            batch,
-        )
+        from app.services.db_pool import call_sp
+        await call_sp("sp_batch_insert_api_request_logs", "%s::JSONB", (json.dumps(batch),))
     except Exception:
         try:
+            from app.services.db_pool import exec_many
+            tuple_batch = [
+                (
+                    d.get("path", "/")[:255],
+                    d.get("method", "GET")[:12],
+                    int(d.get("status_code") or 200),
+                    float(d.get("response_time_ms") or 0.0),
+                    d.get("ip_address", "unknown")[:64],
+                    d.get("user_id"),
+                    d.get("partner_id"),
+                    d.get("institute_id"),
+                    d.get("request_host"),
+                )
+                for d in batch
+            ]
             await exec_many(
                 """
-                INSERT INTO public.api_request_logs (path, method, status_code, response_time_ms, ip_address, user_id)
-                VALUES (%s, %s, %s, %s, %s, %s::uuid);
+                INSERT INTO public.api_request_logs (
+                    path, method, status_code, response_time_ms, ip_address, user_id,
+                    partner_id, institute_id, request_host
+                )
+                VALUES (%s, %s, %s, %s, %s, %s::uuid, %s::uuid, %s::uuid, %s);
                 """,
-                [row[:6] for row in batch],
+                tuple_batch,
             )
         except Exception:
             _SUPABASE_LOGGING_DISABLED_UNTIL = time.time() + 120
@@ -274,7 +353,7 @@ async def _flush_api_log_batch(drain: bool = False) -> None:
 async def _api_log_flusher_loop() -> None:
     while True:
         try:
-            await asyncio.sleep(2.0)
+            await asyncio.sleep(5.0)
             await _flush_api_log_batch(drain=False)
         except asyncio.CancelledError:
             break
@@ -345,19 +424,27 @@ async def log_api_request_to_db(
 ):
     if os.environ.get("TESTING") == "1" or time.time() < _SUPABASE_LOGGING_DISABLED_UNTIL:
         return
-    item = (
-        path[:255],
-        method[:12],
-        status_code,
-        round(response_time_ms, 2),
-        ip_address[:64],
-        _safe_uuid_for_log(user_id),
-        _safe_uuid_for_log(partner_id),
-        _safe_uuid_for_log(institute_id),
-        (request_host or "")[:120] or None,
-    )
+    item_dict = {
+        "path": path[:255],
+        "method": method[:12],
+        "status_code": int(status_code or 200),
+        "response_time_ms": round(float(response_time_ms or 0.0), 2),
+        "ip_address": (ip_address or "unknown")[:64],
+        "user_id": _safe_uuid_for_log(user_id),
+        "partner_id": _safe_uuid_for_log(partner_id),
+        "institute_id": _safe_uuid_for_log(institute_id),
+        "request_host": (request_host or "")[:120] or None,
+    }
     try:
-        _API_LOG_QUEUE.put_nowait(item)
+        from app.cache.redis_client import get_redis
+        rc = get_redis()
+        if rc is not None:
+            await rc.rpush(_API_LOG_REDIS_KEY, json.dumps(item_dict))
+            return
+    except Exception:
+        pass
+    try:
+        _API_LOG_QUEUE.put_nowait(item_dict)
     except asyncio.QueueFull:
         pass
 

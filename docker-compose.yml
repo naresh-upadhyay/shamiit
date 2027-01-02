@@ -34,6 +34,27 @@ services:
       - ./infrastructure/supabase/db/pooler.sql:/docker-entrypoint-initdb.d/init-scripts/99-pooler.sql:Z
       - ./infrastructure/supabase/db/realtime.sql:/docker-entrypoint-initdb.d/init-scripts/99-realtime.sql:Z
       - master_db_data:/var/lib/postgresql/data:Z
+    shm_size: "512m"
+    command:
+      - "postgres"
+      - "-D"
+      - "/etc/postgresql"
+      - "-c"
+      - "max_connections=200"
+      - "-c"
+      - "shared_buffers=512MB"
+      - "-c"
+      - "effective_cache_size=1536MB"
+      - "-c"
+      - "work_mem=8MB"
+      - "-c"
+      - "maintenance_work_mem=128MB"
+      - "-c"
+      - "idle_in_transaction_session_timeout=30000"
+      - "-c"
+      - "random_page_cost=1.1"
+      - "-c"
+      - "checkpoint_completion_target=0.9"
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "postgres", "-h", "localhost"]
       interval: 5s
@@ -44,9 +65,49 @@ services:
       resources:
         limits:
           cpus: "${DB_CPU_LIMIT:-2.0}"
-          memory: ${DB_MEMORY_LIMIT:-1536M}
+          memory: ${DB_MEMORY_LIMIT:-2048M}
         reservations:
           memory: 512M
+    networks:
+      - master-net
+
+  master-pgbouncer:
+    container_name: shamiit-master-pgbouncer
+    image: edoburu/pgbouncer:v1.24.1-p0
+    restart: unless-stopped
+    logging: *default-logging
+    depends_on:
+      master-db:
+        condition: service_healthy
+    environment:
+      LISTEN_ADDR: "0.0.0.0"
+      LISTEN_PORT: "6432"
+      DB_HOST: master-db
+      DB_PORT: "5432"
+      DB_USER: postgres
+      DB_PASSWORD: ${POSTGRES_PASSWORD}
+      DB_NAME: ${POSTGRES_DB:-postgres}
+      AUTH_TYPE: scram-sha-256
+      POOL_MODE: transaction
+      MAX_CLIENT_CONN: "1500"
+      DEFAULT_POOL_SIZE: "25"
+      MIN_POOL_SIZE: "2"
+      RESERVE_POOL_SIZE: "10"
+      RESERVE_POOL_TIMEOUT: "3"
+      MAX_DB_CONNECTIONS: "45"
+      SERVER_IDLE_TIMEOUT: "60"
+      IDLE_TRANSACTION_TIMEOUT: "30"
+      IGNORE_STARTUP_PARAMETERS: "extra_float_digits,options"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 6432 -U postgres || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 128M
     networks:
       - master-net
 
@@ -57,6 +118,8 @@ services:
     logging: *default-logging
     depends_on:
       master-db:
+        condition: service_healthy
+      master-pgbouncer:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:9999/health"]
@@ -105,6 +168,8 @@ services:
     logging: *default-logging
     depends_on:
       master-db:
+        condition: service_healthy
+      master-pgbouncer:
         condition: service_healthy
     environment:
       PGRST_DB_URI: postgres://authenticator:${POSTGRES_PASSWORD}@master-db:5432/${POSTGRES_DB}
@@ -156,6 +221,8 @@ services:
     depends_on:
       master-db:
         condition: service_healthy
+      master-pgbouncer:
+        condition: service_healthy
       master-rest:
         condition: service_started
       master-imgproxy:
@@ -197,10 +264,13 @@ services:
   master-meta:
     container_name: shamiit-master-meta
     image: supabase/postgres-meta:v0.96.3
+    profiles: ["ops-studio"]
     restart: unless-stopped
     logging: *default-logging
     depends_on:
       master-db:
+        condition: service_healthy
+      master-pgbouncer:
         condition: service_healthy
     environment:
       PG_META_PORT: 8080
@@ -224,6 +294,8 @@ services:
     logging: *default-logging
     depends_on:
       master-db:
+        condition: service_healthy
+      master-pgbouncer:
         condition: service_healthy
     ports:
       - "127.0.0.1:${KONG_HTTP_PORT:-56321}:8000/tcp"
@@ -260,10 +332,13 @@ services:
   master-studio:
     container_name: shamiit-master-studio
     image: supabase/studio:2026.04.08-sha-205cbe7
+    profiles: ["ops-studio"]
     restart: unless-stopped
     logging: *default-logging
     depends_on:
       master-db:
+        condition: service_healthy
+      master-pgbouncer:
         condition: service_healthy
     ports:
       - "127.0.0.1:${STUDIO_PORT:-56323}:3000"
@@ -477,8 +552,13 @@ services:
     env_file:
       - .env
     environment:
-      POSTGRES_HOST: master-db
-      POSTGRES_PORT: 5432
+      POSTGRES_HOST: master-pgbouncer
+      POSTGRES_PORT: "6432"
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@master-pgbouncer:6432/${POSTGRES_DB:-postgres}
+      DIRECT_DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@master-db:5432/${POSTGRES_DB:-postgres}
+      DB_POOL_MAXCONN: ${DB_POOL_MAXCONN:-15}
+      API_WORKERS: ${API_WORKERS:-3}
+      API_MAX_REQUESTS: ${API_MAX_REQUESTS:-2500}
       REDIS_HOST: master-redis
       REDIS_PORT: 6379
       SUPABASE_URL: http://master-kong:8000
@@ -523,6 +603,8 @@ services:
           memory: 512M
     depends_on:
       master-db:
+        condition: service_healthy
+      master-pgbouncer:
         condition: service_healthy
       master-auth:
         condition: service_healthy

@@ -3,11 +3,10 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 import '../constants/app_fonts.dart';
 import '../services/api_service.dart';
 import '../services/notification_service.dart';
-import '../services/supabase_service.dart';
+import '../services/realtime_event_service.dart';
 import '../utils/alert_sound_helper.dart';
 import '../utils/js_helper.dart';
 import '../utils/notification_nav_helper.dart';
@@ -48,10 +47,9 @@ class _InAppNotificationOverlayState extends State<InAppNotificationOverlay>
   late Animation<Offset> _slideAnim;
   late Animation<double> _fadeAnim;
 
-  RealtimeChannel? _channel;
+  StreamSubscription<Map<String, dynamic>>? _notifSub;
   Timer? _dismissTimer;
   Timer? _deferredSubTimer;
-  bool _everSubscribed = false;
   final Set<String> _seenRecordIds = <String>{};
 
   _NotifData? _currentNotif;
@@ -73,12 +71,12 @@ class _InAppNotificationOverlayState extends State<InAppNotificationOverlay>
   }
 
   void _scheduleSubscribe() {
-    if (!SupabaseService.canUseRealtime || widget.userId.trim().isEmpty) return;
+    if (widget.userId.trim().isEmpty) return;
     // Never open WebSockets during first-frame layout/data load.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !SupabaseService.canUseRealtime) return;
+      if (!mounted) return;
       _deferredSubTimer?.cancel();
-      _deferredSubTimer = Timer(const Duration(milliseconds: 800), _subscribe);
+      _deferredSubTimer = Timer(const Duration(milliseconds: 500), _subscribe);
     });
   }
 
@@ -122,57 +120,23 @@ class _InAppNotificationOverlayState extends State<InAppNotificationOverlay>
   }
 
   void _subscribe() {
-    if (!mounted ||
-        !SupabaseService.canUseRealtime ||
-        widget.userId.trim().isEmpty) {
+    if (!mounted || widget.userId.trim().isEmpty) {
       return;
     }
-    try {
-      final client = Supabase.instance.client;
-      _channel = client
-          .channel('inapp_notif_${widget.userId}')
-          .onPostgresChanges(
-            event: PostgresChangeEvent.insert,
-            schema: 'public',
-            table: 'notifications',
-            filter: PostgresChangeFilter(
-              type: PostgresChangeFilterType.eq,
-              column: 'user_id',
-              value: widget.userId,
-            ),
-            callback: (payload) =>
-                _handleIncomingRecord(payload.newRecord, isBroadcast: false),
-          )
-          .onPostgresChanges(
-            event: PostgresChangeEvent.insert,
-            schema: 'public',
-            table: 'notifications',
-            callback: (payload) =>
-                _handleIncomingRecord(payload.newRecord, isBroadcast: true),
-          )
-          .subscribe((status, [error]) {
-            if (status == RealtimeSubscribeStatus.subscribed) {
-              _everSubscribed = true;
-            } else if ((status == RealtimeSubscribeStatus.channelError ||
-                    status == RealtimeSubscribeStatus.timedOut) &&
-                !_everSubscribed) {
-              // Avoid infinite WebSocket retry storms when /realtime/v1 is unavailable.
-              SupabaseService.realtimeUnavailable = true;
-              final ch = _channel;
-              _channel = null;
-              if (ch != null) {
-                try {
-                  client.removeChannel(ch);
-                } catch (_) {}
-              }
-              try {
-                client.realtime.disconnect();
-              } catch (_) {}
-            }
-          });
-    } catch (_) {
-      // Supabase may be uninitialized in isolated widget tests.
-    }
+    unawaited(RealtimeEventService.instance.ensureConnected());
+    _notifSub?.cancel();
+    _notifSub = RealtimeEventService.instance
+        .onPrefix('notification.')
+        .listen((event) {
+      if (!mounted) return;
+      final raw = event['data'] is Map
+          ? Map<String, dynamic>.from(event['data'] as Map)
+          : Map<String, dynamic>.from(event);
+      final recUserId = (raw['user_id'] ?? '').toString().trim();
+      final isBroadcast = recUserId.isEmpty;
+      if (!isBroadcast && recUserId != widget.userId.trim()) return;
+      _handleIncomingRecord(raw, isBroadcast: isBroadcast);
+    });
   }
 
   void _showBanner({
@@ -284,12 +248,9 @@ class _InAppNotificationOverlayState extends State<InAppNotificationOverlay>
   void dispose() {
     _deferredSubTimer?.cancel();
     _dismissTimer?.cancel();
+    _notifSub?.cancel();
+    _notifSub = null;
     _controller.dispose();
-    if (_channel != null) {
-      try {
-        Supabase.instance.client.removeChannel(_channel!);
-      } catch (_) {}
-    }
     super.dispose();
   }
 

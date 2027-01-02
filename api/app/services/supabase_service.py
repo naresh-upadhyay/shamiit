@@ -190,8 +190,20 @@ async def storage_download_object(bucket: str, object_path: str) -> bytes:
         return resp.content
 
 
-async def probe_supabase_health() -> Dict[str, Any]:
-    """Check live health of Supabase GoTrue Auth, PostgREST DB API & Storage API."""
+import asyncio as _asyncio
+import time as _time
+
+_SUPABASE_HEALTH_CACHE: Optional[Dict[str, Any]] = None
+_SUPABASE_HEALTH_TS: float = 0.0
+
+
+async def probe_supabase_health(force: bool = False) -> Dict[str, Any]:
+    """Check live health of Supabase GoTrue Auth, PostgREST DB API & Storage API (cached 60s)."""
+    global _SUPABASE_HEALTH_CACHE, _SUPABASE_HEALTH_TS
+    now = _time.monotonic()
+    if not force and _SUPABASE_HEALTH_CACHE is not None and (now - _SUPABASE_HEALTH_TS) < 60.0:
+        return dict(_SUPABASE_HEALTH_CACHE)
+
     base = settings.SUPABASE_URL.rstrip("/")
     result = {
         "auth_healthy": False,
@@ -200,15 +212,29 @@ async def probe_supabase_health() -> Dict[str, Any]:
         "kong_url": settings.SUPABASE_PUBLIC_URL,
     }
     try:
-        async with httpx.AsyncClient(timeout=6.0) as client:
-            r_auth = await client.get(f"{base}/auth/v1/health", headers=_anon_headers())
-            result["auth_healthy"] = r_auth.status_code == 200
-            r_rest = await client.get(f"{base}/rest/v1/master_partners?select=id&limit=1", headers=_service_headers())
-            if r_rest.status_code >= 500:
-                r_rest = await client.get(f"{base}/rest/v1/", headers=_anon_headers())
-            result["rest_healthy"] = r_rest.status_code in (200, 204)
-            r_stor = await client.get(f"{base}/storage/v1/status", headers=_anon_headers())
-            result["storage_healthy"] = r_stor.status_code == 200
+        async with httpx.AsyncClient(timeout=3.0) as client:
+            async def _chk_auth() -> bool:
+                r = await client.get(f"{base}/auth/v1/health", headers=_anon_headers())
+                return r.status_code == 200
+
+            async def _chk_rest() -> bool:
+                r = await client.get(f"{base}/rest/v1/master_partners?select=id&limit=1", headers=_service_headers())
+                if r.status_code >= 500:
+                    r = await client.get(f"{base}/rest/v1/", headers=_anon_headers())
+                return r.status_code in (200, 204)
+
+            async def _chk_storage() -> bool:
+                r = await client.get(f"{base}/storage/v1/status", headers=_anon_headers())
+                return r.status_code == 200
+
+            a_ok, r_ok, s_ok = await _asyncio.gather(
+                _chk_auth(), _chk_rest(), _chk_storage(), return_exceptions=True
+            )
+            result["auth_healthy"] = bool(a_ok) if not isinstance(a_ok, Exception) else False
+            result["rest_healthy"] = bool(r_ok) if not isinstance(r_ok, Exception) else False
+            result["storage_healthy"] = bool(s_ok) if not isinstance(s_ok, Exception) else False
     except Exception as exc:
         logger.warning("Supabase probe failed: %s", exc)
+    _SUPABASE_HEALTH_CACHE = dict(result)
+    _SUPABASE_HEALTH_TS = now
     return result
